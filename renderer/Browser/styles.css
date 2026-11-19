@@ -991,8 +991,37 @@ html[data-tabbar="side"][data-compact="on"] body { grid-template-columns: 0 minm
 html[data-tabbar="side"][data-compact="on"] #tab-bar { display: none; }
 
 /* Compact mode's sidebar peek (features/tabs/sidebar-peek.js): the page card's
-   left gutter is the hot edge. While a peek lasts the window is simply laid out
-   as compact-off (renderer.js drops data-compact), so nothing else is needed. */
+   left gutter is the hot edge. While a peek lasts the window is laid out as
+   compact-off (renderer.js drops data-compact). data-peek-anim carries the
+   chrome's half of the motion, in step with main sliding the page view: the
+   sidebar column opens (or closes) and the sidebar fades in from just off its
+   edge. Only during a peek — Ctrl+\ itself stays instant, as main's layout is. */
+html[data-tabbar="side"][data-peek-anim="open"] body {
+  transition: grid-template-columns var(--dur-3) var(--ease);
+}
+html[data-tabbar="side"][data-peek-anim="close"] body {
+  grid-template-columns: 0 minmax(0, 1fr);
+  transition: grid-template-columns var(--dur-2) var(--ease-accel);
+}
+html[data-tabbar="side"][data-peek-anim="open"] #tab-bar {
+  animation: peek-sidebar-in var(--dur-3) var(--ease) both;
+}
+html[data-tabbar="side"][data-peek-anim="close"] #tab-bar {
+  opacity: 0; transform: translateX(-12px);
+  transition: opacity var(--dur-2) var(--ease-accel), transform var(--dur-2) var(--ease-accel);
+}
+html[data-tabbar="side"][data-peek-anim="open"] #content-area {
+  transition: margin-left var(--dur-3) var(--ease);
+}
+html[data-tabbar="side"][data-peek-anim="close"] #content-area {
+  transition: margin-left var(--dur-2) var(--ease-accel);
+}
+@keyframes peek-sidebar-in { from { opacity: 0; transform: translateX(-12px); } }
+@media (prefers-reduced-motion: reduce) {
+  html[data-tabbar="side"][data-peek-anim] body,
+  html[data-tabbar="side"][data-peek-anim] #tab-bar,
+  html[data-tabbar="side"][data-peek-anim] #content-area { transition: none; animation: none; }
+}
 #compact-edge { display: none; }
 html[data-tabbar="side"][data-compact="on"] #compact-edge {
   display: block; position: fixed; left: 0; top: 0; bottom: 0;

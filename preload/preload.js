@@ -388,7 +388,7 @@ exposeInternal('tabsUI', {
     onTabBarSide: (handler) => ipcRenderer.on('tabbar-side-changed', (_e, v) => handler(v)),
     onCompact: (handler) => ipcRenderer.on('sidebar-compact-changed', (_e, v) => handler(v)),
     // Compact mode's edge peek (features/tabs/sidebar-peek.js).
-    peekSidebar: () => ipcRenderer.invoke('sidebar:peek'),
+    peekSidebar: (motion) => ipcRenderer.invoke('sidebar:peek', motion),
     peekEnd: () => ipcRenderer.send('sidebar:peek-end'),
     onPeek: (handler) => ipcRenderer.on('sidebar-peek', (_e, v) => handler(v)),
     focusChrome: () => ipcRenderer.send('chrome:focus'),

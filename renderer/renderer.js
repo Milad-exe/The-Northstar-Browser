@@ -2382,6 +2382,7 @@
             // Compact mode: collapse the sidebar (page full-bleed).
             try {
                 window.tabsUI.onCompact((on) => {
+                    window.__compactOn = !!on;
                     document.documentElement.dataset.compact = on ? 'on' : '';
                     updateTabWidths(tabs.size);
                 });
@@ -2394,9 +2395,13 @@
         }
         /* Compact mode's sidebar peek: the pointer at the window's left edge
            brings the normal sidebar layout back for as long as it is used
-           (features/tabs/sidebar-peek.js). Main relays the page out and
-           watches the cursor; this only drops data-compact while it lasts,
-           so the chrome lays out exactly as it does with compact off. */
+           (features/tabs/sidebar-peek.js). Main moves the page and watches
+           the cursor; this drops data-compact while it lasts, so the chrome
+           lays out exactly as it does with compact off, and runs the chrome's
+           half of the motion: the sidebar column opens as the page slides,
+           and the sidebar fades in (data-peek-anim, Browser/styles.css). The
+           motion tokens go to main with the request, so both halves share
+           duration and curve. */
         function initSidebarPeek() {
             const de = document.documentElement;
             if (!window.tabsUI?.peekSidebar)
@@ -2406,7 +2411,19 @@
             edge.setAttribute('aria-hidden', 'true');
             document.body.appendChild(edge);
             const DWELL = 70; // the pointer passing the edge is not a request
-            let dwell = null, peeking = false, asking = false;
+            let dwell = null, peeking = false, asking = false, animTimer = null;
+            const token = (name) => getComputedStyle(de).getPropertyValue(name).trim();
+            const tokenMs = (name) => {
+                const v = token(name), n = parseFloat(v);
+                return Number.isFinite(n) ? (v.endsWith('ms') ? n : n * 1000) : 0;
+            };
+            const motion = () => ({
+                // A 260px slide of the whole page: the standard curve over a
+                // panel's duration. The emphasized decel front-loads so much of
+                // the distance that at this size it read as a jump, then a settle.
+                open: { ms: tokenMs('--dur-3'), ease: token('--ease') },
+                close: { ms: tokenMs('--dur-2'), ease: token('--ease-accel') },
+            });
             const canPeek = () => de.dataset.compact === 'on' && de.dataset.tabbar !== 'top';
             edge.addEventListener('pointerenter', () => {
                 if (!canPeek() || peeking || asking)
@@ -2416,7 +2433,7 @@
                     if (!canPeek() || peeking || !edge.matches(':hover'))
                         return;
                     asking = true;
-                    try { await window.tabsUI.peekSidebar(); }
+                    try { await window.tabsUI.peekSidebar(motion()); }
                     catch (e) { window.northstarLog?.debug('renderer', 'peekSidebar: ' + e); }
                     asking = false;
                 }, DWELL);
@@ -2427,18 +2444,39 @@
                     window.tabsUI.peekEnd();
             });
             window.tabsUI.onPeek((msg) => {
+                const was = peeking;
                 peeking = !!msg?.on;
                 clearTimeout(dwell);
+                clearTimeout(animTimer);
                 // Compact mode itself is unchanged; only the layout follows.
                 if (peeking) {
                     de.dataset.peek = 'on';
+                    de.dataset.peekAnim = 'open';
                     de.dataset.compact = '';
+                    updateTabWidths(tabs.size);
+                    animTimer = setTimeout(() => { delete de.dataset.peekAnim; }, tokenMs('--dur-3'));
+                    return;
                 }
-                else if (de.dataset.peek) {
-                    delete de.dataset.peek;
-                    de.dataset.compact = 'on';
+                if (!was && !de.dataset.peek)
+                    return;
+                delete de.dataset.peek;
+                // Compact switched off (Ctrl+\): main lays out at once, so no motion.
+                const ms = msg?.reason === 'compact toggled' ? 0 : tokenMs('--dur-2');
+                const settle = () => {
+                    delete de.dataset.peekAnim;
+                    // Compact switched off meanwhile: the layout stays docked.
+                    if (!de.dataset.peek && window.__compactOn !== false)
+                        de.dataset.compact = 'on';
+                    updateTabWidths(tabs.size);
+                };
+                if (!ms) {
+                    settle();
+                    return;
                 }
-                updateTabWidths(tabs.size);
+                // The column closes and the sidebar fades while main slides the
+                // page back; then compact's own layout takes over unchanged.
+                de.dataset.peekAnim = 'close';
+                animTimer = setTimeout(settle, ms);
             });
         }
         // Drag the right edge of the sidebar to resize it (side mode). Live-resizes
