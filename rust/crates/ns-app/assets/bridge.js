@@ -76,7 +76,9 @@
   const webUtils = { getPathForFile: (f) => (f && f.path) || '' };
 
   const electron = { contextBridge, ipcRenderer, webUtils };
-  const os = { release: () => '10.0.26200', platform: () => 'win32', homedir: () => '' };
+  // Reported as a pre-Mica build: the native window paints a solid shell, so
+  // the translucent [data-vibrancy] styling must stay off.
+  const os = { release: () => '10.0.19045', platform: () => 'win32', homedir: () => '' };
   const pathMod = {
     join: (...p) => p.join('/').replace(/\/+/g, '/'),
     dirname: (p) => p.replace(/\/[^/]*$/, ''),

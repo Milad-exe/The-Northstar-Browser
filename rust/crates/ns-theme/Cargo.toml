@@ -1,0 +1,10 @@
+[package]
+name = "ns-theme"
+version.workspace = true
+edition = "2021"
+license.workspace = true
+description = "Northstar theme derivation: OKLCH ramp, token sets, contrast validation and the built-in theme registry"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["float_roundtrip"] }

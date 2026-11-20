@@ -1,0 +1,140 @@
+//! `northstar --smoke`: boot a real window, drive tabs and overlays through the
+//! same paths the chrome uses, check what the chrome drew, exit 0/1.
+
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+use crate::{
+    app::{post, App, TabOpts, Target},
+    event::UserEvent,
+    handlers,
+    ipc::{Call, Kind, ViewKey},
+};
+
+pub struct Smoke {
+    pub failures: Vec<String>,
+    pub passes: usize,
+    pub probes: Vec<(String, Value)>,
+}
+
+impl Smoke {
+    pub fn new() -> Smoke {
+        Smoke { failures: Vec::new(), passes: 0, probes: Vec::new() }
+    }
+    fn check(&mut self, name: &str, ok: bool, detail: impl std::fmt::Display) {
+        if ok {
+            self.passes += 1;
+            println!("  ok   {name}");
+        } else {
+            println!("  FAIL {name}: {detail}");
+            self.failures.push(name.to_string());
+        }
+    }
+}
+
+pub fn schedule(app: &App, step: usize, ms: u64) {
+    let p = app.proxy.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(ms));
+        post(&p, UserEvent::Smoke(step));
+    });
+}
+
+/// Ask the chrome page to report something back over the bridge.
+fn probe(app: &App, w: u32, name: &str, expr: &str) {
+    if let Some(win) = app.windows.get(&w) {
+        let js = format!(
+            "(function(){{ let v; try {{ v = ({expr}); }} catch (e) {{ v = 'error: ' + e.message; }} window.__nsBridge.ipcRenderer.send('__ns:smoke', {}, v); }})();",
+            serde_json::to_string(name).unwrap()
+        );
+        let _ = win.chrome.evaluate_script(&js);
+    }
+}
+
+fn probe_value<'a>(s: &'a Smoke, name: &str) -> Option<&'a Value> {
+    s.probes.iter().rev().find(|(n, _)| n == name).map(|(_, v)| v)
+}
+
+fn call(app: &mut App, target: &Target, w: u32, channel: &str, args: Vec<Value>) -> Value {
+    let c = Call { from: ViewKey::Chrome(w), kind: Kind::Invoke, channel: channel.into(), args, trusted: true };
+    handlers::route(app, target, &c).unwrap_or(Value::Null)
+}
+
+/// Returns Some(exit code) when finished.
+pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Option<i32> {
+    let w = *app.windows.keys().next()?;
+    match n {
+        0 => {
+            println!("smoke: chrome booted");
+            let ready = app.windows.get(&w).map(|x| x.chrome_ready).unwrap_or(false);
+            smoke.check("chrome page loaded", ready, "no load event");
+            let tabs = app.windows.get(&w).map(|x| x.tabs.len()).unwrap_or(0);
+            smoke.check("first window opens with one tab", tabs == 1, format!("{tabs} tabs"));
+            probe(app, w, "bridges", "['tab','tabsUI','profiles','northstarSettings','windowControls'].filter(k => typeof window[k] !== 'object')");
+            probe(app, w, "rows", "document.querySelectorAll('#tabs-container .tab, .tab-item, [data-tab-index], [data-index]').length");
+            schedule(app, 1, 800);
+        }
+        1 => {
+            let missing = probe_value(smoke, "bridges").cloned().unwrap_or(json!("no reply"));
+            smoke.check("preload bridges exposed to the chrome", missing == json!([]), missing);
+            let a = call(app, target, w, "tab:openAt", vec![json!("northstar://history"), Value::Null, Value::Null, json!(true)]);
+            let b = call(app, target, w, "tab:openAt", vec![json!("data:text/html,<title>Smoke page</title><p>hi"), Value::Null, Value::Null, json!(true)]);
+            smoke.check("tabs open through tab:openAt", a.is_u64() && b.is_u64(), format!("{a} {b}"));
+            schedule(app, 2, 2500);
+        }
+        2 => {
+            let win = app.windows.get(&w)?;
+            let n = win.tabs.len();
+            smoke.check("three tabs exist", n == 3, n);
+            let active = win.active.and_then(|a| win.tabs.get(&a));
+            let title = active.map(|t| t.title.clone()).unwrap_or_default();
+            smoke.check("page title reaches the tab", title == "Smoke page", format!("{title:?}"));
+            let hist = win.tabs.values().any(|t| t.url == "history");
+            smoke.check("internal page keeps its token", hist, "no history tab");
+            probe(app, w, "rows", "document.querySelectorAll('[data-index], [data-tab-index]').length");
+            probe(app, w, "active-title", "(document.querySelector('.tab.active, .tab-item.active, [data-index].active') || {}).textContent || ''");
+            schedule(app, 3, 700);
+        }
+        3 => {
+            let rows = probe_value(smoke, "rows").and_then(Value::as_u64).unwrap_or(0);
+            smoke.check("chrome draws a row per tab", rows >= 3, rows);
+            let t = probe_value(smoke, "active-title").cloned().unwrap_or_default();
+            smoke.check("chrome shows the active tab's title", t.as_str().map(|s| s.contains("Smoke page")).unwrap_or(false), t);
+            let active = app.windows.get(&w).and_then(|x| x.active)?;
+            call(app, target, w, "removeTab", vec![json!(active)]);
+            let n = app.windows.get(&w).map(|x| x.tabs.len()).unwrap_or(0);
+            smoke.check("closing a tab removes it", n == 2, n);
+            call(app, target, w, "tab:reopenClosed", vec![]);
+            let n = app.windows.get(&w).map(|x| x.tabs.len()).unwrap_or(0);
+            smoke.check("reopen closed tab", n == 3, n);
+            call(app, target, w, "open", vec![json!({"left": 1200, "right": 1230, "top": 10, "bottom": 40})]);
+            schedule(app, 4, 1500);
+        }
+        4 => {
+            smoke.check("app menu overlay opens", app.overlay_visible(w, "menu"), "hidden");
+            let loaded = app.windows.get(&w).and_then(|x| x.overlays.get("menu")).map(|o| o.loaded).unwrap_or(false);
+            smoke.check("app menu page loaded", loaded, "not loaded");
+            call(app, target, w, "window-click", vec![json!({"x": 10, "y": 300})]);
+            smoke.check("click-away dismisses the menu", !app.overlay_visible(w, "menu"), "still visible");
+            let before = app.windows.get(&w).and_then(|x| x.active);
+            handlers::run_action(app, target, w, "next-tab");
+            let after = app.windows.get(&w).and_then(|x| x.active);
+            smoke.check("Ctrl+Tab moves to another tab", before != after, format!("{before:?}"));
+            app.create_tab(w, "settings/about", TabOpts { active: true, ..Default::default() });
+            schedule(app, 5, 2000);
+        }
+        5 => {
+            let settings = app.windows.get(&w).and_then(|x| x.active.and_then(|a| x.tabs.get(&a))).map(|t| (t.url.clone(), t.preload));
+            smoke.check(
+                "settings opens with its privileged preload",
+                settings == Some(("settings/about".into(), "settings-preload.js")),
+                format!("{settings:?}"),
+            );
+            println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
+            return Some(if smoke.failures.is_empty() { 0 } else { 1 });
+        }
+        _ => return Some(1),
+    }
+    None
+}

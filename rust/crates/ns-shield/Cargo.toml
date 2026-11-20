@@ -1,0 +1,17 @@
+[package]
+name = "ns-shield"
+version.workspace = true
+edition = "2021"
+license.workspace = true
+description = "Northstar tracking protection: network filtering, privacy headers, cosmetic hiding, UA and captive-portal detection"
+
+[dependencies]
+adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+serde = { workspace = true }
+url = { workspace = true }
+psl = "2"
+log = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

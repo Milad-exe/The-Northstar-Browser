@@ -1,0 +1,24 @@
+[package]
+name = "ns-store"
+version.workspace = true
+edition = "2021"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+url.workspace = true
+aes-gcm = "0.10"
+rand = "0.8"
+base64 = "0.22"
+uuid = { version = "1", features = ["v4"] }
+psl = "2"
+regex = "1"
+indexmap = { version = "2", features = ["serde"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Security_Cryptography", "Win32_Foundation"] }
+
+[dev-dependencies]
+tempfile = "3"

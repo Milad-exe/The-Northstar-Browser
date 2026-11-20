@@ -1,0 +1,11 @@
+[package]
+name = "ns-core"
+version.workspace = true
+edition.workspace = true
+description = "Pure, platform-free logic shared by the Northstar browser: URL rules, search, history, geometry, shortcuts and localisation."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+psl = "2"

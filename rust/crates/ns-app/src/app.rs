@@ -1,0 +1,562 @@
+//! The application: every window, the shared WebView2 context and the
+//! dispatch of page events. IPC channels live in handlers.rs.
+
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
+
+use serde_json::{json, Value};
+use tao::{
+    event_loop::{EventLoopProxy, EventLoopWindowTarget},
+    window::WindowBuilder,
+};
+use wry::{WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows};
+
+use crate::{
+    assets, bridge,
+    event::UserEvent,
+    ipc::{self, ViewKey},
+    shortcuts,
+    state::State,
+    window::{Bounds, BrowserWindow, Layout, Tab},
+    wv2,
+};
+
+pub type Proxy = Arc<Mutex<EventLoopProxy<UserEvent>>>;
+pub type Target = EventLoopWindowTarget<UserEvent>;
+
+pub struct ViewOpts {
+    pub preload: &'static str,
+    pub chrome: bool,
+    pub transparent: bool,
+    pub private: bool,
+    pub visible: bool,
+    pub page: bool,
+}
+
+/// Where an internal token is served.
+pub fn internal_url(token: &str) -> Option<String> {
+    let (page, section) = token.split_once('/').map(|(a, b)| (a, Some(b))).unwrap_or((token, None));
+    let file = match page {
+        "home" => "renderer/NewTab/index.html",
+        "settings" => "renderer/Settings/index.html",
+        "history" => "renderer/History/index.html",
+        "bookmarks" => "renderer/Bookmarks/index.html",
+        _ => return None,
+    };
+    Some(match section {
+        Some(s) if !s.is_empty() => format!("{}#{s}", assets::url(file)),
+        _ => assets::url(file),
+    })
+}
+
+/// The token a loaded app URL stands for (internalTokenFor).
+pub fn token_for(url: &str) -> Option<String> {
+    if !assets::is_internal(url) {
+        return None;
+    }
+    let path = &url[assets::ORIGIN.len()..];
+    let hash = path.split_once('#').map(|(_, h)| h).unwrap_or("");
+    if path.starts_with("/renderer/NewTab/") {
+        Some("home".into())
+    } else if path.starts_with("/renderer/Settings/") {
+        Some(if hash.is_empty() { "settings".into() } else { format!("settings/{hash}") })
+    } else if path.starts_with("/renderer/History/") {
+        Some("history".into())
+    } else if path.starts_with("/renderer/Bookmarks/") {
+        Some("bookmarks".into())
+    } else {
+        None
+    }
+}
+
+pub struct App {
+    pub proxy: Proxy,
+    pub ctx: WebContext,
+    pub private_ctx: WebContext,
+    pub windows: BTreeMap<u32, BrowserWindow>,
+    pub next_window: u32,
+    pub state: State,
+    pub smoke: bool,
+    pub pending_urls: Vec<(u32, String)>,
+    pub seq: u64,
+}
+
+impl App {
+    pub fn new(proxy: EventLoopProxy<UserEvent>, state: State, smoke: bool) -> App {
+        let wv_dir = state.data_dir.join("WebView2");
+        App {
+            proxy: Arc::new(Mutex::new(proxy)),
+            ctx: WebContext::new(Some(wv_dir.clone())),
+            private_ctx: WebContext::new(Some(wv_dir)),
+            windows: BTreeMap::new(),
+            next_window: 1,
+            state,
+            smoke,
+            pending_urls: Vec::new(),
+            seq: 0,
+        }
+    }
+
+    pub fn build_view_pub(
+        ctx: &mut WebContext,
+        proxy: &Proxy,
+        win: &tao::window::Window,
+        key: &ViewKey,
+        url: &str,
+        bounds: Bounds,
+        o: &ViewOpts,
+    ) -> wry::Result<WebView> {
+        Self::build_view(ctx, proxy, win, key, url, bounds, o)
+    }
+
+    fn build_view(
+        ctx: &mut WebContext,
+        proxy: &Proxy,
+        win: &tao::window::Window,
+        key: &ViewKey,
+        url: &str,
+        bounds: Bounds,
+        o: &ViewOpts,
+    ) -> wry::Result<WebView> {
+        let id = key.encode();
+        let mut b = WebViewBuilder::new_with_web_context(ctx)
+            .with_id(&id)
+            .with_bounds(bounds.rect())
+            .with_visible(o.visible)
+            .with_devtools(true)
+            .with_transparent(o.transparent)
+            .with_incognito(o.private)
+            .with_default_context_menus(o.page)
+            .with_custom_protocol("northstar".into(), |_id, req| assets::serve(req))
+            .with_asynchronous_custom_protocol("nsipc".into(), ipc::handler(proxy.lock().unwrap().clone()));
+        for s in bridge::scripts(o.preload, o.chrome) {
+            b = b.with_initialization_script(s);
+        }
+        {
+            let (p, k) = (proxy.clone(), key.clone());
+            b = b.with_document_title_changed_handler(move |t| post(&p, UserEvent::Title(k.clone(), t)));
+        }
+        {
+            let (p, k) = (proxy.clone(), key.clone());
+            b = b.with_on_page_load_handler(move |ev, url| {
+                let e = match ev {
+                    wry::PageLoadEvent::Started => UserEvent::LoadStarted(k.clone(), url),
+                    wry::PageLoadEvent::Finished => UserEvent::LoadFinished(k.clone(), url),
+                };
+                post(&p, e);
+            });
+        }
+        {
+            let (p, k) = (proxy.clone(), key.clone());
+            b = b.with_new_window_req_handler(move |url, _features| {
+                post(&p, UserEvent::NewWindow(k.clone(), url));
+                wry::NewWindowResponse::Deny
+            });
+        }
+        {
+            let (p, k) = (proxy.clone(), key.clone());
+            b = b.with_download_started_handler(move |url, path| {
+                post(&p, UserEvent::Download(k.clone(), url, path.clone()));
+                true
+            });
+            let (p, k) = (proxy.clone(), key.clone());
+            b = b.with_download_completed_handler(move |url, path, ok| {
+                post(&p, UserEvent::DownloadDone(k.clone(), url, path, ok));
+            });
+        }
+        let b = if url.is_empty() { b } else { b.with_url(url) };
+        let view = b.build_as_child(win)?;
+        if o.page || o.chrome {
+            if let Err(e) = wv2::attach_keys(&view, key.clone(), proxy.clone(), |c| shortcuts::action_for(c).is_some()) {
+                log::warn!("keys: {e}");
+            }
+        }
+        if o.page {
+            if let Err(e) = wv2::attach_page(&view, key.clone(), proxy.clone()) {
+                log::warn!("page events: {e}");
+            }
+        }
+        Ok(view)
+    }
+
+    // ── Windows ──────────────────────────────────────────────────────────────
+
+    pub fn open_window(&mut self, target: &Target, private: bool) -> Option<u32> {
+        let id = self.next_window;
+        self.next_window += 1;
+        let title = if private { "Northstar (Private)" } else { "Northstar" };
+        let window = match WindowBuilder::new()
+            .with_title(title)
+            .with_decorations(false)
+            .with_inner_size(tao::dpi::LogicalSize::new(1280.0, 820.0))
+            .with_min_inner_size(tao::dpi::LogicalSize::new(800.0, 600.0))
+            .build(target)
+        {
+            Ok(w) => w,
+            Err(e) => {
+                log::error!("window: {e}");
+                return None;
+            }
+        };
+        let size = window.inner_size().to_logical::<f64>(window.scale_factor());
+        let key = ViewKey::Chrome(id);
+        let chrome = Self::build_view(
+            &mut self.ctx,
+            &self.proxy,
+            &window,
+            &key,
+            &assets::url("renderer/Browser/index.html"),
+            Bounds { x: 0.0, y: 0.0, w: size.width, h: size.height },
+            &ViewOpts { preload: "preload.js", chrome: true, transparent: false, private, visible: true, page: false },
+        );
+        let chrome = match chrome {
+            Ok(c) => c,
+            Err(e) => {
+                log::error!("chrome view: {e}");
+                return None;
+            }
+        };
+        let layout = Layout {
+            top_strip: self.state.get("tabBarSide").as_str() == Some("top"),
+            sidebar_width: self.state.get("sidebarWidth").as_f64().unwrap_or(256.0),
+            compact: false,
+            chrome_extra_h: 0.0,
+            side_panel_w: 0.0,
+            html_fullscreen: false,
+        };
+        self.windows.insert(
+            id,
+            BrowserWindow {
+                id,
+                window,
+                chrome,
+                chrome_ready: false,
+                tabs: BTreeMap::new(),
+                order: Vec::new(),
+                visual: Vec::new(),
+                active: None,
+                next_tab: 1,
+                workspace: "1".into(),
+                private,
+                layout,
+                overlays: Default::default(),
+                closed: Vec::new(),
+                split: None,
+                folders: Vec::new(),
+                related_anchor: None,
+                zoom: Default::default(),
+            },
+        );
+        Some(id)
+    }
+
+    /// The chrome finished loading: give the window its first tab.
+    pub fn chrome_ready(&mut self, w: u32) {
+        let Some(win) = self.windows.get_mut(&w) else { return };
+        if win.chrome_ready {
+            return;
+        }
+        win.chrome_ready = true;
+        if win.private {
+            win.emit("set-private-window", &[json!(true)]);
+        }
+        let pending: Vec<String> = self.pending_urls.iter().filter(|(pw, _)| *pw == w).map(|(_, u)| u.clone()).collect();
+        self.pending_urls.retain(|(pw, _)| *pw != w);
+        let has_tabs = !self.windows.get(&w).map(|x| x.tabs.is_empty()).unwrap_or(true);
+        if pending.is_empty() && !has_tabs {
+            self.create_tab(w, "home", TabOpts { active: true, ..Default::default() });
+        }
+        for u in pending {
+            self.create_tab(w, &u, TabOpts { active: true, ..Default::default() });
+        }
+    }
+
+    // ── Tabs ─────────────────────────────────────────────────────────────────
+
+    pub fn create_tab(&mut self, w: u32, target: &str, o: TabOpts) -> Option<u32> {
+        let (url, preload) = self.resolve_target(target);
+        let win = self.windows.get_mut(&w)?;
+        let idx = win.next_tab;
+        win.next_tab += 1;
+        let ws = o.workspace.clone().unwrap_or_else(|| win.workspace.clone());
+        let private = win.private || o.private;
+        let pos = match o.after {
+            Some(a) => win.order.iter().position(|i| *i == a).map(|p| p + 1).unwrap_or(win.order.len()),
+            None if o.opener.is_some() => win.insert_position(o.opener),
+            None => win.order.len(),
+        };
+        let bounds = win.page_bounds();
+        let key = ViewKey::Tab(w, idx);
+        let ctx = if private { &mut self.private_ctx } else { &mut self.ctx };
+        let view = Self::build_view(
+            ctx,
+            &self.proxy,
+            &win.window,
+            &key,
+            &url,
+            bounds,
+            &ViewOpts { preload, chrome: false, transparent: false, private, visible: false, page: true },
+        );
+        let view = match view {
+            Ok(v) => v,
+            Err(e) => {
+                log::error!("tab view: {e}");
+                return None;
+            }
+        };
+        let mut tab = Tab::new(&token_or(target, &url), &ws, private);
+        tab.view = Some(view);
+        tab.preload = preload;
+        tab.opener = o.opener;
+        tab.folder = o.folder.clone();
+        tab.loading = !url.is_empty();
+        win.tabs.insert(idx, tab);
+        win.order.insert(pos.min(win.order.len()), idx);
+        if o.opener.is_some() {
+            win.related_anchor = Some(idx);
+        }
+        let after = if pos == 0 { json!(-1) } else { win.order.get(pos.wrapping_sub(1)).map(|v| json!(v)).unwrap_or(Value::Null) };
+        let (durl, title) = win.display(idx);
+        win.emit(
+            "tab-created",
+            &[json!({
+                "index": idx, "title": title, "url": durl, "totalTabs": win.tabs.len(),
+                "afterIndex": if o.after.is_some() || o.opener.is_some() { after } else { Value::Null },
+                "active": o.active, "private": private, "container": null, "containerColor": null,
+                "containerMeta": null, "workspace": ws,
+            })],
+        );
+        if let Some(f) = &o.folder {
+            let _ = f;
+            self.emit_folders(w);
+        }
+        let win = self.windows.get_mut(&w)?;
+        if o.active {
+            win.show_tab(idx);
+        }
+        win.raise_overlays();
+        Some(idx)
+    }
+
+    /// A typed/clicked target → (URL to load, preload).
+    pub fn resolve_target(&self, target: &str) -> (String, &'static str) {
+        let t = target.trim();
+        if t == "newtab" || t.is_empty() {
+            return (String::new(), "preload.js");
+        }
+        if let Some(u) = t.strip_prefix("northstar://").and_then(internal_url).or_else(|| internal_url(t)) {
+            let p = bridge::preload_for_page(&u);
+            return (u, p);
+        }
+        let url = self.state.resolve_input(t);
+        let p = bridge::preload_for_page(&url);
+        (url, p)
+    }
+
+    pub fn load_in_tab(&mut self, w: u32, idx: u32, target: &str) {
+        let (url, preload) = self.resolve_target(target);
+        let needs_rebuild = self
+            .windows
+            .get(&w)
+            .and_then(|win| win.tabs.get(&idx))
+            .map(|t| t.preload != preload || t.view.is_none())
+            .unwrap_or(false);
+        if needs_rebuild {
+            self.rebuild_tab_view(w, idx, &url, preload);
+        } else if let Some(v) = self.windows.get(&w).and_then(|win| win.tabs.get(&idx)).and_then(|t| t.view.as_ref()) {
+            if let Err(e) = v.load_url(&url) {
+                log::warn!("load {url}: {e}");
+            }
+        }
+        if let Some(win) = self.windows.get_mut(&w) {
+            if let Some(t) = win.tabs.get_mut(&idx) {
+                t.url = token_or(target, &url);
+                t.title.clear();
+                t.loading = true;
+            }
+            win.send_tab_update(idx);
+            win.send_loading(idx);
+        }
+    }
+
+    /// A view's preload is fixed at creation, so a page that needs another
+    /// one (Settings) gets a fresh view in the same slot.
+    pub fn rebuild_tab_view(&mut self, w: u32, idx: u32, url: &str, preload: &'static str) {
+        let Some(win) = self.windows.get_mut(&w) else { return };
+        let private = win.tabs.get(&idx).map(|t| t.private).unwrap_or(false);
+        let visible = win.active == Some(idx);
+        let bounds = win.page_bounds();
+        let ctx = if private { &mut self.private_ctx } else { &mut self.ctx };
+        let built = Self::build_view(
+            ctx,
+            &self.proxy,
+            &win.window,
+            &ViewKey::Tab(w, idx),
+            url,
+            bounds,
+            &ViewOpts { preload, chrome: false, transparent: false, private, visible, page: true },
+        );
+        match built {
+            Ok(v) => {
+                if let Some(t) = win.tabs.get_mut(&idx) {
+                    t.view = Some(v);
+                    t.preload = preload;
+                }
+                win.relayout();
+                win.raise_overlays();
+            }
+            Err(e) => log::error!("rebuild tab view: {e}"),
+        }
+    }
+
+    pub fn emit_folders(&self, w: u32) {
+        let Some(win) = self.windows.get(&w) else { return };
+        win.emit("folders-changed", &[self.folders_payload(w)]);
+    }
+
+    pub fn folders_payload(&self, w: u32) -> Value {
+        let Some(win) = self.windows.get(&w) else { return json!({"folders": [], "assignments": []}) };
+        let folders: Vec<Value> = win
+            .folders
+            .iter()
+            .filter(|f| f["workspace"].as_str().unwrap_or("1") == win.workspace)
+            .cloned()
+            .collect();
+        let ids: Vec<&str> = folders.iter().filter_map(|f| f["id"].as_str()).collect();
+        let assignments: Vec<Value> = win
+            .tabs
+            .iter()
+            .filter_map(|(i, t)| t.folder.as_deref().filter(|f| ids.contains(f)).map(|f| json!([i, f])))
+            .collect();
+        json!({"folders": folders, "assignments": assignments})
+    }
+
+    // ── Page events ──────────────────────────────────────────────────────────
+
+    pub fn on_page_event(&mut self, target: &Target, ev: UserEvent) {
+        match ev {
+            UserEvent::Title(ViewKey::Tab(w, i), title) => self.with_tab(w, i, |t| t.title = title, |win| win.send_tab_update(i)),
+            UserEvent::Title(..) => {}
+            UserEvent::LoadStarted(ViewKey::Tab(w, i), _) => self.with_tab(w, i, |t| t.loading = true, |win| win.send_loading(i)),
+            UserEvent::LoadFinished(ViewKey::Tab(w, i), _) => self.with_tab(w, i, |t| t.loading = false, |win| win.send_loading(i)),
+            UserEvent::LoadFinished(ViewKey::Chrome(w), _) => self.chrome_ready(w),
+            UserEvent::LoadFinished(ViewKey::Overlay(w, n), _) => self.overlay_loaded(w, &n),
+            UserEvent::LoadStarted(..) | UserEvent::LoadFinished(..) => {}
+            UserEvent::Source(ViewKey::Tab(w, i), url) => {
+                let shown = token_for(&url).unwrap_or_else(|| if url == "about:blank" { "newtab".into() } else { url.clone() });
+                self.with_tab(
+                    w,
+                    i,
+                    |t| {
+                        if t.url != shown {
+                            t.favicon = None;
+                        }
+                        t.url = shown;
+                    },
+                    |win| win.send_tab_update(i),
+                );
+            }
+            UserEvent::History(ViewKey::Tab(w, i), b, f) => self.with_tab(
+                w,
+                i,
+                |t| {
+                    t.can_back = b;
+                    t.can_forward = f;
+                },
+                |win| win.send_nav_state(i),
+            ),
+            UserEvent::Favicon(ViewKey::Tab(w, i), data) => self.with_tab(w, i, |t| t.favicon = Some(data), |win| win.send_tab_update(i)),
+            UserEvent::Audio(ViewKey::Tab(w, i), on) => self.with_tab(w, i, |t| t.audible = on, |win| win.send_media(i)),
+            UserEvent::Fullscreen(ViewKey::Tab(w, _), on) => {
+                if let Some(win) = self.windows.get_mut(&w) {
+                    win.layout.html_fullscreen = on;
+                    win.window.set_fullscreen(on.then_some(tao::window::Fullscreen::Borderless(None)));
+                    win.relayout();
+                }
+            }
+            UserEvent::NewWindow(from, url) => {
+                let w = from.window();
+                let opener = if let ViewKey::Tab(_, i) = from { Some(i) } else { None };
+                self.create_tab(w, &url, TabOpts { active: true, opener, ..Default::default() });
+            }
+            UserEvent::ProcessFailed(ViewKey::Tab(w, i)) => {
+                if let Some(win) = self.windows.get(&w) {
+                    win.emit("tab-crashed", &[json!({"index": i})]);
+                }
+            }
+            UserEvent::Shortcut(from, chord) => {
+                if let Some(action) = shortcuts::action_for(&chord) {
+                    crate::handlers::run_action(self, target, from.window(), action);
+                }
+            }
+            UserEvent::Download(from, url, path) => {
+                log::info!("download started {url} → {}", path.display());
+                if let Some(win) = self.windows.get(&from.window()) {
+                    win.emit("downloads-changed", &[json!({"url": url, "state": "progressing", "path": path.to_string_lossy()})]);
+                }
+            }
+            UserEvent::DownloadDone(from, url, path, ok) => {
+                if let Some(win) = self.windows.get(&from.window()) {
+                    win.emit(
+                        "downloads-changed",
+                        &[json!({"url": url, "state": if ok {"completed"} else {"interrupted"}, "path": path.map(|p| p.to_string_lossy().into_owned())})],
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn with_tab(&mut self, w: u32, i: u32, f: impl FnOnce(&mut Tab), then: impl FnOnce(&BrowserWindow)) {
+        if let Some(win) = self.windows.get_mut(&w) {
+            if let Some(t) = win.tabs.get_mut(&i) {
+                f(t);
+                then(win);
+            }
+        }
+    }
+}
+
+#[derive(Default, Clone)]
+pub struct TabOpts {
+    pub active: bool,
+    pub after: Option<u32>,
+    pub opener: Option<u32>,
+    pub workspace: Option<String>,
+    pub folder: Option<String>,
+    pub private: bool,
+}
+
+fn token_or(target: &str, url: &str) -> String {
+    let t = target.trim().trim_start_matches("northstar://");
+    if t == "newtab" || t.is_empty() {
+        return "newtab".into();
+    }
+    if internal_url(t).is_some() {
+        return t.to_string();
+    }
+    url.to_string()
+}
+
+pub fn post(proxy: &Proxy, ev: UserEvent) {
+    let p = proxy.lock().unwrap_or_else(|e| e.into_inner());
+    if let Err(e) = p.send_event(ev) {
+        log::debug!("event loop gone: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn tokens_round_trip() {
+        for t in ["home", "history", "bookmarks", "settings", "settings/privacy"] {
+            assert_eq!(token_for(&internal_url(t).unwrap()).as_deref(), Some(t));
+        }
+        assert_eq!(token_for("https://example.com/"), None);
+        assert_eq!(token_or("northstar://settings/about", "x"), "settings/about");
+        assert_eq!(token_or("example.com", "https://example.com"), "https://example.com");
+    }
+}

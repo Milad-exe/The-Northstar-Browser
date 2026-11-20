@@ -1,54 +1,127 @@
-// Spike: load the existing chrome page through the bridge and log every IPC
-// channel it touches. Replaced by the real shell once the contract is known.
-use std::{borrow::Cow, path::PathBuf};
-use tao::{event::{Event, WindowEvent}, event_loop::{ControlFlow, EventLoop}, window::WindowBuilder};
-use wry::{http::{Request, Response}, WebViewBuilder};
+//! Northstar — native shell.
+//!
+//! One tao event loop owns every window. Webview callbacks and IPC requests
+//! arrive as [`UserEvent`]s; nothing touches app state off the UI thread.
 
-fn root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().unwrap()
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod assets;
+mod bridge;
+mod event;
+mod handlers;
+mod ipc;
+mod ops;
+mod overlays;
+mod shortcuts;
+mod smoke;
+mod state;
+mod window;
+mod wv2;
+
+use std::path::PathBuf;
+
+use tao::{
+    event::{Event, StartCause, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder},
+};
+
+use crate::{app::App, event::UserEvent, ipc::finish, state::State};
+
+struct Args {
+    smoke: bool,
+    data_dir: PathBuf,
+    urls: Vec<String>,
 }
 
-fn mime(p: &str) -> &'static str {
-    match p.rsplit('.').next().unwrap_or("") {
-        "html" => "text/html", "js" => "text/javascript", "css" => "text/css",
-        "svg" => "image/svg+xml", "png" => "image/png", "woff2" => "font/woff2",
-        "json" => "application/json", _ => "application/octet-stream",
+fn args() -> Args {
+    let mut smoke = false;
+    let mut data_dir = None;
+    let mut urls = Vec::new();
+    let mut it = std::env::args().skip(1);
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--smoke" => smoke = true,
+            "--data-dir" => data_dir = it.next().map(PathBuf::from),
+            s if s.starts_with("--data-dir=") => data_dir = Some(PathBuf::from(&s[11..])),
+            s if !s.starts_with("--") => urls.push(s.to_string()),
+            _ => {}
+        }
     }
-}
-
-fn wrap_preload(name: &str) -> String {
-    let src = std::fs::read_to_string(root().join("preload").join(name)).unwrap();
-    let src = src.replace("location.protocol === 'file:'", "(location.protocol === 'file:' || location.hostname === 'northstar.localhost')");
-    format!("(function(require, process, __dirname){{\n{src}\n}})(window.__nsBridge.require, window.__nsBridge.process, '/preload');")
+    // The native build keeps its own profile; it never writes into the
+    // Electron build's folder.
+    let data_dir = data_dir.unwrap_or_else(|| {
+        let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+        base.join("Northstar Native")
+    });
+    Args { smoke, data_dir, urls }
 }
 
 fn main() {
-    let el = EventLoop::new();
-    let win = WindowBuilder::new().with_title("Northstar spike").build(&el).unwrap();
-    let bridge = include_str!("../assets/bridge.js");
-    let _wv = WebViewBuilder::new()
-        .with_initialization_script(bridge)
-        .with_initialization_script(wrap_preload("preload.js"))
-        .with_custom_protocol("northstar".into(), |_id, req: Request<Vec<u8>>| {
-            let p = req.uri().path().trim_start_matches('/').to_string();
-            match std::fs::read(root().join(&p)) {
-                Ok(b) => Response::builder().header("Content-Type", mime(&p)).body(Cow::Owned(b)).unwrap(),
-                Err(_) => { eprintln!("404 {p}"); Response::builder().status(404).body(Cow::Borrowed(&[][..])).unwrap() }
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,wry=warn,tao=warn")).init();
+    let args = args();
+    let data_dir = if args.smoke { std::env::temp_dir().join(format!("northstar-smoke-{}", std::process::id())) } else { args.data_dir };
+    log::info!("profile: {}", data_dir.display());
+
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let mut app = App::new(event_loop.create_proxy(), State::open(data_dir.clone()), args.smoke);
+    let mut smoke = smoke::Smoke::new();
+    let urls = args.urls;
+
+    event_loop.run(move |event, target, flow| {
+        *flow = ControlFlow::Wait;
+        match event {
+            Event::NewEvents(StartCause::Init) => {
+                if let Some(w) = app.open_window(target, false) {
+                    for u in &urls {
+                        app.pending_url(w, u);
+                    }
+                }
+                if app.smoke {
+                    smoke::schedule(&app, 0, 4000);
+                }
             }
-        })
-        .with_custom_protocol("nsipc".into(), |_id, req: Request<Vec<u8>>| {
-            let v: serde_json::Value = serde_json::from_slice(req.body()).unwrap_or_default();
-            println!("IPC {} {} {}", req.uri().path(), v["channel"], v["args"].to_string().chars().take(120).collect::<String>());
-            Response::builder().header("Access-Control-Allow-Origin", "*").header("Content-Type", "application/json")
-                .body(Cow::Borrowed(&b"{\"value\":null}"[..])).unwrap()
-        })
-        .with_devtools(true)
-        .with_url("http://northstar.localhost/renderer/Browser/index.html")
-        .build(&win).unwrap();
-    let start = std::time::Instant::now();
-    el.run(move |ev, _, cf| {
-        *cf = ControlFlow::WaitUntil(std::time::Instant::now() + std::time::Duration::from_millis(500));
-        if start.elapsed().as_secs() > 8 { *cf = ControlFlow::Exit; }
-        if let Event::WindowEvent { event: WindowEvent::CloseRequested, .. } = ev { *cf = ControlFlow::Exit; }
+            Event::UserEvent(UserEvent::Ipc(call, responder)) => {
+                if call.channel == "__ns:smoke" {
+                    smoke.probes.push((call.str(0).to_string(), call.arg(1).clone()));
+                    return;
+                }
+                let reply = handlers::route(&mut app, target, &call);
+                if let Err(e) = &reply {
+                    log::debug!("ipc {} → error {e}", call.channel);
+                }
+                if let Some(r) = responder {
+                    finish(r.0, reply);
+                }
+            }
+            Event::UserEvent(UserEvent::Smoke(n)) => {
+                if let Some(code) = smoke::step(&mut app, target, &mut smoke, n) {
+                    app.windows.clear();
+                    let _ = std::fs::remove_dir_all(&data_dir);
+                    std::process::exit(code);
+                }
+            }
+            Event::UserEvent(ev) => app.on_page_event(target, ev),
+            Event::WindowEvent { window_id, event, .. } => {
+                let Some(w) = app.windows.iter().find(|(_, x)| x.window.id() == window_id).map(|(k, _)| *k) else { return };
+                match event {
+                    WindowEvent::CloseRequested => app.close_window(w),
+                    WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                        if let Some(win) = app.windows.get(&w) {
+                            win.relayout();
+                            let m = win.window.is_maximized();
+                            win.emit("window-maximize-changed", &[serde_json::json!(m)]);
+                            let _ = win.chrome.evaluate_script(&format!("document.documentElement.dataset.maximized = '{m}';"));
+                        }
+                    }
+                    WindowEvent::Focused(false) => app.dismiss_popups(w, None),
+                    _ => {}
+                }
+                if app.windows.is_empty() {
+                    *flow = ControlFlow::Exit;
+                }
+            }
+            _ => {}
+        }
     });
 }

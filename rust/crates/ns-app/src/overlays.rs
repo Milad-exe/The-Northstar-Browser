@@ -1,0 +1,221 @@
+//! Overlay panels: each one its own transparent child view, stacked above the
+//! page views (features/overlay-registry.js + overlay-bounds.js).
+
+use serde_json::{json, Value};
+
+use crate::{
+    app::{App, ViewOpts},
+    assets,
+    ipc::ViewKey,
+    window::{Bounds, Overlay, BAR_H_PUB as BAR_H, SHELL_PAD, SHELL_TOP},
+    wv2,
+};
+
+pub const CARD_TOP: f64 = SHELL_TOP + BAR_H + SHELL_PAD;
+pub const PANEL_RADIUS: i32 = 14;
+pub const W_SM: f64 = 280.0;
+pub const W_MD: f64 = 340.0;
+
+/// Every overlay the shell knows: (name, page, preload). The single registry
+/// that both stacking and window resolution use (invariant 4).
+pub const REGISTRY: &[(&str, &str, &str)] = &[
+    ("menu", "renderer/Menu/index.html", "menu-preload.js"),
+    ("ctxmenu", "renderer/CtxMenu/index.html", "ctxmenu-preload.js"),
+    ("suggestions", "renderer/Suggestions/index.html", "suggestions-preload.js"),
+    ("downloads", "renderer/Downloads/index.html", "downloads-preload.js"),
+    ("find", "renderer/FindDialog/index.html", "find-preload.js"),
+    ("siteinfo", "renderer/SiteInfo/index.html", "siteinfo-preload.js"),
+    ("themepanel", "renderer/ThemePanel/index.html", "theme-panel-preload.js"),
+    ("bookmarkprompt", "renderer/BookmarkPrompt/index.html", "bookmark-prompt-preload.js"),
+    ("folderdropdown", "renderer/FolderDropdown/index.html", "folder-dropdown-preload.js"),
+    ("pageactions", "renderer/PageActions/index.html", "page-actions-preload.js"),
+    ("passwordprompt", "renderer/PasswordPrompt/index.html", "password-prompt-preload.js"),
+    ("permission", "renderer/PermissionPrompt/index.html", "permission-prompt-preload.js"),
+    ("hangprompt", "renderer/HangPrompt/index.html", "hang-prompt-preload.js"),
+    ("hovercard", "renderer/TabHoverCard/index.html", "tab-hover-card-preload.js"),
+    ("miniplayer", "renderer/MiniPlayer/index.html", "miniplayer-preload.js"),
+    ("extensions", "renderer/ExtensionsPanel/index.html", "extensions-panel-preload.js"),
+];
+
+/// Anchors arrive as `{left,right,top,bottom}` (or `{x,y}`) in chrome px.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Anchor {
+    pub left: f64,
+    pub right: f64,
+    pub top: f64,
+    pub bottom: f64,
+}
+
+impl Anchor {
+    pub fn from(v: &Value) -> Option<Anchor> {
+        let n = |k: &str| v.get(k).and_then(Value::as_f64);
+        if let (Some(x), Some(y)) = (n("x"), n("y")) {
+            if n("left").is_none() {
+                return Some(Anchor { left: x, right: x, top: y, bottom: y });
+            }
+        }
+        Some(Anchor { left: n("left")?, right: n("right").unwrap_or(n("left")?), top: n("top").unwrap_or(0.0), bottom: n("bottom")? })
+    }
+}
+
+/// Port of panelBounds (features/overlay-bounds.js).
+pub fn panel_bounds(win_w: f64, win_h: f64, anchor: Option<Anchor>, width: f64, height: f64, align_left: bool) -> Bounds {
+    let clamp = |v: f64, lo: f64, hi: f64| v.min(hi).max(lo);
+    let max_x = SHELL_PAD.max(win_w - SHELL_PAD - width);
+    let from_toolbar = anchor.map(|a| a.bottom <= SHELL_TOP + BAR_H).unwrap_or(true);
+    let x = match anchor {
+        Some(a) if align_left => a.left.round(),
+        _ if from_toolbar => max_x,
+        Some(a) => (a.right - width).round(),
+        None => max_x,
+    };
+    let mut y = match anchor {
+        Some(a) => clamp((a.bottom + SHELL_PAD).round(), CARD_TOP, CARD_TOP.max(win_h - SHELL_PAD)),
+        None => CARD_TOP,
+    };
+    let mut h = height.min(win_h - y - SHELL_PAD);
+    if h < height {
+        if let Some(a) = anchor {
+            let above = a.top.round() - SHELL_PAD - height;
+            if above >= CARD_TOP {
+                y = above;
+                h = height;
+            }
+        }
+    }
+    if h < height {
+        let slid = CARD_TOP.max(win_h - SHELL_PAD - height);
+        if win_h - SHELL_PAD - slid >= height {
+            y = slid;
+            h = height;
+        }
+    }
+    Bounds { x: clamp(x, SHELL_PAD, max_x), y, w: width, h: h.max(80.0) }
+}
+
+impl App {
+    /// Create (once) and return the overlay view `name` for window `w`.
+    pub fn ensure_overlay(&mut self, w: u32, name: &str) -> bool {
+        let Some(win) = self.windows.get(&w) else { return false };
+        if win.overlays.contains_key(name) {
+            return true;
+        }
+        let Some((_, page, preload)) = REGISTRY.iter().find(|(n, _, _)| *n == name) else {
+            log::warn!("overlay: unknown {name}");
+            return false;
+        };
+        let key = ViewKey::Overlay(w, name.to_string());
+        let b = Bounds { x: 0.0, y: 0.0, w: 10.0, h: 10.0 };
+        let built = Self::build_overlay(self, w, &key, &assets::url(page), b, preload);
+        match built {
+            Ok(view) => {
+                let win = self.windows.get_mut(&w).unwrap();
+                win.overlays.insert(name.to_string(), Overlay { view, visible: false, bounds: b, state: Value::Null, loaded: false, pending: Vec::new() });
+                true
+            }
+            Err(e) => {
+                log::error!("overlay {name}: {e}");
+                false
+            }
+        }
+    }
+
+    fn build_overlay(&mut self, w: u32, key: &ViewKey, url: &str, b: Bounds, preload: &'static str) -> wry::Result<wry::WebView> {
+        let win = self.windows.get(&w).unwrap();
+        let private = win.private;
+        App::build_view_pub(
+            &mut self.ctx,
+            &self.proxy,
+            &win.window,
+            key,
+            url,
+            b,
+            &ViewOpts { preload, chrome: false, transparent: true, private, visible: false, page: false },
+        )
+    }
+
+    pub fn show_overlay(&mut self, w: u32, name: &str, b: Bounds, radius: i32) {
+        if !self.ensure_overlay(w, name) {
+            return;
+        }
+        let win = self.windows.get_mut(&w).unwrap();
+        let scale = win.scale();
+        if let Some(o) = win.overlays.get_mut(name) {
+            o.bounds = b;
+            let _ = o.view.set_bounds(b.rect());
+            if radius > 0 {
+                wv2::round(&o.view, b.w as i32, b.h as i32, radius, scale);
+            }
+            let _ = o.view.set_visible(true);
+            o.visible = true;
+            wv2::raise(&o.view);
+        }
+    }
+
+    pub fn resize_overlay(&mut self, w: u32, name: &str, height: f64) {
+        let Some(win) = self.windows.get_mut(&w) else { return };
+        let scale = win.scale();
+        if let Some(o) = win.overlays.get_mut(name) {
+            o.bounds.h = height;
+            let _ = o.view.set_bounds(o.bounds.rect());
+            wv2::round(&o.view, o.bounds.w as i32, o.bounds.h as i32, PANEL_RADIUS, scale);
+        }
+    }
+
+    pub fn hide_overlay(&mut self, w: u32, name: &str) -> bool {
+        let Some(win) = self.windows.get_mut(&w) else { return false };
+        let Some(o) = win.overlays.get_mut(name) else { return false };
+        if !o.visible {
+            return false;
+        }
+        o.visible = false;
+        let _ = o.view.set_visible(false);
+        true
+    }
+
+    pub fn overlay_visible(&self, w: u32, name: &str) -> bool {
+        self.windows.get(&w).and_then(|win| win.overlays.get(name)).map(|o| o.visible).unwrap_or(false)
+    }
+
+    /// Close every popup except `keep` (ipc/popup-dismiss.js).
+    pub fn dismiss_popups(&mut self, w: u32, keep: Option<&str>) {
+        let names: Vec<String> = self
+            .windows
+            .get(&w)
+            .map(|win| win.overlays.iter().filter(|(n, o)| o.visible && Some(n.as_str()) != keep).map(|(n, _)| n.clone()).collect())
+            .unwrap_or_default();
+        for n in names {
+            if n == "find" || n == "miniplayer" {
+                continue;
+            }
+            self.hide_overlay(w, &n);
+            if let Some(win) = self.windows.get(&w) {
+                match n.as_str() {
+                    "menu" => win.emit("menu-closed", &[]),
+                    "downloads" => win.emit("downloads-panel-closed", &[]),
+                    "extensions" => win.emit("extensions-panel-closed", &[]),
+                    "bookmarkprompt" => win.emit("bookmark-prompt-closed", &[]),
+                    _ => {}
+                }
+                win.emit("menu-capture", &[json!(false)]);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn toolbar_panel_hugs_card_right() {
+        let a = Anchor { left: 1200.0, right: 1230.0, top: 10.0, bottom: 40.0 };
+        let b = panel_bounds(1280.0, 800.0, Some(a), W_MD, 520.0, false);
+        assert_eq!((b.x, b.y, b.w, b.h), (1280.0 - 8.0 - 340.0, CARD_TOP, 340.0, 520.0));
+    }
+    #[test]
+    fn flips_above_when_short() {
+        let a = Anchor { left: 100.0, right: 140.0, top: 700.0, bottom: 730.0 };
+        let b = panel_bounds(1280.0, 800.0, Some(a), W_SM, 300.0, false);
+        assert_eq!(b.y, 700.0 - 8.0 - 300.0);
+    }
+}

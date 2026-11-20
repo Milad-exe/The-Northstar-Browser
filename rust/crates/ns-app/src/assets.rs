@@ -1,0 +1,121 @@
+//! App files served at `http://northstar.localhost/`.
+//!
+//! The chrome UI, overlays and internal pages are the same files the Electron
+//! build ships (`renderer/`, `locales/`, DOMPurify). They are read from the
+//! resource root at request time, so a source checkout picks up edits on reload.
+
+use std::{borrow::Cow, path::{Component, Path, PathBuf}};
+use wry::http::{Request, Response};
+
+/// Origin every internal page is served from. Trust checks compare against it.
+pub const ORIGIN: &str = "http://northstar.localhost";
+
+/// Where `renderer/` lives: `NORTHSTAR_ROOT`, else `resources/` next to the
+/// executable (an installed build), else the source checkout this crate is in.
+pub fn root() -> PathBuf {
+    if let Ok(p) = std::env::var("NORTHSTAR_ROOT") {
+        return PathBuf::from(p);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let res = dir.join("resources");
+            if res.join("renderer").is_dir() {
+                return res;
+            }
+        }
+    }
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    src.canonicalize().unwrap_or(src)
+}
+
+/// The URL of an app file, e.g. `page_url("renderer/NewTab/index.html")`.
+pub fn url(rel: &str) -> String {
+    format!("{ORIGIN}/{}", rel.trim_start_matches('/'))
+}
+
+pub fn is_internal(url: &str) -> bool {
+    url.starts_with(ORIGIN) && url[ORIGIN.len()..].starts_with('/')
+}
+
+fn mime(path: &str) -> &'static str {
+    match path.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" => "application/json",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "woff2" => "font/woff2",
+        "woff" => "font/woff",
+        "ttf" => "font/ttf",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Only these top-level folders are served; nothing else in the checkout
+/// (scripts, tests, the user's docs) is reachable from a page.
+const SERVED: &[&str] = &["renderer", "locales", "node_modules/dompurify/dist", "icons"];
+
+fn resolve(rel: &str) -> Option<PathBuf> {
+    let rel = rel.trim_start_matches('/');
+    if !SERVED.iter().any(|p| rel.starts_with(p)) {
+        return None;
+    }
+    let path = Path::new(rel);
+    if path.components().any(|c| !matches!(c, Component::Normal(_))) {
+        return None;
+    }
+    Some(root().join(path))
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+pub fn serve(req: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+    let rel = percent_decode(req.uri().path());
+    match resolve(&rel).map(std::fs::read) {
+        Some(Ok(bytes)) => Response::builder()
+            .header("Content-Type", mime(&rel))
+            .header("Cache-Control", "no-cache")
+            .body(Cow::Owned(bytes))
+            .unwrap(),
+        _ => {
+            log::debug!("assets: 404 {rel}");
+            Response::builder().status(404).body(Cow::Borrowed(&[][..])).unwrap()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn refuses_traversal_and_unlisted_folders() {
+        assert!(resolve("renderer/../package.json").is_none());
+        assert!(resolve("scripts/dev.js").is_none());
+        assert!(resolve("renderer/Browser/index.html").is_some());
+    }
+    #[test]
+    fn internal_origin() {
+        assert!(is_internal("http://northstar.localhost/renderer/NewTab/index.html"));
+        assert!(!is_internal("http://northstar.localhost.evil.com/"));
+    }
+}
