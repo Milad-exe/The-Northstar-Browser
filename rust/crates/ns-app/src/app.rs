@@ -33,6 +33,8 @@ pub struct ViewOpts {
     pub private: bool,
     pub visible: bool,
     pub page: bool,
+    /// WebView2 profile (cookie jar) — one per Space; `None` = the default.
+    pub profile: Option<String>,
 }
 
 /// Where an internal token is served.
@@ -83,6 +85,9 @@ pub struct App {
     pub seq: u64,
     /// Feature-area state (features/mod.rs).
     pub ext: crate::features::Ext,
+    /// Maps a Space id to its WebView2 profile name (set by the session area);
+    /// `None` everywhere means every Space shares the default profile.
+    pub space_profile: Option<Box<dyn Fn(&str) -> Option<String>>>,
 }
 
 impl App {
@@ -99,6 +104,7 @@ impl App {
             pending_urls: Vec::new(),
             seq: 0,
             ext: Default::default(),
+            space_profile: None,
         }
     }
 
@@ -169,6 +175,10 @@ impl App {
                 post(&p, UserEvent::DownloadDone(k.clone(), url, path, ok));
             });
         }
+        let b = match &o.profile {
+            Some(p) if !o.private => b.with_profile_name(p.as_str()),
+            _ => b,
+        };
         let b = if url.is_empty() { b } else { b.with_url(url) };
         let view = b.build_as_child(win)?;
         if o.page || o.chrome {
@@ -212,7 +222,7 @@ impl App {
             &key,
             &assets::url("renderer/Browser/index.html"),
             Bounds { x: 0.0, y: 0.0, w: size.width, h: size.height },
-            &ViewOpts { preload: "preload.js", chrome: true, transparent: false, private, visible: true, page: false },
+            &ViewOpts { preload: "preload.js", chrome: true, transparent: false, private, visible: true, page: false, profile: None },
         );
         let chrome = match chrome {
             Ok(c) => c,
@@ -294,29 +304,38 @@ impl App {
         };
         let bounds = win.page_bounds();
         let key = ViewKey::Tab(w, idx);
-        let ctx = if private { &mut self.private_ctx } else { &mut self.ctx };
-        let view = Self::build_view(
-            ctx,
-            &self.proxy,
-            &win.window,
-            &key,
-            &url,
-            bounds,
-            &ViewOpts { preload, chrome: false, transparent: false, private, visible: false, page: true },
-        );
-        let view = match view {
-            Ok(v) => v,
-            Err(e) => {
-                log::error!("tab view: {e}");
-                return None;
+        // A lazy tab (session restore) has no view until it is first shown.
+        let view = if o.lazy && !o.active {
+            None
+        } else {
+            let ctx = if private { &mut self.private_ctx } else { &mut self.ctx };
+            let profile = self.space_profile.as_ref().and_then(|f| f(&ws));
+            let built = Self::build_view(
+                ctx,
+                &self.proxy,
+                &win.window,
+                &key,
+                &url,
+                bounds,
+                &ViewOpts { preload, chrome: false, transparent: false, private, visible: false, page: true, profile },
+            );
+            match built {
+                Ok(v) => Some(v),
+                Err(e) => {
+                    log::error!("tab view: {e}");
+                    return None;
+                }
             }
         };
         let mut tab = Tab::new(&token_or(target, &url), &ws, private);
-        tab.view = Some(view);
+        if let Some(t) = &o.title {
+            tab.title = t.clone();
+        }
+        tab.view = view;
         tab.preload = preload;
         tab.opener = o.opener;
         tab.folder = o.folder.clone();
-        tab.loading = !url.is_empty();
+        tab.loading = !url.is_empty() && tab.view.is_some();
         win.tabs.insert(idx, tab);
         let created = ViewKey::Tab(w, idx);
         win.order.insert(pos.min(win.order.len()), idx);
@@ -334,16 +353,38 @@ impl App {
                 "containerMeta": null, "workspace": ws,
             })],
         );
-        crate::features::on_view_created(self, &created);
+        if self.windows.get(&w).and_then(|x| x.tabs.get(&idx)).map(|t| t.view.is_some()).unwrap_or(false) {
+            crate::features::on_view_created(self, &created);
+        }
         if o.folder.is_some() {
             self.emit_folders(w);
         }
-        let win = self.windows.get_mut(&w)?;
         if o.active {
-            win.show_tab(idx);
+            self.activate(w, idx);
         }
-        win.raise_overlays();
+        self.windows.get(&w)?.raise_overlays();
         Some(idx)
+    }
+
+    /// After any command: if the active tab is still lazy, build and show it.
+    pub fn ensure_active_view(&mut self, w: u32) {
+        let lazy = self.windows.get(&w).and_then(|x| x.active.filter(|a| x.tabs.get(a).map(|t| t.view.is_none()).unwrap_or(false)));
+        if let Some(a) = lazy {
+            self.activate(w, a);
+        }
+    }
+
+    /// Show a tab, building its view first if it is still lazy.
+    pub fn activate(&mut self, w: u32, idx: u32) -> bool {
+        let lazy = self.windows.get(&w).and_then(|x| x.tabs.get(&idx)).filter(|t| t.view.is_none()).map(|t| t.url.clone());
+        if let Some(target) = lazy {
+            let (url, preload) = self.resolve_target(&target);
+            self.rebuild_tab_view(w, idx, &url, preload);
+            if let Some(t) = self.windows.get_mut(&w).and_then(|x| x.tabs.get_mut(&idx)) {
+                t.loading = !url.is_empty();
+            }
+        }
+        self.windows.get_mut(&w).map(|win| win.show_tab(idx)).unwrap_or(false)
     }
 
     /// A typed/clicked target → (URL to load, preload).
@@ -394,6 +435,8 @@ impl App {
         let private = win.tabs.get(&idx).map(|t| t.private).unwrap_or(false);
         let visible = win.active == Some(idx);
         let bounds = win.page_bounds();
+        let ws = win.tabs.get(&idx).map(|t| t.workspace.clone()).unwrap_or_default();
+        let profile = self.space_profile.as_ref().and_then(|f| f(&ws));
         let ctx = if private { &mut self.private_ctx } else { &mut self.ctx };
         let built = Self::build_view(
             ctx,
@@ -402,7 +445,7 @@ impl App {
             &ViewKey::Tab(w, idx),
             url,
             bounds,
-            &ViewOpts { preload, chrome: false, transparent: false, private, visible, page: true },
+            &ViewOpts { preload, chrome: false, transparent: false, private, visible, page: true, profile },
         );
         match built {
             Ok(v) => {
@@ -534,6 +577,10 @@ pub struct TabOpts {
     pub workspace: Option<String>,
     pub folder: Option<String>,
     pub private: bool,
+    /// Don't build the view until the tab is first shown.
+    pub lazy: bool,
+    /// Title to show before the page reports one (restored tabs).
+    pub title: Option<String>,
 }
 
 fn token_or(target: &str, url: &str) -> String {

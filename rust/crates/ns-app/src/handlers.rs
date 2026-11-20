@@ -21,6 +21,12 @@ const PUBLIC: &[&str] = &[
 ];
 
 pub fn route(app: &mut App, target: &Target, call: &Call) -> Reply {
+    let r = route_inner(app, target, call);
+    app.ensure_active_view(call.from.window());
+    r
+}
+
+fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
     if !call.trusted && !PUBLIC.contains(&call.channel.as_str()) {
         log::warn!("ipc: refused {} from untrusted {:?}", call.channel, call.from);
         return Err("untrusted sender".into());
@@ -184,7 +190,7 @@ pub fn route(app: &mut App, target: &Target, call: &Call) -> Reply {
         }
         "switchTab" => {
             let i = call.idx(0).ok_or("index")?;
-            Ok(json!(app.windows.get_mut(&w).map(|win| win.show_tab(i)).unwrap_or(false)))
+            Ok(json!(app.activate(w, i)))
         }
         "loadUrl" | "navigate-active-tab" => {
             let (i, url) = if ch == "loadUrl" {
@@ -579,6 +585,11 @@ fn settings_side_effects(app: &mut App, key: &str, val: &Value) {
 
 /// A browser shortcut or menu command.
 pub fn run_action(app: &mut App, target: &Target, w: u32, action: &str) {
+    run_action_inner(app, target, w, action);
+    app.ensure_active_view(w);
+}
+
+fn run_action_inner(app: &mut App, target: &Target, w: u32, action: &str) {
     let active = app.windows.get(&w).and_then(|x| x.active);
     match action {
         "new-tab" => {

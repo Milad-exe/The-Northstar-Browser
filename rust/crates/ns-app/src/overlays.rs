@@ -131,7 +131,7 @@ impl App {
             key,
             url,
             b,
-            &ViewOpts { preload, chrome: false, transparent: true, private, visible: false, page: false },
+            &ViewOpts { preload, chrome: false, transparent: true, private, visible: false, page: false, profile: None },
         )
     }
 

@@ -28,6 +28,9 @@ pub enum UserEvent {
     ProcessFailed(ViewKey),
     Download(ViewKey, String, std::path::PathBuf),
     DownloadDone(ViewKey, String, Option<std::path::PathBuf>, bool),
+    /// Posted by a feature area from a background thread: (area, kind, data).
+    /// Areas match on their own name in `on_event`.
+    Feature(&'static str, String, serde_json::Value),
     /// Run a smoke-test step (see smoke.rs).
     Smoke(usize),
 }

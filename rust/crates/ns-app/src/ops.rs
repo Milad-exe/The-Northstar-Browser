@@ -75,6 +75,7 @@ impl App {
                 win.emit("tab-switched", &[json!({"index": -1})]);
             }
         }
+        self.ensure_active_view(w);
         let payload = self.folders_payload(w);
         if let Some(win) = self.windows.get(&w) {
             win.emit("folders-changed", &[payload]);
