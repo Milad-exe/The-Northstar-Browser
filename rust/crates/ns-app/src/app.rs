@@ -341,7 +341,7 @@ impl App {
     }
 
     /// A typed/clicked target → (URL to load, preload).
-    pub fn resolve_target(&self, target: &str) -> (String, &'static str) {
+    pub fn resolve_target(&mut self, target: &str) -> (String, &'static str) {
         let t = target.trim();
         if t == "newtab" || t.is_empty() {
             return (String::new(), "preload.js");
@@ -443,7 +443,7 @@ impl App {
             UserEvent::LoadFinished(ViewKey::Tab(w, i), _) => self.with_tab(w, i, |t| t.loading = false, |win| win.send_loading(i)),
             UserEvent::LoadFinished(ViewKey::Chrome(w), _) => self.chrome_ready(w),
             UserEvent::LoadFinished(ViewKey::Overlay(w, n), _) => self.overlay_loaded(w, &n),
-            UserEvent::LoadStarted(..) | UserEvent::LoadFinished(..) => {}
+            UserEvent::LoadStarted(..) => {}
             UserEvent::Source(ViewKey::Tab(w, i), url) => {
                 let shown = token_for(&url).unwrap_or_else(|| if url == "about:blank" { "newtab".into() } else { url.clone() });
                 self.with_tab(

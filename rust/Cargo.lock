@@ -1524,6 +1524,10 @@ version = "0.1.0"
 dependencies = [
  "env_logger",
  "log",
+ "ns-core",
+ "ns-shield",
+ "ns-store",
+ "ns-theme",
  "serde",
  "serde_json",
  "tao",

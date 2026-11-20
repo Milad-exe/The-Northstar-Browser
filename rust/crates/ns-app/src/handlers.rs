@@ -37,7 +37,7 @@ pub fn route(app: &mut App, target: &Target, call: &Call) -> Reply {
             Ok(s)
         }
         "i18n-sync" => Ok(app.state.i18n()),
-        "i18n:locales" => Ok(json!([{"id": "en", "name": "English"}])),
+        "i18n:locales" => Ok(app.state.locales()),
         "settings-set" => {
             let key = call.str(0).to_string();
             let val = call.arg(1).clone();
@@ -336,9 +336,9 @@ pub fn route(app: &mut App, target: &Target, call: &Call) -> Reply {
         // ── Spaces, folders, essentials ──────────────────────────────────────
         "profiles:current" => {
             let ws = app.windows.get(&w).map(|x| x.workspace.clone()).unwrap_or_else(|| "1".into());
-            Ok(app.state.profiles.iter().find(|p| p["id"] == json!(ws)).cloned().unwrap_or(Value::Null))
+            Ok(app.state.profile(&ws))
         }
-        "profiles:list" => Ok(Value::Array(app.state.profiles.clone())),
+        "profiles:list" => Ok(Value::Array(app.state.profiles())),
         "workspaces:switch" => {
             let id = call.str(0).to_string();
             app.switch_workspace(w, &id);
@@ -627,7 +627,7 @@ pub fn run_action(app: &mut App, target: &Target, w: u32, action: &str) {
         }
         a if a.starts_with("space-") => {
             let n: usize = a[6..].parse().unwrap_or(1);
-            if let Some(id) = app.state.profiles.get(n - 1).and_then(|p| p["id"].as_str()).map(String::from) {
+            if let Some(id) = app.state.profiles().get(n - 1).and_then(|p| p["id"].as_str()).map(String::from) {
                 app.switch_workspace(w, &id);
             }
         }

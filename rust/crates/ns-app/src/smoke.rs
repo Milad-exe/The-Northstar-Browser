@@ -79,8 +79,10 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let missing = probe_value(smoke, "bridges").cloned().unwrap_or(json!("no reply"));
             smoke.check("preload bridges exposed to the chrome", missing == json!([]), missing);
             let a = call(app, target, w, "tab:openAt", vec![json!("northstar://history"), Value::Null, Value::Null, json!(true)]);
-            let b = call(app, target, w, "tab:openAt", vec![json!("data:text/html,<title>Smoke page</title><p>hi"), Value::Null, Value::Null, json!(true)]);
+            let b = call(app, target, w, "tab:openAt", vec![json!("http://northstar.localhost/renderer/StyleGuide/index.html"), Value::Null, Value::Null, json!(true)]);
             smoke.check("tabs open through tab:openAt", a.is_u64() && b.is_u64(), format!("{a} {b}"));
+            let blocked = app.state.resolve_input("javascript:alert(1)");
+            smoke.check("unsafe schemes never navigate", !blocked.starts_with("javascript:"), blocked);
             schedule(app, 2, 2500);
         }
         2 => {
@@ -89,7 +91,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             smoke.check("three tabs exist", n == 3, n);
             let active = win.active.and_then(|a| win.tabs.get(&a));
             let title = active.map(|t| t.title.clone()).unwrap_or_default();
-            smoke.check("page title reaches the tab", title == "Smoke page", format!("{title:?}"));
+            smoke.check("page title reaches the tab", title == "Northstar Style Guide", format!("{title:?}"));
             let hist = win.tabs.values().any(|t| t.url == "history");
             smoke.check("internal page keeps its token", hist, "no history tab");
             probe(app, w, "rows", "document.querySelectorAll('[data-index], [data-tab-index]').length");
@@ -100,7 +102,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let rows = probe_value(smoke, "rows").and_then(Value::as_u64).unwrap_or(0);
             smoke.check("chrome draws a row per tab", rows >= 3, rows);
             let t = probe_value(smoke, "active-title").cloned().unwrap_or_default();
-            smoke.check("chrome shows the active tab's title", t.as_str().map(|s| s.contains("Smoke page")).unwrap_or(false), t);
+            smoke.check("chrome shows the active tab's title", t.as_str().map(|s| s.contains("Style Guide")).unwrap_or(false), t);
             let active = app.windows.get(&w).and_then(|x| x.active)?;
             call(app, target, w, "removeTab", vec![json!(active)]);
             let n = app.windows.get(&w).map(|x| x.tabs.len()).unwrap_or(0);
