@@ -1,0 +1,20 @@
+[package]
+name = "ns-app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "northstar"
+path = "src/main.rs"
+
+[dependencies]
+wry = "0.57"
+tao = "0.37"
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+log.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = "0.62"
