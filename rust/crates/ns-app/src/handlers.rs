@@ -25,6 +25,9 @@ pub fn route(app: &mut App, target: &Target, call: &Call) -> Reply {
         log::warn!("ipc: refused {} from untrusted {:?}", call.channel, call.from);
         return Err("untrusted sender".into());
     }
+    if let Some(r) = crate::features::route(app, target, call) {
+        return r;
+    }
     let w = call.from.window();
     let ch = call.channel.as_str();
     match ch {

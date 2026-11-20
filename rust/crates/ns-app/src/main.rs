@@ -9,6 +9,7 @@ mod app;
 mod assets;
 mod bridge;
 mod event;
+mod features;
 mod handlers;
 mod ipc;
 mod ops;
@@ -19,7 +20,7 @@ mod state;
 mod window;
 mod wv2;
 
-use std::path::PathBuf;
+use std::{path::PathBuf, time::{Duration, Instant}};
 
 use tao::{
     event::{Event, StartCause, WindowEvent},
@@ -67,10 +68,17 @@ fn main() {
     let mut app = App::new(event_loop.create_proxy(), State::open(data_dir.clone()), args.smoke);
     let mut smoke = smoke::Smoke::new();
     let urls = args.urls;
+    let mut next_tick = Instant::now() + Duration::from_secs(1);
 
     event_loop.run(move |event, target, flow| {
-        *flow = ControlFlow::Wait;
+        *flow = ControlFlow::WaitUntil(next_tick);
         match event {
+            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
+                next_tick = Instant::now() + Duration::from_secs(1);
+                *flow = ControlFlow::WaitUntil(next_tick);
+                app.state.tick();
+                features::on_tick(&mut app, target);
+            }
             Event::NewEvents(StartCause::Init) => {
                 if let Some(w) = app.open_window(target, false) {
                     for u in &urls {
@@ -101,7 +109,10 @@ fn main() {
                     std::process::exit(code);
                 }
             }
-            Event::UserEvent(ev) => app.on_page_event(target, ev),
+            Event::UserEvent(ev) => {
+                features::on_event(&mut app, target, &ev);
+                app.on_page_event(target, ev);
+            }
             Event::WindowEvent { window_id, event, .. } => {
                 let Some(w) = app.windows.iter().find(|(_, x)| x.window.id() == window_id).map(|(k, _)| *k) else { return };
                 match event {
@@ -118,6 +129,8 @@ fn main() {
                     _ => {}
                 }
                 if app.windows.is_empty() {
+                    features::on_quit(&mut app);
+                    app.state.flush();
                     *flow = ControlFlow::Exit;
                 }
             }

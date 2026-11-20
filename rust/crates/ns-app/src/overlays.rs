@@ -111,6 +111,7 @@ impl App {
             Ok(view) => {
                 let win = self.windows.get_mut(&w).unwrap();
                 win.overlays.insert(name.to_string(), Overlay { view, visible: false, bounds: b, state: Value::Null, loaded: false, pending: Vec::new() });
+                crate::features::on_view_created(self, &key);
                 true
             }
             Err(e) => {

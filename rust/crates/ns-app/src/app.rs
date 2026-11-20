@@ -81,6 +81,8 @@ pub struct App {
     pub smoke: bool,
     pub pending_urls: Vec<(u32, String)>,
     pub seq: u64,
+    /// Feature-area state (features/mod.rs).
+    pub ext: crate::features::Ext,
 }
 
 impl App {
@@ -96,6 +98,7 @@ impl App {
             smoke,
             pending_urls: Vec::new(),
             seq: 0,
+            ext: Default::default(),
         }
     }
 
@@ -249,11 +252,12 @@ impl App {
                 zoom: Default::default(),
             },
         );
+        crate::features::on_view_created(self, &ViewKey::Chrome(id));
         Some(id)
     }
 
     /// The chrome finished loading: give the window its first tab.
-    pub fn chrome_ready(&mut self, w: u32) {
+    pub fn chrome_ready(&mut self, target: &Target, w: u32) {
         let Some(win) = self.windows.get_mut(&w) else { return };
         if win.chrome_ready {
             return;
@@ -262,6 +266,7 @@ impl App {
         if win.private {
             win.emit("set-private-window", &[json!(true)]);
         }
+        crate::features::on_window_ready(self, target, w);
         let pending: Vec<String> = self.pending_urls.iter().filter(|(pw, _)| *pw == w).map(|(_, u)| u.clone()).collect();
         self.pending_urls.retain(|(pw, _)| *pw != w);
         let has_tabs = !self.windows.get(&w).map(|x| x.tabs.is_empty()).unwrap_or(true);
@@ -313,6 +318,7 @@ impl App {
         tab.folder = o.folder.clone();
         tab.loading = !url.is_empty();
         win.tabs.insert(idx, tab);
+        let created = ViewKey::Tab(w, idx);
         win.order.insert(pos.min(win.order.len()), idx);
         if o.opener.is_some() {
             win.related_anchor = Some(idx);
@@ -328,8 +334,8 @@ impl App {
                 "containerMeta": null, "workspace": ws,
             })],
         );
-        if let Some(f) = &o.folder {
-            let _ = f;
+        crate::features::on_view_created(self, &created);
+        if o.folder.is_some() {
             self.emit_folders(w);
         }
         let win = self.windows.get_mut(&w)?;
@@ -406,6 +412,7 @@ impl App {
                 }
                 win.relayout();
                 win.raise_overlays();
+                crate::features::on_view_created(self, &ViewKey::Tab(w, idx));
             }
             Err(e) => log::error!("rebuild tab view: {e}"),
         }
@@ -441,7 +448,7 @@ impl App {
             UserEvent::Title(..) => {}
             UserEvent::LoadStarted(ViewKey::Tab(w, i), _) => self.with_tab(w, i, |t| t.loading = true, |win| win.send_loading(i)),
             UserEvent::LoadFinished(ViewKey::Tab(w, i), _) => self.with_tab(w, i, |t| t.loading = false, |win| win.send_loading(i)),
-            UserEvent::LoadFinished(ViewKey::Chrome(w), _) => self.chrome_ready(w),
+            UserEvent::LoadFinished(ViewKey::Chrome(w), _) => self.chrome_ready(target, w),
             UserEvent::LoadFinished(ViewKey::Overlay(w, n), _) => self.overlay_loaded(w, &n),
             UserEvent::LoadStarted(..) => {}
             UserEvent::Source(ViewKey::Tab(w, i), url) => {

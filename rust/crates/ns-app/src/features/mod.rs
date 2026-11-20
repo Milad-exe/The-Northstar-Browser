@@ -1,0 +1,70 @@
+//! Feature areas layered on the shell. Each area owns one file, its own
+//! state slot in [`Ext`], and the channels it answers. The router asks every
+//! area before the shell's own table, so an area may take over a channel the
+//! shell only stubs.
+//!
+//! - `library` — bookmarks, history, favicons, bookmark prompt, folder dropdown
+//! - `panels`  — downloads, find in page, site info, permissions, page actions, hover card
+//! - `looks`   — themes and their CSS on every surface, theme panel, Settings page
+//! - `session` — session save/restore, spaces, essentials, folders, recently closed
+
+pub mod library;
+pub mod looks;
+pub mod panels;
+pub mod session;
+
+use crate::{
+    app::{App, Target},
+    event::UserEvent,
+    ipc::{Call, Reply, ViewKey},
+};
+
+#[derive(Default)]
+pub struct Ext {
+    pub library: library::State,
+    pub panels: panels::State,
+    pub looks: looks::State,
+    pub session: session::State,
+}
+
+pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
+    library::route(app, target, call)
+        .or_else(|| panels::route(app, target, call))
+        .or_else(|| looks::route(app, target, call))
+        .or_else(|| session::route(app, target, call))
+}
+
+pub fn on_event(app: &mut App, target: &Target, ev: &UserEvent) {
+    library::on_event(app, target, ev);
+    panels::on_event(app, target, ev);
+    looks::on_event(app, target, ev);
+    session::on_event(app, target, ev);
+}
+
+pub fn on_view_created(app: &mut App, key: &ViewKey) {
+    library::on_view_created(app, key);
+    panels::on_view_created(app, key);
+    looks::on_view_created(app, key);
+    session::on_view_created(app, key);
+}
+
+pub fn on_window_ready(app: &mut App, target: &Target, w: u32) {
+    session::on_window_ready(app, target, w);
+    looks::on_window_ready(app, target, w);
+    library::on_window_ready(app, target, w);
+    panels::on_window_ready(app, target, w);
+}
+
+pub fn on_tick(app: &mut App, target: &Target) {
+    library::on_tick(app, target);
+    panels::on_tick(app, target);
+    looks::on_tick(app, target);
+    session::on_tick(app, target);
+}
+
+pub fn on_quit(app: &mut App) {
+    session::on_quit(app);
+    library::on_quit(app);
+    panels::on_quit(app);
+    looks::on_quit(app);
+}
