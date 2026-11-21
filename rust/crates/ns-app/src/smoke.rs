@@ -487,6 +487,18 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
                 format!("tab {url}, glance {glance}"),
             );
             crate::features::reading::close_glance(app, w);
+            // Save as: the download waits for a location and goes there.
+            let a = app.windows.get(&w).and_then(|x| x.active)?;
+            crate::features::panels::prompt_next_download(w, a);
+            if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&a)).and_then(|t| t.view.as_ref()) {
+                crate::wv2::eval_with_gesture(v, "(() => { const l = document.createElement('a'); l.href = location.href; l.download = 'article.html'; document.body.append(l); l.click(); })()");
+            }
+            schedule(app, 31, 2500);
+        }
+        31 => {
+            let saved = app.state.data_dir.join("saved-as.html");
+            let ok = std::fs::read_to_string(&saved).map(|s| s.contains("Field Notes on Quiet Software")).unwrap_or(false);
+            smoke.check("Save as puts the download where the dialog said", ok, saved.display());
             println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
             return Some(if smoke.failures.is_empty() { 0 } else { 1 });
         }

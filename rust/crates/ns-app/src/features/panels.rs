@@ -32,6 +32,11 @@ pub struct State {
     thumbs: popups::Thumbs,
 }
 
+/// The next download from tab (w, i) asks where to save.
+pub fn prompt_next_download(w: u32, i: u32) {
+    com::prompt_next(w, i);
+}
+
 /// Answer a channel this area owns, or `None` to let others try.
 pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
     match call.channel.as_str() {
@@ -67,6 +72,21 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
             }
             "ctx-request" => ctx::on_request(app, d),
             "thumb" => popups::on_thumb(app, d),
+            "save-as" => {
+                // A modal Save dialog over the window; the download waits.
+                let w = d["w"].as_u64().unwrap_or(0) as u32;
+                let mut dlg = rfd::FileDialog::new()
+                    .set_title("Save as")
+                    .set_directory(d["dir"].as_str().unwrap_or(""))
+                    .set_file_name(d["name"].as_str().unwrap_or("download"));
+                if let Some(win) = app.windows.get(&w) {
+                    dlg = dlg.set_parent(&win.window);
+                }
+                // The smoke run cannot click a system dialog: it "chooses" a
+                // file in its own data folder.
+                let chosen = if app.smoke { Some(app.state.data_dir.join("saved-as.html")) } else { dlg.save_file() };
+                com::save_as_answer(d["key"].as_u64().unwrap_or(0), chosen, &app.proxy);
+            }
             other => log::debug!("panels: unknown event {other}"),
         },
         UserEvent::Shortcut(from, chord) if crate::shortcuts::action_for(chord) == Some("find") => {

@@ -132,6 +132,9 @@ fn tab_view(app: &App, w: u32, tab: u32) -> Option<&wry::WebView> {
 fn run(app: &mut App, target: &Loop, w: u32, owner: Owner, act: Act) {
     let tab = owner.tab;
     if let Act::Native(name) = act {
+        if matches!(name, "saveLinkAs" | "saveImageAs" | "saveAs") {
+            com::prompt_next(w, tab);
+        }
         let cmd = owner.native.iter().find(|(n, _, _)| n == name).map(|(_, c, _)| *c);
         com::menu_finish(owner.id, cmd);
         return;
@@ -139,14 +142,13 @@ fn run(app: &mut App, target: &Loop, w: u32, owner: Owner, act: Act) {
     com::menu_finish(owner.id, None);
     match act {
         Act::Native(_) => {}
-        Act::Back | Act::Forward | Act::Reload | Act::Print => {
+        // Back/Forward follow the tab's own history (features/nav).
+        Act::Back | Act::Forward => {
+            crate::features::nav::go(app, w, tab, if act == Act::Back { -1 } else { 1 });
+        }
+        Act::Reload | Act::Print => {
             let Some(v) = tab_view(app, w, tab) else { return };
-            let r = match act {
-                Act::Back => v.go_back(),
-                Act::Forward => v.go_forward(),
-                Act::Reload => v.reload(),
-                _ => v.print(),
-            };
+            let r = if act == Act::Reload { v.reload() } else { v.print() };
             log_err(r, "page command");
         }
         Act::CopyText(s) => {

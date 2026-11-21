@@ -52,6 +52,10 @@ fn send(p: &Proxy, kind: &str, data: Value) {
 thread_local! {
     static NEXT: Cell<u64> = const { Cell::new(1) };
     static DOWNLOADS: RefCell<HashMap<u64, ICoreWebView2DownloadOperation>> = RefCell::new(HashMap::new());
+    /// Tabs whose next download is a "Save … as…": it asks where to save.
+    static PROMPT: RefCell<std::collections::HashSet<(u32, u32)>> = RefCell::new(Default::default());
+    /// Downloads held (deferred) while their Save dialog is open.
+    static SAVE_AS: RefCell<HashMap<u64, (ICoreWebView2DownloadStartingEventArgs, ICoreWebView2Deferral, u32, u32)>> = RefCell::new(HashMap::new());
     static MENUS: RefCell<HashMap<u64, (ICoreWebView2ContextMenuRequestedEventArgs, ICoreWebView2Deferral)>> = RefCell::new(HashMap::new());
     static PERMS: RefCell<HashMap<u64, (ICoreWebView2PermissionRequestedEventArgs, ICoreWebView2Deferral)>> = RefCell::new(HashMap::new());
 }
@@ -148,13 +152,52 @@ fn state_name(op: &ICoreWebView2DownloadOperation) -> &'static str {
     }
 }
 
+/// The next download from tab (w, i) asks where to save (Save link/image/page as…).
+pub fn prompt_next(w: u32, i: u32) {
+    PROMPT.with(|s| s.borrow_mut().insert((w, i)));
+}
+
 unsafe fn download_starting(args: &ICoreWebView2DownloadStartingEventArgs, w: u32, i: u32, p: &Proxy) -> windows::core::Result<()> {
-    let op = args.DownloadOperation()?;
-    let uri = pw(|x| op.Uri(x));
     let suggested = pw(|x| args.ResultFilePath(x));
     let name = Path::new(&suggested).file_name().and_then(|n| n.to_str()).unwrap_or("download").to_string();
     let dir = downloads_dir();
+    if PROMPT.with(|s| s.borrow_mut().remove(&(w, i))) {
+        // The engine may have asked already (its path is then the user's
+        // choice, outside the default folder): keep it, ask nothing more.
+        if Path::new(&suggested).parent().is_some_and(|d| d != dir.as_path()) {
+            return begin_download(args, w, i, p, PathBuf::from(&suggested));
+        }
+        // Hold the download while the Save dialog is up (save_as_answer).
+        let deferral = args.GetDeferral()?;
+        let key = next_id();
+        SAVE_AS.with(|m| m.borrow_mut().insert(key, (args.clone(), deferral, w, i)));
+        send(p, "save-as", json!({"key": key, "w": w, "dir": dir, "name": name}));
+        return Ok(());
+    }
     let path = util::unique_path(&dir, &name, |p| p.exists());
+    begin_download(args, w, i, p, path)
+}
+
+/// The Save dialog answered: start the held download there, or cancel it.
+pub fn save_as_answer(key: u64, chosen: Option<PathBuf>, p: &Proxy) {
+    let Some((args, deferral, w, i)) = SAVE_AS.with(|m| m.borrow_mut().remove(&key)) else { return };
+    unsafe {
+        let r = match chosen {
+            Some(path) => begin_download(&args, w, i, p, path),
+            None => args.SetCancel(true),
+        };
+        if let Err(e) = r {
+            log::warn!("panels: save as: {e}");
+        }
+        if let Err(e) = deferral.Complete() {
+            log::warn!("panels: save as: {e}");
+        }
+    }
+}
+
+unsafe fn begin_download(args: &ICoreWebView2DownloadStartingEventArgs, w: u32, i: u32, p: &Proxy, path: PathBuf) -> windows::core::Result<()> {
+    let op = args.DownloadOperation()?;
+    let uri = pw(|x| op.Uri(x));
     args.SetResultFilePath(&HSTRING::from(path.as_os_str()))?;
     // Our panel replaces the engine's download flyout.
     args.SetHandled(true)?;

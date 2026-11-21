@@ -61,6 +61,6 @@ user benefit. Everything that Electron's main process did is Rust.
 - `cargo test --workspace` — pure crates carry the unit vectors ported from
   `tests/unit.js` (theme derivation, URL rules, omnibox ranking, nav history).
 - `cargo run -p ns-app -- --smoke` — boots a window, drives tabs, overlays,
-  the shield and themes through the real IPC path (49 checks) and exits
+  the shield and themes through the real IPC path (50 checks) and exits
   non-zero on any failure. `NORTHSTAR_SHOTS=<dir>` also saves screenshots.
 - `powershell -File package.ps1` — portable release in `rust/dist/Northstar`, plus the updater's release assets (`Northstar-native-win-x64.zip` + `.sha256`).
