@@ -1,4 +1,15 @@
-//! Feature area: looks. See features/mod.rs for the hook contract.
+//! Feature area: looks — themes on every surface, the theme popup, and the
+//! Settings page's own channels. See features/mod.rs for the hook contract.
+//!
+//! - `theme`  — resolving a surface's theme and painting it (theme-runtime.js)
+//! - `editor` — user themes, the theme popup, a space's own theme
+//! - `prefs`  — engines, language, spell check, zoom, passwords, profiles, About
+//! - `data`   — bookmark / password / history import and export
+
+mod data;
+mod editor;
+mod prefs;
+mod theme;
 
 use crate::{
     app::{App, Target},
@@ -8,24 +19,45 @@ use crate::{
 
 /// Per-process state for this area (lives at `app.ext.looks`).
 #[derive(Default)]
-pub struct State {}
+pub struct State {
+    rt: theme::Runtime,
+}
 
 /// Answer a channel this area owns, or `None` to let others try.
-pub fn route(_app: &mut App, _target: &Target, _call: &Call) -> Option<Reply> {
-    None
+pub fn route(app: &mut App, _target: &Target, call: &Call) -> Option<Reply> {
+    // A space switch arrives as some other area's (or the shell's) call; the
+    // next call after it is where its surfaces get re-resolved.
+    theme::sync_spaces(app);
+    editor::route(app, call).or_else(|| prefs::route(app, call)).or_else(|| data::route(app, call))
 }
 
 /// Every non-IPC event, just before the shell handles it.
-pub fn on_event(_app: &mut App, _target: &Target, _ev: &UserEvent) {}
+pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
+    theme::sync_spaces(app);
+    if let UserEvent::LoadFinished(key, _) = ev {
+        // A fresh document: whatever was on the last one is gone.
+        theme::paint_view(app, key, true);
+    }
+}
 
-/// A view was just built (tab, chrome or overlay) — attach WebView2 hooks here.
-pub fn on_view_created(_app: &mut App, _key: &ViewKey) {}
+/// A view was just built (tab, chrome or overlay): give it the palette now,
+/// before its first document paints.
+pub fn on_view_created(app: &mut App, key: &ViewKey) {
+    theme::paint_view(app, key, false);
+    if let ViewKey::Chrome(w) = key {
+        let ws = app.windows.get(w).map(|x| x.workspace.clone()).unwrap_or_default();
+        app.ext.looks.rt.spaces.insert(*w, ws);
+    }
+}
 
 /// A window's chrome finished loading (before its first tab is made).
 pub fn on_window_ready(_app: &mut App, _target: &Target, _w: u32) {}
 
 /// Roughly once a second, on the UI thread.
-pub fn on_tick(_app: &mut App, _target: &Target) {}
+pub fn on_tick(app: &mut App, _target: &Target) {
+    theme::sync_spaces(app);
+    theme::prune(app);
+}
 
 /// The app is quitting: flush anything pending.
 pub fn on_quit(_app: &mut App) {}

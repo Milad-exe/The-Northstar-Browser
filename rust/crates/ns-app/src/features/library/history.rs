@@ -32,7 +32,7 @@ pub fn route(app: &mut App, call: &Call) -> Option<Reply> {
             Ok(json!(app.state.store.history_for(&space).remove(&url, ts.as_deref())))
         }
         "settings-clear-history" => Ok(json!(clear_history_since(app, &space, 0))),
-        "clear-browsing-data" => Ok(clear_browsing_data(app, &space, call.arg(0))),
+        // clear-browsing-data is answered by the looks area (history + cache + cookies).
         _ => return None,
     })
 }

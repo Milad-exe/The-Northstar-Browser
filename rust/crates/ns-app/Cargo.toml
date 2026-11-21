@@ -22,6 +22,7 @@ ns-theme = { path = "../ns-theme" }
 ns-shield = { path = "../ns-shield" }
 url.workspace = true
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+rfd = "0.18"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
