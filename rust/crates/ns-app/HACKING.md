@@ -53,4 +53,6 @@ the `PUBLIC` channels in `handlers.rs`.
 - `cargo test --workspace`
 - `cargo run -p ns-app -- --smoke` — boots a real window, drives it through the
   real IPC path, exits non-zero on failure. Uses a throwaway profile.
+- `NORTHSTAR_SHOTS=<dir> cargo run -p ns-app -- --smoke` — also saves composited
+  window screenshots (chrome + page + overlays) at each step.
 - `cargo run -p ns-app -- --data-dir <dir> [url…]` — run against a scratch profile.

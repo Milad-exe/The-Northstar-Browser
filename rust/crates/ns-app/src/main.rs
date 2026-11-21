@@ -8,6 +8,7 @@
 mod app;
 mod assets;
 mod bridge;
+mod capture;
 mod event;
 mod features;
 mod handlers;

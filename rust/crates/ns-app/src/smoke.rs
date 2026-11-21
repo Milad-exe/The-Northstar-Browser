@@ -53,6 +53,19 @@ fn probe(app: &App, w: u32, name: &str, expr: &str) {
     }
 }
 
+/// Save a composited screenshot when NORTHSTAR_SHOTS names a folder.
+fn shot(app: &App, w: u32, name: &str) {
+    let Ok(dir) = std::env::var("NORTHSTAR_SHOTS") else { return };
+    let Some(win) = app.windows.get(&w) else { return };
+    use tao::platform::windows::WindowExtWindows;
+    let hwnd = windows::Win32::Foundation::HWND(win.window.hwnd() as _);
+    let path = std::path::Path::new(&dir).join(format!("{name}.png"));
+    match crate::capture::window_png(hwnd, &path) {
+        Ok(()) => println!("  shot {}", path.display()),
+        Err(e) => println!("  shot {name} failed: {e}"),
+    }
+}
+
 fn probe_value<'a>(s: &'a Smoke, name: &str) -> Option<&'a Value> {
     s.probes.iter().rev().find(|(n, _)| n == name).map(|(_, v)| v)
 }
@@ -77,6 +90,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             schedule(app, 1, 800);
         }
         1 => {
+            shot(app, w, "1-boot-newtab");
             let missing = probe_value(smoke, "bridges").cloned().unwrap_or(json!("no reply"));
             smoke.check("preload bridges exposed to the chrome", missing == json!([]), missing);
             let a = call(app, target, w, "tab:openAt", vec![json!("northstar://history"), Value::Null, Value::Null, json!(true)]);
@@ -100,6 +114,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             schedule(app, 3, 700);
         }
         3 => {
+            shot(app, w, "2-styleguide-tab");
             let rows = probe_value(smoke, "rows").and_then(Value::as_u64).unwrap_or(0);
             smoke.check("chrome draws a row per tab", rows >= 3, rows);
             let t = probe_value(smoke, "active-title").cloned().unwrap_or_default();
@@ -115,6 +130,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             schedule(app, 4, 1500);
         }
         4 => {
+            shot(app, w, "3-app-menu");
             smoke.check("app menu overlay opens", app.overlay_visible(w, "menu"), "hidden");
             let loaded = app.windows.get(&w).and_then(|x| x.overlays.get("menu")).map(|o| o.loaded).unwrap_or(false);
             smoke.check("app menu page loaded", loaded, "not loaded");
@@ -125,9 +141,14 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let after = app.windows.get(&w).and_then(|x| x.active);
             smoke.check("Ctrl+Tab moves to another tab", before != after, format!("{before:?}"));
             app.create_tab(w, "settings/about", TabOpts { active: true, ..Default::default() });
-            schedule(app, 5, 2000);
+            call(app, target, w, "ctxmenu:open", vec![json!({"kind": "menu", "x": 120, "y": 200, "rows": [{"label": "Rename"}, {"label": "Duplicate"}, {"sep": true}, {"label": "Close"}]})]);
+            schedule(app, 5, 2500);
         }
         5 => {
+            smoke.check("context menu overlay opens", app.overlay_visible(w, "ctxmenu"), "hidden");
+            shot(app, w, "4-context-menu-over-settings");
+            call(app, target, w, "ctxmenu:dismiss", vec![]);
+            smoke.check("context menu closes on dismiss", !app.overlay_visible(w, "ctxmenu"), "still visible");
             let settings = app.windows.get(&w).and_then(|x| x.active.and_then(|a| x.tabs.get(&a))).map(|t| (t.url.clone(), t.preload));
             smoke.check(
                 "settings opens with its privileged preload",
