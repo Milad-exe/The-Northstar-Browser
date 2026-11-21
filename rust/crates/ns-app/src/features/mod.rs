@@ -8,10 +8,12 @@
 //! - `looks`   — themes and their CSS on every surface, theme panel, Settings page
 //! - `session` — session save/restore, spaces, essentials, folders, recently closed
 //! - `focus`   — focus mode, the short-form blocker, the Pomodoro overlay's page hiding
+//! - `mini`    — the mini media player for a tab playing in the background
 //! - `reading` — glance previews, reader view, picture-in-picture
 
 pub mod focus;
 pub mod library;
+pub mod mini;
 pub mod looks;
 pub mod panels;
 pub mod reading;
@@ -31,11 +33,13 @@ pub struct Ext {
     pub session: session::State,
     pub reading: reading::State,
     pub focus: focus::State,
+    pub mini: mini::State,
 }
 
 pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
-    // Focus goes first: it observes `settings-set` without answering it.
+    // Focus and mini go first: they observe `settings-set` without answering it.
     focus::route(app, target, call)
+        .or_else(|| mini::route(app, target, call))
         .or_else(|| library::route(app, target, call))
         .or_else(|| panels::route(app, target, call))
         .or_else(|| looks::route(app, target, call))
@@ -50,12 +54,14 @@ pub fn on_event(app: &mut App, target: &Target, ev: &UserEvent) {
     session::on_event(app, target, ev);
     reading::on_event(app, target, ev);
     focus::on_event(app, target, ev);
+    mini::on_event(app, target, ev);
 }
 
 /// After the shell has handled any event or IPC call.
 pub fn after_event(app: &mut App) {
     reading::after_event(app);
     focus::after_event(app);
+    mini::after_event(app);
 }
 
 pub fn on_view_created(app: &mut App, key: &ViewKey) {
@@ -77,6 +83,7 @@ pub fn on_tick(app: &mut App, target: &Target) {
     panels::on_tick(app, target);
     looks::on_tick(app, target);
     session::on_tick(app, target);
+    mini::on_tick(app, target);
 }
 
 pub fn on_quit(app: &mut App) {

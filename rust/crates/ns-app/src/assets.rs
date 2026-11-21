@@ -97,6 +97,7 @@ const PURIFY: &[u8] = include_bytes!("../assets/vendor/purify.min.js");
 const BUILT_IN: &[(&str, &[u8])] = &[
     ("__ns/glance-backdrop.html", include_bytes!("../assets/glance-backdrop.html")),
     ("__ns/fixtures/article.html", include_bytes!("../assets/fixtures/article.html")),
+    ("__ns/fixtures/media.html", include_bytes!("../assets/fixtures/media.html")),
 ];
 
 /// A page whose CSP sets `default-src` (and no `connect-src`) would block the

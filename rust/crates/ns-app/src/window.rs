@@ -235,6 +235,11 @@ impl BrowserWindow {
             }
         }
         self.place_glance(b, radius);
+        if let Some(o) = self.overlays.get(crate::features::mini::NAME).filter(|o| o.visible) {
+            let m = crate::features::mini::bar_bounds(w, h);
+            let _ = o.view.set_bounds(m.rect());
+            wv2::round(&o.view, m.w as i32, m.h as i32, crate::overlays::PANEL_RADIUS, self.scale());
+        }
     }
 
     /// The glance trio follows the page card (features/tabs/glance.js).

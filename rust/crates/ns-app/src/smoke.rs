@@ -17,11 +17,13 @@ pub struct Smoke {
     pub passes: usize,
     pub probes: Vec<(String, Value)>,
     pub blocked_before: u64,
+    pub media_from: Option<u32>,
+    pub media_tab: Option<u32>,
 }
 
 impl Smoke {
     pub fn new() -> Smoke {
-        Smoke { failures: Vec::new(), passes: 0, probes: Vec::new(), blocked_before: 0 }
+        Smoke { failures: Vec::new(), passes: 0, probes: Vec::new(), blocked_before: 0, media_from: None, media_tab: None }
     }
     fn check(&mut self, name: &str, ok: bool, detail: impl std::fmt::Display) {
         if ok {
@@ -280,6 +282,44 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         17 => {
             let f = probe_value(smoke, "filter-off").cloned().unwrap_or_default();
             smoke.check("leaving focus mode restores colour", f == json!("none"), &f);
+            // Mini player: a muted tab plays a tone, then we walk away from it.
+            smoke.media_from = app.windows.get(&w).and_then(|x| x.active);
+            app.create_tab(w, &crate::assets::url("__ns/fixtures/media.html"), TabOpts { active: true, ..Default::default() });
+            schedule(app, 18, 1500);
+        }
+        18 => {
+            let a = app.windows.get(&w).and_then(|x| x.active)?;
+            if let Some(t) = app.windows.get_mut(&w).and_then(|x| x.tabs.get_mut(&a)) {
+                t.muted = true;
+                if let Some(v) = &t.view {
+                    crate::wv2::set_muted(v, true);
+                    crate::wv2::eval_with_gesture(v, "window.startTone()");
+                }
+            }
+            schedule(app, 19, 1500);
+        }
+        19 => {
+            let a = app.windows.get(&w).and_then(|x| x.active)?;
+            let audible = app.windows.get(&w).and_then(|x| x.tabs.get(&a)).map(|t| t.audible).unwrap_or(false);
+            smoke.check("a playing tab reports audio (muted)", audible, "not playing");
+            smoke.media_tab = Some(a);
+            let back = smoke.media_from?;
+            call(app, target, w, "switchTab", vec![json!(back)]);
+            schedule(app, 20, 2000);
+        }
+        20 => {
+            shot(app, w, "9-mini-player");
+            let media = smoke.media_tab?;
+            smoke.check(
+                "walking away from a playing tab shows the mini player",
+                app.overlay_visible(w, "miniplayer") && crate::features::mini::bound_tab(app, w) == Some(media),
+                format!("{:?}", crate::features::mini::bound_tab(app, w)),
+            );
+            let from_panel = Call { from: ViewKey::Overlay(w, "miniplayer".into()), kind: Kind::Invoke, channel: "mp-action".into(), args: vec![json!("goto")], trusted: true };
+            handlers::route(app, target, &from_panel).ok();
+            let active = app.windows.get(&w).and_then(|x| x.active);
+            smoke.check("the mini player's go-to returns to the media tab", active == Some(media) && !app.overlay_visible(w, "miniplayer"), format!("{active:?}"));
+            call(app, target, w, "removeTab", vec![json!(media)]);
             println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
             return Some(if smoke.failures.is_empty() { 0 } else { 1 });
         }
