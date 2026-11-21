@@ -9,6 +9,7 @@
 //! - `session` — session save/restore, spaces, essentials, folders, recently closed
 //! - `focus`   — focus mode, the short-form blocker, the Pomodoro overlay's page hiding
 //! - `mini`    — the mini media player for a tab playing in the background
+//! - `update`  — checking for, downloading and installing a newer build
 //! - `reading` — glance previews, reader view, picture-in-picture
 
 pub mod focus;
@@ -18,6 +19,7 @@ pub mod looks;
 pub mod panels;
 pub mod reading;
 pub mod session;
+pub mod update;
 
 use crate::{
     app::{App, Target},
@@ -34,12 +36,14 @@ pub struct Ext {
     pub reading: reading::State,
     pub focus: focus::State,
     pub mini: mini::State,
+    pub update: update::State,
 }
 
 pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
     // Focus and mini go first: they observe `settings-set` without answering it.
     focus::route(app, target, call)
         .or_else(|| mini::route(app, target, call))
+        .or_else(|| update::route(app, target, call))
         .or_else(|| library::route(app, target, call))
         .or_else(|| panels::route(app, target, call))
         .or_else(|| looks::route(app, target, call))
@@ -55,6 +59,7 @@ pub fn on_event(app: &mut App, target: &Target, ev: &UserEvent) {
     reading::on_event(app, target, ev);
     focus::on_event(app, target, ev);
     mini::on_event(app, target, ev);
+    update::on_event(app, target, ev);
 }
 
 /// After the shell has handled any event or IPC call.
@@ -84,6 +89,7 @@ pub fn on_tick(app: &mut App, target: &Target) {
     looks::on_tick(app, target);
     session::on_tick(app, target);
     mini::on_tick(app, target);
+    update::on_tick(app, target);
 }
 
 pub fn on_quit(app: &mut App) {
@@ -91,4 +97,6 @@ pub fn on_quit(app: &mut App) {
     library::on_quit(app);
     panels::on_quit(app);
     looks::on_quit(app);
+    // Last: everything else has saved before files are swapped.
+    update::on_quit(app);
 }

@@ -68,6 +68,51 @@ fn shot(app: &App, w: u32, name: &str) {
     }
 }
 
+/// Serve a stand-in GitHub release (feed JSON, package, hash) on a local
+/// port; returns the feed URL.
+fn serve_update_feed() -> String {
+    use sha2::Digest;
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let mut pkg = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = zip::ZipWriter::new(&mut pkg);
+        for (name, data) in [("Northstar/northstar.exe", &b"new build"[..]), ("Northstar/resources/renderer/ui.txt", &b"ui"[..])] {
+            z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(data).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    let pkg = pkg.into_inner();
+    let hash: String = sha2::Sha256::digest(&pkg).iter().map(|b| format!("{b:02x}")).collect();
+    let asset = crate::features::update::ASSET;
+    let feed = json!({"tag_name": "v99.0.0", "html_url": format!("{base}/release"), "body": "Smoke release", "assets": [
+        {"name": asset, "browser_download_url": format!("{base}/pkg.zip")},
+        {"name": format!("{asset}.sha256"), "browser_download_url": format!("{base}/pkg.zip.sha256")},
+    ]})
+    .to_string();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten().take(16) {
+            let mut stream = stream;
+            let mut req = [0u8; 2048];
+            let n = stream.read(&mut req).unwrap_or(0);
+            let line = String::from_utf8_lossy(&req[..n]);
+            let path = line.split_whitespace().nth(1).unwrap_or("/");
+            let body: Vec<u8> = match path {
+                "/feed.json" => feed.clone().into_bytes(),
+                "/pkg.zip" => pkg.clone(),
+                "/pkg.zip.sha256" => format!("{hash}  {asset}").into_bytes(),
+                _ => Vec::new(),
+            };
+            let status = if body.is_empty() { "404 Not Found" } else { "200 OK" };
+            let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = stream.write_all(&body);
+        }
+    });
+    format!("{base}/feed.json")
+}
+
 /// The local article the reader and glance steps use.
 fn fixture() -> String {
     crate::assets::url("__ns/fixtures/article.html")
@@ -353,6 +398,25 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             shot(app, w, "10-import");
             let v = probe_value(smoke, "import-page").cloned().unwrap_or_default();
             smoke.check("Settings > Import lists the browser", v == json!(true), &v);
+            // Updates, rehearsed against a local release feed and a stand-in
+            // install folder (never this build's own files).
+            let fake = app.state.data_dir.join("fake-install");
+            let _ = std::fs::create_dir_all(fake.join("resources"));
+            let _ = std::fs::write(fake.join("northstar.exe"), b"old build");
+            let feed = serve_update_feed();
+            std::env::set_var("NORTHSTAR_UPDATE_FEED", &feed);
+            std::env::set_var("NORTHSTAR_UPDATE_DIR", &fake);
+            let s = call(app, target, w, "app:check-update", vec![]);
+            smoke.check("an update check starts", s["status"] == "checking" && s["canInstall"] == true, &s);
+            schedule(app, 23, 4000);
+        }
+        23 => {
+            let s = call(app, target, w, "app:update-state", vec![]);
+            smoke.check("a newer build downloads, verifies and waits for relaunch", s["status"] == "ready" && s["latest"] == "99.0.0", &s);
+            let fake = app.state.data_dir.join("fake-install");
+            let staged = fake.join(".update").join("99.0.0");
+            let applied = crate::features::update::apply(&staged, &fake).is_ok() && std::fs::read(fake.join("northstar.exe")).ok().as_deref() == Some(&b"new build"[..]);
+            smoke.check("installing swaps the new build in", applied, staged.display());
             println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
             return Some(if smoke.failures.is_empty() { 0 } else { 1 });
         }

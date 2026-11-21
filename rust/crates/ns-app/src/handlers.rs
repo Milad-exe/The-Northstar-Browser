@@ -360,7 +360,6 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
         | "extensions-list" | "devtools-panels-list" => Ok(json!([])),
         "bookmarks-has" => Ok(json!(false)),
         "favicon-cached" | "favicon-fetch" | "favicon-remote" => Ok(json!("")),
-        "app:update-state" => Ok(json!({"state": "idle", "current": env!("CARGO_PKG_VERSION"), "canInstall": false, "auto": false})),
         "getPersistMode" => Ok(json!(app.state.get("persistAllTabs").as_bool().unwrap_or(false))),
 
         // ── Page behaviours ──────────────────────────────────────────────────

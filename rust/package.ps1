@@ -1,6 +1,8 @@
 # Build a portable release of the native shell:
 #   rust/dist/Northstar/northstar.exe
 #   rust/dist/Northstar/resources/{renderer,locales,icons,preload}  (DOMPurify is built in)
+#   rust/dist/Northstar-native-win-x64.zip (+ .sha256)  — the release assets the
+#   built-in updater looks for (ns-app/src/features/update.rs)
 # The exe finds its UI in resources/ next to itself (see ns-app/src/assets.rs).
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = Split-Path -Parent $here
@@ -23,5 +25,12 @@ try {
     $notices = Join-Path $repo 'THIRD_PARTY_NOTICES.txt'
     if (Test-Path $notices) { Copy-Item $notices $out }
     Write-Host "Packaged to $out"
+    # Release assets for the updater: the package and its SHA-256.
+    $zip = Join-Path $here 'dist\Northstar-native-win-x64.zip'
+    if (Test-Path $zip) { Remove-Item -Force $zip }
+    Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zip
+    $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
+    Set-Content -Encoding ascii -NoNewline -Path "$zip.sha256" -Value "$hash  Northstar-native-win-x64.zip"
+    Write-Host "Release assets: $zip (+ .sha256)"
 }
 finally { Pop-Location }

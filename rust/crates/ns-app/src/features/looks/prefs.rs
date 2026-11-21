@@ -138,11 +138,6 @@ pub fn route(app: &mut App, call: &Call) -> Option<Reply> {
             "chrome": wry::webview_version().map(|v| format!("WebView2 {v}")).unwrap_or_default(),
             "platform": format!("win32 {}", if cfg!(target_arch = "x86_64") { "x64" } else { std::env::consts::ARCH }),
         })),
-        "app:check-update" | "app:update-state" => Ok(json!({
-            "status": "current", "current": env!("CARGO_PKG_VERSION"),
-            "canInstall": false, "auto": app.state.get("autoUpdate").as_bool() != Some(false),
-        })),
-        "app:install-update" => Ok(json!(false)),
         "app:default-browser-status" => Ok(json!({"isDefault": false, "canPrompt": false, "supported": false})),
         "app:make-default-browser" => Ok(json!({"ok": false, "openedSettings": false})),
         "app:key-protection" => Ok(json!(app.state.store.crypto().protection().as_str())),
