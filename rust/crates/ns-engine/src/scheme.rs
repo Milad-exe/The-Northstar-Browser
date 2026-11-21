@@ -1,0 +1,186 @@
+//! `northstar://app/`: the shell's files, and IPC.
+//!
+//! Requests arrive on CEF's IO thread. Files are answered at once from the
+//! shell's `assets`; an IPC request is handed to the UI thread as
+//! [`Event::Ipc`](crate::Event::Ipc) and its response is parked until the
+//! shell calls [`crate::reply`] — so a handler may answer later (a deferred
+//! invoke), and a synchronous XHR (sendSync) blocks only its own renderer.
+
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, OnceLock,
+    },
+};
+
+use cef::*;
+use serde_json::{json, Value};
+
+use crate::{Event, IpcKind, ViewId};
+
+/// Browser id → the view it belongs to (written on the UI thread when a
+/// browser is created, read here on the IO thread).
+pub(crate) fn browser_views() -> &'static Mutex<HashMap<i32, ViewId>> {
+    static M: OnceLock<Mutex<HashMap<i32, ViewId>>> = OnceLock::new();
+    M.get_or_init(Default::default)
+}
+
+// ── Parked responses ─────────────────────────────────────────────────────────
+
+struct SendCallback(Callback);
+// CEF callbacks may be continued from any thread.
+unsafe impl Send for SendCallback {}
+
+#[derive(Default)]
+struct Parked {
+    body: Option<Vec<u8>>,
+    pos: usize,
+    waiting: Option<SendCallback>,
+}
+
+fn parked() -> &'static Mutex<HashMap<u64, Arc<Mutex<Parked>>>> {
+    static M: OnceLock<Mutex<HashMap<u64, Arc<Mutex<Parked>>>>> = OnceLock::new();
+    M.get_or_init(Default::default)
+}
+
+static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) fn reply(token: u64, result: Result<Value, String>) {
+    let Some(slot) = parked().lock().unwrap_or_else(|e| e.into_inner()).remove(&token) else { return };
+    let body = match result {
+        Ok(v) => json!({ "value": v }),
+        Err(e) => json!({ "__error": e }),
+    };
+    let mut p = slot.lock().unwrap_or_else(|e| e.into_inner());
+    p.body = Some(serde_json::to_vec(&body).unwrap_or_default());
+    if let Some(cb) = p.waiting.take() {
+        cb.0.cont();
+    }
+}
+
+wrap_resource_handler! {
+    struct IpcResponse {
+        slot: Arc<Mutex<Parked>>,
+    }
+
+    impl ResourceHandler {
+        fn open(&self, _request: Option<&mut Request>, handle_request: Option<&mut i32>, callback: Option<&mut Callback>) -> i32 {
+            let mut p = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+            let ready = p.body.is_some();
+            if let Some(h) = handle_request {
+                *h = ready as i32;
+            }
+            if !ready {
+                p.waiting = callback.map(|c| SendCallback(c.clone()));
+            }
+            1
+        }
+
+        fn response_headers(&self, response: Option<&mut Response>, response_length: Option<&mut i64>, _redirect_url: Option<&mut CefString>) {
+            let p = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(r) = response {
+                r.set_status(200);
+                r.set_mime_type(Some(&CefString::from("application/json")));
+                r.set_header_by_name(Some(&CefString::from("Access-Control-Allow-Origin")), Some(&CefString::from("*")), 1);
+            }
+            if let Some(len) = response_length {
+                *len = p.body.as_ref().map(|b| b.len() as i64).unwrap_or(0);
+            }
+        }
+
+        fn read(&self, data_out: *mut u8, bytes_to_read: i32, bytes_read: Option<&mut i32>, _callback: Option<&mut ResourceReadCallback>) -> i32 {
+            let mut p = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(out) = bytes_read else { return 0 };
+            let (pos, len) = (p.pos, p.body.as_ref().map(Vec::len).unwrap_or(0));
+            let n = (len - pos).min(bytes_to_read.max(0) as usize);
+            if n == 0 {
+                *out = 0;
+                return 0;
+            }
+            if let Some(b) = p.body.as_ref() {
+                unsafe { std::ptr::copy_nonoverlapping(b[pos..].as_ptr(), data_out, n) };
+            }
+            p.pos += n;
+            *out = n as i32;
+            1
+        }
+    }
+}
+
+// ── Files ────────────────────────────────────────────────────────────────────
+
+fn bytes_response(mime: &str, mut body: Vec<u8>) -> Option<ResourceHandler> {
+    let stream = stream_reader_create_for_data(body.as_mut_ptr(), body.len())?;
+    Some(wrapper::stream_resource_handler::StreamResourceHandler::new_with_stream(mime.to_string(), stream))
+}
+
+fn post_body(request: &mut Request) -> Vec<u8> {
+    let Some(pd) = request.post_data() else { return Vec::new() };
+    let mut elements: Vec<Option<PostDataElement>> = vec![None; pd.element_count()];
+    pd.elements(Some(&mut elements));
+    let mut out = Vec::new();
+    for e in elements.into_iter().flatten() {
+        let len = e.bytes_count();
+        let mut buf = vec![0u8; len];
+        e.bytes(len, buf.as_mut_ptr());
+        out.extend_from_slice(&buf);
+    }
+    out
+}
+
+/// A request made by a frame showing an internal page — the only callers
+/// trusted with privileged channels. Decided by the requesting frame's own
+/// URL, which a page cannot forge (custom-scheme requests carry an opaque
+/// `Origin: null` and no referrer, so headers cannot decide it).
+fn trusted(frame: Option<&mut Frame>) -> bool {
+    frame.map(|f| crate::is_internal(&CefString::from(&f.url()).to_string())).unwrap_or(false)
+}
+
+wrap_scheme_handler_factory! {
+    struct Pages {}
+
+    impl SchemeHandlerFactory {
+        fn create(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _scheme: Option<&CefString>, request: Option<&mut Request>) -> Option<ResourceHandler> {
+            let request = request?;
+            let url = CefString::from(&request.url()).to_string();
+            let rel = url.strip_prefix(crate::ORIGIN).unwrap_or("").trim_start_matches('/');
+            let rel = rel.split(['?', '#']).next().unwrap_or("").to_string();
+            if let Some(kind) = rel.strip_prefix("__ipc/") {
+                let kind = match kind {
+                    "send" => IpcKind::Send,
+                    "sync" => IpcKind::Sync,
+                    _ => IpcKind::Invoke,
+                };
+                let view = browser.and_then(|b| browser_views().lock().unwrap_or_else(|e| e.into_inner()).get(&b.identifier()).copied());
+                let msg: Value = serde_json::from_slice(&post_body(request)).unwrap_or(Value::Null);
+                let channel = msg["channel"].as_str().unwrap_or("").to_string();
+                let args = msg["args"].as_array().cloned().unwrap_or_default();
+                let is_trusted = trusted(frame);
+                let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
+                let slot = Arc::new(Mutex::new(Parked::default()));
+                if kind == IpcKind::Send {
+                    slot.lock().unwrap_or_else(|e| e.into_inner()).body = Some(b"{}".to_vec());
+                } else {
+                    parked().lock().unwrap_or_else(|e| e.into_inner()).insert(token, slot.clone());
+                }
+                match view {
+                    Some(view) => crate::post(move || crate::emit(Event::Ipc { view, kind, channel, args, trusted: is_trusted, token })),
+                    // Not one of ours (a DevTools page, a popup in flight).
+                    None => reply(token, Err("unknown sender".into())),
+                }
+                return Some(IpcResponse::new(slot));
+            }
+            let (mime, body) = (crate::cef_app::shared().assets)(&rel)?;
+            bytes_response(&mime, body)
+        }
+    }
+}
+
+/// Serve the scheme in `ctx` (every profile's request context needs it).
+pub(crate) fn register_on(ctx: Option<RequestContext>) {
+    if let Some(ctx) = ctx {
+        let mut f = Pages::new();
+        ctx.register_scheme_handler_factory(Some(&CefString::from(crate::SCHEME)), Some(&CefString::from("app")), Some(&mut f));
+    }
+}

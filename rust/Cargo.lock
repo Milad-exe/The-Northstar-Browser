@@ -2101,6 +2101,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ns-engine"
+version = "1.2.2"
+dependencies = [
+ "cef",
+ "log",
+ "png",
+ "serde_json",
+ "windows",
+]
+
+[[package]]
 name = "ns-shield"
 version = "1.2.2"
 dependencies = [

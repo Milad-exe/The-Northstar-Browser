@@ -1,0 +1,16 @@
+[package]
+name = "ns-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "The browser engine the Northstar shell runs on: CEF (Chromium) behind a small view/window/IPC interface"
+
+[dependencies]
+cef = "156"
+serde_json.workspace = true
+log.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+png = "0.17"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_UI_WindowsAndMessaging"] }
