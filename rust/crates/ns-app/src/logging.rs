@@ -4,8 +4,6 @@
 
 use std::path::Path;
 
-use log::Log;
-
 use ns_store::logfile::FileLogger;
 
 /// Crates whose chatter only matters when something is wrong.

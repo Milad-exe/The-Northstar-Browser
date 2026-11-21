@@ -12,6 +12,7 @@
 //! - `update`  — checking for, downloading and installing a newer build
 //! - `nav`     — each tab's back/forward history, kept across restarts
 //! - `peek`    — compact mode's sidebar peek from the window's left edge
+//! - `resize`  — the sidebar edge drag, driven from the real cursor
 //! - `reading` — glance previews, reader view, picture-in-picture
 
 pub mod focus;
@@ -22,6 +23,7 @@ pub mod looks;
 pub mod panels;
 pub mod peek;
 pub mod reading;
+pub mod resize;
 pub mod session;
 pub mod update;
 
@@ -43,11 +45,13 @@ pub struct Ext {
     pub update: update::State,
     pub nav: nav::State,
     pub peek: peek::State,
+    pub resize: resize::State,
 }
 
 pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
     // Focus and mini go first: they observe `settings-set` without answering it.
     peek::route(app, target, call)
+        .or_else(|| resize::route(app, target, call))
         .or_else(|| focus::route(app, target, call))
         .or_else(|| mini::route(app, target, call))
         .or_else(|| update::route(app, target, call))
@@ -70,6 +74,7 @@ pub fn on_event(app: &mut App, target: &Target, ev: &UserEvent) {
     update::on_event(app, target, ev);
     nav::on_event(app, target, ev);
     peek::on_event(app, target, ev);
+    resize::on_event(app, target, ev);
 }
 
 /// After the shell has handled any event or IPC call.

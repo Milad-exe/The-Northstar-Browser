@@ -55,7 +55,8 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
             Ok(json!(true))
         }
         "is-private-window-sync" | "isPrivateWindow" => Ok(json!(app.windows.get(&w).map(|x| x.private).unwrap_or(false))),
-        "downloads-a11y" => Ok(json!(false)),
+        // A screen reader is on: the downloads panel must not close by itself.
+        "downloads-a11y" => Ok(json!(screen_reader_on())),
         "log:write" => {
             log::debug!("[page] {} {}: {}", call.str(0), call.str(1), call.str(2));
             Ok(Value::Null)
@@ -108,7 +109,6 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
                 win.relayout();
             })
         }
-        "sidebar:resize-start" => Ok(Value::Null),
         "sidebar:resize" | "sidebar:resize-commit" => {
             let width = clamp_sidebar(call.arg(0).as_f64().unwrap_or(256.0));
             let commit = ch == "sidebar:resize-commit";
@@ -133,7 +133,15 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
             });
             r.map(|_| json!(app.windows.get(&w).map(|x| x.layout.compact).unwrap_or(false)))
         }
-        "chrome:focus" | "chrome-menu-open" | "chrome-menu-close" => Ok(Value::Null),
+        // An inline input in the chrome (folder rename, space name) gets no
+        // keystrokes until the chrome itself has focus.
+        "chrome:focus" => {
+            if let Some(win) = app.windows.get(&w) {
+                let _ = win.chrome.focus();
+            }
+            Ok(Value::Null)
+        }
+        "chrome-menu-open" | "chrome-menu-close" => Ok(Value::Null),
         "page:focus" => with_win(app, w, |win| {
             if let Some(v) = win.active.and_then(|a| win.tabs.get(&a)).and_then(|t| t.view.as_ref()) {
                 let _ = v.focus();
@@ -536,6 +544,16 @@ fn maximize_changed(app: &mut App, w: u32) {
 }
 
 /// renderer/lib/util.js clampSidebarWidth.
+fn screen_reader_on() -> bool {
+    use windows::{
+        core::BOOL,
+        Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETSCREENREADER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS},
+    };
+    let mut on = BOOL::default();
+    let ok = unsafe { SystemParametersInfoW(SPI_GETSCREENREADER, 0, Some(&mut on as *mut BOOL as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
+    ok.is_ok() && on.as_bool()
+}
+
 pub fn clamp_sidebar(w: f64) -> f64 {
     w.round().clamp(200.0, 480.0)
 }

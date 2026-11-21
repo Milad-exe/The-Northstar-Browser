@@ -634,6 +634,15 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
                 c.contains("nsjar=container") && d.as_deref().is_some_and(|d| !d.contains("nsjar")),
                 format!("container {c:?}, default {d:?}"),
             );
+            // The sidebar drag: with no button held it ends on its first tick,
+            // saving the width and bringing the page back.
+            call(app, target, w, "sidebar:resize-start", vec![]);
+            smoke.check("a sidebar drag starts from the chrome", crate::features::resize::is_dragging(app, w), "not dragging");
+            schedule(app, 42, 400);
+        }
+        42 => {
+            let saved = app.state.get("sidebarWidth");
+            smoke.check("a released drag ends and keeps the width", !crate::features::resize::is_dragging(app, w) && saved.is_number(), &saved);
             println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
             return Some(if smoke.failures.is_empty() { 0 } else { 1 });
         }

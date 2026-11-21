@@ -321,7 +321,7 @@ fn refresh_peek(app: &mut App) {
 /// Watch a tab's link clicks: one that would take an Essential off its site
 /// is cancelled and opens as a glance over it instead.
 fn attach_peek(app: &App, w: u32, i: u32) {
-    use webview2_com::{take_pwstr, Microsoft::Web::WebView2::Win32::*, NavigationStartingEventHandler};
+    use webview2_com::{take_pwstr, NavigationStartingEventHandler};
     use windows::core::{BOOL, PWSTR};
     use wry::WebViewExtWindows;
     let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&i)).and_then(|t| t.view.as_ref()) else { return };
