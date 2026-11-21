@@ -295,6 +295,83 @@ pub fn toggle_pip(app: &App, w: u32, i: u32) {
     }
 }
 
+// ── Essentials stay on their site (essential-rules.js shouldPeek) ──────────
+
+/// (window, tab, home) of each window's ACTIVE tab when an Essential owns it
+/// and peeking is on. Read synchronously by the navigation hook, which runs
+/// inside the engine's callback and cannot reach `App`.
+static PEEK: std::sync::Mutex<Vec<(u32, u32, String)>> = std::sync::Mutex::new(Vec::new());
+
+fn refresh_peek(app: &mut App) {
+    let mut out = Vec::new();
+    if app.state.get("essentialsPeek").as_bool() != Some(false) {
+        let actives: Vec<(u32, u32)> = app.windows.iter().filter_map(|(w, x)| x.active.map(|a| (*w, a))).collect();
+        for (w, a) in actives {
+            if is_glancing(app, w) {
+                continue;
+            }
+            if let Some(home) = crate::features::session::essential_home(app, w, a) {
+                out.push((w, a, home));
+            }
+        }
+    }
+    *PEEK.lock().unwrap_or_else(|e| e.into_inner()) = out;
+}
+
+/// Watch a tab's link clicks: one that would take an Essential off its site
+/// is cancelled and opens as a glance over it instead.
+fn attach_peek(app: &App, w: u32, i: u32) {
+    use webview2_com::{take_pwstr, Microsoft::Web::WebView2::Win32::*, NavigationStartingEventHandler};
+    use windows::core::{BOOL, PWSTR};
+    use wry::WebViewExtWindows;
+    let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&i)).and_then(|t| t.view.as_ref()) else { return };
+    let proxy = app.proxy.clone();
+    let mut token = 0i64;
+    let r = unsafe {
+        v.webview().add_NavigationStarting(
+            &NavigationStartingEventHandler::create(Box::new(move |sender, args| {
+                let (Some(wv), Some(args)) = (sender, args) else { return Ok(()) };
+                let home = PEEK.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(pw, pi, _)| *pw == w && *pi == i).map(|(_, _, h)| h.clone());
+                let Some(home) = home else { return Ok(()) };
+                let mut user = BOOL::default();
+                args.IsUserInitiated(&mut user)?;
+                let mut redirected = BOOL::default();
+                args.IsRedirected(&mut redirected)?;
+                if !user.as_bool() || redirected.as_bool() {
+                    return Ok(());
+                }
+                let mut uri = PWSTR::null();
+                args.Uri(&mut uri)?;
+                let target = take_pwstr(uri);
+                let mut src = PWSTR::null();
+                wv.Source(&mut src)?;
+                let current = take_pwstr(src);
+                if ns_core::essentials::should_peek(&home, Some(&current), &target) {
+                    args.SetCancel(true)?;
+                    crate::app::post(&proxy, UserEvent::Feature("reading", "peek".into(), json!({"w": w, "url": target})));
+                }
+                Ok(())
+            })),
+            &mut token,
+        )
+    };
+    if let Err(e) = r {
+        log::warn!("reading: essential peek hook: {e}");
+    }
+}
+
+/// A view was built: tabs get the Essential peek hook.
+pub fn on_view_created(app: &mut App, key: &ViewKey) {
+    if let ViewKey::Tab(w, i) = key {
+        attach_peek(app, *w, *i);
+    }
+}
+
+/// Bindings and settings change outside this area; catch up once a second.
+pub fn on_tick(app: &mut App, _target: &Target) {
+    refresh_peek(app);
+}
+
 // ── Hooks ────────────────────────────────────────────────────────────────────
 
 pub fn route(app: &mut App, _target: &Target, call: &Call) -> Option<Reply> {
@@ -357,6 +434,12 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
     match ev {
         UserEvent::Feature("reading", kind, d) => match kind.as_str() {
             "extracted" => on_extracted(app, d),
+            "peek" => {
+                let w = d["w"].as_u64().unwrap_or(0) as u32;
+                if let Some(url) = d["url"].as_str() {
+                    open_glance(app, w, url);
+                }
+            }
             "readerable" => {
                 let (w, i) = (d["w"].as_u64().unwrap_or(0) as u32, d["i"].as_u64().unwrap_or(0) as u32);
                 app.ext.reading.readerable.insert((w, i), d["ok"].as_bool().unwrap_or(false));
@@ -423,6 +506,7 @@ pub fn after_event(app: &mut App) {
         .filter(|(w, x)| app.ext.reading.seen.get(w) != Some(&x.active))
         .map(|(w, x)| (*w, x.active))
         .collect();
+    let any = !changed.is_empty();
     for (w, active) in changed {
         let first = !app.ext.reading.seen.contains_key(&w);
         app.ext.reading.seen.insert(w, active);
@@ -432,6 +516,9 @@ pub fn after_event(app: &mut App) {
         if let Some(a) = active {
             send_state(app, w, a);
         }
+    }
+    if any {
+        refresh_peek(app);
     }
     let s = &mut app.ext.reading;
     if s.seen.len() > app.windows.len() {

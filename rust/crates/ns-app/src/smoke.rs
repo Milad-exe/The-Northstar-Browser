@@ -464,6 +464,29 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let n = smoke.media_tab?;
             let url = app.windows.get(&w).and_then(|x| x.tabs.get(&n)).map(|t| t.url.clone()).unwrap_or_default();
             smoke.check("Back from a restored tab loads the earlier page", url == fixture(), &url);
+            // An Essential stays on its site: an off-site link opens as a glance.
+            call(app, target, w, "essentials:add", vec![json!(fixture()), json!("Smoke article")]);
+            call(app, target, w, "essentials:open", vec![json!(fixture())]);
+            schedule(app, 29, 2000);
+        }
+        29 => {
+            let a = app.windows.get(&w).and_then(|x| x.active)?;
+            if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&a)).and_then(|t| t.view.as_ref()) {
+                crate::wv2::eval_with_gesture(v, "document.getElementById('away').click()");
+            }
+            smoke.media_from = Some(a);
+            schedule(app, 30, 1500);
+        }
+        30 => {
+            let a = smoke.media_from?;
+            let url = app.windows.get(&w).and_then(|x| x.tabs.get(&a)).map(|t| t.url.clone()).unwrap_or_default();
+            let glance = app.windows.get(&w).and_then(|x| x.overlays.get("glance")).map(|o| o.state["url"].clone()).unwrap_or_default();
+            smoke.check(
+                "an Essential's off-site link opens as a glance, the tab stays put",
+                url == fixture() && glance == json!("https://example.invalid/away"),
+                format!("tab {url}, glance {glance}"),
+            );
+            crate::features::reading::close_glance(app, w);
             println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
             return Some(if smoke.failures.is_empty() { 0 } else { 1 });
         }

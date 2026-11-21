@@ -10,6 +10,11 @@
 
 mod closed;
 mod essentials;
+
+/// The page the Essential owning tab `i` of window `w` belongs to, if any.
+pub fn essential_home(app: &mut App, w: u32, i: u32) -> Option<String> {
+    essentials::homes_of_tabs(app, w).remove(&i)
+}
 pub mod folders;
 mod sleep;
 pub mod snapshot;

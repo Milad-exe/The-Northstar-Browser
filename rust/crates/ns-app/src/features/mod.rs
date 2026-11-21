@@ -81,6 +81,7 @@ pub fn on_view_created(app: &mut App, key: &ViewKey) {
     looks::on_view_created(app, key);
     session::on_view_created(app, key);
     nav::on_view_created(app, key);
+    reading::on_view_created(app, key);
 }
 
 pub fn on_window_ready(app: &mut App, target: &Target, w: u32) {
@@ -97,6 +98,7 @@ pub fn on_tick(app: &mut App, target: &Target) {
     session::on_tick(app, target);
     mini::on_tick(app, target);
     update::on_tick(app, target);
+    reading::on_tick(app, target);
 }
 
 pub fn on_quit(app: &mut App) {
