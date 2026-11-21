@@ -133,8 +133,7 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
             });
             r.map(|_| json!(app.windows.get(&w).map(|x| x.layout.compact).unwrap_or(false)))
         }
-        "sidebar:peek" => Ok(json!(false)),
-        "sidebar:peek-end" | "chrome:focus" | "chrome-menu-open" | "chrome-menu-close" => Ok(Value::Null),
+        "chrome:focus" | "chrome-menu-open" | "chrome-menu-close" => Ok(Value::Null),
         "page:focus" => with_win(app, w, |win| {
             if let Some(v) = win.active.and_then(|a| win.tabs.get(&a)).and_then(|t| t.view.as_ref()) {
                 let _ = v.focus();

@@ -572,6 +572,32 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         36 => {
             let v = probe_value(smoke, "favicon").cloned().unwrap_or_default();
             smoke.check("a favicon that has to be fetched answers the first ask", v == json!("data:image/png;base64,"), &v);
+            // Compact mode's edge peek: the docked layout for a moment.
+            call(app, target, w, "sidebar:toggleCompact", vec![]);
+            let compact_x = app.windows.get(&w).map(|x| x.page_bounds().x).unwrap_or(0.0);
+            let tokens = json!({"open": {"ms": 120, "ease": "cubic-bezier(0.2, 0, 0, 1)"}, "close": {"ms": 120, "ease": "cubic-bezier(0.3, 0, 1, 1)"}});
+            let on = call(app, target, w, "sidebar:peek", vec![tokens]);
+            let (peek_x, side) = app.windows.get(&w).map(|x| (x.page_bounds().x, x.layout.sidebar_width)).unwrap_or_default();
+            smoke.check(
+                "the edge peek docks the sidebar without leaving compact mode",
+                on == json!(true) && peek_x == side && compact_x < side && app.windows.get(&w).map(|x| x.layout.compact).unwrap_or(false),
+                format!("on={on} x {compact_x} -> {peek_x}"),
+            );
+            probe(app, w, "peek-attr", "document.documentElement.dataset.peek || ''");
+            schedule(app, 37, 150);
+        }
+        37 => {
+            let v = probe_value(smoke, "peek-attr").cloned().unwrap_or_default();
+            smoke.check("the chrome draws the peek", v == json!("on"), &v);
+            // The pointer is not over the sidebar (or the window is in the
+            // background): the peek puts itself away.
+            schedule(app, 38, 1200);
+        }
+        38 => {
+            let open = crate::features::peek::is_open(app, w);
+            let x = app.windows.get(&w).map(|x| x.page_bounds().x).unwrap_or(0.0);
+            smoke.check("the peek goes when the pointer is elsewhere", !open && x < 20.0, format!("open={open} x={x}"));
+            call(app, target, w, "sidebar:toggleCompact", vec![]);
             println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
             return Some(if smoke.failures.is_empty() { 0 } else { 1 });
         }

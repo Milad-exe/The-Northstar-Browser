@@ -41,7 +41,7 @@ user benefit. Everything that Electron's main process did is Rust.
 | M4 | Overlays & pages: app menu, context menus (chrome + page), downloads, find, site info, permissions, hover card, page actions; NTP / History / Bookmarks / Settings | done (`features/panels`, `features/looks`) |
 | M5 | Theming: derivation, per-space themes, CSS on every surface, theme panel, colour scheme | done (`features/looks`) |
 | M6 | Privacy: request filtering, HTTPS upgrade, param stripping, privacy headers, private windows | done (`netfilter.rs` + ns-shield) |
-| M7 | Extras: split view (basic), zoom, mute, DevTools, packaging; glance, reader view, picture-in-picture; focus mode + short-form blocker; mini media player; import from Chromium-family browsers and Firefox; self-update | done (`features/reading`, `features/focus`, `features/mini`, `features/update`, `ns-store::browser_import`) |
+| M7 | Extras: split view (basic), zoom, mute, DevTools, packaging; glance, reader view, picture-in-picture; focus mode + short-form blocker; mini media player; import from Chromium-family browsers and Firefox; self-update | done, plus compact mode's edge peek (`features/peek`), (`features/reading`, `features/focus`, `features/mini`, `features/update`, `ns-store::browser_import`) |
 
 ## Known gaps (engine-bound)
 
@@ -61,6 +61,6 @@ user benefit. Everything that Electron's main process did is Rust.
 - `cargo test --workspace` — pure crates carry the unit vectors ported from
   `tests/unit.js` (theme derivation, URL rules, omnibox ranking, nav history).
 - `cargo run -p ns-app -- --smoke` — boots a window, drives tabs, overlays,
-  the shield and themes through the real IPC path (54 checks) and exits
+  the shield and themes through the real IPC path (57 checks) and exits
   non-zero on any failure. `NORTHSTAR_SHOTS=<dir>` also saves screenshots.
 - `powershell -File package.ps1` — portable release in `rust/dist/Northstar`, plus the updater's release assets (`Northstar-native-win-x64.zip` + `.sha256`).

@@ -49,6 +49,9 @@ pub struct Layout {
     pub top_strip: bool,
     pub sidebar_width: f64,
     pub compact: bool,
+    /// Compact mode's edge peek has the sidebar out (features/peek): the
+    /// docked layout for now, without touching the `compact` setting.
+    pub peek: bool,
     pub chrome_extra_h: f64,
     pub side_panel_w: f64,
     pub html_fullscreen: bool,
@@ -61,7 +64,7 @@ pub fn page_bounds(l: &Layout, content_w: f64, content_h: f64) -> Bounds {
     }
     if !l.top_strip {
         let y = UTILITY_BAR_H + SHELL_PAD + SHELL_TOP + l.chrome_extra_h;
-        let left = if l.compact { SHELL_PAD } else { l.sidebar_width };
+        let left = if l.compact && !l.peek { SHELL_PAD } else { l.sidebar_width };
         let w = (content_w - left - SHELL_PAD - l.side_panel_w).max(0.0);
         let h = (content_h - y - SHELL_PAD).max(0.0);
         return Bounds { x: left, y, w: w.floor(), h: h.floor() };
@@ -441,7 +444,7 @@ impl BrowserWindow {
 mod tests {
     use super::*;
     fn layout() -> Layout {
-        Layout { top_strip: false, sidebar_width: 256.0, compact: false, chrome_extra_h: 0.0, side_panel_w: 0.0, html_fullscreen: false }
+        Layout { top_strip: false, sidebar_width: 256.0, compact: false, peek: false, chrome_extra_h: 0.0, side_panel_w: 0.0, html_fullscreen: false }
     }
     #[test]
     fn side_layout_matches_electron() {

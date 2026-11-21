@@ -11,6 +11,7 @@
 //! - `mini`    — the mini media player for a tab playing in the background
 //! - `update`  — checking for, downloading and installing a newer build
 //! - `nav`     — each tab's back/forward history, kept across restarts
+//! - `peek`    — compact mode's sidebar peek from the window's left edge
 //! - `reading` — glance previews, reader view, picture-in-picture
 
 pub mod focus;
@@ -19,6 +20,7 @@ pub mod mini;
 pub mod nav;
 pub mod looks;
 pub mod panels;
+pub mod peek;
 pub mod reading;
 pub mod session;
 pub mod update;
@@ -40,11 +42,13 @@ pub struct Ext {
     pub mini: mini::State,
     pub update: update::State,
     pub nav: nav::State,
+    pub peek: peek::State,
 }
 
 pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
     // Focus and mini go first: they observe `settings-set` without answering it.
-    focus::route(app, target, call)
+    peek::route(app, target, call)
+        .or_else(|| focus::route(app, target, call))
         .or_else(|| mini::route(app, target, call))
         .or_else(|| update::route(app, target, call))
         .or_else(|| nav::route(app, target, call))
@@ -65,6 +69,7 @@ pub fn on_event(app: &mut App, target: &Target, ev: &UserEvent) {
     mini::on_event(app, target, ev);
     update::on_event(app, target, ev);
     nav::on_event(app, target, ev);
+    peek::on_event(app, target, ev);
 }
 
 /// After the shell has handled any event or IPC call.

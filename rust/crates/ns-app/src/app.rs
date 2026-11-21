@@ -249,6 +249,7 @@ impl App {
             top_strip: self.state.get("tabBarSide").as_str() == Some("top"),
             sidebar_width: self.state.get("sidebarWidth").as_f64().unwrap_or(256.0),
             compact: false,
+            peek: false,
             chrome_extra_h: 0.0,
             side_panel_w: 0.0,
             html_fullscreen: false,
