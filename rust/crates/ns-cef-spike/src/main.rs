@@ -15,8 +15,12 @@
 //!
 //! Findings (CEF 156, Windows; see rust/ROADMAP.md "Engine: CEF"):
 //! - Several browsers in one window need ALLOY-style browsers. A Chrome-style
-//!   window hosts exactly one browser: further BrowserViews, as overlays or as
-//!   child views of a panel, never get a browser created.
+//!   browser cannot share a window with any other (overlay or panel child,
+//!   Chrome- or Alloy-style window): it is never created. Try it with
+//!   SPIKE_LAYOUT=mixed-child|mixed-overlay, SPIKE_WIN / SPIKE_TAB=chrome|alloy.
+//! - Extensions run in Alloy tabs: SPIKE_EXT=1 loads a test extension with
+//!   --load-extension; its <all_urls> content script stamps the tab's title,
+//!   and leaves northstar:// pages alone.
 //! - A windowed browser cannot be transparent (only off-screen rendering can):
 //!   overlay panels are opaque rectangles; a card must fill its view, and
 //!   rounded corners need per-OS native clipping.
@@ -182,6 +186,13 @@ wrap_app! {
             r.add_custom_scheme(Some(&CefString::from(SCHEME)), opts);
         }
 
+        fn on_before_command_line_processing(&self, process_type: Option<&CefString>, command_line: Option<&mut CommandLine>) {
+            let is_browser = process_type.map(|p| p.to_string().is_empty()).unwrap_or(true);
+            if let (true, Some(cl), Ok(ext)) = (is_browser, command_line, std::env::var("SPIKE_EXT")) {
+                cl.append_switch_with_value(Some(&CefString::from("load-extension")), Some(&CefString::from(ext.as_str())));
+            }
+        }
+
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
             Some(BrowserSide::new())
         }
@@ -232,16 +243,35 @@ fn style() -> RuntimeStyle {
     RuntimeStyle::ALLOY
 }
 
+/// Experiment switches (SPIKE_LAYOUT / SPIKE_WIN / SPIKE_TAB): which style
+/// the window and the tab use, and whether the tab is a child or an overlay.
+fn env_style(var: &str) -> RuntimeStyle {
+    match std::env::var(var).as_deref() {
+        Ok("chrome") => RuntimeStyle::CHROME,
+        _ => RuntimeStyle::ALLOY,
+    }
+}
+
 wrap_browser_view_delegate! {
-    struct PageViewDelegate {}
+    struct PageViewDelegate {
+        style: RuntimeStyle,
+    }
 
     impl ViewDelegate {}
 
     impl BrowserViewDelegate {
         fn browser_runtime_style(&self) -> RuntimeStyle {
-            style()
+            self.style
         }
     }
+}
+
+wrap_panel_delegate! {
+    struct Container {}
+
+    impl ViewDelegate {}
+
+    impl PanelDelegate {}
 }
 
 wrap_life_span_handler! {
@@ -257,12 +287,16 @@ wrap_life_span_handler! {
 }
 
 fn browser_view(role: &'static str, url: &str, transparent: bool) -> Option<BrowserView> {
+    browser_view_styled(role, url, transparent, style())
+}
+
+fn browser_view_styled(role: &'static str, url: &str, transparent: bool, style: RuntimeStyle) -> Option<BrowserView> {
     let mut client = Spike::new(role);
     let settings = BrowserSettings {
         background_color: if transparent { 0x0000_0000 } else { 0xff15_1a24 },
         ..Default::default()
     };
-    let mut delegate = PageViewDelegate::new();
+    let mut delegate = PageViewDelegate::new(style);
     let view = browser_view_create(Some(&mut client), Some(&CefString::from(url)), Some(&settings), None, None, Some(&mut delegate))?;
     let _ = transparent; // Windowed browsers cannot be transparent (header).
     Some(view)
@@ -286,6 +320,50 @@ wrap_window_delegate! {
     impl WindowDelegate {
         fn on_window_created(&self, window: Option<&mut Window>) {
             let Some(window) = window else { return };
+            let layout = std::env::var("SPIKE_LAYOUT").unwrap_or_default();
+            if layout == "mixed-child" || layout == "mixed-overlay" {
+                let tab_style = env_style("SPIKE_TAB");
+                let page = Rect { x: 8, y: 56, width: 1184, height: 716 };
+                if layout == "mixed-child" {
+                    // The chrome UI and the tab as children of one panel: the
+                    // chrome underneath, the tab above it at the page card.
+                    let mut pd = Container::new();
+                    let Some(panel) = panel_create(Some(&mut pd)) else { return };
+                    window.add_child_view(Some(&mut View::from(&panel)));
+                    if let Some(chrome) = self.chrome.borrow().as_ref() {
+                        let mut v = View::from(chrome);
+                        panel.add_child_view(Some(&mut v));
+                        v.set_bounds(Some(&Rect { x: 0, y: 0, width: 1200, height: 780 }));
+                    }
+                    if let Some(tab) = browser_view_styled("tab", "https://example.com/", false, tab_style) {
+                        let mut v = View::from(&tab);
+                        panel.add_child_view(Some(&mut v));
+                        v.set_bounds(Some(&page));
+                    }
+                } else {
+                    if let Some(chrome) = self.chrome.borrow().as_ref() {
+                        window.add_child_view(Some(&mut View::from(chrome)));
+                    }
+                    if let Some(tab) = browser_view_styled("tab", "https://example.com/", false, tab_style) {
+                        if let Some(c) = window.add_overlay_view(Some(&mut View::from(&tab)), DockingMode::CUSTOM, 0) {
+                            c.set_bounds(Some(&page));
+                            c.set_visible(1);
+                            self.overlays.borrow_mut().push(c);
+                        }
+                    }
+                }
+                window.show();
+                if let Some(p) = browser_view("panel", &format!("{SCHEME}://app/panel.html"), false) {
+                    if let Some(c) = window.add_overlay_view(Some(&mut View::from(&p)), DockingMode::CUSTOM, 0) {
+                        c.set_bounds(Some(&Rect { x: 872, y: 64, width: 300, height: 76 }));
+                        c.set_visible(1);
+                        self.overlays.borrow_mut().push(c);
+                    }
+                }
+                let mut task = Finish::new(window.clone());
+                post_delayed_task(ThreadId::UI, Some(&mut task), 7000);
+                return;
+            }
             if let Some(chrome) = self.chrome.borrow().as_ref() {
                 window.add_child_view(Some(&mut View::from(chrome)));
             }
@@ -315,7 +393,7 @@ wrap_window_delegate! {
         }
 
         fn window_runtime_style(&self) -> RuntimeStyle {
-            style()
+            if std::env::var("SPIKE_LAYOUT").is_ok() { env_style("SPIKE_WIN") } else { style() }
         }
 
         fn can_close(&self, _window: Option<&mut Window>) -> i32 {
@@ -423,6 +501,13 @@ fn main() {
         std::process::exit(code);
     }
     let cache = std::env::temp_dir().join(format!("ns-cef-spike-{}", std::process::id()));
+    if std::env::var("SPIKE_EXT").as_deref() == Ok("1") {
+        let ext = cache.join("ext");
+        let _ = std::fs::create_dir_all(&ext);
+        let _ = std::fs::write(ext.join("manifest.json"), r#"{"manifest_version": 3, "name": "Spike Marker", "version": "1.0", "content_scripts": [{"matches": ["<all_urls>"], "js": ["cs.js"], "run_at": "document_idle"}]}"#);
+        let _ = std::fs::write(ext.join("cs.js"), "document.title = 'EXT ' + document.title;");
+        std::env::set_var("SPIKE_EXT", ext.to_string_lossy().as_ref());
+    }
     let settings = Settings {
         no_sandbox: 1,
         root_cache_path: CefString::from(cache.to_string_lossy().as_ref()),
@@ -449,5 +534,8 @@ fn main() {
         println!("  {}  {name}", if ok { "ok  " } else { "FAIL" });
     }
     println!("  seen: chrome={:?} panel={:?} tab={:?}", s.chrome, s.panel, s.tab);
+    if std::env::var("SPIKE_EXT").is_ok() {
+        println!("  {}  extension content script ran in the tab", if s.tab.as_deref().is_some_and(|t| t.starts_with("EXT ")) { "ok  " } else { "FAIL" });
+    }
     std::process::exit(if failed == 0 { 0 } else { 1 });
 }

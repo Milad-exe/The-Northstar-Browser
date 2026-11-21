@@ -37,12 +37,17 @@ passes on Windows:
 
 **Constraints it found:**
 1. **Several browsers in one window need Alloy-style browsers.** A
-   Chrome-style window hosts exactly one browser; further BrowserViews (as
-   overlays or as children of a panel) never get a browser created. Alloy
-   style has no Chrome Web Store extension support, so **extensions are a
-   gap on CEF** (the WebView2 shell's `features/extensions` does not carry
-   over). A later option to test: the active tab as the Chrome-style
-   window's single browser, swapped on tab switch.
+   Chrome-style browser cannot share a window with any other browser — as an
+   overlay, a panel child, or beside Alloy views, in a Chrome- or Alloy-style
+   window (all six combinations tried). So every view is Alloy style.
+   **Extensions still run**: a Chrome extension loaded with `--load-extension`
+   ran its `<all_urls>` content script in an Alloy tab (title stamped
+   `EXT Example Domain`) and did not touch the `northstar://` pages. CEF has
+   no runtime install API, so the registry (signed-package checks, store
+   downloads) carries over and installs, removals and switches apply on the
+   next launch. Toolbar buttons and popups need our own host: the chrome's
+   button opens the extension's `chrome-extension://…/popup.html` in a panel
+   overlay (to prove in E2).
 2. **Windowed browsers cannot be transparent** (only off-screen rendering
    can). Overlay panels are opaque rectangles: a card fills its view in the
    theme's panel colour, and rounded corners need per-OS native clipping
