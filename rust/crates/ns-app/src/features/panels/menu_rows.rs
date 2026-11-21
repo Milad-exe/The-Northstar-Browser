@@ -1,0 +1,274 @@
+//! The rows of a web page's right-click menu (features/tab-context-menu.js),
+//! as data: what the overlay menu draws and what each row does.
+
+use serde_json::{json, Value};
+
+use super::util::{highlight_link, is_web, truncate};
+
+/// What was right-clicked.
+#[derive(Clone, Debug, Default)]
+pub struct Target {
+    pub page_url: String,
+    pub link_url: Option<String>,
+    pub link_text: Option<String>,
+    /// image / video / audio source.
+    pub src_url: Option<String>,
+    /// "image" | "video" | "audio" | "" (page / selection).
+    pub media: String,
+    pub selection: Option<String>,
+    pub editable: bool,
+    pub can_back: bool,
+    pub can_forward: bool,
+    pub engine_name: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Act {
+    /// Run the engine's own command of this name (copy, paste, saveImageAs…).
+    Native(&'static str),
+    Back,
+    Forward,
+    Reload,
+    Print,
+    NewTab(String),
+    Glance(String),
+    NewWindow(String, bool),
+    CopyText(String),
+    Search(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub label: String,
+    pub accel: Option<&'static str>,
+    pub disabled: bool,
+    /// `None` = a separator.
+    pub act: Option<Act>,
+}
+
+impl Row {
+    fn new(label: impl Into<String>, act: Act) -> Row {
+        Row { label: label.into(), accel: None, disabled: false, act: Some(act) }
+    }
+    fn accel(mut self, a: &'static str) -> Row {
+        self.accel = Some(a);
+        self
+    }
+    fn enabled(mut self, on: bool) -> Row {
+        self.disabled = !on;
+        self
+    }
+    pub fn is_sep(&self) -> bool {
+        self.act.is_none()
+    }
+}
+
+struct Rows(Vec<Row>);
+
+impl Rows {
+    fn sep(&mut self) {
+        if self.0.last().map(|r| !r.is_sep()).unwrap_or(false) {
+            self.0.push(Row { label: String::new(), accel: None, disabled: false, act: None });
+        }
+    }
+    fn push(&mut self, r: Row) {
+        self.0.push(r);
+    }
+}
+
+/// Build the menu. `native(name)` says whether the engine offers that command
+/// here and whether it is enabled (`None` = not offered).
+pub fn build(t: &Target, native: impl Fn(&str) -> Option<bool>) -> Vec<Row> {
+    let mut rows = Rows(Vec::new());
+    let edit = |label: &str, name: &'static str, accel: &'static str| -> Row {
+        Row::new(label, Act::Native(name)).accel(accel).enabled(native(name).unwrap_or(false))
+    };
+
+    // Link
+    if let Some(link) = t.link_url.as_deref().filter(|l| !l.is_empty()) {
+        rows.push(Row::new("Open link in new tab", Act::NewTab(link.into())));
+        rows.push(Row::new("Glance at link", Act::Glance(link.into())));
+        rows.push(Row::new("Open link in new window", Act::NewWindow(link.into(), false)));
+        rows.push(Row::new("Open link in new private window", Act::NewWindow(link.into(), true)));
+        rows.push(Row::new("Copy link address", Act::CopyText(link.into())));
+        if let Some(text) = t.link_text.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            rows.push(Row::new("Copy link text", Act::CopyText(text.into())));
+        }
+        let clean = ns_shield::privacy::strip_tracking_params(link).unwrap_or_else(|| link.to_string());
+        rows.push(Row::new("Copy clean link", Act::CopyText(clean)));
+        if native("saveLinkAs").is_some() {
+            rows.push(Row::new("Save link as…", Act::Native("saveLinkAs")));
+        }
+    }
+
+    // Image
+    if let (Some(src), "image") = (t.src_url.as_deref().filter(|s| !s.is_empty()), t.media.as_str()) {
+        rows.sep();
+        if native("saveImageAs").is_some() {
+            rows.push(Row::new("Save image as…", Act::Native("saveImageAs")));
+        }
+        if native("copyImage").is_some() {
+            rows.push(Row::new("Copy image", Act::Native("copyImage")));
+        }
+        rows.push(Row::new("Copy image address", Act::CopyText(src.into())));
+        rows.push(Row::new("Open image in new tab", Act::NewTab(src.into())));
+    }
+
+    // Video / audio
+    if let (Some(src), "video" | "audio") = (t.src_url.as_deref().filter(|s| !s.is_empty()), t.media.as_str()) {
+        rows.sep();
+        let label = if t.media == "video" { "video" } else { "audio" };
+        rows.push(Row::new(format!("Open {label} in new tab"), Act::NewTab(src.into())));
+        rows.push(Row::new(format!("Copy {label} address"), Act::CopyText(src.into())));
+    }
+
+    // Selection (not over a link)
+    let selection = t.selection.as_deref().filter(|s| !s.trim().is_empty());
+    if let (None, Some(sel)) = (t.link_url.as_deref().filter(|l| !l.is_empty()), selection) {
+        rows.sep();
+        if !t.editable {
+            rows.push(edit("Copy", "copy", "CmdOrCtrl+C"));
+            if is_web(&t.page_url) {
+                rows.push(Row::new("Copy link to highlight", Act::CopyText(highlight_link(&t.page_url, sel))));
+            }
+        }
+        rows.push(Row::new(format!("Search {} for “{}”", t.engine_name, truncate(sel, 40)), Act::Search(sel.to_string())));
+    }
+
+    // Editable
+    if t.editable {
+        rows.sep();
+        if native("emoji").is_some() {
+            rows.push(Row::new("Emoji", Act::Native("emoji")).accel("Super+."));
+            rows.sep();
+        }
+        rows.push(edit("Undo", "undo", "CmdOrCtrl+Z"));
+        rows.push(edit("Redo", "redo", "CmdOrCtrl+Y"));
+        rows.sep();
+        rows.push(edit("Cut", "cut", "CmdOrCtrl+X"));
+        rows.push(edit("Copy", "copy", "CmdOrCtrl+C"));
+        rows.push(edit("Paste", "paste", "CmdOrCtrl+V"));
+        rows.push(edit("Paste as plain text", "pasteAndMatchStyle", "CmdOrCtrl+Shift+V"));
+        rows.push(Row::new("Select all", Act::Native("selectAll")).accel("CmdOrCtrl+A").enabled(native("selectAll").is_some()));
+    }
+
+    // Page
+    let real = is_web(&t.page_url) && !crate::assets::is_internal(&t.page_url);
+    rows.sep();
+    rows.push(Row::new("Back", Act::Back).accel("Alt+Left").enabled(t.can_back));
+    rows.push(Row::new("Forward", Act::Forward).accel("Alt+Right").enabled(t.can_forward));
+    rows.push(Row::new("Reload", Act::Reload).accel("CmdOrCtrl+R"));
+    if real {
+        rows.sep();
+        if native("saveAs").is_some() {
+            rows.push(Row::new("Save page as…", Act::Native("saveAs")).accel("CmdOrCtrl+S"));
+        }
+        rows.push(Row::new("Print…", Act::Print).accel("CmdOrCtrl+P"));
+        rows.sep();
+        rows.push(Row::new("Copy page URL", Act::CopyText(t.page_url.clone())));
+    }
+
+    // Inspect (web pages only)
+    if real && native("inspectElement").is_some() {
+        rows.sep();
+        rows.push(Row::new("Inspect element", Act::Native("inspectElement")).accel("CmdOrCtrl+Shift+I"));
+    }
+    let mut out = rows.0;
+    while out.last().map(Row::is_sep).unwrap_or(false) {
+        out.pop();
+    }
+    out
+}
+
+/// The overlay's row shape (features/overlay-menu.js toRows).
+pub fn to_json(rows: &[Row]) -> Value {
+    Value::Array(
+        rows.iter()
+            .map(|r| {
+                if r.is_sep() {
+                    return json!({"sep": true});
+                }
+                let mut o = json!({"label": r.label});
+                if r.disabled {
+                    o["disabled"] = json!(true);
+                }
+                if let Some(a) = r.accel {
+                    o["accelerator"] = json!(a);
+                }
+                o
+            })
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn labels(rows: &[Row]) -> Vec<String> {
+        rows.iter().map(|r| if r.is_sep() { "-".into() } else { r.label.clone() }).collect()
+    }
+
+    #[test]
+    fn plain_page() {
+        let t = Target { page_url: "https://example.com/a".into(), can_back: true, engine_name: "Bing".into(), ..Default::default() };
+        let rows = build(&t, |n| matches!(n, "saveAs" | "inspectElement").then_some(true));
+        assert_eq!(
+            labels(&rows),
+            ["Back", "Forward", "Reload", "-", "Save page as…", "Print…", "-", "Copy page URL", "-", "Inspect element"]
+        );
+        assert!(!rows[0].disabled && rows[1].disabled);
+        assert_eq!(rows[7].act, Some(Act::CopyText("https://example.com/a".into())));
+    }
+
+    #[test]
+    fn link_with_selection_skips_selection_rows() {
+        let t = Target {
+            page_url: "https://e.com/".into(),
+            link_url: Some("https://e.com/x?utm_source=a&id=2".into()),
+            link_text: Some("  X  ".into()),
+            selection: Some("words".into()),
+            ..Default::default()
+        };
+        let rows = build(&t, |_| None);
+        let l = labels(&rows);
+        assert_eq!(&l[..7], ["Open link in new tab", "Glance at link", "Open link in new window", "Open link in new private window", "Copy link address", "Copy link text", "Copy clean link"]);
+        assert_eq!(rows[5].act, Some(Act::CopyText("X".into())));
+        assert_eq!(rows[6].act, Some(Act::CopyText("https://e.com/x?id=2".into())));
+        assert!(!l.iter().any(|s| s.starts_with("Search")));
+    }
+
+    #[test]
+    fn selection_and_editable() {
+        let t = Target {
+            page_url: "https://e.com/".into(),
+            selection: Some("a fairly long selection that goes past forty characters".into()),
+            engine_name: "Bing".into(),
+            ..Default::default()
+        };
+        let rows = build(&t, |n| (n == "copy").then_some(true));
+        assert_eq!(rows[0].label, "Copy");
+        assert_eq!(rows[1].label, "Copy link to highlight");
+        assert_eq!(rows[2].label, "Search Bing for “a fairly long selection that goes past f…”");
+
+        let t = Target { page_url: "http://northstar.localhost/renderer/NewTab/index.html".into(), editable: true, ..Default::default() };
+        let rows = build(&t, |n| match n {
+            "paste" => Some(true),
+            "cut" | "copy" => Some(false),
+            "selectAll" => Some(true),
+            _ => None,
+        });
+        let l = labels(&rows);
+        assert_eq!(l, ["Undo", "Redo", "-", "Cut", "Copy", "Paste", "Paste as plain text", "Select all", "-", "Back", "Forward", "Reload"]);
+        assert!(rows[0].disabled && rows[3].disabled && !rows[5].disabled && !rows[7].disabled);
+        assert_eq!(to_json(&rows)[2], json!({"sep": true}));
+        assert_eq!(to_json(&rows)[5], json!({"label": "Paste", "accelerator": "CmdOrCtrl+V"}));
+    }
+
+    #[test]
+    fn image_rows() {
+        let t = Target { page_url: "https://e.com/".into(), src_url: Some("https://e.com/i.png".into()), media: "image".into(), ..Default::default() };
+        let rows = build(&t, |n| matches!(n, "copyImage" | "saveImageAs").then_some(true));
+        assert_eq!(&labels(&rows)[..4], ["Save image as…", "Copy image", "Copy image address", "Open image in new tab"]);
+    }
+}

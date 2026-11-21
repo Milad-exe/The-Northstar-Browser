@@ -1,0 +1,216 @@
+//! A web page's right-click menu, drawn by the app's own overlay menu
+//! (features/tab-context-menu.js through features/overlay-menu.js).
+
+use serde_json::{json, Value};
+
+use super::{
+    com,
+    menu_rows::{self, Act, Row, Target},
+};
+use crate::{
+    app::{App, TabOpts, Target as Loop},
+    ipc::{Call, Reply},
+    window::Bounds,
+};
+
+/// The menu this area raised and still owns (picks come back to us).
+pub struct Owner {
+    pub id: u64,
+    pub tab: u32,
+    pub rows: Vec<Row>,
+    /// Engine command ids by name.
+    pub native: Vec<(String, i32, bool)>,
+}
+
+fn str_opt(v: &Value) -> Option<String> {
+    v.as_str().map(String::from)
+}
+
+/// com.rs `ctx-request`: build the rows and open the overlay at the pointer.
+pub fn on_request(app: &mut App, d: &Value) {
+    let id = d["id"].as_u64().unwrap_or(0);
+    let (w, i) = (d["w"].as_u64().unwrap_or(0) as u32, d["i"].as_u64().unwrap_or(0) as u32);
+    // A menu still up from before is closed with nothing picked.
+    if let Some(old) = app.ext.panels.menu.remove(&w) {
+        com::menu_finish(old.id, None);
+    }
+    let engine = default_engine(app);
+    let Some(win) = app.windows.get(&w) else {
+        com::menu_finish(id, None);
+        return;
+    };
+    let Some(tab) = win.tabs.get(&i) else {
+        com::menu_finish(id, None);
+        return;
+    };
+    let native: Vec<(String, i32, bool)> = d["native"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| Some((x[0].as_str()?.to_string(), x[1].as_i64()? as i32, x[2].as_bool().unwrap_or(false))))
+                .collect()
+        })
+        .unwrap_or_default();
+    let t = Target {
+        page_url: d["page"].as_str().unwrap_or("").to_string(),
+        link_url: str_opt(&d["link"]),
+        link_text: str_opt(&d["linkText"]),
+        src_url: str_opt(&d["src"]),
+        media: d["media"].as_str().unwrap_or("").to_string(),
+        selection: str_opt(&d["selection"]),
+        editable: d["editable"].as_bool().unwrap_or(false),
+        can_back: tab.can_back,
+        can_forward: tab.can_forward,
+        engine_name: engine.name,
+    };
+    let rows = menu_rows::build(&t, |n| native.iter().find(|(x, _, _)| x == n).map(|(_, _, e)| *e));
+    if rows.is_empty() {
+        com::menu_finish(id, None);
+        return;
+    }
+    // Page point → window coordinates (the view's own origin + the point).
+    let scale = win.scale();
+    let origin = tab
+        .view
+        .as_ref()
+        .and_then(|v| v.bounds().ok())
+        .map(|r| {
+            let p = r.position.to_logical::<f64>(scale);
+            (p.x, p.y)
+        })
+        .unwrap_or_else(|| {
+            let b = win.page_bounds();
+            (b.x, b.y)
+        });
+    let x = origin.0 + d["x"].as_f64().unwrap_or(0.0) / scale;
+    let y = origin.1 + d["y"].as_f64().unwrap_or(0.0) / scale;
+    let (cw, ch) = win.content_size();
+    let seq = app.next_seq();
+    let data = json!({"rows": menu_rows::to_json(&rows), "x": x.round(), "y": y.round(), "mnemonics": false, "seq": seq});
+    app.dismiss_popups(w, None);
+    app.ensure_overlay(w, "ctxmenu");
+    if let Some(o) = app.windows.get_mut(&w).and_then(|x| x.overlays.get_mut("ctxmenu")) {
+        o.state = data.clone();
+    }
+    app.show_overlay(w, "ctxmenu", Bounds { x: 0.0, y: 0.0, w: cw, h: ch }, 0);
+    if let Some(win) = app.windows.get(&w) {
+        win.emit("menu-capture", &[json!(true)]);
+    }
+    app.overlay_emit(w, "ctxmenu", "ctxmenu:data", vec![data]);
+    if let Some(o) = app.windows.get(&w).and_then(|x| x.overlays.get("ctxmenu")) {
+        let _ = o.view.focus();
+    }
+    app.ext.panels.menu.insert(w, Owner { id, tab: i, rows, native });
+}
+
+struct Engine {
+    name: String,
+    engine: Option<ns_core::search::Engine>,
+}
+
+fn default_engine(app: &mut App) -> Engine {
+    let id = app.state.get("searchEngine").as_str().unwrap_or("google").to_string();
+    let all = app.state.engines.all();
+    let e = all.iter().find(|e| e.id == id).or_else(|| all.first()).cloned();
+    Engine { name: e.as_ref().map(|e| e.name.clone()).unwrap_or_else(|| "the web".into()), engine: e }
+}
+
+fn hide(app: &mut App, w: u32) {
+    app.hide_overlay(w, "ctxmenu");
+    if let Some(win) = app.windows.get_mut(&w) {
+        if let Some(o) = win.overlays.get_mut("ctxmenu") {
+            o.state = Value::Null;
+        }
+        win.emit("menu-capture", &[json!(false)]);
+    }
+}
+
+fn tab_view(app: &App, w: u32, tab: u32) -> Option<&wry::WebView> {
+    app.windows.get(&w)?.tabs.get(&tab)?.view.as_ref()
+}
+
+fn run(app: &mut App, target: &Loop, w: u32, owner: Owner, act: Act) {
+    let tab = owner.tab;
+    if let Act::Native(name) = act {
+        let cmd = owner.native.iter().find(|(n, _, _)| n == name).map(|(_, c, _)| *c);
+        com::menu_finish(owner.id, cmd);
+        return;
+    }
+    com::menu_finish(owner.id, None);
+    match act {
+        Act::Native(_) => {}
+        Act::Back | Act::Forward | Act::Reload | Act::Print => {
+            let Some(v) = tab_view(app, w, tab) else { return };
+            let r = match act {
+                Act::Back => v.go_back(),
+                Act::Forward => v.go_forward(),
+                Act::Reload => v.reload(),
+                _ => v.print(),
+            };
+            log_err(r, "page command");
+        }
+        Act::CopyText(s) => {
+            com::clipboard_write(&s);
+        }
+        Act::NewTab(url) => {
+            let u = ns_core::url_security::sanitize_url(Some(&url));
+            app.create_tab(w, &u, TabOpts { active: false, opener: Some(tab), ..Default::default() });
+        }
+        Act::Glance(url) => {
+            let u = ns_core::url_security::sanitize_url(Some(&url));
+            app.create_tab(w, &u, TabOpts { active: true, opener: Some(tab), ..Default::default() });
+        }
+        Act::NewWindow(url, private) => {
+            let u = ns_core::url_security::sanitize_url(Some(&url));
+            if let Some(nw) = app.open_window(target, private) {
+                app.pending_url(nw, &u);
+            }
+        }
+        Act::Search(q) => {
+            if let Some(engine) = default_engine(app).engine {
+                let u = ns_core::search::build_url(&engine, &q);
+                app.create_tab(w, &u, TabOpts { active: false, opener: Some(tab), ..Default::default() });
+            }
+        }
+    }
+}
+
+fn log_err(r: wry::Result<()>, what: &str) {
+    if let Err(e) = r {
+        log::warn!("ctxmenu {what}: {e}");
+    }
+}
+
+/// Picks and dismissals of a menu we own; a menu the chrome opens takes over.
+pub fn route(app: &mut App, target: &Loop, call: &Call) -> Option<Reply> {
+    let w = call.from.window();
+    match call.channel.as_str() {
+        "ctxmenu:open" => {
+            if let Some(old) = app.ext.panels.menu.remove(&w) {
+                com::menu_finish(old.id, None);
+            }
+            None
+        }
+        "ctxmenu:pick" | "ctxmenu:dismiss" => {
+            let owner = app.ext.panels.menu.remove(&w)?;
+            hide(app, w);
+            let picked = if call.channel == "ctxmenu:pick" { call.arg(0).as_array().and_then(|p| p.first()).and_then(Value::as_u64) } else { None };
+            match picked.and_then(|ix| owner.rows.get(ix as usize)).and_then(|r| r.act.clone()) {
+                Some(act) => run(app, target, w, owner, act),
+                None => com::menu_finish(owner.id, None),
+            }
+            Some(Ok(Value::Null))
+        }
+        _ => None,
+    }
+}
+
+/// The overlay was hidden by popup dismissal: release the engine's request.
+pub fn tick(app: &mut App) {
+    let stale: Vec<u32> = app.ext.panels.menu.keys().filter(|w| !app.overlay_visible(**w, "ctxmenu")).copied().collect();
+    for w in stale {
+        if let Some(o) = app.ext.panels.menu.remove(&w) {
+            com::menu_finish(o.id, None);
+        }
+    }
+}
