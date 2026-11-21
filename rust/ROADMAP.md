@@ -32,23 +32,16 @@ user benefit. Everything that Electron's main process did is Rust.
 
 ## Milestones
 
-- **M0 — Bridge.** Workspace, `northstar.localhost` asset protocol, `nsipc`
-  protocol, preload shim. Chrome page boots with bridges exposed. ✅ spike
-- **M1 — Shell.** Window controls, chrome view, tab views placed by the
-  mirrored geometry constants, tab create/close/switch/navigate, title/url/
-  favicon/loading/nav-state events back to the chrome.
-- **M2 — Model.** Spaces (with per-space WebView2 profiles), folders, pinned,
-  essentials, visual order, session save/restore, recently closed.
-- **M3 — Omnibox & data.** Suggestions overlay, history, bookmarks (+ bar,
-  prompt, folder dropdown), search engines, favicons.
-- **M4 — Overlays & internal pages.** Menu, context menu, downloads, find,
-  site info, NTP / History / Bookmarks / Settings pages.
-- **M5 — Theming.** Theme derivation, per-space themes, CSS injection into
-  every surface, `theme-changed` broadcast.
-- **M6 — Privacy.** Network blocking via `WebResourceRequested`, HTTPS
-  upgrade, param stripping, private windows (in-private profiles).
-- **M7 — Extras.** Split view, glance, reader, focus mode, tab sleep, zoom,
-  mini-player, passwords, import.
+| | Milestone | State |
+|---|---|---|
+| M0 | Bridge: asset + `nsipc` protocols, preload shim, origin trust | done |
+| M1 | Shell: frameless window, chrome view, tab views on the mirrored geometry, tab lifecycle and page events | done |
+| M2 | Model: Spaces with per-space WebView2 profiles, folders, pinned, Essentials, session save/restore (lazy tabs), recently closed, tab sleep | done (`features/session`) |
+| M3 | Omnibox & data: suggestions overlay, history, bookmarks (+ bar menus, prompt, folder dropdown), search engines, favicons | done (`features/library`) |
+| M4 | Overlays & pages: app menu, context menus (chrome + page), downloads, find, site info, permissions, hover card, page actions; NTP / History / Bookmarks / Settings | done (`features/panels`, `features/looks`) |
+| M5 | Theming: derivation, per-space themes, CSS on every surface, theme panel, colour scheme | done (`features/looks`) |
+| M6 | Privacy: request filtering, HTTPS upgrade, param stripping, privacy headers, private windows | done (`netfilter.rs` + ns-shield) |
+| M7 | Extras: split view (basic), zoom, mute, DevTools, packaging | partly — glance, reader, focus mode, mini player, import wizard, auto-update still to port |
 
 ## Known gaps (engine-bound)
 
@@ -59,10 +52,14 @@ user benefit. Everything that Electron's main process did is Rust.
   path has no equivalent.
 - **declarativeNetRequest / per-extension proxies**: Electron-extension-only.
 - **Auto-update**: electron-updater has no counterpart yet.
+- **Spellcheck languages**: WebView2 uses the OS checker; the setting is stored but has no effect.
+- **Back/forward across restarts**: session restore brings tabs back without their history trees.
 
 ## Testing
 
 - `cargo test --workspace` — pure crates carry the unit vectors ported from
   `tests/unit.js` (theme derivation, URL rules, omnibox ranking, nav history).
-- `cargo run -p ns-app -- --smoke` — boots a window, opens/navigates/closes
-  tabs through the real IPC path and exits non-zero on any failure.
+- `cargo run -p ns-app -- --smoke` — boots a window, drives tabs, overlays,
+  the shield and themes through the real IPC path (21 checks) and exits
+  non-zero on any failure. `NORTHSTAR_SHOTS=<dir>` also saves screenshots.
+- `powershell -File package.ps1` — portable release in `rust/dist/Northstar`.
