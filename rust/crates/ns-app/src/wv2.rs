@@ -251,7 +251,7 @@ pub fn internal_nav_allowed(target: &str, current: &str, new_document: bool, all
 }
 
 /// Guard a page view against navigating onto internal pages by itself.
-pub fn attach_internal_guard(view: &WebView, key: ViewKey) -> windows::core::Result<()> {
+pub fn attach_internal_guard(view: &WebView, key: ViewKey, ui: bool, proxy: Proxy) -> windows::core::Result<()> {
     use webview2_com::NavigationStartingEventHandler;
     let mut token = 0i64;
     unsafe {
@@ -262,6 +262,24 @@ pub fn attach_internal_guard(view: &WebView, key: ViewKey) -> windows::core::Res
                 args.Uri(&mut uri)?;
                 let target = take_pwstr(uri);
                 if !crate::assets::is_internal(&target) {
+                    // An internal page (on the browser's own profile) heading
+                    // for the web: the page loads in a view on the tab's
+                    // own profile instead (features/nav "leave-ui").
+                    let web = target.starts_with("http://") || target.starts_with("https://");
+                    if ui && web && matches!(key, ViewKey::Tab(..)) {
+                        let new_doc = args
+                            .cast::<ICoreWebView2NavigationStartingEventArgs3>()
+                            .ok()
+                            .and_then(|a3| {
+                                let mut k = COREWEBVIEW2_NAVIGATION_KIND::default();
+                                a3.NavigationKind(&mut k).ok().map(|_| k == COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT)
+                            })
+                            .unwrap_or(true);
+                        if new_doc {
+                            args.SetCancel(true)?;
+                            post(&proxy, UserEvent::Feature("nav", "leave-ui".into(), serde_json::json!({"key": key.encode(), "url": target})));
+                        }
+                    }
                     return Ok(());
                 }
                 let new_document = match args.cast::<ICoreWebView2NavigationStartingEventArgs3>() {

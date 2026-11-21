@@ -19,11 +19,14 @@ pub struct Smoke {
     pub blocked_before: u64,
     pub media_from: Option<u32>,
     pub media_tab: Option<u32>,
+    /// A plain web page on a local server (Essentials, containers and
+    /// downloads act on web pages, not the app's own).
+    pub web_page: Option<String>,
 }
 
 impl Smoke {
     pub fn new() -> Smoke {
-        Smoke { failures: Vec::new(), passes: 0, probes: Vec::new(), blocked_before: 0, media_from: None, media_tab: None }
+        Smoke { failures: Vec::new(), passes: 0, probes: Vec::new(), blocked_before: 0, media_from: None, media_tab: None, web_page: None }
     }
     fn check(&mut self, name: &str, ok: bool, detail: impl std::fmt::Display) {
         if ok {
@@ -117,13 +120,16 @@ fn media_fixture() -> String {
     crate::assets::url("__ns/fixtures/media.html")
 }
 
+/// The page `serve_page` hands the Essentials, container and download steps.
+const WEB_PAGE: &str = "<!doctype html><title>Smoke site page</title><p>Smoke site page.</p><a id=\"away\" href=\"https://example.invalid/away\">Elsewhere</a>";
+
 /// Serve one HTML page on a local port (an ordinary web origin); returns its URL.
 fn serve_page(html: &'static str) -> String {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let url = format!("http://{}/page.html", listener.local_addr().unwrap());
     std::thread::spawn(move || {
-        for mut stream in listener.incoming().flatten().take(8) {
+        for mut stream in listener.incoming().flatten().take(32) {
             let mut req = [0u8; 2048];
             let _ = stream.read(&mut req);
             let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", html.len());
@@ -504,8 +510,10 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let url = app.windows.get(&w).and_then(|x| x.tabs.get(&n)).map(|t| t.url.clone()).unwrap_or_default();
             smoke.check("Back from a restored tab loads the earlier page", url == fixture(), &url);
             // An Essential stays on its site: an off-site link opens as a glance.
-            call(app, target, w, "essentials:add", vec![json!(fixture()), json!("Smoke article")]);
-            call(app, target, w, "essentials:open", vec![json!(fixture())]);
+            let page = serve_page(WEB_PAGE);
+            call(app, target, w, "essentials:add", vec![json!(page), json!("Smoke site")]);
+            call(app, target, w, "essentials:open", vec![json!(page)]);
+            smoke.web_page = Some(page);
             schedule(app, 29, 2000);
         }
         29 => {
@@ -522,7 +530,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let glance = app.windows.get(&w).and_then(|x| x.overlays.get("glance")).map(|o| o.state["url"].clone()).unwrap_or_default();
             smoke.check(
                 "an Essential's off-site link opens as a glance, the tab stays put",
-                url == fixture() && glance == json!("https://example.invalid/away"),
+                Some(&url) == smoke.web_page.as_ref() && glance == json!("https://example.invalid/away"),
                 format!("tab {url}, glance {glance}"),
             );
             crate::features::reading::close_glance(app, w);
@@ -536,7 +544,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         }
         31 => {
             let saved = app.state.data_dir.join("saved-as.html");
-            let ok = std::fs::read_to_string(&saved).map(|s| s.contains("Field Notes on Quiet Software")).unwrap_or(false);
+            let ok = std::fs::read_to_string(&saved).map(|s| s.contains("Smoke site page")).unwrap_or(false);
             smoke.check("Save as puts the download where the dialog said", ok, saved.display());
             // The Back/Forward long-press list.
             app.create_tab(w, &fixture(), TabOpts { active: true, ..Default::default() });
@@ -615,7 +623,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             smoke.check("the peek goes when the pointer is elsewhere", !open && x < 20.0, format!("open={open} x={x}"));
             call(app, target, w, "sidebar:toggleCompact", vec![]);
             // Open in container: its own cookie jar.
-            let n = call(app, target, w, "tab:openInContainer", vec![Value::Null, json!(fixture())]);
+            let n = call(app, target, w, "tab:openInContainer", vec![Value::Null, json!(smoke.web_page.clone().unwrap_or_default())]);
             let n = n.as_u64().map(|n| n as u32);
             let t = n.and_then(|n| app.windows.get(&w).and_then(|x| x.tabs.get(&n)));
             let (container, profile) = t.map(|t| (t.container.clone(), t.profile.clone())).unwrap_or_default();
@@ -633,7 +641,8 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
                 let _ = v.evaluate_script("document.cookie = 'nsjar=container; path=/; max-age=600'");
             }
             probe_tab(app, w, n, "jar-container", "document.cookie");
-            let d = app.create_tab(w, &fixture(), TabOpts { active: true, ..Default::default() })?;
+            let page = smoke.web_page.clone().unwrap_or_default();
+            let d = app.create_tab(w, &page, TabOpts { active: true, ..Default::default() })?;
             smoke.media_from = Some(d);
             schedule(app, 40, 2000);
         }
@@ -678,6 +687,27 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let a = smoke.media_from?;
             let live = app.windows.get(&w).and_then(|x| x.tabs.get(&a)).and_then(|t| t.view.as_ref()).and_then(|v| v.url().ok()).unwrap_or_default();
             smoke.check("the browser's own load of an internal page still goes", live.contains("/renderer/History/"), &live);
+            // Internal pages live on the browser's own profile; leaving one for
+            // the web moves the tab to a view on the space's profile.
+            let n = app.create_tab(w, "home", TabOpts { active: true, ..Default::default() })?;
+            let ui = app.windows.get(&w).and_then(|x| x.tabs.get(&n)).map(|t| t.ui).unwrap_or(false);
+            smoke.check("the new-tab page is on the browser's own profile", ui, "not on the UI profile");
+            smoke.media_tab = Some(n);
+            schedule(app, 45, 1500);
+        }
+        45 => {
+            let n = smoke.media_tab?;
+            let page = smoke.web_page.clone().unwrap_or_default();
+            if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&n)).and_then(|t| t.view.as_ref()) {
+                let _ = v.evaluate_script(&format!("location.href = {}", serde_json::to_string(&page).unwrap()));
+            }
+            schedule(app, 46, 2000);
+        }
+        46 => {
+            let n = smoke.media_tab?;
+            let page = smoke.web_page.clone().unwrap_or_default();
+            let (url, ui) = app.windows.get(&w).and_then(|x| x.tabs.get(&n)).map(|t| (t.url.clone(), t.ui)).unwrap_or_default();
+            smoke.check("leaving the new-tab page for a site moves the tab to a web view", url == page && !ui, format!("{url} ui={ui}"));
             println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
             return Some(if smoke.failures.is_empty() { 0 } else { 1 });
         }

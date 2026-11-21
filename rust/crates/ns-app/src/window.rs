@@ -99,6 +99,8 @@ pub struct Tab {
     /// WebView2 profile (cookie jar) its views use instead of the space's.
     pub container: Option<String>,
     pub profile: Option<String>,
+    /// Its view is on the browser's own profile (an internal page).
+    pub ui: bool,
 }
 
 impl Tab {
@@ -125,6 +127,7 @@ impl Tab {
             preload: "preload.js",
             container: None,
             profile: None,
+            ui: false,
         }
     }
 }

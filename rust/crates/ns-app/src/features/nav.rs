@@ -297,6 +297,13 @@ pub fn route(app: &mut App, _target: &Target, call: &Call) -> Option<Reply> {
 pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
     match ev {
         UserEvent::Feature("nav", kind, d) if kind == "native" => reconcile(app, d),
+        // An internal page navigated to the web: load it in a view on the
+        // tab's own profile (app.rs UI_PROFILE).
+        UserEvent::Feature("nav", kind, d) if kind == "leave-ui" => {
+            if let (Some(ViewKey::Tab(w, i)), Some(url)) = (d["key"].as_str().and_then(ViewKey::decode), d["url"].as_str()) {
+                app.load_in_tab(w, i, url);
+            }
+        }
         // After the shell has recorded the new address (this hook runs first,
         // but the answer comes back as its own event, after the shell's turn).
         UserEvent::Source(ViewKey::Tab(w, i), _) => query_native(app, *w, *i),

@@ -37,6 +37,13 @@ pub struct ViewOpts {
     pub profile: Option<String>,
 }
 
+/// The WebView2 profile of the browser's own surfaces: the chrome, the
+/// overlays and every internal page. Extensions are never installed in it, so
+/// no extension script runs beside trusted IPC; web pages live in their
+/// space's (or container's) profile instead, and a tab crossing between the
+/// two gets a view built in the other.
+pub const UI_PROFILE: &str = "ns-ui";
+
 /// Where an internal token is served.
 pub fn internal_url(token: &str) -> Option<String> {
     let (page, section) = token.split_once('/').map(|(a, b)| (a, Some(b))).unwrap_or((token, None));
@@ -148,6 +155,8 @@ impl App {
             .with_transparent(o.transparent)
             .with_incognito(o.private)
             .with_default_context_menus(o.page)
+            // One environment per data folder: every view must agree.
+            .with_browser_extensions_enabled(true)
             .with_custom_protocol("northstar".into(), |_id, req| assets::serve(req))
             .with_asynchronous_custom_protocol("nsipc".into(), ipc::handler(proxy.lock().unwrap().clone()));
         for s in bridge::scripts(o.preload, o.chrome) {
@@ -203,7 +212,8 @@ impl App {
             if let Err(e) = wv2::attach_page(&view, key.clone(), proxy.clone()) {
                 log::warn!("page events: {e}");
             }
-            if let Err(e) = wv2::attach_internal_guard(&view, key.clone()) {
+            let ui = o.profile.as_deref() == Some(UI_PROFILE);
+            if let Err(e) = wv2::attach_internal_guard(&view, key.clone(), ui, proxy.clone()) {
                 log::warn!("internal-page guard: {e}");
             }
         }
@@ -239,7 +249,7 @@ impl App {
             &key,
             &assets::url("renderer/Browser/index.html"),
             Bounds { x: 0.0, y: 0.0, w: size.width, h: size.height },
-            &ViewOpts { preload: "preload.js", chrome: true, transparent: false, private, visible: true, page: false, profile: None },
+            &ViewOpts { preload: "preload.js", chrome: true, transparent: false, private, visible: true, page: false, profile: Some(UI_PROFILE.into()) },
         );
         let chrome = match chrome {
             Ok(c) => c,
@@ -327,7 +337,11 @@ impl App {
             None
         } else {
             let ctx = if private { &mut self.private_ctx } else { &mut self.ctx };
-            let profile = o.profile.clone().or_else(|| self.space_profile.as_ref().and_then(|f| f(&ws)));
+            let profile = if assets::is_internal(&url) {
+                Some(UI_PROFILE.to_string())
+            } else {
+                o.profile.clone().or_else(|| self.space_profile.as_ref().and_then(|f| f(&ws)))
+            };
             let built = Self::build_view(
                 ctx,
                 &self.proxy,
@@ -359,6 +373,7 @@ impl App {
         tab.opener = o.opener;
         tab.container = o.container.clone();
         tab.profile = o.profile.clone();
+        tab.ui = tab.view.is_some() && assets::is_internal(&url);
         tab.folder = o.folder.clone();
         tab.loading = !url.is_empty() && tab.view.is_some();
         win.tabs.insert(idx, tab);
@@ -433,7 +448,7 @@ impl App {
             .windows
             .get(&w)
             .and_then(|win| win.tabs.get(&idx))
-            .map(|t| t.preload != preload || t.view.is_none())
+            .map(|t| t.preload != preload || t.view.is_none() || t.ui != assets::is_internal(&url))
             .unwrap_or(false);
         if needs_rebuild {
             self.rebuild_tab_view(w, idx, &url, preload);
@@ -463,7 +478,8 @@ impl App {
         let bounds = win.page_bounds();
         let ws = win.tabs.get(&idx).map(|t| t.workspace.clone()).unwrap_or_default();
         let own = win.tabs.get(&idx).and_then(|t| t.profile.clone());
-        let profile = own.or_else(|| self.space_profile.as_ref().and_then(|f| f(&ws)));
+        let ui = assets::is_internal(url);
+        let profile = if ui { Some(UI_PROFILE.to_string()) } else { own.or_else(|| self.space_profile.as_ref().and_then(|f| f(&ws))) };
         let ctx = if private { &mut self.private_ctx } else { &mut self.ctx };
         let built = Self::build_view(
             ctx,
@@ -482,6 +498,7 @@ impl App {
                 if let Some(t) = win.tabs.get_mut(&idx) {
                     t.view = Some(v);
                     t.preload = preload;
+                    t.ui = ui;
                 }
                 win.relayout();
                 win.raise_overlays();

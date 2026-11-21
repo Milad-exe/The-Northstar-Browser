@@ -172,7 +172,7 @@ impl App {
             key,
             url,
             b,
-            &ViewOpts { preload, chrome: false, transparent: true, private, visible: false, page: false, profile: None },
+            &ViewOpts { preload, chrome: false, transparent: true, private, visible: false, page: false, profile: Some(crate::app::UI_PROFILE.into()) },
         )
     }
 

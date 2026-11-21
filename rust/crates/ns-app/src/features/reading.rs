@@ -270,12 +270,10 @@ fn on_extracted(app: &mut App, d: &Value) {
         return;
     }
     let original = d["url"].as_str().filter(|u| !u.is_empty()).map(String::from).or_else(|| article["url"].as_str().map(String::from)).unwrap_or_default();
-    crate::wv2::allow_internal_once(&ViewKey::Tab(w, i), &reader_url());
-    if let Err(e) = v.load_url(&reader_url()) {
-        log::warn!("reader: open: {e}");
-        return;
-    }
+    let _ = v;
+    // Recorded first: the new view asks for the article as soon as it loads.
     app.ext.reading.reader.insert((w, i), Reader { original, article: article.clone() });
+    app.rebuild_tab_view(w, i, &reader_url(), crate::bridge::preload_for_page(&reader_url()));
 }
 
 fn probe(app: &App, w: u32, i: u32) {
