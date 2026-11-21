@@ -13,6 +13,7 @@ mod event;
 mod features;
 mod handlers;
 mod ipc;
+mod logging;
 mod netfilter;
 mod ops;
 mod overlays;
@@ -61,9 +62,9 @@ fn args() -> Args {
 }
 
 fn main() {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,wry=warn,tao=warn")).init();
     let args = args();
     let data_dir = if args.smoke { std::env::temp_dir().join(format!("northstar-smoke-{}", std::process::id())) } else { args.data_dir };
+    logging::init(&data_dir);
     log::info!("profile: {}", data_dir.display());
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();

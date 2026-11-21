@@ -529,6 +529,12 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let a = app.windows.get(&w).and_then(|x| x.active)?;
             let url = app.windows.get(&w).and_then(|x| x.tabs.get(&a)).map(|t| t.url.clone()).unwrap_or_default();
             smoke.check("picking an entry from the Back list goes there", url == fixture() && !app.overlay_visible(w, "ctxmenu"), &url);
+            let tail = call(app, target, w, "app:log-tail", vec![]);
+            smoke.check(
+                "Settings shows the app's log",
+                tail.as_str().map(|t| t.contains("[northstar] profile:") && t.contains("update:")).unwrap_or(false),
+                tail.as_str().map(|t| t.lines().last().unwrap_or("").to_string()).unwrap_or_default(),
+            );
             println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
             return Some(if smoke.failures.is_empty() { 0 } else { 1 });
         }
