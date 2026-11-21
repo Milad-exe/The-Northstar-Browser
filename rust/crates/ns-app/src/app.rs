@@ -541,20 +541,10 @@ impl App {
                     crate::handlers::run_action(self, target, from.window(), action);
                 }
             }
-            UserEvent::Download(from, url, path) => {
-                log::info!("download started {url} → {}", path.display());
-                if let Some(win) = self.windows.get(&from.window()) {
-                    win.emit("downloads-changed", &[json!({"url": url, "state": "progressing", "path": path.to_string_lossy()})]);
-                }
-            }
-            UserEvent::DownloadDone(from, url, path, ok) => {
-                if let Some(win) = self.windows.get(&from.window()) {
-                    win.emit(
-                        "downloads-changed",
-                        &[json!({"url": url, "state": if ok {"completed"} else {"interrupted"}, "path": path.map(|p| p.to_string_lossy().into_owned())})],
-                    );
-                }
-            }
+            // The panels area tracks downloads itself (features/panels) and
+            // emits `downloads-changed` with full records; these only log.
+            UserEvent::Download(_, url, path) => log::debug!("download started {url} → {}", path.display()),
+            UserEvent::DownloadDone(_, url, _, ok) => log::debug!("download finished {url} ok={ok}"),
             _ => {}
         }
     }
