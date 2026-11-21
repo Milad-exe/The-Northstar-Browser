@@ -92,6 +92,19 @@ fn percent_decode(s: &str) -> String {
 /// DOMPurify, vendored so a checkout without node_modules still has it.
 const PURIFY: &[u8] = include_bytes!("../assets/vendor/purify.min.js");
 
+/// A page whose CSP sets `default-src` (and no `connect-src`) would block the
+/// bridge's `fetch` to the IPC host; let that one origin through.
+fn allow_ipc(html: &str) -> Option<String> {
+    const KEY: &str = "Content-Security-Policy\" content=\"";
+    let at = html.find(KEY)? + KEY.len();
+    let end = at + html[at..].find('"')?;
+    let policy = &html[at..end];
+    if !policy.contains("default-src") || policy.contains("connect-src") {
+        return None;
+    }
+    Some(format!("{}connect-src http://nsipc.localhost; {}", &html[..at], &html[at..]))
+}
+
 pub fn serve(req: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let rel = percent_decode(req.uri().path());
     if rel.trim_start_matches('/') == "node_modules/dompurify/dist/purify.min.js" {
@@ -100,7 +113,17 @@ pub fn serve(req: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
             .body(Cow::Borrowed(PURIFY))
             .unwrap();
     }
-    match resolve(&rel).map(std::fs::read) {
+    let read = |p: PathBuf| {
+        std::fs::read(&p).map(|b| {
+            if rel.ends_with(".html") {
+                if let Some(h) = std::str::from_utf8(&b).ok().and_then(allow_ipc) {
+                    return h.into_bytes();
+                }
+            }
+            b
+        })
+    };
+    match resolve(&rel).map(read) {
         Some(Ok(bytes)) => Response::builder()
             .header("Content-Type", mime(&rel))
             .header("Cache-Control", "no-cache")
@@ -121,6 +144,16 @@ mod tests {
         assert!(resolve("renderer/../package.json").is_none());
         assert!(resolve("scripts/dev.js").is_none());
         assert!(resolve("renderer/Browser/index.html").is_some());
+    }
+    #[test]
+    fn ipc_allowed_through_strict_csp() {
+        let strict = r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'">"#;
+        assert_eq!(
+            allow_ipc(strict).unwrap(),
+            r#"<meta http-equiv="Content-Security-Policy" content="connect-src http://nsipc.localhost; default-src 'none'; script-src 'self'">"#
+        );
+        assert!(allow_ipc(r#"<meta http-equiv="Content-Security-Policy" content="object-src 'none'; script-src 'self';">"#).is_none());
+        assert!(allow_ipc("<p>no policy</p>").is_none());
     }
     #[test]
     fn internal_origin() {

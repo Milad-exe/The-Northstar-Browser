@@ -40,6 +40,7 @@ const TABLE: &[(Chord, &str)] = &[
     (c(true, false, false, b'F' as u32), "find"),
     (c(true, false, false, b'D' as u32), "bookmark"),
     (c(true, false, false, b'H' as u32), "history"),
+    (c(true, false, false, b'J' as u32), "downloads"),
     (c(true, true, false, b'A' as u32), "tab-search"),
     (c(true, true, false, b'S' as u32), "toggle-tab-bar-side"),
     (c(true, false, false, VK_OEM_5), "toggle-sidebar"),

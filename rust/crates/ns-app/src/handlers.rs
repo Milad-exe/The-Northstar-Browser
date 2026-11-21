@@ -650,6 +650,11 @@ fn run_action_inner(app: &mut App, target: &Target, w: u32, action: &str) {
                 tab_command(app, w, a, match action { "back" => "goBack", "forward" => "goForward", _ => "reload" });
             }
         }
+        "downloads" => {
+            if let Some(win) = app.windows.get(&w) {
+                win.emit("downloads:shortcut-open", &[]);
+            }
+        }
         "history" => {
             app.create_tab(w, "history", TabOpts { active: true, ..Default::default() });
         }

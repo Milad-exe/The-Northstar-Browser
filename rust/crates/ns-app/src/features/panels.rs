@@ -1,4 +1,18 @@
-//! Feature area: panels. See features/mod.rs for the hook contract.
+//! Feature area: panels — downloads, find in page, site info, permissions,
+//! the web page context menu, the tab hover card and page actions.
+//! See features/mod.rs for the hook contract.
+
+mod com;
+mod ctx;
+mod downloads;
+mod find;
+mod menu_rows;
+mod perms;
+mod popups;
+mod siteinfo;
+mod util;
+
+use std::collections::HashMap;
 
 use crate::{
     app::{App, Target},
@@ -8,24 +22,90 @@ use crate::{
 
 /// Per-process state for this area (lives at `app.ext.panels`).
 #[derive(Default)]
-pub struct State {}
+pub struct State {
+    downloads: downloads::Downloads,
+    find: HashMap<u32, find::Find>,
+    site: HashMap<u32, siteinfo::Site>,
+    perms: perms::Perms,
+    menu: HashMap<u32, ctx::Owner>,
+    hover: HashMap<u32, popups::Hover>,
+    thumbs: popups::Thumbs,
+}
 
 /// Answer a channel this area owns, or `None` to let others try.
-pub fn route(_app: &mut App, _target: &Target, _call: &Call) -> Option<Reply> {
-    None
+pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
+    match call.channel.as_str() {
+        // Observed, not answered: the shell still handles these.
+        "window-click" | "content-view-click" => {
+            siteinfo::note_click_away(app, call.from.window());
+            None
+        }
+        "switchTab" if matches!(call.from, ViewKey::Chrome(_)) => {
+            popups::capture_active(app, call.from.window());
+            None
+        }
+        _ => downloads::route(app, call)
+            .or_else(|| find::route(app, call))
+            .or_else(|| siteinfo::route(app, call))
+            .or_else(|| perms::route(app, call))
+            .or_else(|| ctx::route(app, target, call))
+            .or_else(|| popups::route(app, call)),
+    }
 }
 
 /// Every non-IPC event, just before the shell handles it.
-pub fn on_event(_app: &mut App, _target: &Target, _ev: &UserEvent) {}
+pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
+    match ev {
+        UserEvent::Feature("panels", kind, d) => match kind.as_str() {
+            "dl-start" | "dl-progress" | "dl-state" => downloads::on_feature(app, kind, d),
+            "find-result" | "find-js" => find::on_feature(app, kind, d),
+            "site-cookies" => siteinfo::on_cookies(app, d),
+            "perm-request" => perms::on_request(app, d),
+            "perm-anchor" => {
+                let w = d["w"].as_u64().unwrap_or(0) as u32;
+                perms::present(app, w, d["id"].as_u64().unwrap_or(0), &d["at"]);
+            }
+            "ctx-request" => ctx::on_request(app, d),
+            "thumb" => popups::on_thumb(app, d),
+            other => log::debug!("panels: unknown event {other}"),
+        },
+        UserEvent::Shortcut(from, chord) if crate::shortcuts::action_for(chord) == Some("find") => {
+            find::open(app, from.window());
+        }
+        UserEvent::LoadStarted(key @ ViewKey::Tab(..), _) => perms::on_navigate(app, key),
+        UserEvent::LoadFinished(ViewKey::Overlay(w, name), _) if name == "siteinfo" => siteinfo::on_loaded(app, *w),
+        _ => {}
+    }
+}
 
 /// A view was just built (tab, chrome or overlay) — attach WebView2 hooks here.
-pub fn on_view_created(_app: &mut App, _key: &ViewKey) {}
+pub fn on_view_created(app: &mut App, key: &ViewKey) {
+    if let ViewKey::Tab(w, i) = key {
+        if let Some(v) = app.windows.get(w).and_then(|x| x.tabs.get(i)).and_then(|t| t.view.as_ref()) {
+            com::attach_tab(v, *w, *i, app.proxy.clone());
+        }
+    }
+}
 
 /// A window's chrome finished loading (before its first tab is made).
 pub fn on_window_ready(_app: &mut App, _target: &Target, _w: u32) {}
 
 /// Roughly once a second, on the UI thread.
-pub fn on_tick(_app: &mut App, _target: &Target) {}
+pub fn on_tick(app: &mut App, _target: &Target) {
+    find::tick(app);
+    perms::tick(app);
+    ctx::tick(app);
+    downloads::forget_private_if_idle(app);
+    let windows = &app.windows;
+    let p = &mut app.ext.panels;
+    p.site.retain(|w, _| windows.contains_key(w));
+    p.hover.retain(|w, _| windows.contains_key(w));
+    p.thumbs.0.retain(|(w, i), _| windows.get(w).map(|x| x.tabs.contains_key(i)).unwrap_or(false));
+}
 
 /// The app is quitting: flush anything pending.
-pub fn on_quit(_app: &mut App) {}
+pub fn on_quit(app: &mut App) {
+    if app.ext.panels.downloads.has_active() {
+        log::info!("panels: quitting with downloads in progress");
+    }
+}
