@@ -154,9 +154,10 @@ pub fn on_feature(app: &mut App, kind: &str, d: &Value) {
                 return;
             }
             let count = d["count"].as_i64().unwrap_or(0).max(0);
-            // The engine reports a 0-based index (-1 = none); the bar shows 1-based.
+            // The engine's index is 1-based (-1 = no active match), like the bar's.
             let active = d["active"].as_i64().unwrap_or(-1);
-            let shown = if count == 0 { 0 } else { (active + 1).clamp(0, count) };
+            let shown = if count == 0 { 0 } else { active.clamp(0, count) };
+            log::debug!("find: active {active} of {count}");
             app.overlay_emit(w, "find", "find-matches-updated", vec![json!(shown), json!(count)]);
         }
         "find-js" => {
