@@ -117,6 +117,22 @@ fn media_fixture() -> String {
     crate::assets::url("__ns/fixtures/media.html")
 }
 
+/// Serve one HTML page on a local port (an ordinary web origin); returns its URL.
+fn serve_page(html: &'static str) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}/page.html", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten().take(8) {
+            let mut req = [0u8; 2048];
+            let _ = stream.read(&mut req);
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", html.len());
+            let _ = stream.write_all(html.as_bytes());
+        }
+    });
+    url
+}
+
 /// Serve one PNG icon on a local port; returns its URL.
 fn serve_icon() -> String {
     use std::io::{Read, Write};
@@ -643,6 +659,25 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         42 => {
             let saved = app.state.get("sidebarWidth");
             smoke.check("a released drag ends and keeps the width", !crate::features::resize::is_dragging(app, w) && saved.is_number(), &saved);
+            // A web page may not navigate itself onto an internal page.
+            let page = serve_page(
+                "<!doctype html><title>Plain page</title><script>setTimeout(() => { location.href = 'http://northstar.localhost/renderer/Settings/index.html'; }, 300);</script>",
+            );
+            smoke.media_from = app.create_tab(w, &page, TabOpts { active: true, ..Default::default() });
+            schedule(app, 43, 2500);
+        }
+        43 => {
+            let a = smoke.media_from?;
+            let live = app.windows.get(&w).and_then(|x| x.tabs.get(&a)).and_then(|t| t.view.as_ref()).and_then(|v| v.url().ok()).unwrap_or_default();
+            smoke.check("a web page cannot navigate itself onto an internal page", live.starts_with("http://127.0.0.1"), &live);
+            // The browser itself may still open one in that tab.
+            app.load_in_tab(w, a, "history");
+            schedule(app, 44, 2000);
+        }
+        44 => {
+            let a = smoke.media_from?;
+            let live = app.windows.get(&w).and_then(|x| x.tabs.get(&a)).and_then(|t| t.view.as_ref()).and_then(|v| v.url().ok()).unwrap_or_default();
+            smoke.check("the browser's own load of an internal page still goes", live.contains("/renderer/History/"), &live);
             println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
             return Some(if smoke.failures.is_empty() { 0 } else { 1 });
         }

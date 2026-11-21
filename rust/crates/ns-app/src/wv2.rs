@@ -224,6 +224,70 @@ pub fn attach_keys(
     Ok(())
 }
 
+thread_local! {
+    /// Internal pages the browser itself is about to load in a page view,
+    /// by view key (one navigation each).
+    static ALLOW_INTERNAL: std::cell::RefCell<std::collections::HashMap<String, String>> = Default::default();
+}
+
+/// The browser is about to load internal `url` in page view `key`.
+pub fn allow_internal_once(key: &ViewKey, url: &str) {
+    ALLOW_INTERNAL.with(|m| m.borrow_mut().insert(key.encode(), url.to_string()));
+}
+
+/// Whether a page view may start a new-document navigation to `target`.
+/// Internal pages carry trusted IPC, so a web page must not navigate itself
+/// (or be scripted) onto one — the counterpart of Electron's block on web →
+/// file:// navigation. The browser's own loads are allowed once; history
+/// steps and reloads go where the user already was.
+pub fn internal_nav_allowed(target: &str, current: &str, new_document: bool, allowed: Option<&str>) -> bool {
+    if !crate::assets::is_internal(target) || !new_document {
+        return true;
+    }
+    if allowed.is_some_and(|a| target.starts_with(a.split('#').next().unwrap_or(a))) {
+        return true;
+    }
+    current.is_empty() || current == "about:blank" || crate::assets::is_internal(current)
+}
+
+/// Guard a page view against navigating onto internal pages by itself.
+pub fn attach_internal_guard(view: &WebView, key: ViewKey) -> windows::core::Result<()> {
+    use webview2_com::NavigationStartingEventHandler;
+    let mut token = 0i64;
+    unsafe {
+        view.webview().add_NavigationStarting(
+            &NavigationStartingEventHandler::create(Box::new(move |sender, args| {
+                let (Some(wv), Some(args)) = (sender, args) else { return Ok(()) };
+                let mut uri = PWSTR::null();
+                args.Uri(&mut uri)?;
+                let target = take_pwstr(uri);
+                if !crate::assets::is_internal(&target) {
+                    return Ok(());
+                }
+                let new_document = match args.cast::<ICoreWebView2NavigationStartingEventArgs3>() {
+                    Ok(a3) => {
+                        let mut kind = COREWEBVIEW2_NAVIGATION_KIND::default();
+                        a3.NavigationKind(&mut kind)?;
+                        kind == COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT
+                    }
+                    Err(_) => true,
+                };
+                let mut src = PWSTR::null();
+                wv.Source(&mut src)?;
+                let current = take_pwstr(src);
+                let allowed = ALLOW_INTERNAL.with(|m| m.borrow_mut().remove(&key.encode()));
+                if !internal_nav_allowed(&target, &current, new_document, allowed.as_deref()) {
+                    log::warn!("blocked a web page's navigation to an internal page: {target}");
+                    args.SetCancel(true)?;
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+    }
+    Ok(())
+}
+
 /// Lift a child view above its siblings (overlays over pages).
 pub fn raise(view: &WebView) {
     let hwnd: HWND = view.hwnd();
@@ -284,6 +348,18 @@ pub fn stop(view: &WebView) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn web_pages_cannot_navigate_onto_internal_pages() {
+        use super::internal_nav_allowed as ok;
+        let settings = "http://northstar.localhost/renderer/Settings/index.html";
+        assert!(!ok(settings, "https://evil.example/", true, None), "a web page scripting its way in");
+        assert!(ok(settings, "https://example.com/", true, Some(settings)), "the browser's own load");
+        assert!(ok(settings, "https://example.com/", false, None), "Back to where the user was");
+        assert!(ok(settings, "about:blank", true, None), "a fresh view");
+        assert!(ok(settings, "http://northstar.localhost/renderer/NewTab/index.html", true, None), "internal to internal");
+        assert!(ok("https://example.com/", "https://evil.example/", true, None), "web to web is not this guard's business");
+        assert!(!ok(settings, "https://evil.example/", true, Some("http://northstar.localhost/renderer/History/index.html")), "an allowance is for its own page");
+    }
     #[test]
     fn base64() {
         assert_eq!(super::b64(b"Man"), "TWFu");

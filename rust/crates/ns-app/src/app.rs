@@ -203,6 +203,9 @@ impl App {
             if let Err(e) = wv2::attach_page(&view, key.clone(), proxy.clone()) {
                 log::warn!("page events: {e}");
             }
+            if let Err(e) = wv2::attach_internal_guard(&view, key.clone()) {
+                log::warn!("internal-page guard: {e}");
+            }
         }
         Ok(view)
     }
@@ -435,6 +438,7 @@ impl App {
         if needs_rebuild {
             self.rebuild_tab_view(w, idx, &url, preload);
         } else if let Some(v) = self.windows.get(&w).and_then(|win| win.tabs.get(&idx)).and_then(|t| t.view.as_ref()) {
+            wv2::allow_internal_once(&ViewKey::Tab(w, idx), &url);
             if let Err(e) = v.load_url(&url) {
                 log::warn!("load {url}: {e}");
             }

@@ -125,6 +125,8 @@ pub fn serve(req: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         return Response::builder()
             .header("Content-Type", mime(&rel))
             .header("Cache-Control", "no-cache")
+            .header("Content-Security-Policy", "frame-ancestors 'none'")
+            .header("X-Frame-Options", "DENY")
             .body(Cow::Borrowed(*bytes))
             .unwrap();
     }
@@ -142,6 +144,9 @@ pub fn serve(req: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         Some(Ok(bytes)) => Response::builder()
             .header("Content-Type", mime(&rel))
             .header("Cache-Control", "no-cache")
+            // Internal pages carry trusted IPC: no web page may frame one.
+            .header("Content-Security-Policy", "frame-ancestors 'none'")
+            .header("X-Frame-Options", "DENY")
             .body(Cow::Owned(bytes))
             .unwrap(),
         _ => {

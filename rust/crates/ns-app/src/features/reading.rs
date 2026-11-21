@@ -270,6 +270,7 @@ fn on_extracted(app: &mut App, d: &Value) {
         return;
     }
     let original = d["url"].as_str().filter(|u| !u.is_empty()).map(String::from).or_else(|| article["url"].as_str().map(String::from)).unwrap_or_default();
+    crate::wv2::allow_internal_once(&ViewKey::Tab(w, i), &reader_url());
     if let Err(e) = v.load_url(&reader_url()) {
         log::warn!("reader: open: {e}");
         return;
