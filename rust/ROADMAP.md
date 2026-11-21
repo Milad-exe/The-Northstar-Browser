@@ -41,7 +41,7 @@ user benefit. Everything that Electron's main process did is Rust.
 | M4 | Overlays & pages: app menu, context menus (chrome + page), downloads, find, site info, permissions, hover card, page actions; NTP / History / Bookmarks / Settings | done (`features/panels`, `features/looks`) |
 | M5 | Theming: derivation, per-space themes, CSS on every surface, theme panel, colour scheme | done (`features/looks`) |
 | M6 | Privacy: request filtering, HTTPS upgrade, param stripping, privacy headers, private windows | done (`netfilter.rs` + ns-shield) |
-| M7 | Extras: split view (basic), zoom, mute, DevTools, packaging; glance, reader view, picture-in-picture; focus mode + short-form blocker; mini media player; import from Chromium-family browsers and Firefox; self-update | done, plus compact mode's edge peek (`features/peek`), (`features/reading`, `features/focus`, `features/mini`, `features/update`, `ns-store::browser_import`) |
+| M7 | Extras: split view (basic), zoom, mute, DevTools, packaging; glance, reader view, picture-in-picture; focus mode + short-form blocker; mini media player; import from Chromium-family browsers and Firefox; self-update; compact mode's edge peek | done (`features/reading`, `features/focus`, `features/mini`, `features/update`, `features/peek`, `ns-store::browser_import`) |
 
 ## Known gaps (engine-bound)
 
