@@ -8,6 +8,8 @@ const ZOOM_STEPS: &[f64] = &[0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.
 
 impl App {
     pub fn close_window(&mut self, w: u32) {
+        // The session snapshot / recently-closed record needs the tabs.
+        crate::features::session::on_window_closing(self, w);
         if let Some(win) = self.windows.remove(&w) {
             drop(win);
         }
