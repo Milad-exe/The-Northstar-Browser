@@ -21,6 +21,8 @@ use crate::{
 #[derive(Default)]
 pub struct State {
     rt: theme::Runtime,
+    /// The first-run import offer was considered this run.
+    import_checked: bool,
 }
 
 /// Answer a channel this area owns, or `None` to let others try.
@@ -33,6 +35,11 @@ pub fn route(app: &mut App, _target: &Target, call: &Call) -> Option<Reply> {
 
 /// Every non-IPC event, just before the shell handles it.
 pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
+    if let UserEvent::Feature("looks", kind, d) = ev {
+        if kind == "import-prompt" {
+            import_prompt(app, d);
+        }
+    }
     theme::sync_spaces(app);
     if let UserEvent::LoadFinished(key, _) = ev {
         // A fresh document: whatever was on the last one is gone.
@@ -51,7 +58,31 @@ pub fn on_view_created(app: &mut App, key: &ViewKey) {
 }
 
 /// A window's chrome finished loading (before its first tab is made).
-pub fn on_window_ready(_app: &mut App, _target: &Target, _w: u32) {}
+pub fn on_window_ready(app: &mut App, _target: &Target, w: u32) {
+    // First launch: open Settings > Import once, the way other browsers offer
+    // import — only if there is another browser to import from. Detection
+    // reads other browsers' files, so it runs off the UI thread.
+    if app.smoke || app.ext.looks.import_checked || app.state.get("importPrompted").as_bool() == Some(true) {
+        return;
+    }
+    app.ext.looks.import_checked = true;
+    let proxy = app.proxy.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1400));
+        let found = ns_store::browser_import::sources().len();
+        crate::app::post(&proxy, UserEvent::Feature("looks", "import-prompt".into(), serde_json::json!({"w": w, "found": found})));
+    });
+}
+
+fn import_prompt(app: &mut App, d: &serde_json::Value) {
+    if d["found"].as_u64().unwrap_or(0) > 0 {
+        let w = d["w"].as_u64().map(|x| x as u32).filter(|w| app.windows.contains_key(w)).or_else(|| app.windows.keys().next().copied());
+        if let Some(w) = w {
+            app.create_tab(w, "settings/import", crate::app::TabOpts { active: true, ..Default::default() });
+        }
+    }
+    app.state.set("importPrompted", serde_json::json!(true));
+}
 
 /// Roughly once a second, on the UI thread.
 pub fn on_tick(app: &mut App, _target: &Target) {

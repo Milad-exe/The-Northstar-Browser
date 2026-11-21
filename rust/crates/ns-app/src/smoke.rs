@@ -320,6 +320,39 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let active = app.windows.get(&w).and_then(|x| x.active);
             smoke.check("the mini player's go-to returns to the media tab", active == Some(media) && !app.overlay_visible(w, "miniplayer"), format!("{active:?}"));
             call(app, target, w, "removeTab", vec![json!(media)]);
+            // Import from another browser, against a stand-in Edge profile
+            // (never the machine's real browsers).
+            let root = app.state.data_dir.join("import-fixture");
+            let prof = root.join("local").join("Microsoft").join("Edge").join("User Data").join("Default");
+            let _ = std::fs::create_dir_all(&prof);
+            let _ = std::fs::write(
+                prof.join("Bookmarks"),
+                r#"{"roots":{"bookmark_bar":{"children":[{"type":"url","name":"Smoke One","url":"https://one.example/"},{"type":"folder","name":"Reading","children":[{"type":"url","name":"Smoke Two","url":"https://two.example/"}]}]},"other":{"children":[]}}}"#,
+            );
+            std::env::set_var("NORTHSTAR_IMPORT_ROOT", &root);
+            let list = call(app, target, w, "import-wizard:sources", vec![]);
+            let first = list.get(0).cloned().unwrap_or_default();
+            smoke.check(
+                "import finds the other browser, without paths",
+                list.as_array().map(|a| a.len()) == Some(1) && first["browser"] == "Microsoft Edge" && first["bookmarks"] == 2 && !list.to_string().contains("User Data"),
+                &list,
+            );
+            let r = call(app, target, w, "import-wizard:run", vec![first["id"].clone(), json!(["bookmarks"])]);
+            let all = call(app, target, w, "bookmarks-get", vec![]);
+            let folder = all.as_array().map(|a| a.iter().any(|b| b["title"] == "Imported from Microsoft Edge")).unwrap_or(false);
+            smoke.check("import brings the bookmarks over in their own folder", r["ok"] == true && r["bookmarks"] == 2 && folder, &r);
+            app.create_tab(w, "settings/import", TabOpts { active: true, ..Default::default() });
+            schedule(app, 21, 3000);
+        }
+        21 => {
+            let a = app.windows.get(&w).and_then(|x| x.active)?;
+            probe_tab(app, w, a, "import-page", "(document.getElementById('imp-trigger').click(), document.getElementById('imp-list').textContent.includes('Microsoft Edge'))");
+            schedule(app, 22, 700);
+        }
+        22 => {
+            shot(app, w, "10-import");
+            let v = probe_value(smoke, "import-page").cloned().unwrap_or_default();
+            smoke.check("Settings > Import lists the browser", v == json!(true), &v);
             println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
             return Some(if smoke.failures.is_empty() { 0 } else { 1 });
         }

@@ -13,6 +13,7 @@
 #![recursion_limit = "256"]
 
 pub mod bookmarks;
+pub mod browser_import;
 pub mod containers;
 pub mod crypto;
 pub mod electron_import;

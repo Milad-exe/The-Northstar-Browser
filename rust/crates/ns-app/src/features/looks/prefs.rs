@@ -194,8 +194,8 @@ pub fn route(app: &mut App, call: &Call) -> Option<Reply> {
         "extensions-open-store" | "extensions-remove" | "extensions-set-enabled" | "extensions-open-options" => Ok(json!(false)),
 
         // ── Import from another browser ──────────────────────────────────────
-        "import-wizard:sources" => Ok(json!([])),
-        "import-wizard:run" => Ok(json!({"ok": false, "error": "not-found"})),
+        "import-wizard:sources" => Ok(import_sources()),
+        "import-wizard:run" => Ok(import_run(app, w, call.str(0), call.arg(1))),
 
         // ── Settings with side effects here ──────────────────────────────────
         "settings-set" => {
@@ -249,6 +249,81 @@ fn persist_engines(app: &mut App) {
     app.state.set("customEngines", custom);
     let list = app.state.engines();
     theme::broadcast(app, "engines-changed", &[list]);
+}
+
+// ── Import from another browser (ipc/import-wizard.js) ───────────────────
+
+/// Each detected browser profile, without on-disk paths, with the browser's
+/// own icon where its program can be found.
+fn import_sources() -> Value {
+    use std::{collections::HashMap, sync::Mutex};
+    static ICONS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+    let list = ns_store::browser_import::sources();
+    let mut icons = ICONS.lock().unwrap_or_else(|e| e.into_inner());
+    let icons = icons.get_or_insert_with(HashMap::new);
+    let out: Vec<Value> = list
+        .iter()
+        .map(|s| {
+            let icon = icons
+                .entry(s.browser.clone())
+                .or_insert_with(|| ns_store::browser_import::browser_exe(&s.browser).map(|p| crate::capture::exe_icon_data_url(&p)).unwrap_or_default())
+                .clone();
+            let mut v = s.public();
+            v["icon"] = json!(icon);
+            v
+        })
+        .collect();
+    json!(out)
+}
+
+/// Import the chosen types (⊆ bookmarks, history, engines) from one source
+/// into the sender's space.
+fn import_run(app: &mut App, w: u32, id: &str, types: &Value) -> Value {
+    use ns_store::browser_import as imp;
+    let Some(src) = imp::find(id) else { return json!({"ok": false, "error": "not-found"}) };
+    let mut want: Vec<&str> = types.as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    if want.is_empty() {
+        want = vec!["bookmarks", "history"];
+    }
+    let space = app.windows.get(&w).map(|x| x.workspace.clone()).unwrap_or_else(|| "1".into());
+    let mut result = json!({"ok": true, "browser": src.browser});
+    let fail = |what: &str, e: String| {
+        log::warn!("import: {what} from {}: {e}", src.browser);
+        json!({"ok": false, "error": "read-failed"})
+    };
+    if want.contains(&"bookmarks") {
+        let tree = match imp::bookmarks_of(&src) {
+            Ok(t) => t,
+            Err(e) => return fail("bookmarks", e),
+        };
+        let n = app.state.store.bookmarks_for(&space).import_tree(&format!("Imported from {}", src.browser), &tree);
+        result["bookmarks"] = json!(n);
+        theme::broadcast(app, "bookmarks-changed", &[]);
+    }
+    if want.contains(&"history") {
+        let entries = match imp::history_of(&src, 10_000) {
+            Ok(e) => e,
+            Err(e) => return fail("history", e),
+        };
+        let n = app.state.store.history_for(&space).import_entries(&entries, None);
+        result["history"] = json!(n);
+    }
+    if want.contains(&"engines") {
+        let mut n = 0;
+        for e in imp::engines_of(&src) {
+            let input = EngineInput { id: None, name: e.name, keyword: Some(e.keyword).filter(|k| !k.is_empty()), url: e.url, suggest: None };
+            match app.state.engines.upsert(input) {
+                Ok(_) => n += 1,
+                Err(err) => log::debug!("import: skip engine: {err}"),
+            }
+        }
+        result["engines"] = json!(n);
+        if n > 0 {
+            persist_engines(app);
+        }
+    }
+    log::info!("import: from {} → {result}", src.browser);
+    result
 }
 
 // ── Spell check ──────────────────────────────────────────────────────────────
