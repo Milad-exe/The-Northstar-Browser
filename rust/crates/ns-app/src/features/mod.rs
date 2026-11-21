@@ -13,8 +13,10 @@
 //! - `nav`     — each tab's back/forward history, kept across restarts
 //! - `peek`    — compact mode's sidebar peek from the window's left edge
 //! - `resize`  — the sidebar edge drag, driven from the real cursor
+//! - `extensions` — Chrome extensions in the web profiles (no toolbar host)
 //! - `reading` — glance previews, reader view, picture-in-picture
 
+pub mod extensions;
 pub mod focus;
 pub mod library;
 pub mod mini;
@@ -46,12 +48,14 @@ pub struct Ext {
     pub nav: nav::State,
     pub peek: peek::State,
     pub resize: resize::State,
+    pub extensions: extensions::State,
 }
 
 pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
     // Focus and mini go first: they observe `settings-set` without answering it.
     peek::route(app, target, call)
         .or_else(|| resize::route(app, target, call))
+        .or_else(|| extensions::route(app, target, call))
         .or_else(|| focus::route(app, target, call))
         .or_else(|| mini::route(app, target, call))
         .or_else(|| update::route(app, target, call))
@@ -75,6 +79,7 @@ pub fn on_event(app: &mut App, target: &Target, ev: &UserEvent) {
     nav::on_event(app, target, ev);
     peek::on_event(app, target, ev);
     resize::on_event(app, target, ev);
+    extensions::on_event(app, target, ev);
 }
 
 /// After the shell has handled any event or IPC call.
@@ -92,6 +97,7 @@ pub fn on_view_created(app: &mut App, key: &ViewKey) {
     session::on_view_created(app, key);
     nav::on_view_created(app, key);
     reading::on_view_created(app, key);
+    extensions::on_view_created(app, key);
 }
 
 pub fn on_window_ready(app: &mut App, target: &Target, w: u32) {

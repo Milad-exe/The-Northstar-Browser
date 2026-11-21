@@ -25,6 +25,9 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 rfd = "0.18"
 sha2 = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+rsa = { version = "0.9", default-features = false, features = ["std", "sha2"] }
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "pkcs8", "std", "alloc"] }
+base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"

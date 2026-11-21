@@ -183,10 +183,6 @@ pub fn route(app: &mut App, call: &Call) -> Option<Reply> {
         }
         "clear-browsing-data" => Ok(clear_browsing_data(app, call.arg(0))),
 
-        // ── Extensions (not supported by this engine host) ───────────────────
-        "extensions-list" => Ok(json!([])),
-        "extensions-add" | "extensions-install-id" => Ok(json!({"ok": false, "error": "Extensions are not available in this build."})),
-        "extensions-open-store" | "extensions-remove" | "extensions-set-enabled" | "extensions-open-options" => Ok(json!(false)),
 
         // ── Import from another browser ──────────────────────────────────────
         "import-wizard:sources" => Ok(import_sources()),

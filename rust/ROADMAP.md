@@ -45,9 +45,7 @@ user benefit. Everything that Electron's main process did is Rust.
 
 ## Known gaps (engine-bound)
 
-- **Chrome Web Store extensions**: WebView2 can load *unpacked* extensions per
-  profile (`AddBrowserExtension`) but has no `chrome.*` host for browser
-  actions/side panels; the store flow and `<browser-action-list>` are out.
+- **Extensions: no toolbar host**: extensions run (content scripts, request blocking, background workers) in the web profiles via `AddBrowserExtension`, installed from a folder, a .crx/.zip, or a store id/link in Settings (signatures checked, ids bound to the signing key). WebView2 has no host for toolbar buttons, popups or side panels, and the store page's own "Add" button does nothing; internal pages run in their own extension-free profile.
 - **Widevine**: WebView2 plays PlayReady; the castlabs Widevine/VMP signing
   path has no equivalent.
 - **declarativeNetRequest / per-extension proxies**: Electron-extension-only.
@@ -61,6 +59,6 @@ user benefit. Everything that Electron's main process did is Rust.
 - `cargo test --workspace` — pure crates carry the unit vectors ported from
   `tests/unit.js` (theme derivation, URL rules, omnibox ranking, nav history).
 - `cargo run -p ns-app -- --smoke` — boots a window, drives tabs, overlays,
-  the shield and themes through the real IPC path (65 checks) and exits
+  the shield and themes through the real IPC path (71 checks) and exits
   non-zero on any failure. `NORTHSTAR_SHOTS=<dir>` also saves screenshots.
 - `powershell -File package.ps1` — portable release in `rust/dist/Northstar`, plus the updater's release assets (`Northstar-native-win-x64.zip` + `.sha256`).

@@ -129,11 +129,16 @@ fn serve_page(html: &'static str) -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let url = format!("http://{}/page.html", listener.local_addr().unwrap());
     std::thread::spawn(move || {
-        for mut stream in listener.incoming().flatten().take(32) {
-            let mut req = [0u8; 2048];
-            let _ = stream.read(&mut req);
-            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", html.len());
-            let _ = stream.write_all(html.as_bytes());
+        // Lives for the whole run: every step's tabs (and their favicon asks)
+        // hit it. One thread per connection: the engine opens spare preconnect
+        // sockets that never send a request, and one would block the rest.
+        for mut stream in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut req = [0u8; 2048];
+                let _ = stream.read(&mut req);
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", html.len());
+                let _ = stream.write_all(html.as_bytes());
+            });
         }
     });
     url
@@ -152,11 +157,15 @@ fn serve_icon() -> String {
         wr.write_image_data(&[200, 30, 30, 255]).unwrap();
     }
     std::thread::spawn(move || {
-        for mut stream in listener.incoming().flatten().take(4) {
-            let mut req = [0u8; 2048];
-            let _ = stream.read(&mut req);
-            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", png_bytes.len());
-            let _ = stream.write_all(&png_bytes);
+        let png_bytes = std::sync::Arc::new(png_bytes);
+        for mut stream in listener.incoming().flatten() {
+            let png_bytes = png_bytes.clone();
+            std::thread::spawn(move || {
+                let mut req = [0u8; 2048];
+                let _ = stream.read(&mut req);
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", png_bytes.len());
+                let _ = stream.write_all(&png_bytes);
+            });
         }
     });
     url
@@ -708,6 +717,79 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let page = smoke.web_page.clone().unwrap_or_default();
             let (url, ui) = app.windows.get(&w).and_then(|x| x.tabs.get(&n)).map(|t| (t.url.clone(), t.ui)).unwrap_or_default();
             smoke.check("leaving the new-tab page for a site moves the tab to a web view", url == page && !ui, format!("{url} ui={ui}"));
+            // Extensions: a content script on <all_urls> runs on web pages and
+            // never on the browser's own pages.
+            let ext = app.state.data_dir.join("smoke-ext");
+            let _ = std::fs::create_dir_all(&ext);
+            let _ = std::fs::write(
+                ext.join("manifest.json"),
+                r#"{"manifest_version": 3, "name": "Smoke Marker", "version": "1.0", "description": "Marks pages it runs on.", "content_scripts": [{"matches": ["<all_urls>"], "js": ["cs.js"], "run_at": "document_end"}]}"#,
+            );
+            let _ = std::fs::write(ext.join("cs.js"), "document.documentElement.dataset.nsext = '1';");
+            let t = app.create_tab(w, &page, TabOpts { active: true, ..Default::default() })?;
+            smoke.media_from = Some(t);
+            schedule(app, 47, 2500);
+        }
+        47 => {
+            let r = call(app, target, w, "extensions-add", vec![json!("unpacked")]);
+            let listed = call(app, target, w, "extensions-list", vec![]);
+            smoke.check(
+                "an unpacked extension installs and is listed",
+                r["ok"] == true && listed[0]["name"] == "Smoke Marker",
+                &r,
+            );
+            schedule(app, 48, 2500);
+        }
+        48 => {
+            // The engine has the extension by now (adding is asynchronous): a
+            // reload loads the page with it in place.
+            let t = smoke.media_from?;
+            if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&t)).and_then(|x| x.view.as_ref()) {
+                let _ = v.reload();
+            }
+            schedule(app, 51, 2500);
+        }
+        51 => {
+            let t = smoke.media_from?;
+            probe_tab(app, w, t, "ext-web", "document.documentElement.dataset.nsext || ''");
+            let n = app.create_tab(w, "home", TabOpts { active: true, ..Default::default() })?;
+            smoke.media_tab = Some(n);
+            schedule(app, 49, 2000);
+        }
+        49 => {
+            let n = smoke.media_tab?;
+            probe_tab(app, w, n, "ext-ui", "document.documentElement.dataset.nsext || ''");
+            schedule(app, 50, 700);
+        }
+        50 => {
+            shot(app, w, "12-extension-isolation");
+            let web = probe_value(smoke, "ext-web").cloned().unwrap_or_default();
+            let ui = probe_value(smoke, "ext-ui").cloned().unwrap_or_default();
+            smoke.check("an extension's content script runs on web pages", web == json!("1"), &web);
+            smoke.check("and never on the browser's own pages", ui == json!(""), &ui);
+            let listed = call(app, target, w, "extensions-list", vec![]);
+            let id = listed[0]["id"].as_str().unwrap_or("").to_string();
+            smoke.check("the engine's id is recorded", id.len() == 32, &id);
+            call(app, target, w, "extensions-remove", vec![json!(id)]);
+            let after = call(app, target, w, "extensions-list", vec![]);
+            smoke.check("removing an extension takes it off the list", after.as_array().map(|a| a.is_empty()).unwrap_or(false), &after);
+            schedule(app, 52, 2000);
+        }
+        52 => {
+            let t = smoke.media_from?;
+            if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&t)).and_then(|x| x.view.as_ref()) {
+                let _ = v.reload();
+            }
+            schedule(app, 53, 2500);
+        }
+        53 => {
+            let t = smoke.media_from?;
+            probe_tab(app, w, t, "ext-gone", "document.documentElement.dataset.nsext || ''");
+            schedule(app, 54, 700);
+        }
+        54 => {
+            let v = probe_value(smoke, "ext-gone").cloned().unwrap_or_default();
+            smoke.check("a removed extension no longer runs", v == json!(""), &v);
             println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
             return Some(if smoke.failures.is_empty() { 0 } else { 1 });
         }
