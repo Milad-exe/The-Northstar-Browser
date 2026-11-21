@@ -19,6 +19,29 @@ pub fn profile_name(jar: &str) -> String {
     format!("ns-{body}")
 }
 
+/// The WebView2 profile of container `id`'s jar — the same one a space bound
+/// to that container uses (`jar_of` → `c:<id>`), so they share sign-ins.
+pub fn container_profile(id: &str) -> String {
+    profile_name(&format!("c:{id}"))
+}
+
+/// Open `url` in a new tab on container `id`'s jar; a container that is gone
+/// gives way to a fresh one for the site (ipc/tabs.js tab:openInContainer).
+pub fn open_in_container(app: &mut App, w: u32, id: Option<&str>, url: &str) -> Option<u32> {
+    let url = ns_core::url_security::sanitize_url(Some(url));
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return None;
+    }
+    let space = app.windows.get(&w).map(|x| x.workspace.clone()).unwrap_or_else(|| "1".into());
+    let id = match id.filter(|i| app.state.store.containers.meta(i).is_some()) {
+        Some(i) => i.to_string(),
+        None => app.state.store.containers.instance_for_host(&url, &space).id,
+    };
+    let opener = app.windows.get(&w).and_then(|x| x.active);
+    let opts = crate::app::TabOpts { active: true, opener, profile: Some(container_profile(&id)), container: Some(id), ..Default::default() };
+    app.create_tab(w, &url, opts)
+}
+
 /// Recompute space → profile for every space, and (once) hand the shell the
 /// lookup it uses when it builds a tab view.
 pub fn install_profiles(app: &mut App) {
@@ -122,6 +145,10 @@ fn patch_of(v: &Value) -> ProfilePatch {
 
 pub fn route(app: &mut App, _target: &Target, call: &Call, w: u32) -> Option<Reply> {
     let r = match call.channel.as_str() {
+        "tab:openInContainer" => {
+            let id = call.arg(0).as_str().map(String::from).or_else(|| call.arg(0).as_u64().map(|n| n.to_string()));
+            Ok(serde_json::json!(open_in_container(app, w, id.as_deref(), call.str(1))))
+        }
         "workspaces:switch" => {
             let id = opt_str(call.arg(0)).unwrap_or_else(|| "1".into());
             if app.state.store.profiles.meta(&id).is_some() {

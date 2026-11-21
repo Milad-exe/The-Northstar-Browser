@@ -598,6 +598,42 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let x = app.windows.get(&w).map(|x| x.page_bounds().x).unwrap_or(0.0);
             smoke.check("the peek goes when the pointer is elsewhere", !open && x < 20.0, format!("open={open} x={x}"));
             call(app, target, w, "sidebar:toggleCompact", vec![]);
+            // Open in container: its own cookie jar.
+            let n = call(app, target, w, "tab:openInContainer", vec![Value::Null, json!(fixture())]);
+            let n = n.as_u64().map(|n| n as u32);
+            let t = n.and_then(|n| app.windows.get(&w).and_then(|x| x.tabs.get(&n)));
+            let (container, profile) = t.map(|t| (t.container.clone(), t.profile.clone())).unwrap_or_default();
+            smoke.check(
+                "open in container gives the tab its container's jar",
+                container.is_some() && profile == container.as_deref().map(crate::features::session::container_profile),
+                format!("{container:?} {profile:?}"),
+            );
+            smoke.media_tab = n;
+            schedule(app, 39, 2000);
+        }
+        39 => {
+            let n = smoke.media_tab?;
+            if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&n)).and_then(|t| t.view.as_ref()) {
+                let _ = v.evaluate_script("document.cookie = 'nsjar=container; path=/; max-age=600'");
+            }
+            probe_tab(app, w, n, "jar-container", "document.cookie");
+            let d = app.create_tab(w, &fixture(), TabOpts { active: true, ..Default::default() })?;
+            smoke.media_from = Some(d);
+            schedule(app, 40, 2000);
+        }
+        40 => {
+            let d = smoke.media_from?;
+            probe_tab(app, w, d, "jar-default", "document.cookie");
+            schedule(app, 41, 700);
+        }
+        41 => {
+            let c = probe_value(smoke, "jar-container").and_then(Value::as_str).unwrap_or("").to_string();
+            let d = probe_value(smoke, "jar-default").and_then(Value::as_str).map(String::from);
+            smoke.check(
+                "a container's cookies stay out of other tabs",
+                c.contains("nsjar=container") && d.as_deref().is_some_and(|d| !d.contains("nsjar")),
+                format!("container {c:?}, default {d:?}"),
+            );
             println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
             return Some(if smoke.failures.is_empty() { 0 } else { 1 });
         }

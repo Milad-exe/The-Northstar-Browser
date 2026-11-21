@@ -11,6 +11,8 @@
 mod closed;
 mod essentials;
 
+pub use spaces::container_profile;
+
 /// The page the Essential owning tab `i` of window `w` belongs to, if any.
 pub fn essential_home(app: &mut App, w: u32, i: u32) -> Option<String> {
     essentials::homes_of_tabs(app, w).remove(&i)
@@ -288,6 +290,7 @@ fn snapshot_of(app: &mut App, w: u32) -> WindowState {
                 home: t.home.clone(),
                 essential_home: homes.get(i).cloned(),
                 history: crate::features::nav::saved(app, w, *i),
+                container: t.container.clone(),
             })
         })
         .collect();
@@ -330,7 +333,10 @@ fn restore_into(app: &mut App, w: u32, st: WindowState) {
         let folder = snapshot::folder_of(t).filter(|f| app.windows.get(&w).map(|x| folders::exists(&x.folders, f)).unwrap_or(false));
         let ws = space(&t.workspace);
         let title = Some(t.title.clone()).filter(|s| !s.is_empty());
-        let idx = app.create_tab(w, &t.url, TabOpts { lazy: true, title, workspace: Some(ws.clone()), folder, ..Default::default() });
+        // A container tab comes back on its container's jar (if it still exists).
+        let container = t.container.clone().filter(|c| app.state.store.containers.meta(c).is_some());
+        let profile = container.as_ref().map(|c| spaces::container_profile(c));
+        let idx = app.create_tab(w, &t.url, TabOpts { lazy: true, title, workspace: Some(ws.clone()), folder, container, profile, ..Default::default() });
         if let (Some(i), Some(h)) = (idx, &t.history) {
             let entries: Vec<(String, Option<String>)> = h.iter().map(|e| (e.url.clone(), e.title.clone())).collect();
             crate::features::nav::restore(app, w, i, &entries, t.history_index.unwrap_or(entries.len().saturating_sub(1)));

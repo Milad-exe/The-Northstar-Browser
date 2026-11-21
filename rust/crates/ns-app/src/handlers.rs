@@ -338,7 +338,7 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
             }
             win.emit("split-changed", &[Value::Null]);
         }),
-        "tab:unload" | "tab:unloadWorkspace" | "tab:openInContainer" => Ok(Value::Null),
+        "tab:unload" | "tab:unloadWorkspace" => Ok(Value::Null),
 
         // ── Spaces, folders, essentials ──────────────────────────────────────
         "profiles:current" => {

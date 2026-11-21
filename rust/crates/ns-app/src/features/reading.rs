@@ -111,12 +111,12 @@ pub fn open_glance(app: &mut App, w: u32, url: &str) {
     close_glance(app, w);
     let Some(win) = app.windows.get(&w) else { return };
     // Same profile and privacy as the tab it floats over.
-    let (private, ws) = win
+    let (private, ws, own) = win
         .active
         .and_then(|a| win.tabs.get(&a))
-        .map(|t| (t.private, t.workspace.clone()))
-        .unwrap_or((win.private, win.workspace.clone()));
-    let profile = app.space_profile.as_ref().and_then(|f| f(&ws));
+        .map(|t| (t.private, t.workspace.clone(), t.profile.clone()))
+        .unwrap_or((win.private, win.workspace.clone(), None));
+    let profile = own.or_else(|| app.space_profile.as_ref().and_then(|f| f(&ws)));
     let key = ViewKey::Overlay(w, GLANCE.into());
     let ctx = if private { &mut app.private_ctx } else { &mut app.ctx };
     let built = App::build_view_pub(

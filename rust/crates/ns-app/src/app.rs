@@ -324,7 +324,7 @@ impl App {
             None
         } else {
             let ctx = if private { &mut self.private_ctx } else { &mut self.ctx };
-            let profile = self.space_profile.as_ref().and_then(|f| f(&ws));
+            let profile = o.profile.clone().or_else(|| self.space_profile.as_ref().and_then(|f| f(&ws)));
             let built = Self::build_view(
                 ctx,
                 &self.proxy,
@@ -354,6 +354,8 @@ impl App {
         tab.view = view;
         tab.preload = preload;
         tab.opener = o.opener;
+        tab.container = o.container.clone();
+        tab.profile = o.profile.clone();
         tab.folder = o.folder.clone();
         tab.loading = !url.is_empty() && tab.view.is_some();
         win.tabs.insert(idx, tab);
@@ -456,7 +458,8 @@ impl App {
         let visible = win.active == Some(idx);
         let bounds = win.page_bounds();
         let ws = win.tabs.get(&idx).map(|t| t.workspace.clone()).unwrap_or_default();
-        let profile = self.space_profile.as_ref().and_then(|f| f(&ws));
+        let own = win.tabs.get(&idx).and_then(|t| t.profile.clone());
+        let profile = own.or_else(|| self.space_profile.as_ref().and_then(|f| f(&ws)));
         let ctx = if private { &mut self.private_ctx } else { &mut self.ctx };
         let built = Self::build_view(
             ctx,
@@ -606,6 +609,9 @@ pub struct TabOpts {
     pub lazy: bool,
     /// Title to show before the page reports one (restored tabs).
     pub title: Option<String>,
+    /// A container to open in, and the WebView2 profile of its cookie jar.
+    pub container: Option<String>,
+    pub profile: Option<String>,
 }
 
 fn token_or(target: &str, url: &str) -> String {

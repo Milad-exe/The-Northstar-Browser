@@ -95,6 +95,10 @@ pub struct Tab {
     pub opener: Option<u32>,
     /// The preload its view was built with (fixed for the view's life).
     pub preload: &'static str,
+    /// Opened in a container (`tab:openInContainer`): its id, and the
+    /// WebView2 profile (cookie jar) its views use instead of the space's.
+    pub container: Option<String>,
+    pub profile: Option<String>,
 }
 
 impl Tab {
@@ -119,6 +123,8 @@ impl Tab {
             last_active: Instant::now(),
             opener: None,
             preload: "preload.js",
+            container: None,
+            profile: None,
         }
     }
 }

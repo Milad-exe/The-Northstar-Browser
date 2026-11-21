@@ -22,6 +22,8 @@ pub struct SnapTab {
     pub home: Option<String>,
     /// Set when an Essential owns the tab: it comes back at this page.
     pub essential_home: Option<String>,
+    /// The container the tab was opened in.
+    pub container: Option<String>,
     /// Back/forward entries (url, title) and the current one (features/nav).
     pub history: Option<(Vec<(String, Option<String>)>, usize)>,
 }
@@ -46,7 +48,7 @@ pub fn build(tabs: &[SnapTab], active: Option<u32>, persist_all: bool, workspace
             url: t.essential_home.clone().unwrap_or_else(|| t.url.clone()),
             title: if t.title.is_empty() { "Untitled".into() } else { t.title.clone() },
             pinned: t.pinned,
-            container: None,
+            container: t.container.clone(),
             workspace: if t.workspace.is_empty() { "1".into() } else { t.workspace.clone() },
             folder: t.folder.clone().map(Value::String),
             label: t.label.clone(),
