@@ -137,6 +137,45 @@ pub fn go(app: &mut App, w: u32, i: u32, dir: i32) -> bool {
     true
 }
 
+/// The tab's history (entries, titles, current index), for the long-press list.
+pub fn history(app: &App, w: u32, i: u32) -> Option<ns_core::nav_history::HistorySnapshot> {
+    app.ext.nav.tabs.get(&(w, i)).map(|n| n.tree.get_history())
+}
+
+/// Jump straight to entry `index` (the long-press list): the engine's own
+/// step when it is the adjacent native entry, else a load.
+pub fn go_to_index(app: &mut App, w: u32, i: u32, index: usize) -> bool {
+    let Some(nav) = app.ext.nav.tabs.get_mut(&(w, i)) else { return false };
+    let from = nav.tree.current_index();
+    if index == from {
+        return false;
+    }
+    let Some(target) = nav.tree.go_to_index(index).filter(|t| t != NEWTAB) else {
+        nav.tree.go_to_index(from);
+        return false;
+    };
+    let dir: i64 = if index < from { -1 } else { 1 };
+    let adjacent = (index as i64 - from as i64).abs() == 1;
+    nav.pending = true;
+    let native_ok = adjacent
+        && nav.native.as_ref().is_some_and(|n| {
+            let j = n.idx as i64 + dir;
+            j >= 0 && (j as usize) < n.urls.len() && same_page(&tree_form(&n.urls[j as usize]), &target)
+        });
+    let view = app.windows.get(&w).and_then(|x| x.tabs.get(&i)).and_then(|t| t.view.as_ref());
+    match view {
+        Some(v) if native_ok => {
+            let r = if dir < 0 { v.go_back() } else { v.go_forward() };
+            if let Err(e) = r {
+                log::warn!("nav: native step: {e}");
+            }
+        }
+        _ => app.load_in_tab(w, i, &target),
+    }
+    send_state(app, w, i);
+    true
+}
+
 /// Ask the engine for its list; the answer reconciles the tree.
 fn query_native(app: &App, w: u32, i: u32) {
     let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&i)).and_then(|t| t.view.as_ref()) else { return };

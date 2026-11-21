@@ -339,7 +339,6 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
             }
             win.emit("split-changed", &[Value::Null]);
         }),
-        "show-nav-history-menu" => Ok(json!(false)),
         "tab:unload" | "tab:unloadWorkspace" | "tab:openInContainer" => Ok(Value::Null),
 
         // ── Spaces, folders, essentials ──────────────────────────────────────

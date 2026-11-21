@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 
 use super::{
     com,
+    util::truncate,
     menu_rows::{self, Act, Row, Target},
 };
 use crate::{
@@ -142,6 +143,9 @@ fn run(app: &mut App, target: &Loop, w: u32, owner: Owner, act: Act) {
     com::menu_finish(owner.id, None);
     match act {
         Act::Native(_) => {}
+        Act::HistoryIndex(ix) => {
+            crate::features::nav::go_to_index(app, w, tab, ix);
+        }
         // Back/Forward follow the tab's own history (features/nav).
         Act::Back | Act::Forward => {
             crate::features::nav::go(app, w, tab, if act == Act::Back { -1 } else { 1 });
@@ -183,6 +187,66 @@ fn log_err(r: wry::Result<()>, what: &str) {
     }
 }
 
+/// A compact label for an entry with no title yet: host and path.
+fn entry_label(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(u) if u.host_str().is_some() => {
+            let host = u.host_str().unwrap_or("").trim_start_matches("www.");
+            let path = u.path().trim_end_matches('/');
+            if path.is_empty() {
+                host.to_string()
+            } else {
+                format!("{host}{path}")
+            }
+        }
+        _ => match url.split('/').next().unwrap_or("") {
+            "home" => "New tab".into(),
+            "settings" => "Settings".into(),
+            "history" => "History".into(),
+            "bookmarks" => "Bookmarks".into(),
+            other => other.to_string(),
+        },
+    }
+}
+
+/// The Back/Forward long-press list (ipc/tabs.js show-nav-history-menu):
+/// newest first, the current entry checked, each with its site's icon.
+fn history_menu(app: &mut App, w: u32, tab: u32, x: f64, y: f64) -> bool {
+    let Some(h) = crate::features::nav::history(app, w, tab) else { return false };
+    if h.entries.len() < 2 {
+        return false;
+    }
+    let mut rows: Vec<Row> = Vec::new();
+    for e in h.entries.iter().rev().filter(|e| e.data != ns_core::nav_history::NEWTAB) {
+        let host = url::Url::parse(&e.data).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_default();
+        let icon = if host.is_empty() { None } else { Some(app.state.store.favicons.get_for_host(&host)).filter(|f| f.starts_with("data:image/")) };
+        let label = e.title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| entry_label(&e.data));
+        rows.push(Row::history(truncate(&label, 80), e.index, e.index == h.current_index, icon));
+    }
+    if let Some(old) = app.ext.panels.menu.remove(&w) {
+        com::menu_finish(old.id, None);
+    }
+    let Some((cw, ch)) = app.windows.get(&w).map(|x| x.content_size()) else { return false };
+    let seq = app.next_seq();
+    let data = json!({"rows": menu_rows::to_json(&rows), "x": x.round(), "y": y.round(), "mnemonics": false, "seq": seq});
+    app.dismiss_popups(w, None);
+    app.ensure_overlay(w, "ctxmenu");
+    if let Some(o) = app.windows.get_mut(&w).and_then(|x| x.overlays.get_mut("ctxmenu")) {
+        o.state = data.clone();
+    }
+    app.show_overlay(w, "ctxmenu", Bounds { x: 0.0, y: 0.0, w: cw, h: ch }, 0);
+    if let Some(win) = app.windows.get(&w) {
+        win.emit("menu-capture", &[json!(true)]);
+    }
+    app.overlay_emit(w, "ctxmenu", "ctxmenu:data", vec![data]);
+    if let Some(o) = app.windows.get(&w).and_then(|x| x.overlays.get("ctxmenu")) {
+        let _ = o.view.focus();
+    }
+    // Not an engine menu: id 0 has nothing to release.
+    app.ext.panels.menu.insert(w, Owner { id: 0, tab, rows, native: Vec::new() });
+    true
+}
+
 /// Picks and dismissals of a menu we own; a menu the chrome opens takes over.
 pub fn route(app: &mut App, target: &Loop, call: &Call) -> Option<Reply> {
     let w = call.from.window();
@@ -192,6 +256,11 @@ pub fn route(app: &mut App, target: &Loop, call: &Call) -> Option<Reply> {
                 com::menu_finish(old.id, None);
             }
             None
+        }
+        "show-nav-history-menu" => {
+            let Some(tab) = call.idx(0).or_else(|| app.windows.get(&w).and_then(|x| x.active)) else { return Some(Ok(json!(false))) };
+            let (x, y) = (call.arg(1).as_f64().unwrap_or(0.0), call.arg(2).as_f64().unwrap_or(0.0));
+            Some(Ok(json!(history_menu(app, w, tab, x, y))))
         }
         "ctxmenu:pick" | "ctxmenu:dismiss" => {
             let owner = app.ext.panels.menu.remove(&w)?;

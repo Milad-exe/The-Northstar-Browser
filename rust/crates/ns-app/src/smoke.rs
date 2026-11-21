@@ -499,6 +499,36 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let saved = app.state.data_dir.join("saved-as.html");
             let ok = std::fs::read_to_string(&saved).map(|s| s.contains("Field Notes on Quiet Software")).unwrap_or(false);
             smoke.check("Save as puts the download where the dialog said", ok, saved.display());
+            // The Back/Forward long-press list.
+            app.create_tab(w, &fixture(), TabOpts { active: true, ..Default::default() });
+            schedule(app, 32, 1500);
+        }
+        32 => {
+            let a = app.windows.get(&w).and_then(|x| x.active)?;
+            app.load_in_tab(w, a, &media_fixture());
+            schedule(app, 33, 1500);
+        }
+        33 => {
+            let a = app.windows.get(&w).and_then(|x| x.active)?;
+            let shown = call(app, target, w, "show-nav-history-menu", vec![json!(a), json!(90), json!(60)]);
+            let rows = app.windows.get(&w).and_then(|x| x.overlays.get("ctxmenu")).map(|o| o.state["rows"].clone()).unwrap_or_default();
+            smoke.check(
+                "the Back list shows the tab's pages, newest first, current checked",
+                shown == json!(true) && rows[0]["checked"] == true && rows[1]["label"] == "Field Notes on Quiet Software",
+                &rows,
+            );
+            schedule(app, 34, 900);
+        }
+        34 => {
+            shot(app, w, "11-back-list");
+            let pick = Call { from: ViewKey::Overlay(w, "ctxmenu".into()), kind: Kind::Invoke, channel: "ctxmenu:pick".into(), args: vec![json!([1])], trusted: true };
+            handlers::route(app, target, &pick).ok();
+            schedule(app, 35, 1500);
+        }
+        35 => {
+            let a = app.windows.get(&w).and_then(|x| x.active)?;
+            let url = app.windows.get(&w).and_then(|x| x.tabs.get(&a)).map(|t| t.url.clone()).unwrap_or_default();
+            smoke.check("picking an entry from the Back list goes there", url == fixture() && !app.overlay_visible(w, "ctxmenu"), &url);
             println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
             return Some(if smoke.failures.is_empty() { 0 } else { 1 });
         }

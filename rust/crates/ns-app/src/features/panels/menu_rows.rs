@@ -35,6 +35,8 @@ pub enum Act {
     NewWindow(String, bool),
     CopyText(String),
     Search(String),
+    /// Jump to this entry of the tab's history (the Back/Forward list).
+    HistoryIndex(usize),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -44,11 +46,27 @@ pub struct Row {
     pub disabled: bool,
     /// `None` = a separator.
     pub act: Option<Act>,
+    pub checked: bool,
+    /// A `data:image/...` icon (a site's favicon), else `glyph` names one.
+    pub icon_url: Option<String>,
+    pub glyph: Option<&'static str>,
 }
 
 impl Row {
+    /// One entry of a tab's Back/Forward list.
+    pub fn history(label: String, index: usize, current: bool, icon_url: Option<String>) -> Row {
+        Row {
+            label,
+            accel: None,
+            disabled: current,
+            act: Some(Act::HistoryIndex(index)),
+            checked: current,
+            glyph: icon_url.is_none().then_some("globe"),
+            icon_url,
+        }
+    }
     fn new(label: impl Into<String>, act: Act) -> Row {
-        Row { label: label.into(), accel: None, disabled: false, act: Some(act) }
+        Row { label: label.into(), accel: None, disabled: false, act: Some(act), checked: false, icon_url: None, glyph: None }
     }
     fn accel(mut self, a: &'static str) -> Row {
         self.accel = Some(a);
@@ -68,7 +86,7 @@ struct Rows(Vec<Row>);
 impl Rows {
     fn sep(&mut self) {
         if self.0.last().map(|r| !r.is_sep()).unwrap_or(false) {
-            self.0.push(Row { label: String::new(), accel: None, disabled: false, act: None });
+            self.0.push(Row { label: String::new(), accel: None, disabled: false, act: None, checked: false, icon_url: None, glyph: None });
         }
     }
     fn push(&mut self, r: Row) {
@@ -194,6 +212,14 @@ pub fn to_json(rows: &[Row]) -> Value {
                 }
                 if let Some(a) = r.accel {
                     o["accelerator"] = json!(a);
+                }
+                if r.checked {
+                    o["checked"] = json!(true);
+                }
+                if let Some(u) = &r.icon_url {
+                    o["iconUrl"] = json!(u);
+                } else if let Some(g) = r.glyph {
+                    o["glyph"] = json!(g);
                 }
                 o
             })
