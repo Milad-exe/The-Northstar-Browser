@@ -19,6 +19,7 @@ ns-core = { path = "../ns-core" }
 ns-store = { path = "../ns-store" }
 ns-theme = { path = "../ns-theme" }
 ns-shield = { path = "../ns-shield" }
+rfd = "0.18"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
