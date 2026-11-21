@@ -103,6 +103,13 @@ fn main() {
                 if let Some(r) = responder {
                     finish(r.0, reply);
                 }
+                // A window closed over IPC (the chrome's close button) never
+                // produces a window event, so check for the last one here too.
+                if app.windows.is_empty() {
+                    features::on_quit(&mut app);
+                    app.state.flush();
+                    *flow = ControlFlow::Exit;
+                }
             }
             Event::UserEvent(UserEvent::Smoke(n)) => {
                 if let Some(code) = smoke::step(&mut app, target, &mut smoke, n) {
