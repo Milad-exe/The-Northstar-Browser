@@ -16,11 +16,12 @@ pub struct Smoke {
     pub failures: Vec<String>,
     pub passes: usize,
     pub probes: Vec<(String, Value)>,
+    pub blocked_before: u64,
 }
 
 impl Smoke {
     pub fn new() -> Smoke {
-        Smoke { failures: Vec::new(), passes: 0, probes: Vec::new() }
+        Smoke { failures: Vec::new(), passes: 0, probes: Vec::new(), blocked_before: 0 }
     }
     fn check(&mut self, name: &str, ok: bool, detail: impl std::fmt::Display) {
         if ok {
@@ -133,6 +134,16 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
                 settings == Some(("settings/about".into(), "settings-preload.js")),
                 format!("{settings:?}"),
             );
+            // A tracker request from a tab must be stopped by the shield.
+            smoke.blocked_before = app.state.shield.stats().blocked;
+            if let Some(v) = app.windows.get(&w).and_then(|x| x.active.and_then(|a| x.tabs.get(&a))).and_then(|t| t.view.as_ref()) {
+                let _ = v.evaluate_script("new Image().src = 'https://www.google-analytics.com/collect?v=1&smoke=1';");
+            }
+            schedule(app, 6, 1500);
+        }
+        6 => {
+            let blocked = app.state.shield.stats().blocked;
+            smoke.check("tracker requests are blocked", blocked > smoke.blocked_before, format!("{} → {blocked}", smoke.blocked_before));
             println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
             return Some(if smoke.failures.is_empty() { 0 } else { 1 });
         }

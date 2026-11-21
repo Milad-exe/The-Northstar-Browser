@@ -12,6 +12,7 @@ mod event;
 mod features;
 mod handlers;
 mod ipc;
+mod netfilter;
 mod ops;
 mod overlays;
 mod shortcuts;

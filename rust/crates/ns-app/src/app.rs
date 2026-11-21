@@ -320,7 +320,12 @@ impl App {
                 &ViewOpts { preload, chrome: false, transparent: false, private, visible: false, page: true, profile },
             );
             match built {
-                Ok(v) => Some(v),
+                Ok(v) => {
+                    if let Err(e) = crate::netfilter::attach(&v, self.state.shield.clone()) {
+                        log::warn!("netfilter: {e}");
+                    }
+                    Some(v)
+                }
                 Err(e) => {
                     log::error!("tab view: {e}");
                     return None;
@@ -449,6 +454,9 @@ impl App {
         );
         match built {
             Ok(v) => {
+                if let Err(e) = crate::netfilter::attach(&v, self.state.shield.clone()) {
+                    log::warn!("netfilter: {e}");
+                }
                 if let Some(t) = win.tabs.get_mut(&idx) {
                     t.view = Some(v);
                     t.preload = preload;

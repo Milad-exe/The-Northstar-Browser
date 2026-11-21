@@ -244,6 +244,18 @@ impl BrowserWindow {
         }
     }
 
+    /// The current space's tabs in the order the chrome draws them (Ctrl+1–9,
+    /// Ctrl+Tab). The chrome's report can lag a just-created tab; if it does
+    /// not cover `must_have`, strip order stands in.
+    pub fn drawn_order(&self, ws: &str, must_have: Option<u32>) -> Vec<u32> {
+        let v: Vec<u32> = self.visual.iter().copied().filter(|i| self.tabs.get(i).map(|t| t.workspace == ws).unwrap_or(false)).collect();
+        if v.is_empty() || must_have.map(|a| !v.contains(&a)).unwrap_or(false) {
+            self.tabs_in_workspace(ws)
+        } else {
+            v
+        }
+    }
+
     pub fn tabs_in_workspace(&self, ws: &str) -> Vec<u32> {
         self.order.iter().copied().filter(|i| self.tabs.get(i).map(|t| t.workspace == ws).unwrap_or(false)).collect()
     }

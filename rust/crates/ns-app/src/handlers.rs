@@ -297,7 +297,7 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
         "tabs:list-open" => {
             let Some(win) = app.windows.get(&w) else { return Ok(json!([])) };
             let ws = win.workspace.clone();
-            let order = if win.visual.is_empty() { win.tabs_in_workspace(&ws) } else { win.visual.clone() };
+            let order = win.drawn_order(&ws, None);
             Ok(Value::Array(order.iter().filter_map(|i| {
                 let (url, title) = win.display(*i);
                 win.tabs.get(i).map(|_| json!({"index": i, "url": url, "title": title}))
@@ -621,7 +621,7 @@ fn run_action_inner(app: &mut App, target: &Target, w: u32, action: &str) {
         "next-tab" | "prev-tab" => {
             let Some(win) = app.windows.get_mut(&w) else { return };
             let ws = win.workspace.clone();
-            let order = if win.visual.is_empty() { win.tabs_in_workspace(&ws) } else { win.visual.clone() };
+            let order = win.drawn_order(&ws, active);
             if order.is_empty() {
                 return;
             }
@@ -633,7 +633,7 @@ fn run_action_inner(app: &mut App, target: &Target, w: u32, action: &str) {
         a if a.starts_with("select-") => {
             let Some(win) = app.windows.get_mut(&w) else { return };
             let ws = win.workspace.clone();
-            let order = if win.visual.is_empty() { win.tabs_in_workspace(&ws) } else { win.visual.clone() };
+            let order = win.drawn_order(&ws, active);
             let pick = if a == "select-last" { order.last().copied() } else { a[7..].parse::<usize>().ok().and_then(|n| order.get(n - 1).copied()) };
             if let Some(p) = pick {
                 win.show_tab(p);
