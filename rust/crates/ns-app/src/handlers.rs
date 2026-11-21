@@ -134,7 +134,7 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
             r.map(|_| json!(app.windows.get(&w).map(|x| x.layout.compact).unwrap_or(false)))
         }
         "sidebar:peek" => Ok(json!(false)),
-        "sidebar:peek-end" | "chrome:focus" | "overlay-open" | "overlay-close" | "chrome-menu-open" | "chrome-menu-close" => Ok(Value::Null),
+        "sidebar:peek-end" | "chrome:focus" | "chrome-menu-open" | "chrome-menu-close" => Ok(Value::Null),
         "page:focus" => with_win(app, w, |win| {
             if let Some(v) = win.active.and_then(|a| win.tabs.get(&a)).and_then(|t| t.view.as_ref()) {
                 let _ = v.focus();
@@ -361,7 +361,6 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
         "bookmarks-has" => Ok(json!(false)),
         "favicon-cached" | "favicon-fetch" | "favicon-remote" => Ok(json!("")),
         "app:update-state" => Ok(json!({"state": "idle", "current": env!("CARGO_PKG_VERSION"), "canInstall": false, "auto": false})),
-        "focus-mode-get" => Ok(json!(false)),
         "getPersistMode" => Ok(json!(app.state.get("persistAllTabs").as_bool().unwrap_or(false))),
 
         // ── Page behaviours ──────────────────────────────────────────────────

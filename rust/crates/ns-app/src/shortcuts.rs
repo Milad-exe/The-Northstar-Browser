@@ -57,6 +57,7 @@ const TABLE: &[(Chord, &str)] = &[
     (c(true, false, true, b'R' as u32), "reader"),
     (c(false, true, true, b'R' as u32), "reader"),
     (c(true, false, true, b'P' as u32), "pip"),
+    (c(true, true, false, b'F' as u32), "focus-mode"),
 ];
 
 const SELECT: [&str; 9] = ["select-1", "select-2", "select-3", "select-4", "select-5", "select-6", "select-7", "select-8", "select-last"];

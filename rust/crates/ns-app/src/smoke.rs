@@ -258,6 +258,28 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         }
         14 => {
             smoke.check("Esc closes the glance", !crate::features::reading::is_glancing(app, w), "still open");
+            // Focus mode greys the page out and reports itself to the chrome.
+            let on = call(app, target, w, "focus-mode-toggle", vec![]);
+            smoke.check("focus mode turns on", on == json!(true) && call(app, target, w, "focus-mode-get", vec![]) == json!(true), on);
+            schedule(app, 15, 800);
+        }
+        15 => {
+            let a = app.windows.get(&w).and_then(|x| x.active)?;
+            probe_tab(app, w, a, "filter", "getComputedStyle(document.documentElement).filter");
+            schedule(app, 16, 600);
+        }
+        16 => {
+            shot(app, w, "8-focus-mode");
+            let f = probe_value(smoke, "filter").cloned().unwrap_or_default();
+            smoke.check("focus mode greys the page", f.as_str().map(|s| s.contains("grayscale")).unwrap_or(false), &f);
+            call(app, target, w, "focus-mode-toggle", vec![]);
+            let a = app.windows.get(&w).and_then(|x| x.active)?;
+            probe_tab(app, w, a, "filter-off", "getComputedStyle(document.documentElement).filter");
+            schedule(app, 17, 600);
+        }
+        17 => {
+            let f = probe_value(smoke, "filter-off").cloned().unwrap_or_default();
+            smoke.check("leaving focus mode restores colour", f == json!("none"), &f);
             println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
             return Some(if smoke.failures.is_empty() { 0 } else { 1 });
         }
