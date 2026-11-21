@@ -66,6 +66,28 @@ fn shot(app: &App, w: u32, name: &str) {
     }
 }
 
+/// The local article the reader and glance steps use.
+fn fixture() -> String {
+    crate::assets::url("__ns/fixtures/article.html")
+}
+
+fn reading_probe(app: &App, w: u32, i: u32) -> bool {
+    // The readerable flag reaches the chrome as `reader-state`; the shell's
+    // copy is what decides it, so read that.
+    crate::features::reading::readerable(app, w, i)
+}
+
+/// Like `probe`, but evaluated in a tab (an internal page there can report).
+fn probe_tab(app: &App, w: u32, i: u32, name: &str, expr: &str) {
+    if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&i)).and_then(|t| t.view.as_ref()) {
+        let js = format!(
+            "(function(){{ let v; try {{ v = ({expr}); }} catch (e) {{ v = 'error: ' + e.message; }} window.__nsBridge.ipcRenderer.send('__ns:smoke', {}, v); }})();",
+            serde_json::to_string(name).unwrap()
+        );
+        let _ = v.evaluate_script(&js);
+    }
+}
+
 fn probe_value<'a>(s: &'a Smoke, name: &str) -> Option<&'a Value> {
     s.probes.iter().rev().find(|(n, _)| n == name).map(|(_, v)| v)
 }
@@ -177,6 +199,65 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         8 => {
             let t = probe_value(smoke, "theme").cloned().unwrap_or_default();
             smoke.check("theme switch repaints the chrome", t == json!("fog"), t);
+            // Reader view on a local article (no network needed).
+            app.create_tab(w, &fixture(), TabOpts { active: true, ..Default::default() });
+            schedule(app, 9, 2500);
+        }
+        9 => {
+            let a = app.windows.get(&w).and_then(|x| x.active)?;
+            smoke.check("an article page offers reader view", reading_probe(app, w, a), "not readerable");
+            call(app, target, w, "reader-toggle", vec![json!(a)]);
+            schedule(app, 10, 2500);
+        }
+        10 => {
+            let a = app.windows.get(&w).and_then(|x| x.active)?;
+            let t = app.windows.get(&w).and_then(|x| x.tabs.get(&a))?;
+            let live = t.view.as_ref().and_then(|v| v.url().ok()).unwrap_or_default();
+            smoke.check("reader view loads in the tab", live.contains("/renderer/Reader/"), &live);
+            smoke.check("the tab keeps the article's URL", t.url == fixture(), &t.url);
+            smoke.check("the tab takes the article's title", t.title == "Field Notes on Quiet Software", format!("{:?}", t.title));
+            probe_tab(app, w, a, "reader-paras", "document.querySelectorAll('#rd-article p').length");
+            schedule(app, 11, 700);
+        }
+        11 => {
+            shot(app, w, "6-reader-view");
+            let n = probe_value(smoke, "reader-paras").and_then(Value::as_u64).unwrap_or(0);
+            smoke.check("reader view shows the article text", n >= 5, n);
+            let a = app.windows.get(&w).and_then(|x| x.active)?;
+            call(app, target, w, "reader-toggle", vec![json!(a)]);
+            schedule(app, 12, 2000);
+        }
+        12 => {
+            let a = app.windows.get(&w).and_then(|x| x.active)?;
+            let live = app.windows.get(&w).and_then(|x| x.tabs.get(&a)).and_then(|t| t.view.as_ref()).and_then(|v| v.url().ok()).unwrap_or_default();
+            smoke.check("leaving reader view restores the page", live == fixture(), &live);
+            // Glance: preview the article over a fresh new-tab page.
+            app.create_tab(w, "home", TabOpts { active: true, ..Default::default() });
+            call(app, target, w, "glance:open", vec![json!(fixture())]);
+            schedule(app, 13, 2000);
+        }
+        13 => {
+            shot(app, w, "7-glance");
+            let shown = |n: &str| app.overlay_visible(w, n);
+            smoke.check(
+                "glance opens with backdrop and header, and stays open",
+                shown("glance") && shown("glance-backdrop") && shown("glance-bar"),
+                format!("{} {} {}", shown("glance"), shown("glance-backdrop"), shown("glance-bar")),
+            );
+            let from_bar = Call { from: ViewKey::Overlay(w, "glance-bar".into()), kind: Kind::Send, channel: "glance:bar-promote".into(), args: vec![], trusted: true };
+            handlers::route(app, target, &from_bar).ok();
+            let a = app.windows.get(&w).and_then(|x| x.active)?;
+            let url = app.windows.get(&w).and_then(|x| x.tabs.get(&a)).map(|t| t.url.clone()).unwrap_or_default();
+            smoke.check("expanding a glance loads it into the tab", url == fixture() && !crate::features::reading::is_glancing(app, w), &url);
+            call(app, target, w, "glance:open", vec![json!(fixture())]);
+            call(app, target, w, "window-click", vec![json!({"x": 10, "y": 300})]);
+            smoke.check("a click away closes the glance", !crate::features::reading::is_glancing(app, w) && !app.overlay_visible(w, "glance-backdrop"), "still open");
+            call(app, target, w, "glance:open", vec![json!(fixture())]);
+            post(&app.proxy, UserEvent::Shortcut(ViewKey::Overlay(w, "glance".into()), crate::event::Chord { ctrl: false, shift: false, alt: false, vk: 0x1B }));
+            schedule(app, 14, 600);
+        }
+        14 => {
+            smoke.check("Esc closes the glance", !crate::features::reading::is_glancing(app, w), "still open");
             println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
             return Some(if smoke.failures.is_empty() { 0 } else { 1 });
         }

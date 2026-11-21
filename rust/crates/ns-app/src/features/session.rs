@@ -74,7 +74,7 @@ pub struct State {
 /// Channels whose effect a session snapshot captures.
 const SAVE_ON: &[&str] = &[
     "addTab", "addPrivateTab", "addTabLazy", "removeTab", "switchTab", "loadUrl", "navigate-active-tab", "pinTab",
-    "reorderTabs", "open-url-in-new-tab", "tabs:new-page", "menu-new-tab", "glance:open", "glance:from-page",
+    "reorderTabs", "open-url-in-new-tab", "tabs:new-page", "menu-new-tab", "glance:open", "glance:from-page", "glance:bar-promote",
     "open-history-tab", "open-bookmarks-tab", "open-settings-tab", "settings-set", "tabs:search-done",
 ];
 

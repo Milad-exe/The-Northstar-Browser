@@ -103,6 +103,7 @@ fn main() {
                 if let Some(r) = responder {
                     finish(r.0, reply);
                 }
+                features::after_event(&mut app);
                 // A window closed over IPC (the chrome's close button) never
                 // produces a window event, so check for the last one here too.
                 if app.windows.is_empty() {
@@ -121,6 +122,7 @@ fn main() {
             Event::UserEvent(ev) => {
                 features::on_event(&mut app, target, &ev);
                 app.on_page_event(target, ev);
+                features::after_event(&mut app);
             }
             Event::WindowEvent { window_id, event, .. } => {
                 let Some(w) = app.windows.iter().find(|(_, x)| x.window.id() == window_id).map(|(k, _)| *k) else { return };

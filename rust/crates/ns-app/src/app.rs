@@ -182,7 +182,10 @@ impl App {
         let b = if url.is_empty() { b } else { b.with_url(url) };
         let view = b.build_as_child(win)?;
         if o.page || o.chrome {
-            if let Err(e) = wv2::attach_keys(&view, key.clone(), proxy.clone(), |c| shortcuts::action_for(c).is_some()) {
+            // The glance preview also takes Esc (close) and Ctrl+Enter (expand).
+            let glance = matches!(key, ViewKey::Overlay(_, n) if n == crate::overlays::GLANCE);
+            let keys = move |c: &crate::event::Chord| shortcuts::action_for(c).is_some() || (glance && crate::features::reading::is_glance_key(c));
+            if let Err(e) = wv2::attach_keys(&view, key.clone(), proxy.clone(), keys) {
                 log::warn!("keys: {e}");
             }
         }
@@ -504,7 +507,10 @@ impl App {
             UserEvent::LoadFinished(ViewKey::Overlay(w, n), _) => self.overlay_loaded(w, &n),
             UserEvent::LoadStarted(..) => {}
             UserEvent::Source(ViewKey::Tab(w, i), url) => {
-                let shown = token_for(&url).unwrap_or_else(|| if url == "about:blank" { "newtab".into() } else { url.clone() });
+                // Reader view keeps showing the page it was made from.
+                let shown = crate::features::reading::shown_url(self, w, i, &url)
+                    .or_else(|| token_for(&url))
+                    .unwrap_or_else(|| if url == "about:blank" { "newtab".into() } else { url.clone() });
                 self.with_tab(
                     w,
                     i,
@@ -537,7 +543,12 @@ impl App {
             }
             UserEvent::NewWindow(from, url) => {
                 let w = from.window();
-                let opener = if let ViewKey::Tab(_, i) = from { Some(i) } else { None };
+                // A link opened from a glance lands after the tab it hovers over.
+                let opener = match &from {
+                    ViewKey::Tab(_, i) => Some(*i),
+                    ViewKey::Overlay(_, n) if n == crate::overlays::GLANCE => self.windows.get(&w).and_then(|x| x.active),
+                    _ => None,
+                };
                 self.create_tab(w, &url, TabOpts { active: true, opener, ..Default::default() });
             }
             UserEvent::ProcessFailed(ViewKey::Tab(w, i)) => {

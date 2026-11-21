@@ -41,7 +41,7 @@ user benefit. Everything that Electron's main process did is Rust.
 | M4 | Overlays & pages: app menu, context menus (chrome + page), downloads, find, site info, permissions, hover card, page actions; NTP / History / Bookmarks / Settings | done (`features/panels`, `features/looks`) |
 | M5 | Theming: derivation, per-space themes, CSS on every surface, theme panel, colour scheme | done (`features/looks`) |
 | M6 | Privacy: request filtering, HTTPS upgrade, param stripping, privacy headers, private windows | done (`netfilter.rs` + ns-shield) |
-| M7 | Extras: split view (basic), zoom, mute, DevTools, packaging | partly — glance, reader, focus mode, mini player, import wizard, auto-update still to port |
+| M7 | Extras: split view (basic), zoom, mute, DevTools, packaging; glance, reader view, picture-in-picture | partly — focus mode, mini player, import wizard, auto-update still to port (`features/reading` has glance + reader) |
 
 ## Known gaps (engine-bound)
 
@@ -54,12 +54,13 @@ user benefit. Everything that Electron's main process did is Rust.
 - **Auto-update**: electron-updater has no counterpart yet.
 - **Spellcheck languages**: WebView2 uses the OS checker; the setting is stored but has no effect.
 - **Back/forward across restarts**: session restore brings tabs back without their history trees.
+- **Glance expand reloads**: Electron adopts the preview's view as the tab's own; a WebView2 view's identity is fixed at creation, so expanding loads the previewed URL into the tab (usually from cache) and scroll position is not carried over.
 
 ## Testing
 
 - `cargo test --workspace` — pure crates carry the unit vectors ported from
   `tests/unit.js` (theme derivation, URL rules, omnibox ranking, nav history).
 - `cargo run -p ns-app -- --smoke` — boots a window, drives tabs, overlays,
-  the shield and themes through the real IPC path (21 checks) and exits
+  the shield and themes through the real IPC path (31 checks) and exits
   non-zero on any failure. `NORTHSTAR_SHOTS=<dir>` also saves screenshots.
 - `powershell -File package.ps1` — portable release in `rust/dist/Northstar`.

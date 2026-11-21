@@ -1,0 +1,477 @@
+//! Feature area: reading — glance, reader view and picture-in-picture
+//! (features/tabs/glance.js, features/tabs/reader.js, features/reader.js).
+//!
+//! **Glance** is a floating preview of a page over the current tab: Alt+click
+//! a link, or `glance:open`. It is three views stacked over the page card —
+//! a dim backdrop (a press on it dismisses), the preview page itself (a web
+//! page on the active tab's profile, never themed) and a header strip with
+//! "expand" and "close". Esc closes, Ctrl+Enter expands. Expanding loads the
+//! preview's current URL into the tab it was opened over, so Back returns to
+//! where the glance started. (Electron adopts the preview's view instead; a
+//! WebView2 view's id is fixed at creation, so here the page loads again,
+//! usually from cache.)
+//!
+//! **Reader view** runs a readability probe on every web page load and lights
+//! the toolbar button for pages that look like articles. Toggling extracts
+//! the article in the page and loads renderer/Reader in the same tab, which
+//! asks for it back over `reader-get-article`. The tab keeps showing the
+//! original URL; any other navigation leaves reader mode.
+
+use std::collections::{HashMap, HashSet};
+
+use serde_json::{json, Value};
+
+use crate::{
+    app::{App, TabOpts, Target, ViewOpts},
+    assets, bridge,
+    event::{Chord, UserEvent},
+    ipc::{Call, Reply, ViewKey},
+    overlays::{GLANCE, GLANCE_BACKDROP, GLANCE_BAR},
+    window::{Bounds, Overlay},
+    wv2,
+};
+
+const PROBE_JS: &str = include_str!("../../assets/page/reader-probe.js");
+const EXTRACT_JS: &str = include_str!("../../assets/page/reader-extract.js");
+const PIP_JS: &str = include_str!("../../assets/page/pip.js");
+
+const READER_PAGE: &str = "renderer/Reader/index.html";
+
+const VK_RETURN: u32 = 0x0D;
+const VK_ESCAPE: u32 = 0x1B;
+
+struct Reader {
+    /// The page the article came from (what the tab keeps showing).
+    original: String,
+    article: Value,
+}
+
+/// Per-process state for this area (lives at `app.ext.reading`).
+#[derive(Default)]
+pub struct State {
+    /// Window → the URL its open glance was started with.
+    glance: HashMap<u32, String>,
+    /// (window, tab) → the tab is showing reader view.
+    reader: HashMap<(u32, u32), Reader>,
+    /// (window, tab) → the last load looked like an article.
+    readerable: HashMap<(u32, u32), bool>,
+    /// Extractions in flight, so a double press does not run two.
+    extracting: HashSet<(u32, u32)>,
+    /// The active tab last seen per window (state is re-sent on a switch).
+    seen: HashMap<u32, Option<u32>>,
+}
+
+fn is_web(url: &str) -> bool {
+    let u = url.to_ascii_lowercase();
+    u.starts_with("http://") || u.starts_with("https://")
+}
+
+fn reader_url() -> String {
+    assets::url(READER_PAGE)
+}
+
+fn is_reader_page(url: &str) -> bool {
+    url.starts_with(&reader_url())
+}
+
+/// The app's own pages (NTP, Settings, …) are never articles.
+fn probe_worthy(url: &str) -> bool {
+    is_web(url) && !(assets::is_internal(url) && url[assets::ORIGIN.len()..].starts_with("/renderer/"))
+}
+
+/// Keys the glance view takes for itself.
+pub fn is_glance_key(c: &Chord) -> bool {
+    (c.vk == VK_ESCAPE && !c.ctrl && !c.shift && !c.alt) || (c.vk == VK_RETURN && c.ctrl && !c.alt)
+}
+
+/// What the tab should show for a navigation to `url`: the original page
+/// while reader view is up.
+pub fn shown_url(app: &App, w: u32, i: u32, url: &str) -> Option<String> {
+    if !is_reader_page(url) {
+        return None;
+    }
+    app.ext.reading.reader.get(&(w, i)).map(|r| r.original.clone())
+}
+
+/// Whether the last load of tab `i` looked like an article.
+pub fn readerable(app: &App, w: u32, i: u32) -> bool {
+    app.ext.reading.readerable.get(&(w, i)).copied().unwrap_or(false)
+}
+
+// ── Glance ───────────────────────────────────────────────────────────────────
+
+pub fn is_glancing(app: &App, w: u32) -> bool {
+    app.windows.get(&w).map(|x| x.overlays.contains_key(GLANCE)).unwrap_or(false)
+}
+
+pub fn open_glance(app: &mut App, w: u32, url: &str) {
+    if !is_web(url) {
+        return;
+    }
+    close_glance(app, w);
+    let Some(win) = app.windows.get(&w) else { return };
+    // Same profile and privacy as the tab it floats over.
+    let (private, ws) = win
+        .active
+        .and_then(|a| win.tabs.get(&a))
+        .map(|t| (t.private, t.workspace.clone()))
+        .unwrap_or((win.private, win.workspace.clone()));
+    let profile = app.space_profile.as_ref().and_then(|f| f(&ws));
+    let key = ViewKey::Overlay(w, GLANCE.into());
+    let ctx = if private { &mut app.private_ctx } else { &mut app.ctx };
+    let built = App::build_view_pub(
+        ctx,
+        &app.proxy,
+        &win.window,
+        &key,
+        url,
+        Bounds { x: 0.0, y: 0.0, w: 10.0, h: 10.0 },
+        &ViewOpts { preload: bridge::preload_for_page(url), chrome: false, transparent: false, private, visible: false, page: true, profile },
+    );
+    let view = match built {
+        Ok(v) => v,
+        Err(e) => {
+            log::error!("glance: {e}");
+            return;
+        }
+    };
+    if let Err(e) = crate::netfilter::attach(&view, app.state.shield.clone()) {
+        log::warn!("glance: netfilter: {e}");
+    }
+    let furniture = app.ensure_overlay(w, GLANCE_BACKDROP) & app.ensure_overlay(w, GLANCE_BAR);
+    let Some(win) = app.windows.get_mut(&w) else { return };
+    win.overlays.insert(
+        GLANCE.into(),
+        Overlay { view, visible: true, bounds: Bounds::default(), state: json!({"url": url}), loaded: false, pending: Vec::new() },
+    );
+    if !furniture {
+        log::warn!("glance: backdrop or header missing");
+    }
+    for n in [GLANCE_BACKDROP, GLANCE, GLANCE_BAR] {
+        if let Some(o) = win.overlays.get_mut(n) {
+            o.visible = true;
+            let _ = o.view.set_visible(true);
+        }
+    }
+    win.relayout();
+    win.raise_overlays();
+    if let Some(o) = win.overlays.get(GLANCE) {
+        let _ = o.view.focus();
+    }
+    app.ext.reading.glance.insert(w, url.to_string());
+    // The glance belongs to the tab showing now; only a later switch closes it.
+    let active = app.windows.get(&w).and_then(|x| x.active);
+    app.ext.reading.seen.insert(w, active);
+}
+
+/// Tear the preview down and hide its furniture. Returns whether one was open.
+pub fn close_glance(app: &mut App, w: u32) -> bool {
+    app.ext.reading.glance.remove(&w);
+    let Some(win) = app.windows.get_mut(&w) else { return false };
+    let Some(view) = win.overlays.remove(GLANCE) else { return false };
+    drop(view);
+    for n in [GLANCE_BAR, GLANCE_BACKDROP] {
+        if let Some(o) = win.overlays.get_mut(n) {
+            o.visible = false;
+            let _ = o.view.set_visible(false);
+        }
+    }
+    if let Some(v) = win.active.and_then(|a| win.tabs.get(&a)).and_then(|t| t.view.as_ref()) {
+        let _ = v.focus();
+    }
+    true
+}
+
+/// Expand: the previewed page takes over the tab it was opened over — at
+/// whatever URL it ended up on (it may have redirected).
+pub fn promote_glance(app: &mut App, w: u32) {
+    let live = app
+        .windows
+        .get(&w)
+        .and_then(|x| x.overlays.get(GLANCE))
+        .and_then(|o| o.view.url().ok())
+        .filter(|u| is_web(u));
+    let url = live.or_else(|| app.ext.reading.glance.get(&w).cloned());
+    close_glance(app, w);
+    let Some(url) = url else { return };
+    match app.windows.get(&w).and_then(|x| x.active) {
+        Some(a) => {
+            app.load_in_tab(w, a, &url);
+            if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&a)).and_then(|t| t.view.as_ref()) {
+                let _ = v.focus();
+            }
+        }
+        None => {
+            app.create_tab(w, &url, TabOpts { active: true, ..Default::default() });
+        }
+    }
+}
+
+// ── Reader view ──────────────────────────────────────────────────────────────
+
+fn send_state(app: &App, w: u32, i: u32) {
+    let Some(win) = app.windows.get(&w) else { return };
+    if win.active != Some(i) {
+        return;
+    }
+    let s = &app.ext.reading;
+    let active = s.reader.contains_key(&(w, i));
+    let available = active || s.readerable.get(&(w, i)).copied().unwrap_or(false);
+    win.emit("reader-state", &[json!({"index": i, "active": active, "available": available})]);
+}
+
+pub fn toggle_reader(app: &mut App, w: u32, i: u32) {
+    if let Some(r) = app.ext.reading.reader.remove(&(w, i)) {
+        // Exit: back to the page itself.
+        app.load_in_tab(w, i, &r.original);
+        send_state(app, w, i);
+        return;
+    }
+    if !app.ext.reading.extracting.insert((w, i)) {
+        return;
+    }
+    let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&i)).and_then(|t| t.view.as_ref()) else {
+        app.ext.reading.extracting.remove(&(w, i));
+        return;
+    };
+    let original = v.url().unwrap_or_default();
+    let proxy = app.proxy.clone();
+    let r = v.evaluate_script_with_callback(EXTRACT_JS, move |res| {
+        crate::app::post(
+            &proxy,
+            UserEvent::Feature("reading", "extracted".into(), json!({"w": w, "i": i, "url": original, "article": parse_result(&res)})),
+        );
+    });
+    if let Err(e) = r {
+        log::warn!("reader: extract: {e}");
+        app.ext.reading.extracting.remove(&(w, i));
+    }
+}
+
+/// A script's result arrives as JSON; a script that itself returned a JSON
+/// string arrives double-encoded.
+fn parse_result(res: &str) -> Value {
+    let v: Value = serde_json::from_str(res).unwrap_or(Value::Null);
+    match v.as_str() {
+        Some(s) => serde_json::from_str(s).unwrap_or(v),
+        None => v,
+    }
+}
+
+fn on_extracted(app: &mut App, d: &Value) {
+    let (w, i) = (d["w"].as_u64().unwrap_or(0) as u32, d["i"].as_u64().unwrap_or(0) as u32);
+    app.ext.reading.extracting.remove(&(w, i));
+    let article = &d["article"];
+    let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&i)).and_then(|t| t.view.as_ref()) else { return };
+    if article["ok"].as_bool() != Some(true) {
+        if let Some(win) = app.windows.get(&w) {
+            win.emit("reader-failed", &[json!({"index": i})]);
+        }
+        return;
+    }
+    let original = d["url"].as_str().filter(|u| !u.is_empty()).map(String::from).or_else(|| article["url"].as_str().map(String::from)).unwrap_or_default();
+    if let Err(e) = v.load_url(&reader_url()) {
+        log::warn!("reader: open: {e}");
+        return;
+    }
+    app.ext.reading.reader.insert((w, i), Reader { original, article: article.clone() });
+}
+
+fn probe(app: &App, w: u32, i: u32) {
+    let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&i)).and_then(|t| t.view.as_ref()) else { return };
+    let proxy = app.proxy.clone();
+    let r = v.evaluate_script_with_callback(PROBE_JS, move |res| {
+        let ok = parse_result(&res).as_bool().unwrap_or(false);
+        crate::app::post(&proxy, UserEvent::Feature("reading", "readerable".into(), json!({"w": w, "i": i, "ok": ok})));
+    });
+    if let Err(e) = r {
+        log::debug!("reader: probe: {e}");
+    }
+}
+
+pub fn toggle_pip(app: &App, w: u32, i: u32) {
+    if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&i)).and_then(|t| t.view.as_ref()) {
+        wv2::eval_with_gesture(v, PIP_JS);
+    }
+}
+
+// ── Hooks ────────────────────────────────────────────────────────────────────
+
+pub fn route(app: &mut App, _target: &Target, call: &Call) -> Option<Reply> {
+    let w = call.from.window();
+    let from_glance = matches!(&call.from, ViewKey::Overlay(_, n) if n == GLANCE);
+    let active = app.windows.get(&w).and_then(|x| x.active);
+    Some(match call.channel.as_str() {
+        // A press inside the preview is not a click away from it.
+        "content-view-click" if from_glance => Ok(Value::Null),
+        "glance:from-page" | "glance:open" => {
+            let url = call.str(0);
+            if is_web(url) {
+                let url = app.state.resolve_input(url);
+                open_glance(app, w, &url);
+            }
+            Ok(Value::Null)
+        }
+        "glance:close" | "glance:bar-close" => Ok(json!(close_glance(app, w))),
+        "glance:bar-promote" => {
+            promote_glance(app, w);
+            Ok(Value::Null)
+        }
+        "reader-toggle" => {
+            let Some(i) = call.idx(0).or(active) else { return Some(Ok(json!(false))) };
+            toggle_reader(app, w, i);
+            Ok(json!(true))
+        }
+        // Asked by the reader page, from inside the tab it is showing in.
+        "reader-get-article" => {
+            let ViewKey::Tab(_, i) = call.from else { return Some(Ok(Value::Null)) };
+            let on_reader = app
+                .windows
+                .get(&w)
+                .and_then(|x| x.tabs.get(&i))
+                .and_then(|t| t.view.as_ref())
+                .and_then(|v| v.url().ok())
+                .map(|u| is_reader_page(&u))
+                .unwrap_or(false);
+            Ok(app.ext.reading.reader.get(&(w, i)).filter(|_| on_reader).map(|r| r.article.clone()).unwrap_or(Value::Null))
+        }
+        "reader-exit" => {
+            let ViewKey::Tab(_, i) = call.from else { return Some(Ok(json!(false))) };
+            if !app.ext.reading.reader.contains_key(&(w, i)) {
+                return Some(Ok(json!(false)));
+            }
+            toggle_reader(app, w, i);
+            Ok(json!(true))
+        }
+        "toggle-pip" => {
+            if let Some(i) = call.idx(0).or(active) {
+                toggle_pip(app, w, i);
+            }
+            Ok(json!(true))
+        }
+        _ => return None,
+    })
+}
+
+pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
+    match ev {
+        UserEvent::Feature("reading", kind, d) => match kind.as_str() {
+            "extracted" => on_extracted(app, d),
+            "readerable" => {
+                let (w, i) = (d["w"].as_u64().unwrap_or(0) as u32, d["i"].as_u64().unwrap_or(0) as u32);
+                app.ext.reading.readerable.insert((w, i), d["ok"].as_bool().unwrap_or(false));
+                send_state(app, w, i);
+            }
+            other => log::debug!("reading: unknown event {other}"),
+        },
+        UserEvent::Shortcut(ViewKey::Overlay(w, n), c) if n == GLANCE => {
+            if c.vk == VK_ESCAPE {
+                close_glance(app, *w);
+            } else if c.vk == VK_RETURN && c.ctrl {
+                promote_glance(app, *w);
+            }
+        }
+        UserEvent::Shortcut(from, c) => match crate::shortcuts::action_for(c) {
+            Some("reader") => {
+                let w = from.window();
+                if let Some(a) = app.windows.get(&w).and_then(|x| x.active) {
+                    toggle_reader(app, w, a);
+                }
+            }
+            Some("pip") => {
+                let w = from.window();
+                if let Some(a) = app.windows.get(&w).and_then(|x| x.active) {
+                    toggle_pip(app, w, a);
+                }
+            }
+            _ => {}
+        },
+        // A link that opens a new window from the preview becomes a real tab
+        // (the shell makes it); the preview goes.
+        UserEvent::NewWindow(ViewKey::Overlay(w, n), _) if n == GLANCE => {
+            close_glance(app, *w);
+        }
+        // Leaving the reader page by any route (Back, a link) ends reader mode.
+        UserEvent::Source(ViewKey::Tab(w, i), url) if !is_reader_page(url) => {
+            if app.ext.reading.reader.remove(&(*w, *i)).is_some() {
+                app.ext.reading.readerable.remove(&(*w, *i));
+                send_state(app, *w, *i);
+            }
+        }
+        UserEvent::LoadStarted(ViewKey::Tab(w, i), _) => {
+            app.ext.reading.readerable.remove(&(*w, *i));
+        }
+        UserEvent::LoadFinished(ViewKey::Tab(w, i), url) => {
+            if is_reader_page(url) {
+                send_state(app, *w, *i);
+            } else if probe_worthy(url) {
+                probe(app, *w, *i);
+            } else {
+                send_state(app, *w, *i);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// After every event: a tab switch closes the glance and re-sends the reader
+/// button's state for the tab now showing (the chrome resets it on switch).
+pub fn after_event(app: &mut App) {
+    let changed: Vec<(u32, Option<u32>)> = app
+        .windows
+        .iter()
+        .filter(|(w, x)| app.ext.reading.seen.get(w) != Some(&x.active))
+        .map(|(w, x)| (*w, x.active))
+        .collect();
+    for (w, active) in changed {
+        let first = !app.ext.reading.seen.contains_key(&w);
+        app.ext.reading.seen.insert(w, active);
+        if !first {
+            close_glance(app, w);
+        }
+        if let Some(a) = active {
+            send_state(app, w, a);
+        }
+    }
+    let s = &mut app.ext.reading;
+    if s.seen.len() > app.windows.len() {
+        s.seen.retain(|w, _| app.windows.contains_key(w));
+        s.glance.retain(|w, _| app.windows.contains_key(w));
+        s.reader.retain(|(w, _), _| app.windows.contains_key(w));
+        s.readerable.retain(|(w, _), _| app.windows.contains_key(w));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn glance_keys() {
+        let k = |ctrl, alt, vk| Chord { ctrl, shift: false, alt, vk };
+        assert!(is_glance_key(&k(false, false, VK_ESCAPE)));
+        assert!(is_glance_key(&k(true, false, VK_RETURN)));
+        assert!(!is_glance_key(&k(false, false, VK_RETURN)));
+        assert!(!is_glance_key(&k(true, false, VK_ESCAPE)));
+    }
+    #[test]
+    fn probes_web_pages_only() {
+        assert!(probe_worthy("https://example.com/post"));
+        assert!(probe_worthy("http://northstar.localhost/__ns/fixtures/article.html"));
+        assert!(!probe_worthy("http://northstar.localhost/renderer/NewTab/index.html"));
+        assert!(!probe_worthy("about:blank"));
+        assert!(is_reader_page(&format!("{}/renderer/Reader/index.html", assets::ORIGIN)));
+    }
+    #[test]
+    fn script_results() {
+        assert_eq!(parse_result("true"), json!(true));
+        assert_eq!(parse_result(r#"{"ok":false}"#), json!({"ok": false}));
+        assert_eq!(parse_result(r#""{\"ok\":true}""#), json!({"ok": true}));
+        assert_eq!(parse_result("garbage"), Value::Null);
+    }
+    #[test]
+    fn page_scripts_are_the_electron_ones() {
+        assert!(PROBE_JS.contains("long >= 3 && total > 900"));
+        assert!(EXTRACT_JS.contains("bestScore < 400"));
+        assert!(PIP_JS.contains("requestPictureInPicture"));
+    }
+}

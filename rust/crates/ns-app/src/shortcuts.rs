@@ -53,6 +53,10 @@ const TABLE: &[(Chord, &str)] = &[
     (c(true, false, false, b'0' as u32), "zoom-reset"),
     (c(true, false, false, b'P' as u32), "print"),
     (c(true, false, false, b',' as u32), "settings"),
+    // Reader view: Ctrl+Alt+R, and Alt+Shift+R (Chrome's reading-mode key).
+    (c(true, false, true, b'R' as u32), "reader"),
+    (c(false, true, true, b'R' as u32), "reader"),
+    (c(true, false, true, b'P' as u32), "pip"),
 ];
 
 const SELECT: [&str; 9] = ["select-1", "select-2", "select-3", "select-4", "select-5", "select-6", "select-7", "select-8", "select-last"];
@@ -75,5 +79,7 @@ mod tests {
         assert_eq!(action_for(&c(true, false, false, b'3' as u32)), Some("select-3"));
         assert_eq!(action_for(&c(true, false, true, b'2' as u32)), Some("space-2"));
         assert_eq!(action_for(&c(false, false, false, b'T' as u32)), None);
+        assert_eq!(action_for(&c(true, false, true, b'R' as u32)), Some("reader"));
+        assert_eq!(action_for(&c(false, true, true, b'R' as u32)), Some("reader"));
     }
 }

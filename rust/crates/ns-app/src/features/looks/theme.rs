@@ -203,7 +203,8 @@ pub fn surfaces(app: &App, w: u32) -> Vec<(ViewKey, Surface)> {
             out.push((ViewKey::Tab(w, *i), Surface::Tab { internal: is_internal(v) }));
         }
     }
-    for n in win.overlays.keys() {
+    // The glance preview is a web page, not chrome: it gets no theme CSS.
+    for n in win.overlays.keys().filter(|n| n.as_str() != crate::overlays::GLANCE) {
         out.push((ViewKey::Overlay(w, n.clone()), Surface::Overlay));
     }
     out

@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Glance</title>
+  <!-- The dim layer behind a glance. A press anywhere on it dismisses the
+       preview (window.glanceBar comes from glance-bar-preload.js). -->
+  <style>
+    html, body { margin: 0; height: 100%; background: rgba(8, 10, 20, 0.5); }
+  </style>
+</head>
+<body>
+  <script>
+    document.addEventListener('mousedown', () => { try { window.glanceBar.close(); } catch (e) { console.error(e); } }, true);
+  </script>
+</body>
+</html>

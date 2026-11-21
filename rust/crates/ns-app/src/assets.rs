@@ -92,6 +92,13 @@ fn percent_decode(s: &str) -> String {
 /// DOMPurify, vendored so a checkout without node_modules still has it.
 const PURIFY: &[u8] = include_bytes!("../assets/vendor/purify.min.js");
 
+/// Pages that belong to the native shell rather than renderer/: the glance
+/// backdrop, and the article the smoke run reads.
+const BUILT_IN: &[(&str, &[u8])] = &[
+    ("__ns/glance-backdrop.html", include_bytes!("../assets/glance-backdrop.html")),
+    ("__ns/fixtures/article.html", include_bytes!("../assets/fixtures/article.html")),
+];
+
 /// A page whose CSP sets `default-src` (and no `connect-src`) would block the
 /// bridge's `fetch` to the IPC host; let that one origin through.
 fn allow_ipc(html: &str) -> Option<String> {
@@ -111,6 +118,13 @@ pub fn serve(req: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         return Response::builder()
             .header("Content-Type", mime(&rel))
             .body(Cow::Borrowed(PURIFY))
+            .unwrap();
+    }
+    if let Some((_, bytes)) = BUILT_IN.iter().find(|(p, _)| rel.trim_start_matches('/') == *p) {
+        return Response::builder()
+            .header("Content-Type", mime(&rel))
+            .header("Cache-Control", "no-cache")
+            .body(Cow::Borrowed(*bytes))
             .unwrap();
     }
     let read = |p: PathBuf| {

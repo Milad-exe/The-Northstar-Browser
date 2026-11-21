@@ -6,13 +6,13 @@ use std::sync::Mutex;
 
 use tao::event_loop::EventLoopProxy;
 use webview2_com::{
-    take_pwstr, AcceleratorKeyPressedEventHandler, ContainsFullScreenElementChangedEventHandler,
+    take_pwstr, AcceleratorKeyPressedEventHandler, CallDevToolsProtocolMethodCompletedHandler, ContainsFullScreenElementChangedEventHandler,
     FaviconChangedEventHandler, GetFaviconCompletedHandler, HistoryChangedEventHandler,
     IsDocumentPlayingAudioChangedEventHandler, Microsoft::Web::WebView2::Win32::*,
     ProcessFailedEventHandler, SourceChangedEventHandler,
 };
 use windows::{
-    core::{Interface, BOOL, PWSTR},
+    core::{Interface, BOOL, HSTRING, PWSTR},
     Win32::{
         Foundation::HWND,
         Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn},
@@ -250,6 +250,30 @@ pub fn set_muted(view: &WebView, muted: bool) {
             let _ = wv8.SetIsMuted(muted);
         }
     }
+}
+
+/// Run `js` in the page as though the user had just acted on it
+/// (`Runtime.evaluate` with `userGesture`). Picture-in-picture refuses a
+/// script without activation; Electron passes `userGesture = true` for the
+/// same reason.
+pub fn eval_with_gesture(view: &WebView, js: &str) -> bool {
+    let params = serde_json::json!({"expression": js, "userGesture": true, "awaitPromise": false}).to_string();
+    let r = unsafe {
+        view.webview().CallDevToolsProtocolMethod(
+            &HSTRING::from("Runtime.evaluate"),
+            &HSTRING::from(params),
+            &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|hr, _| {
+                if let Err(e) = hr {
+                    log::warn!("wv2: gesture eval: {e}");
+                }
+                Ok(())
+            })),
+        )
+    };
+    if let Err(e) = &r {
+        log::warn!("wv2: gesture eval: {e}");
+    }
+    r.is_ok()
 }
 
 pub fn stop(view: &WebView) {

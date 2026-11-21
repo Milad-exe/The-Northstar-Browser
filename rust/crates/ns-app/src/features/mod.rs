@@ -7,10 +7,12 @@
 //! - `panels`  — downloads, find in page, site info, permissions, page actions, hover card
 //! - `looks`   — themes and their CSS on every surface, theme panel, Settings page
 //! - `session` — session save/restore, spaces, essentials, folders, recently closed
+//! - `reading` — glance previews, reader view, picture-in-picture
 
 pub mod library;
 pub mod looks;
 pub mod panels;
+pub mod reading;
 pub mod session;
 
 use crate::{
@@ -25,6 +27,7 @@ pub struct Ext {
     pub panels: panels::State,
     pub looks: looks::State,
     pub session: session::State,
+    pub reading: reading::State,
 }
 
 pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
@@ -32,6 +35,7 @@ pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
         .or_else(|| panels::route(app, target, call))
         .or_else(|| looks::route(app, target, call))
         .or_else(|| session::route(app, target, call))
+        .or_else(|| reading::route(app, target, call))
 }
 
 pub fn on_event(app: &mut App, target: &Target, ev: &UserEvent) {
@@ -39,6 +43,12 @@ pub fn on_event(app: &mut App, target: &Target, ev: &UserEvent) {
     panels::on_event(app, target, ev);
     looks::on_event(app, target, ev);
     session::on_event(app, target, ev);
+    reading::on_event(app, target, ev);
+}
+
+/// After the shell has handled any event or IPC call.
+pub fn after_event(app: &mut App) {
+    reading::after_event(app);
 }
 
 pub fn on_view_created(app: &mut App, key: &ViewKey) {

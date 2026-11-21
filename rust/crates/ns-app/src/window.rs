@@ -28,7 +28,7 @@ pub const TAB_BAR_H: f64 = 44.0;
 pub const PAGE_RADIUS: i32 = 10;
 pub const BAR_H_PUB: f64 = UTILITY_BAR_H;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Bounds {
     pub x: f64,
     pub y: f64,
@@ -234,13 +234,30 @@ impl BrowserWindow {
                 }
             }
         }
+        self.place_glance(b, radius);
+    }
+
+    /// The glance trio follows the page card (features/tabs/glance.js).
+    fn place_glance(&self, page: Bounds, radius: i32) {
+        use crate::overlays::{glance_layout, GLANCE, GLANCE_BACKDROP, GLANCE_BAR, PANEL_RADIUS};
+        let Some(g) = self.overlays.get(GLANCE) else { return };
+        let (bar, card) = glance_layout(page);
+        let _ = g.view.set_bounds(card.rect());
+        wv2::round(&g.view, card.w as i32, card.h as i32, PANEL_RADIUS, self.scale());
+        if let Some(o) = self.overlays.get(GLANCE_BAR) {
+            let _ = o.view.set_bounds(bar.rect());
+        }
+        if let Some(o) = self.overlays.get(GLANCE_BACKDROP) {
+            let _ = o.view.set_bounds(page.rect());
+            wv2::round(&o.view, page.w as i32, page.h as i32, radius, self.scale());
+        }
     }
 
     pub fn raise_overlays(&self) {
-        for o in self.overlays.values() {
-            if o.visible {
-                wv2::raise(&o.view);
-            }
+        let mut shown: Vec<(&String, &Overlay)> = self.overlays.iter().filter(|(_, o)| o.visible).collect();
+        shown.sort_by_key(|(n, _)| crate::overlays::stack_rank(n));
+        for (_, o) in shown {
+            wv2::raise(&o.view);
         }
     }
 

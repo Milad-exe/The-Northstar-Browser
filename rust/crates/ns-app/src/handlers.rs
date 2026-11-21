@@ -382,11 +382,6 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
             }
             Ok(Value::Null)
         }
-        "glance:from-page" | "glance:open" => {
-            let opener = if let ViewKey::Tab(_, i) = call.from { Some(i) } else { app.windows.get(&w).and_then(|x| x.active) };
-            app.create_tab(w, call.str(0), TabOpts { active: true, opener, ..Default::default() });
-            Ok(Value::Null)
-        }
         "link-preconnect" | "page:scroll" | "page-dirty" | "page-pip" | "passwords-offer" | "omnibox-preconnect"
         | "hovercard:show" | "hovercard:hide" | "suggestions-warm" | "tab-drag-track" | "menubar:state" | "notice-dismissed"
         | "folder-dropdown-close" | "overlay:leave-done" => Ok(Value::Null),

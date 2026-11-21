@@ -35,7 +35,48 @@ pub const REGISTRY: &[(&str, &str, &str)] = &[
     ("hovercard", "renderer/TabHoverCard/index.html", "tab-hover-card-preload.js"),
     ("miniplayer", "renderer/MiniPlayer/index.html", "miniplayer-preload.js"),
     ("extensions", "renderer/ExtensionsPanel/index.html", "extensions-panel-preload.js"),
+    // Glance furniture. The preview page itself (`GLANCE`) is not built from
+    // here: it is a web page on the active tab's profile, made by
+    // features/reading, but it lives in the same overlay map so stacking and
+    // window resolution still see it.
+    (GLANCE_BACKDROP, "__ns/glance-backdrop.html", "glance-bar-preload.js"),
+    (GLANCE_BAR, "renderer/GlanceBar/index.html", "glance-bar-preload.js"),
 ];
+
+/// The glance preview, its dim backdrop and its header strip.
+pub const GLANCE: &str = "glance";
+pub const GLANCE_BACKDROP: &str = "glance-backdrop";
+pub const GLANCE_BAR: &str = "glance-bar";
+const GLANCE_BAR_H: f64 = 34.0;
+const GLANCE_BAR_GAP: f64 = 6.0;
+
+pub fn is_glance(name: &str) -> bool {
+    name == GLANCE || name == GLANCE_BACKDROP || name == GLANCE_BAR
+}
+
+/// Where the glance header strip and card sit over the page card
+/// (features/tabs/glance.js `_layoutGlance`): two thirds of the page wide
+/// (at most 900), four fifths high (at most 720), centred.
+pub fn glance_layout(page: Bounds) -> (Bounds, Bounds) {
+    let w = (page.w * 0.66).floor().min(900.0).max(0.0);
+    let total = (page.h * 0.80).floor().min(720.0);
+    let x = page.x + ((page.w - w) / 2.0).floor();
+    let y = page.y + ((page.h - total) / 2.0).floor();
+    let bar = Bounds { x, y, w, h: GLANCE_BAR_H };
+    let card = Bounds { x, y: y + GLANCE_BAR_H + GLANCE_BAR_GAP, w, h: (total - GLANCE_BAR_H - GLANCE_BAR_GAP).max(0.0) };
+    (bar, card)
+}
+
+/// Stacking rank: the glance trio sits lowest (backdrop, page, header), every
+/// popup above it, so a menu opened over a glance is not buried.
+pub fn stack_rank(name: &str) -> u8 {
+    match name {
+        GLANCE_BACKDROP => 0,
+        GLANCE => 1,
+        GLANCE_BAR => 2,
+        _ => 3,
+    }
+}
 
 /// Anchors arrive as `{left,right,top,bottom}` (or `{x,y}`) in chrome px.
 #[derive(Clone, Copy, Debug, Default)]
@@ -183,8 +224,14 @@ impl App {
         let names: Vec<String> = self
             .windows
             .get(&w)
-            .map(|win| win.overlays.iter().filter(|(n, o)| o.visible && Some(n.as_str()) != keep).map(|(n, _)| n.clone()).collect())
+            .map(|win| {
+                win.overlays.iter().filter(|(n, o)| o.visible && Some(n.as_str()) != keep && !is_glance(n)).map(|(n, _)| n.clone()).collect()
+            })
             .unwrap_or_default();
+        // A click anywhere else blurs the glance, which dismisses it.
+        if !keep.map(is_glance).unwrap_or(false) {
+            crate::features::reading::close_glance(self, w);
+        }
         for n in names {
             if n == "find" || n == "miniplayer" {
                 continue;
@@ -212,6 +259,17 @@ mod tests {
         let a = Anchor { left: 1200.0, right: 1230.0, top: 10.0, bottom: 40.0 };
         let b = panel_bounds(1280.0, 800.0, Some(a), W_MD, 520.0, false);
         assert_eq!((b.x, b.y, b.w, b.h), (1280.0 - 8.0 - 340.0, CARD_TOP, 340.0, 520.0));
+    }
+    #[test]
+    fn glance_is_centred_and_capped() {
+        let page = Bounds { x: 260.0, y: 54.0, w: 1012.0, h: 738.0 };
+        let (bar, card) = glance_layout(page);
+        assert_eq!((bar.w, bar.h), (667.0, 34.0));
+        assert_eq!(bar.x, 260.0 + 172.0);
+        assert_eq!(card.y, bar.y + 40.0);
+        assert_eq!(card.h, 590.0 - 40.0);
+        let big = glance_layout(Bounds { x: 0.0, y: 0.0, w: 3000.0, h: 2000.0 });
+        assert_eq!((big.0.w, big.1.h), (900.0, 720.0 - 40.0));
     }
     #[test]
     fn flips_above_when_short() {
