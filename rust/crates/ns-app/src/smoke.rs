@@ -165,6 +165,18 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         6 => {
             let blocked = app.state.shield.stats().blocked;
             smoke.check("tracker requests are blocked", blocked > smoke.blocked_before, format!("{} → {blocked}", smoke.blocked_before));
+            // Theme switch: every surface repaints (looks area).
+            call(app, target, w, "settings-set", vec![json!("theme"), json!("fog")]);
+            schedule(app, 7, 1500);
+        }
+        7 => {
+            shot(app, w, "5-fog-light-theme");
+            probe(app, w, "theme", "document.documentElement.getAttribute('data-theme')");
+            schedule(app, 8, 600);
+        }
+        8 => {
+            let t = probe_value(smoke, "theme").cloned().unwrap_or_default();
+            smoke.check("theme switch repaints the chrome", t == json!("fog"), t);
             println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
             return Some(if smoke.failures.is_empty() { 0 } else { 1 });
         }
