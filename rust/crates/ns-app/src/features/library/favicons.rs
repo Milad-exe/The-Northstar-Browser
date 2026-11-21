@@ -23,8 +23,8 @@ const URL_CACHE_MAX: usize = 1000;
 pub fn route(app: &mut App, call: &Call) -> Option<Reply> {
     Some(match call.channel.as_str() {
         "favicon-cached" => Ok(json!(app.state.store.favicons.get_for_host(call.str(0)))),
-        "favicon-fetch" => Ok(json!(fetch(app, call))),
-        "favicon-remote" => Ok(json!(remote(app, call))),
+        "favicon-fetch" => fetch(app, call),
+        "favicon-remote" => remote(app, call),
         _ => return None,
     })
 }
@@ -40,50 +40,76 @@ pub fn page_icon(app: &mut App, w: u32, i: u32, data: &str) {
     app.state.store.favicons.insert(&key, data);
 }
 
-/// favicon-fetch(url): the tab strip's fallback loader for an icon URL.
-fn fetch(app: &mut App, call: &Call) -> String {
+/// Park a call until the fetch for `key` lands (answered in `fetched`).
+fn wait_for(app: &mut App, key: &str) -> Reply {
+    let id = app.next_seq();
+    app.ext.library.icon_waiters.entry(key.to_string()).or_default().push(id);
+    crate::ipc::deferred(id)
+}
+
+fn wake(app: &mut App, key: &str, data: &str) {
+    for id in app.ext.library.icon_waiters.remove(key).unwrap_or_default() {
+        app.answer(id, json!(data));
+    }
+}
+
+/// favicon-fetch(url): the tab strip's fallback loader for an icon URL. The
+/// answer waits for the download, as Electron's awaited fetch did.
+fn fetch(app: &mut App, call: &Call) -> Reply {
     let url = call.str(0).to_string();
     if !is_http(&url) {
-        return String::new();
+        return Ok(json!(""));
     }
     if let Some(v) = app.ext.library.icon_urls.get(&url) {
-        return v.clone();
+        return Ok(json!(v));
     }
     // A site we have an icon for already.
     let cached = app.state.store.favicons.get_for_host(&web_host(&url));
     if !cached.is_empty() {
-        return cached;
+        return Ok(json!(cached));
     }
-    if is_private(app, &call.from) || !app.ext.library.icon_fetching.insert(url.clone()) {
-        return String::new();
+    if is_private(app, &call.from) {
+        return Ok(json!(""));
     }
-    let proxy = app.proxy.clone();
-    let candidates = candidates(&url);
-    spawn(move || {
-        let data = candidates.iter().map(|c| fetch_data_url(c)).find(|d| !d.is_empty()).unwrap_or_default();
-        post(&proxy, UserEvent::Feature("library", "favicon".into(), json!({"kind": "url", "url": url, "data": data})));
-    });
-    String::new()
+    if app.ext.library.icon_fetching.insert(url.clone()) {
+        let proxy = app.proxy.clone();
+        let candidates = candidates(&url);
+        let u = url.clone();
+        spawn(move || {
+            let data = candidates.iter().map(|c| fetch_data_url(c)).find(|d| !d.is_empty()).unwrap_or_default();
+            post(&proxy, UserEvent::Feature("library", "favicon".into(), json!({"kind": "url", "url": u, "data": data})));
+        });
+    }
+    wait_for(app, &url)
 }
 
 /// favicon-remote(host): an omnibox suggestion's icon from the search
 /// engine's favicon service — never from a private window or tab.
-fn remote(app: &mut App, call: &Call) -> String {
+fn remote(app: &mut App, call: &Call) -> Reply {
     if is_private(app, &call.from) {
-        return String::new();
+        return Ok(json!(""));
     }
     match app.state.store.favicons.remote_lookup(call.str(0)) {
-        Ok(v) => v,
-        Err(None) => String::new(),
+        Ok(v) => Ok(json!(v)),
+        Err(None) => {
+            // Already being fetched for another row: wait for that one.
+            let key = ns_store::favicons::key_for(call.str(0));
+            if !key.is_empty() && app.ext.library.icon_waiters.contains_key(&key) {
+                wait_for(app, &key)
+            } else {
+                Ok(json!(""))
+            }
+        }
         Err(Some(key)) => {
             let engine = app.state.get("searchEngine").as_str().unwrap_or("duckduckgo").to_string();
             let url = service_url(&engine, &key);
             let proxy = app.proxy.clone();
+            let k = key.clone();
             spawn(move || {
                 let data = fetch_data_url(&url);
-                post(&proxy, UserEvent::Feature("library", "favicon".into(), json!({"kind": "remote", "key": key, "data": data})));
+                post(&proxy, UserEvent::Feature("library", "favicon".into(), json!({"kind": "remote", "key": k, "data": data})));
             });
-            String::new()
+            wait_for(app, &key)
         }
     }
 }
@@ -99,6 +125,8 @@ pub fn fetched(app: &mut App, v: &Value) {
             } else {
                 app.state.store.favicons.insert(key, data);
             }
+            let key = key.to_string();
+            wake(app, &key, data);
         }
         Some("url") => {
             let url = v["url"].as_str().unwrap_or("").to_string();
@@ -107,7 +135,8 @@ pub fn fetched(app: &mut App, v: &Value) {
             if st.icon_urls.len() > URL_CACHE_MAX {
                 st.icon_urls.clear();
             }
-            st.icon_urls.insert(url, data.to_string());
+            st.icon_urls.insert(url.clone(), data.to_string());
+            wake(app, &url, data);
         }
         other => log::debug!("library: favicon result of unknown kind {other:?}"),
     }

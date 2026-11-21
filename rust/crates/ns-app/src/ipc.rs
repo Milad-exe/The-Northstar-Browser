@@ -100,6 +100,20 @@ fn respond_json(status: u16, body: Vec<u8>) -> Response<Cow<'static, [u8]>> {
         .unwrap()
 }
 
+/// A handler that cannot answer yet returns `deferred(id)`; the page's
+/// promise stays open until `App::answer(id, value)` (an async invoke, as
+/// Electron's `ipcMain.handle` returning a promise).
+const DEFER_KEY: &str = "__nsDeferred";
+
+pub fn deferred(id: u64) -> Reply {
+    Ok(json!({ DEFER_KEY: id }))
+}
+
+pub fn deferred_id(reply: &Reply) -> Option<u64> {
+    let v = reply.as_ref().ok()?;
+    v.as_object().filter(|o| o.len() == 1)?.get(DEFER_KEY)?.as_u64()
+}
+
 pub fn finish(responder: RequestAsyncResponder, reply: Reply) {
     let body = match reply {
         Ok(v) => json!({ "value": v }),

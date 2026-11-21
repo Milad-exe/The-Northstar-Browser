@@ -88,6 +88,8 @@ pub struct App {
     /// Maps a Space id to its WebView2 profile name (set by the session area);
     /// `None` everywhere means every Space shares the default profile.
     pub space_profile: Option<Box<dyn Fn(&str) -> Option<String>>>,
+    /// IPC replies a handler deferred (`ipc::deferred`), by id.
+    pub deferred: std::collections::HashMap<u64, ipc::Responder>,
 }
 
 impl App {
@@ -105,6 +107,14 @@ impl App {
             seq: 0,
             ext: Default::default(),
             space_profile: None,
+            deferred: Default::default(),
+        }
+    }
+
+    /// Answer a deferred IPC call (no-op when it was a `send`, or answered).
+    pub fn answer(&mut self, id: u64, value: Value) {
+        if let Some(r) = self.deferred.remove(&id) {
+            ipc::finish(r.0, Ok(value));
         }
     }
 

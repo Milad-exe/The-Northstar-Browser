@@ -102,7 +102,12 @@ fn main() {
                     log::debug!("ipc {} → error {e}", call.channel);
                 }
                 if let Some(r) = responder {
-                    finish(r.0, reply);
+                    match ipc::deferred_id(&reply) {
+                        Some(id) => {
+                            app.deferred.insert(id, r);
+                        }
+                        None => finish(r.0, reply),
+                    }
                 }
                 features::after_event(&mut app);
                 // A window closed over IPC (the chrome's close button) never

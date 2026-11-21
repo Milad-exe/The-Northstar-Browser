@@ -36,6 +36,9 @@ pub struct State {
     icon_urls: HashMap<String, String>,
     /// Icon URLs being fetched now.
     icon_fetching: HashSet<String>,
+    /// Deferred favicon-fetch / favicon-remote calls waiting on a fetch, by
+    /// icon URL or store key.
+    icon_waiters: HashMap<String, Vec<u64>>,
     /// A bookmark dragged out of a folder dropdown: (window, stop flag).
     drag: Option<(u32, Arc<AtomicBool>)>,
 }

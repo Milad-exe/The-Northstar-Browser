@@ -117,6 +117,29 @@ fn media_fixture() -> String {
     crate::assets::url("__ns/fixtures/media.html")
 }
 
+/// Serve one PNG icon on a local port; returns its URL.
+fn serve_icon() -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}/icon.png", listener.local_addr().unwrap());
+    let mut png_bytes = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut png_bytes, 1, 1);
+        enc.set_color(png::ColorType::Rgba);
+        let mut wr = enc.write_header().unwrap();
+        wr.write_image_data(&[200, 30, 30, 255]).unwrap();
+    }
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten().take(4) {
+            let mut req = [0u8; 2048];
+            let _ = stream.read(&mut req);
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", png_bytes.len());
+            let _ = stream.write_all(&png_bytes);
+        }
+    });
+    url
+}
+
 /// The local article the reader and glance steps use.
 fn fixture() -> String {
     crate::assets::url("__ns/fixtures/article.html")
@@ -530,11 +553,25 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let url = app.windows.get(&w).and_then(|x| x.tabs.get(&a)).map(|t| t.url.clone()).unwrap_or_default();
             smoke.check("picking an entry from the Back list goes there", url == fixture() && !app.overlay_visible(w, "ctxmenu"), &url);
             let tail = call(app, target, w, "app:log-tail", vec![]);
+            // A favicon the first ask has to fetch still comes back on that ask.
+            let icon = serve_icon();
+            if let Some(win) = app.windows.get(&w) {
+                let js = format!(
+                    "window.__nsBridge.ipcRenderer.invoke('favicon-fetch', {}).then(v => window.__nsBridge.ipcRenderer.send('__ns:smoke', 'favicon', String(v).slice(0, 22)));",
+                    serde_json::to_string(&icon).unwrap()
+                );
+                let _ = win.chrome.evaluate_script(&js);
+            }
             smoke.check(
                 "Settings shows the app's log",
                 tail.as_str().map(|t| t.contains("[northstar] profile:") && t.contains("update:")).unwrap_or(false),
                 tail.as_str().map(|t| t.lines().last().unwrap_or("").to_string()).unwrap_or_default(),
             );
+            schedule(app, 36, 2500);
+        }
+        36 => {
+            let v = probe_value(smoke, "favicon").cloned().unwrap_or_default();
+            smoke.check("a favicon that has to be fetched answers the first ask", v == json!("data:image/png;base64,"), &v);
             println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
             return Some(if smoke.failures.is_empty() { 0 } else { 1 });
         }
