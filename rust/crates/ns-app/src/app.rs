@@ -205,6 +205,7 @@ impl App {
             .with_decorations(false)
             .with_inner_size(tao::dpi::LogicalSize::new(1280.0, 820.0))
             .with_min_inner_size(tao::dpi::LogicalSize::new(800.0, 600.0))
+            .with_window_icon(window_icon())
             .build(target)
         {
             Ok(w) => w,
@@ -600,6 +601,22 @@ fn token_or(target: &str, url: &str) -> String {
         return t.to_string();
     }
     url.to_string()
+}
+
+/// The app icon (logo-win.png in the source tree, icons/icon.png when packaged).
+fn window_icon() -> Option<tao::window::Icon> {
+    let root = assets::root();
+    let path = [root.join("logo-win.png"), root.join("icons/icon.png")].into_iter().find(|p| p.is_file())?;
+    let dec = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).ok()?));
+    let mut reader = dec.read_info().ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let rgba: Vec<u8> = match info.color_type {
+        png::ColorType::Rgba => buf[..info.buffer_size()].to_vec(),
+        png::ColorType::Rgb => buf[..info.buffer_size()].chunks(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        _ => return None,
+    };
+    tao::window::Icon::from_rgba(rgba, info.width, info.height).ok()
 }
 
 pub fn post(proxy: &Proxy, ev: UserEvent) {

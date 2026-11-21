@@ -89,8 +89,17 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// DOMPurify, vendored so a checkout without node_modules still has it.
+const PURIFY: &[u8] = include_bytes!("../assets/vendor/purify.min.js");
+
 pub fn serve(req: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let rel = percent_decode(req.uri().path());
+    if rel.trim_start_matches('/') == "node_modules/dompurify/dist/purify.min.js" {
+        return Response::builder()
+            .header("Content-Type", mime(&rel))
+            .body(Cow::Borrowed(PURIFY))
+            .unwrap();
+    }
     match resolve(&rel).map(std::fs::read) {
         Some(Ok(bytes)) => Response::builder()
             .header("Content-Type", mime(&rel))

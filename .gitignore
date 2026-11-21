@@ -160,3 +160,4 @@ Claude outputs/
 /brag-output
 /brag-output-2026-10-06-201958
 rust/target/
+rust/dist/
