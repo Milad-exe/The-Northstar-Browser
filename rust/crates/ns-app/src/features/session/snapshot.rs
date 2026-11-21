@@ -22,6 +22,8 @@ pub struct SnapTab {
     pub home: Option<String>,
     /// Set when an Essential owns the tab: it comes back at this page.
     pub essential_home: Option<String>,
+    /// Back/forward entries (url, title) and the current one (features/nav).
+    pub history: Option<(Vec<(String, Option<String>)>, usize)>,
 }
 
 /// A blank page carries nothing worth restoring.
@@ -51,8 +53,11 @@ pub fn build(tabs: &[SnapTab], active: Option<u32>, persist_all: bool, workspace
             icon: t.icon.clone(),
             home: t.home.clone(),
             scroll: 0.0,
-            history: None,
-            history_index: None,
+            // An Essential comes back at its home, so its history does not.
+            history: t.history.as_ref().filter(|_| t.essential_home.is_none()).map(|(e, _)| {
+                e.iter().map(|(url, title)| ns_store::session::NavEntry { url: url.clone(), title: title.clone() }).collect()
+            }),
+            history_index: t.history.as_ref().filter(|_| t.essential_home.is_none()).map(|(_, i)| *i),
         })
         .collect();
     // The active tab's position within the SAVED list.

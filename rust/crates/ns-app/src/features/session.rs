@@ -282,6 +282,7 @@ fn snapshot_of(app: &mut App, w: u32) -> WindowState {
                 icon: t.icon.clone(),
                 home: t.home.clone(),
                 essential_home: homes.get(i).cloned(),
+                history: crate::features::nav::saved(app, w, *i),
             })
         })
         .collect();
@@ -325,6 +326,10 @@ fn restore_into(app: &mut App, w: u32, st: WindowState) {
         let ws = space(&t.workspace);
         let title = Some(t.title.clone()).filter(|s| !s.is_empty());
         let idx = app.create_tab(w, &t.url, TabOpts { lazy: true, title, workspace: Some(ws.clone()), folder, ..Default::default() });
+        if let (Some(i), Some(h)) = (idx, &t.history) {
+            let entries: Vec<(String, Option<String>)> = h.iter().map(|e| (e.url.clone(), e.title.clone())).collect();
+            crate::features::nav::restore(app, w, i, &entries, t.history_index.unwrap_or(entries.len().saturating_sub(1)));
+        }
         if let (Some(i), Some(win)) = (idx, app.windows.get_mut(&w)) {
             if let Some(tab) = win.tabs.get_mut(&i) {
                 tab.pinned = t.pinned;

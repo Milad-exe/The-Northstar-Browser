@@ -54,7 +54,6 @@ user benefit. Everything that Electron's main process did is Rust.
 - **Auto-update needs native release assets**: the updater installs only from a GitHub release that carries `Northstar-native-win-x64.zip` and its `.sha256` (both written by `package.ps1`); releases with only the Electron installers offer this build nothing.
 - **Safari import**: macOS-only in the Electron build; this build is Windows-only, so it is not offered.
 - **Spellcheck languages**: WebView2 uses the OS checker; the setting is stored but has no effect.
-- **Back/forward across restarts**: session restore brings tabs back without their history trees.
 - **Glance expand reloads**: Electron adopts the preview's view as the tab's own; a WebView2 view's identity is fixed at creation, so expanding loads the previewed URL into the tab (usually from cache) and scroll position is not carried over.
 
 ## Testing
@@ -62,6 +61,6 @@ user benefit. Everything that Electron's main process did is Rust.
 - `cargo test --workspace` — pure crates carry the unit vectors ported from
   `tests/unit.js` (theme derivation, URL rules, omnibox ranking, nav history).
 - `cargo run -p ns-app -- --smoke` — boots a window, drives tabs, overlays,
-  the shield and themes through the real IPC path (43 checks) and exits
+  the shield and themes through the real IPC path (48 checks) and exits
   non-zero on any failure. `NORTHSTAR_SHOTS=<dir>` also saves screenshots.
 - `powershell -File package.ps1` — portable release in `rust/dist/Northstar`, plus the updater's release assets (`Northstar-native-win-x64.zip` + `.sha256`).

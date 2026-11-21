@@ -10,11 +10,13 @@
 //! - `focus`   — focus mode, the short-form blocker, the Pomodoro overlay's page hiding
 //! - `mini`    — the mini media player for a tab playing in the background
 //! - `update`  — checking for, downloading and installing a newer build
+//! - `nav`     — each tab's back/forward history, kept across restarts
 //! - `reading` — glance previews, reader view, picture-in-picture
 
 pub mod focus;
 pub mod library;
 pub mod mini;
+pub mod nav;
 pub mod looks;
 pub mod panels;
 pub mod reading;
@@ -37,6 +39,7 @@ pub struct Ext {
     pub focus: focus::State,
     pub mini: mini::State,
     pub update: update::State,
+    pub nav: nav::State,
 }
 
 pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
@@ -44,6 +47,7 @@ pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
     focus::route(app, target, call)
         .or_else(|| mini::route(app, target, call))
         .or_else(|| update::route(app, target, call))
+        .or_else(|| nav::route(app, target, call))
         .or_else(|| library::route(app, target, call))
         .or_else(|| panels::route(app, target, call))
         .or_else(|| looks::route(app, target, call))
@@ -60,6 +64,7 @@ pub fn on_event(app: &mut App, target: &Target, ev: &UserEvent) {
     focus::on_event(app, target, ev);
     mini::on_event(app, target, ev);
     update::on_event(app, target, ev);
+    nav::on_event(app, target, ev);
 }
 
 /// After the shell has handled any event or IPC call.
@@ -67,6 +72,7 @@ pub fn after_event(app: &mut App) {
     reading::after_event(app);
     focus::after_event(app);
     mini::after_event(app);
+    nav::after_event(app);
 }
 
 pub fn on_view_created(app: &mut App, key: &ViewKey) {
@@ -74,6 +80,7 @@ pub fn on_view_created(app: &mut App, key: &ViewKey) {
     panels::on_view_created(app, key);
     looks::on_view_created(app, key);
     session::on_view_created(app, key);
+    nav::on_view_created(app, key);
 }
 
 pub fn on_window_ready(app: &mut App, target: &Target, w: u32) {

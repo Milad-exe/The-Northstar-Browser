@@ -523,15 +523,19 @@ impl App {
                     |win| win.send_tab_update(i),
                 );
             }
-            UserEvent::History(ViewKey::Tab(w, i), b, f) => self.with_tab(
-                w,
-                i,
-                |t| {
-                    t.can_back = b;
-                    t.can_forward = f;
-                },
-                |win| win.send_nav_state(i),
-            ),
+            UserEvent::History(ViewKey::Tab(w, i), b, f) => {
+                // The tab's own history tree decides, when it has one.
+                let (b, f) = crate::features::nav::state(self, w, i).unwrap_or((b, f));
+                self.with_tab(
+                    w,
+                    i,
+                    |t| {
+                        t.can_back = b;
+                        t.can_forward = f;
+                    },
+                    |win| win.send_nav_state(i),
+                )
+            }
             UserEvent::Favicon(ViewKey::Tab(w, i), data) => self.with_tab(w, i, |t| t.favicon = Some(data), |win| win.send_tab_update(i)),
             UserEvent::Audio(ViewKey::Tab(w, i), on) => self.with_tab(w, i, |t| t.audible = on, |win| win.send_media(i)),
             UserEvent::Fullscreen(ViewKey::Tab(w, _), on) => {

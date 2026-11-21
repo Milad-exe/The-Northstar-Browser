@@ -340,7 +340,7 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
             win.emit("split-changed", &[Value::Null]);
         }),
         "show-nav-history-menu" => Ok(json!(false)),
-        "tab:unload" | "tab:unloadWorkspace" | "tab:openHistoryInNewTab" | "tab:openInContainer" => Ok(Value::Null),
+        "tab:unload" | "tab:unloadWorkspace" | "tab:openInContainer" => Ok(Value::Null),
 
         // ── Spaces, folders, essentials ──────────────────────────────────────
         "profiles:current" => {
@@ -543,6 +543,11 @@ pub fn clamp_sidebar(w: f64) -> f64 {
 }
 
 fn tab_command(app: &mut App, w: u32, i: u32, cmd: &str) {
+    // Back/forward run off the tab's own history tree (features/nav).
+    if cmd == "goBack" || cmd == "goForward" {
+        crate::features::nav::go(app, w, i, if cmd == "goBack" { -1 } else { 1 });
+        return;
+    }
     let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&i)).and_then(|t| t.view.as_ref()) else { return };
     let r = match cmd {
         "goBack" => v.go_back(),

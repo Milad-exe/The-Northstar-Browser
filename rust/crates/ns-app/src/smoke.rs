@@ -113,6 +113,10 @@ fn serve_update_feed() -> String {
     format!("{base}/feed.json")
 }
 
+fn media_fixture() -> String {
+    crate::assets::url("__ns/fixtures/media.html")
+}
+
 /// The local article the reader and glance steps use.
 fn fixture() -> String {
     crate::assets::url("__ns/fixtures/article.html")
@@ -417,6 +421,49 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let staged = fake.join(".update").join("99.0.0");
             let applied = crate::features::update::apply(&staged, &fake).is_ok() && std::fs::read(fake.join("northstar.exe")).ok().as_deref() == Some(&b"new build"[..]);
             smoke.check("installing swaps the new build in", applied, staged.display());
+            // Back/forward history: two pages in one tab, then Back.
+            app.create_tab(w, &fixture(), TabOpts { active: true, ..Default::default() });
+            schedule(app, 24, 1500);
+        }
+        24 => {
+            let a = app.windows.get(&w).and_then(|x| x.active)?;
+            app.load_in_tab(w, a, &media_fixture());
+            schedule(app, 25, 1500);
+        }
+        25 => {
+            let a = app.windows.get(&w).and_then(|x| x.active)?;
+            let can = app.windows.get(&w).and_then(|x| x.tabs.get(&a)).map(|t| t.can_back).unwrap_or(false);
+            smoke.check("a second page offers Back", can, "no Back");
+            call(app, target, w, "goBack", vec![json!(a)]);
+            schedule(app, 26, 1500);
+        }
+        26 => {
+            let a = app.windows.get(&w).and_then(|x| x.active)?;
+            let (url, fwd) = app.windows.get(&w).and_then(|x| x.tabs.get(&a)).map(|t| (t.url.clone(), t.can_forward)).unwrap_or_default();
+            smoke.check("Back returns to the first page and offers Forward", url == fixture() && fwd, format!("{url} fwd={fwd}"));
+            let saved = crate::features::nav::saved(app, w, a);
+            smoke.check(
+                "the session keeps the tab's history",
+                saved.as_ref().map(|(e, i)| e.len() == 2 && *i == 0 && e[1].0 == media_fixture()).unwrap_or(false),
+                format!("{saved:?}"),
+            );
+            // A restored tab: only its current page is loaded, yet Back works.
+            let n = app.create_tab(w, &media_fixture(), TabOpts { active: true, ..Default::default() })?;
+            crate::features::nav::restore(app, w, n, &[(fixture(), None), (media_fixture(), None)], 1);
+            smoke.media_tab = Some(n);
+            schedule(app, 27, 1500);
+        }
+        27 => {
+            let n = smoke.media_tab?;
+            let can = app.windows.get(&w).and_then(|x| x.tabs.get(&n)).map(|t| t.can_back).unwrap_or(false);
+            smoke.check("a restored tab offers Back to pages from before the restart", can, "no Back");
+            call(app, target, w, "goBack", vec![json!(n)]);
+            schedule(app, 28, 1500);
+        }
+        28 => {
+            let n = smoke.media_tab?;
+            let url = app.windows.get(&w).and_then(|x| x.tabs.get(&n)).map(|t| t.url.clone()).unwrap_or_default();
+            smoke.check("Back from a restored tab loads the earlier page", url == fixture(), &url);
             println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
             return Some(if smoke.failures.is_empty() { 0 } else { 1 });
         }
