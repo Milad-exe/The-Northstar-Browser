@@ -20,8 +20,11 @@ ns-core = { path = "../ns-core" }
 ns-store = { path = "../ns-store" }
 ns-theme = { path = "../ns-theme" }
 ns-shield = { path = "../ns-shield" }
+url.workspace = true
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_System_Com", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 windows-core = "0.62"
+clipboard-win = "5"
