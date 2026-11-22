@@ -323,6 +323,13 @@ fn main() {
         features::process::set_launched_with_gpu(gpu);
         features::process::startup_switches(&mut config.switches, gpu);
     }
+    if args.smoke {
+        // A covered smoke window must keep painting: Chromium stops drawing
+        // windows it finds occluded, which left screenshots stale or blank
+        // and held up the frame each shot waits for.
+        features::process::push_switch(&mut config.switches, "disable-features", Some("CalculateNativeWinOcclusion"));
+        features::process::push_switch(&mut config.switches, "disable-backgrounding-occluded-windows", None);
+    }
     // Extra engine switches for diagnosis, e.g. `disable-gpu,enable-logging`.
     if let Ok(extra) = std::env::var("NORTHSTAR_ENGINE_SWITCHES") {
         features::process::env_switches(&mut config.switches, &extra, shipped);

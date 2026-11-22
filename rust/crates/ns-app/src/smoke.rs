@@ -35,6 +35,10 @@ pub struct Smoke {
     blurs_at: usize,
     /// The step held until its condition holds (`wait_for`).
     wait: Option<Wait>,
+    /// The last step that waited for a fresh frame (shots only), and the
+    /// token that frame answers with.
+    framed: Option<usize>,
+    frame_token: u64,
 }
 
 /// A step that runs once `ready` holds, or at `until` regardless.
@@ -46,7 +50,7 @@ struct Wait {
 
 impl Smoke {
     pub fn new() -> Smoke {
-        Smoke { failures: Vec::new(), passes: 0, probes: Vec::new(), blocked_before: 0, media_from: None, media_tab: None, popup_tab: None, web_page: None, blurs: 0, blurs_at: 0, wait: None }
+        Smoke { failures: Vec::new(), passes: 0, probes: Vec::new(), blocked_before: 0, media_from: None, media_tab: None, popup_tab: None, web_page: None, blurs: 0, blurs_at: 0, wait: None, framed: None, frame_token: 0 }
     }
     fn check(&mut self, name: &str, ok: bool, detail: impl std::fmt::Display) {
         if ok {
@@ -122,6 +126,38 @@ fn probe(app: &App, w: u32, name: &str, expr: &str) {
         );
         let _ = win.chrome.evaluate_script(&js);
     }
+}
+
+/// When the run takes screenshots, hold each step until every window's
+/// chrome has drawn a frame since the step was due (a requestAnimationFrame
+/// round trip over IPC), so a shot never catches a stale chrome. A minimized
+/// window is restored first: it would never draw. True when the step runs.
+fn fresh_frame(app: &App, smoke: &mut Smoke, n: usize) -> bool {
+    if std::env::var_os("NORTHSTAR_SHOTS").is_none() || smoke.framed == Some(n) {
+        return true;
+    }
+    use windows::Win32::UI::WindowsAndMessaging::{IsIconic, ShowWindow, SW_SHOWNOACTIVATE};
+    smoke.framed = Some(n);
+    smoke.frame_token += 1;
+    let token = smoke.frame_token;
+    let mut names = Vec::new();
+    for (id, win) in &app.windows {
+        let hwnd = windows::Win32::Foundation::HWND(win.window.hwnd() as _);
+        // SAFETY: plain window-state calls on our own top-level window.
+        unsafe {
+            if IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            }
+        }
+        let name = format!("frame-{id}");
+        let js = format!("requestAnimationFrame(() => requestAnimationFrame(() => window.__nsBridge.ipcRenderer.send('__ns:smoke', '{name}', {token})));");
+        if let Err(e) = win.chrome.evaluate_script(&js) {
+            println!("  frame request for window {id} failed: {e}");
+        }
+        names.push(name);
+    }
+    wait_for(app, smoke, n, 3000, move |_, s| names.iter().all(|k| probe_value(s, k) == Some(&json!(token))));
+    false
 }
 
 /// Save a composited screenshot when NORTHSTAR_SHOTS names a folder (what
@@ -323,7 +359,7 @@ fn call(app: &mut App, target: &Target, w: u32, channel: &str, args: Vec<Value>)
 /// Returns Some(exit code) when finished.
 pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Option<i32> {
     let w = *app.windows.keys().next()?;
-    if !ready_to_run(app, smoke, n) {
+    if !ready_to_run(app, smoke, n) || !fresh_frame(app, smoke, n) {
         return None;
     }
     match n {

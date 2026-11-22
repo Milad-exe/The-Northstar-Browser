@@ -220,7 +220,12 @@ user benefit. Everything that Electron's main process did is Rust.
   stand-in sites. `NORTHSTAR_SHOTS=<dir>` also saves screenshots (window
   captures, which draw popups square; add
   `NORTHSTAR_SHOTS_SCREEN=1` to capture what is on screen instead: the smoke
-  window is lifted above other windows for each shot));
+  window is lifted above other windows for each shot). Before each step of a
+  run with shots, every window's chrome answers a requestAnimationFrame round
+  trip over IPC (a minimized window is restored first), and a smoke run starts
+  with Chromium's occlusion tracking off (`CalculateNativeWinOcclusion`,
+  `disable-backgrounding-occluded-windows`): a covered window used to stop
+  painting, leaving shots stale or blank;
   `NORTHSTAR_ENGINE_SWITCHES=a,b=c` adds engine switches for diagnosis (debug builds only).
 - Smoke steps wait for what they check, not for a fixed time: `wait_for`
   holds the next step until a condition holds (looked at every 100 ms, up to
