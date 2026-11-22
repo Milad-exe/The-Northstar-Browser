@@ -230,7 +230,7 @@ impl ns_engine::Host for Shellhost {
                     }
                 }
                 if self.app.smoke {
-                    smoke::schedule(&self.app, 0, 4000);
+                    smoke::schedule(&self.app, smoke::first_step(), 4000);
                 }
                 schedule_tick();
             }
@@ -252,6 +252,7 @@ impl ns_engine::Host for Shellhost {
             }
             Shell::Focus(id, false) => {
                 if let Some(w) = self.window_of(id) {
+                    self.smoke.blurs += 1;
                     self.app.dismiss_popups(w, None);
                 }
             }
@@ -321,6 +322,13 @@ fn main() {
         let gpu = s.get("hardwareAcceleration").as_bool() != Some(false);
         features::process::set_launched_with_gpu(gpu);
         features::process::startup_switches(&mut config.switches, gpu);
+    }
+    if args.smoke {
+        // A covered smoke window must keep painting: Chromium stops drawing
+        // windows it finds occluded, which left screenshots stale or blank
+        // and held up the frame each shot waits for.
+        features::process::push_switch(&mut config.switches, "disable-features", Some("CalculateNativeWinOcclusion"));
+        features::process::push_switch(&mut config.switches, "disable-backgrounding-occluded-windows", None);
     }
     // Extra engine switches for diagnosis, e.g. `disable-gpu,enable-logging`.
     if let Ok(extra) = std::env::var("NORTHSTAR_ENGINE_SWITCHES") {

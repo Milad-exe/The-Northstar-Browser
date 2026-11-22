@@ -88,6 +88,10 @@ passes on Windows:
    page. A child window moves with its window for free, sits over the
    Views-drawn chrome and under the overlays' popup windows, and changes
    window with `SetParent` (tabs moving between windows keep their page).
+   Chromium's input window for the chrome (`Chrome_RenderWidgetHostHWND`, a
+   child covering the whole window) is kept at the bottom of the z-order
+   each time a page window is placed: above the page windows, it took real
+   clicks meant for the page (found by the real-input smoke steps).
    It closes the way CEF asks for a windowed browser: `CloseBrowser`, then
    the window destroyed from `DoClose`. A page popup from such a page is a
    native top-level window CEF makes (framed, sized and placed as the page
@@ -221,6 +225,41 @@ user benefit. Everything that Electron's main process did is Rust.
   stand-in sites. `NORTHSTAR_SHOTS=<dir>` also saves screenshots (window
   captures, which draw popups square; add
   `NORTHSTAR_SHOTS_SCREEN=1` to capture what is on screen instead: the smoke
-  window is lifted above other windows for each shot);
+  window is lifted above other windows for each shot). Before each step of a
+  run with shots, every window's chrome answers a requestAnimationFrame round
+  trip over IPC (a minimized window is restored first), and a smoke run starts
+  with Chromium's occlusion tracking off (`CalculateNativeWinOcclusion`,
+  `disable-backgrounding-occluded-windows`): a covered window used to stop
+  painting, leaving shots stale or blank;
   `NORTHSTAR_ENGINE_SWITCHES=a,b=c` adds engine switches for diagnosis (debug builds only).
+- Smoke steps wait for what they check, not for a fixed time: `wait_for`
+  holds the next step until a condition holds (looked at every 100 ms, up to
+  a generous deadline, after which the step's checks report what never
+  came), `probe_until` re-asks a page or chrome probe until its answer
+  arrives, `page_ready` is "this tab has loaded the page titled X". Fixed
+  sleeps remain only where a step must let time pass (the hang watchdog's
+  interval, a theme change made while a page is in the background). The
+  flakes seen with several builds running at once were all a fixed sleep
+  outrun by a slow load, IPC round trip or tick thread — plus "context menu
+  overlay opens", which was checked 2.5 s after opening, long enough for
+  another program taking the focus to dismiss the menu (correctly); it is
+  now checked as it opens.
+- `NORTHSTAR_SMOKE_REAL_INPUT=1` adds steps 530–544, driven by real OS input
+  (Win32 `SendInput`, so they move the user's own mouse and are off by
+  default): a click on a page's native child window gives it the keyboard,
+  a click into the omnibox and typing move it to the chrome and back, and
+  drags on the sidebar's edge and the split divider follow the pointer.
+  `NORTHSTAR_SMOKE_REAL_INPUT=only` runs just those steps (a few seconds
+  of the mouse instead of a whole run). Results are read from app state and
+  probes. Every input first checks that
+  the smoke window is in the foreground and under the pointer; otherwise the
+  gesture stops (button released) and the steps are skipped, not failed.
+  The cursor is put back afterwards. Alt+Tab and IME are not covered.
+  Known gap they show: a real click from a page into the omnibox focuses the
+  field in the chrome's DOM, but the OS keyboard focus stays in the page's
+  native window, so typing goes on landing in the page (the chrome is a
+  Views browser in the same top-level window, and `set_focus` on it does not
+  take the keyboard back). `SetFocus` on the top-level window moves the
+  keyboard off the page but did not focus the chrome's document; the fix is
+  open. The other real-input checks pass.
 - `powershell -File package.ps1` — portable release in `rust/dist/Northstar` (the exe, the engine runtime, `resources/`), plus the updater's release assets (`Northstar-native-win-x64.zip` + `.sha256`).

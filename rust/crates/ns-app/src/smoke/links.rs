@@ -8,7 +8,7 @@ use std::cell::RefCell;
 
 use serde_json::json;
 
-use super::{call, probe_tab, probe_value, schedule, shot, Smoke};
+use super::{call, page_ready, probe_tab, probe_value, schedule, shot, wait_for, Smoke};
 use crate::app::{App, TabOpts, Target};
 
 pub const FIRST: usize = 400;
@@ -150,13 +150,17 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let base = RUN.with(|r| r.borrow().base.clone());
             let c = call(app, target, w, "tab:openInContainer", vec![serde_json::Value::Null, json!(format!("{base}/links.html"))]).as_u64()? as u32;
             RUN.with(|r| r.borrow_mut().links = c);
-            schedule(app, 404, 2500);
+            // The clicks below land on the page's links: it must be there.
+            wait_for(app, smoke, 404, 15_000, move |app, _| page_ready(app, w, c, "Smoke links"));
         }
         404 => {
             let c = RUN.with(|r| r.borrow().links);
             BEFORE.with(|b| *b.borrow_mut() = tab_ids(app, w));
             click(app, w, c, 40.0, 20.0, "middle", 0);
-            schedule(app, 405, 1500);
+            wait_for(app, smoke, 405, 10_000, move |app, _| {
+                let before = BEFORE.with(|b| b.borrow().clone());
+                new_tab(app, w, &before).and_then(|n| tab(app, w, n)).is_some_and(|t| t.url.ends_with("/page2.html"))
+            });
         }
         405 => {
             let (c, base) = RUN.with(|r| (r.borrow().links, r.borrow().base.clone()));
@@ -170,13 +174,16 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             smoke.check("in the opener's container", src.is_some() && t.and_then(|t| t.container.clone()) == src, format!("{src:?}"));
             let p = app.create_tab(w, &format!("{base}/links.html"), TabOpts { active: true, private: true, ..Default::default() })?;
             RUN.with(|r| r.borrow_mut().private = p);
-            schedule(app, 406, 2500);
+            wait_for(app, smoke, 406, 15_000, move |app, _| page_ready(app, w, p, "Smoke links"));
         }
         406 => {
             let p = RUN.with(|r| r.borrow().private);
             BEFORE.with(|b| *b.borrow_mut() = tab_ids(app, w));
             click(app, w, p, 40.0, 120.0, "left", 0);
-            schedule(app, 407, 1500);
+            wait_for(app, smoke, 407, 10_000, move |app, _| {
+                let before = BEFORE.with(|b| b.borrow().clone());
+                new_tab(app, w, &before).is_some_and(|n| app.windows.get(&w).and_then(|x| x.active) == Some(n))
+            });
         }
         407 => {
             let p = RUN.with(|r| r.borrow().private);
@@ -198,7 +205,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         408 => {
             let p = RUN.with(|r| r.borrow().private);
             click(app, w, p, 40.0, 20.0, "left", 8);
-            schedule(app, 409, 2000);
+            wait_for(app, smoke, 409, 10_000, move |app, _| app.windows.len() == 2);
         }
         409 => {
             let others: Vec<u32> = app.windows.keys().copied().filter(|k| *k != w).collect();
@@ -215,14 +222,17 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             if let Some(v) = tab(app, w, p).and_then(|t| t.view.as_ref()) {
                 let _ = v.evaluate_script("document.cookie = 'nsprivate=1; path=/';");
             }
-            schedule(app, 410, 2500);
+            let o = RUN.with(|r| r.borrow().other_private);
+            wait_for(app, smoke, 410, 15_000, move |app, _| page_ready(app, w, m, "Smoke page two") && page_ready(app, w, o, "Smoke page two"));
         }
         410 => {
             let (p, m, o) = RUN.with(|r| (r.borrow().private, r.borrow().plain, r.borrow().other_private));
-            probe_tab(app, w, p, "cookie-own", "document.cookie");
-            probe_tab(app, w, o, "cookie-other", "document.cookie");
-            probe_tab(app, w, m, "cookie-plain", "document.cookie");
-            schedule(app, 411, 800);
+            const NAMES: [&str; 3] = ["cookie-own", "cookie-other", "cookie-plain"];
+            smoke.probes.retain(|(k, _)| !NAMES.contains(&k.as_str()));
+            for (i, name) in [p, o, m].into_iter().zip(NAMES) {
+                probe_tab(app, w, i, name, "document.cookie");
+            }
+            wait_for(app, smoke, 411, 10_000, |_, s| NAMES.iter().all(|k| probe_value(s, k).is_some()));
         }
         411 => {
             let p = RUN.with(|r| r.borrow().private);
@@ -250,7 +260,9 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
                 r.failed = failed;
                 r.error_tab = e;
             });
-            schedule(app, 413, 3000);
+            wait_for(app, smoke, 413, 15_000, move |app, _| {
+                tab(app, w, e).and_then(|t| t.view.as_ref()).and_then(|v| v.url().ok()).is_some_and(|u| u.contains("/renderer/Error/"))
+            });
         }
         413 => {
             let (e, failed) = RUN.with(|r| (r.borrow().error_tab, r.borrow().failed.clone()));

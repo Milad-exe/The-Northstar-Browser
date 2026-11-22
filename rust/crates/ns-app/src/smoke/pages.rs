@@ -1,4 +1,4 @@
-//! Smoke steps for page behaviour: an expanded glance keeps its page; a page
+﻿//! Smoke steps for page behaviour: an expanded glance keeps its page; a page
 //! popup takes its browser keys and its visits reach history; the page
 //! scripts run in a cross-origin iframe, which gets no bridge; web
 //! notifications show and follow the stored site decision.
@@ -7,7 +7,7 @@ use std::cell::RefCell;
 
 use serde_json::{json, Value};
 
-use super::{call, finish, probe_tab, probe_value, schedule, Smoke};
+use super::{call, probe_tab, probe_value, schedule, Smoke};
 use crate::{
     app::{App, TabOpts, Target},
     features, handlers,
@@ -32,7 +32,7 @@ const NOTIFY: &str = "<!doctype html><title>Smoke notify</title><script>window._
 /// Counts its own loads (a reload is the second) and tells its opener.
 const STAY: &str = "<!doctype html><title>Popup visit title</title><p>Stays open.</p><script>const n = +(sessionStorage.n || 0) + 1; sessionStorage.n = n; window.opener && window.opener.postMessage('load ' + n, '*');</script>";
 
-/// Serve `routes` (path → HTML) on a local port; returns `http://127.0.0.1:port`.
+/// Serve `routes` (path â†’ HTML) on a local port; returns `http://127.0.0.1:port`.
 /// The same server answers as `http://localhost:port`, another site.
 fn serve(routes: &'static [(&'static str, &'static str)]) -> String {
     use std::io::{Read, Write};
@@ -105,7 +105,7 @@ fn glance_view(app: &App, w: u32) -> Option<&crate::view::WebView> {
 pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Option<i32> {
     let w = *app.windows.keys().next()?;
     match n {
-        // ── Glance expand adopts the preview ─────────────────────────────────
+        // â”€â”€ Glance expand adopts the preview â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         560 => {
             static ROUTES: &[(&str, &str)] = &[("/tall.html", TALL), ("/opener.html", OPENER), ("/stay.html", STAY), ("/frames.html", FRAMES), ("/ad.html", AD), ("/notify.html", NOTIFY)];
             let base = serve(ROUTES);
@@ -159,7 +159,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             RUN.with(|r| r.borrow_mut().opener = o);
             schedule(app, 566, 2000);
         }
-        // ── Page popups: keys and history ────────────────────────────────────
+        // â”€â”€ Page popups: keys and history â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         566 => {
             let o = RUN.with(|r| r.borrow().opener);
             let v = app.windows.get(&w).and_then(|x| x.tabs.get(&o)).and_then(|t| t.view.as_ref())?;
@@ -201,7 +201,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             RUN.with(|r| r.borrow_mut().frames = f);
             schedule(app, 570, 3000);
         }
-        // ── Page scripts in every frame ──────────────────────────────────────
+        // â”€â”€ Page scripts in every frame â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         570 => {
             let (base, f) = RUN.with(|r| (r.borrow().base.clone(), r.borrow().frames));
             probe_tab(app, w, f, "frames", "[window.__report, !!Object.getOwnPropertyDescriptor(navigator, 'userAgentData')]");
@@ -302,7 +302,8 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         584 => {
             let p = probe_value(smoke, "notify-after").cloned().unwrap_or(Value::Null);
             smoke.check("and the next page asks again", p == json!("default"), &p);
-            return finish(smoke);
+            schedule(app, super::real_input::FIRST, 300);
+            return None;
         }
         _ => return Some(1),
     }
