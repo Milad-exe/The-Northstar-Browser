@@ -255,11 +255,11 @@ user benefit. Everything that Electron's main process did is Rust.
   the smoke window is in the foreground and under the pointer; otherwise the
   gesture stops (button released) and the steps are skipped, not failed.
   The cursor is put back afterwards. Alt+Tab and IME are not covered.
-  Known gap they show: a real click from a page into the omnibox focuses the
-  field in the chrome's DOM, but the OS keyboard focus stays in the page's
-  native window, so typing goes on landing in the page (the chrome is a
-  Views browser in the same top-level window, and `set_focus` on it does not
-  take the keyboard back). `SetFocus` on the top-level window moves the
-  keyboard off the page but did not focus the chrome's document; the fix is
-  open. The other real-input checks pass.
+  What they found and fixed: a press on the chrome while a page's native
+  window holds the keyboard now moves the keyboard back first (the UI
+  thread's mouse hook, before the press is delivered: the pages are blurred
+  and the browser window takes it — the Views focus never saw the page take
+  it, so it would not move it back itself); and the chrome no longer hears
+  its own clicks as page clicks (it runs the same preload, and the echo
+  blurred the address bar it had just focused). All five pass.
 - `powershell -File package.ps1` — portable release in `rust/dist/Northstar` (the exe, the engine runtime, `resources/`), plus the updater's release assets (`Northstar-native-win-x64.zip` + `.sha256`).

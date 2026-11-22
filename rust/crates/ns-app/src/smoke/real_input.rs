@@ -47,7 +47,7 @@ pub const LAST: usize = 559;
 /// One text field filling the page: any click on the page lands in it.
 const PAGE: &str = "<!doctype html><title>Smoke input page</title><style>html,body{margin:0;height:100%}input{box-sizing:border-box;width:100%;height:100%;font-size:32px;border:0}</style><input id=\"q\" autocomplete=\"off\"><script>window.seen=[];['mousedown','input','focus'].forEach(t=>addEventListener(t,()=>seen.push(t),true))</script>";
 /// The page and the chrome log the input events that reach them.
-const CHROME_LOG: &str = "window.__ri = []; ['mousedown', 'focusin'].forEach(t => addEventListener(t, e => __ri.push(t + ':' + (e.target.id || e.target.tagName)), true));";
+const CHROME_LOG: &str = "window.__ri = []; ['mousedown', 'focusin', 'focusout', 'keydown', 'input'].forEach(t => addEventListener(t, e => __ri.push(t + ':' + (e.target.id || e.target.tagName)), true)); ['blur', 'focus'].forEach(t => window.addEventListener(t, e => { if (e.target === window) __ri.push('window-' + t); }));";
 const PAGE_TITLE: &str = "Smoke input page";
 const OMNIBOX: &str = "searchBar";
 

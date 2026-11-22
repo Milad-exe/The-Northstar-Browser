@@ -5,7 +5,7 @@ it does worse, and what could be better than either. Sizes: **S** an hour or
 two, **M** a day or so, **L** several days or more. ROADMAP.md has the
 background for each item (search the item's name).
 
-State today (branch `rust-port`, 256 smoke checks): 297 of the 298 IPC channels the reused
+State today (branch `rust-port`, 256 smoke checks; 261 with the opt-in real-input steps): 297 of the 298 IPC channels the reused
 preloads send are answered (the last, `ext:devtools.tabIdSync`, belongs to
 DevTools-panel extensions below); 220 smoke checks and the unit tests pass on Windows 11. macOS and
 Linux have never been built.
@@ -78,7 +78,7 @@ Linux have never been built.
 
 - [x] **Flaky smoke checks under load** (seen when several builds ran at once): reader view, "released drag keeps the width", crash-page checks, "popup sized to its page". Each passes alone; harden the waits. **M** — done: condition waits; 220/220 twice under heavy load
 - [x] **Real-input tests**: drags (divider, sidebar, tabs between windows) and focus between chrome and pages are only tested through their IPC entry points. A real-cursor harness (Win32 `SendInput`) would cover them. **M** — done: NORTHSTAR_SMOKE_REAL_INPUT=1 / only (opt-in, moves the real mouse)
-- [ ] **Typing in the address bar after clicking a page** — real clicks now reach pages, and a click on the toolbar takes the keyboard back from the page before the click is delivered; but the real-input check still fails: the search box gets focus from the click, then loses it (the chrome page ends with no focused element and the typed text is lost). Suspect the suggestions dropdown (now a popup window) or the omnibox's own focus handling. **S–M**
+- [x] **Typing in the address bar after clicking a page** — done: a press on the toolbar takes the keyboard back from a page window before it is delivered, and the toolbar's own clicks no longer echo back as page clicks (which blurred the address bar it had just focused). The real-input steps pass 5/5.
 - [ ] **This machine's GPU process crashes** at startup (Chromium falls back to software rendering); check on other hardware. **S**
 - [x] **Dead code warnings** in ns-app (`emit_chromes`, `clear_browsing_data`, `since_for_range`, `BrowserWindow::id`, `key`, `successor`, `sheet_shown`, `LoadStarted`'s URL): remove or use. **S** — done
 - [x] **Smoke screenshots of the chrome** can show a stale or blank chrome when the window was covered (Chromium stops painting occluded windows); the on-screen capture should wait for a fresh frame. **S** — done: occlusion tracking off in smoke runs, and shots wait for a fresh frame

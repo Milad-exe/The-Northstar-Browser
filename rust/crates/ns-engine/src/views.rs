@@ -994,7 +994,6 @@ pub fn set_corner_radius(id: ViewId, radius: f64) {
 #[cfg(windows)]
 pub(crate) fn focus_chrome(root: usize) {
     let Some(win) = WINDOWS.with(|w| w.borrow().iter().find(|(_, r)| handle_bits(r.window.window_handle()) == root).map(|(k, _)| *k)) else { return };
-    let Some((view, browser)) = VIEWS.with(|v| v.borrow().values().find(|r| r.win == win && r.placement == Placement::Chrome).map(|r| (r.view.clone(), r.browser.clone()))) else { return };
     // The pages are told they lost it (a native page's widget keeps taking
     // keys while it believes it has the focus).
     let pages: Vec<Browser> = VIEWS.with(|v| v.borrow().values().filter(|r| r.win == win && r.placement == Placement::Page && r.child.is_some()).filter_map(|r| r.browser.clone()).collect());
@@ -1004,12 +1003,6 @@ pub(crate) fn focus_chrome(root: usize) {
         }
     }
     crate::native::focus_window(root);
-    if let Some(v) = view {
-        View::from(&v).request_focus();
-    }
-    if let Some(h) = browser.and_then(|b| b.host()) {
-        h.set_focus(1);
-    }
 }
 
 /// Whether page view `id` is clipped to rounded corners on screen (tests).

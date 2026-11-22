@@ -331,8 +331,14 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
         // ── Page behaviours ──────────────────────────────────────────────────
         "content-view-click" => {
             app.dismiss_popups(w, None);
-            if let Some(win) = app.windows.get(&w) {
-                win.emit("content-clicked", &[]);
+            // The chrome hears about clicks in its pages (it closes its own
+            // dropdowns and leaves the address bar) — never about its own:
+            // the chrome's page runs the same preload, and echoing its click
+            // back blurred the address bar it had just focused (ipc/menu.js).
+            if !matches!(call.from, ViewKey::Chrome(_)) {
+                if let Some(win) = app.windows.get(&w) {
+                    win.emit("content-clicked", &[]);
+                }
             }
             Ok(Value::Null)
         }
