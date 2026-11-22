@@ -1,5 +1,6 @@
 //! Smoke steps for page behaviour: an expanded glance keeps its page; a page
-//! popup takes its browser keys and its visits reach history.
+//! popup takes its browser keys and its visits reach history; the page
+//! scripts run in a cross-origin iframe, which gets no bridge.
 
 use std::cell::RefCell;
 
@@ -19,6 +20,12 @@ pub const LAST: usize = 599;
 const TALL: &str = "<!doctype html><title>Smoke tall page</title><body style=\"height:6000px;margin:0\"><p>Top of a tall page.</p></body>";
 /// Opens a popup and shows what it last said.
 const OPENER: &str = "<!doctype html><title>Popup opener</title><script>window.addEventListener('message', (e) => { document.title = 'Got ' + e.data; }); window.openPopup = () => !!window.open('/stay.html', 'signin', 'width=420,height=360');</script>";
+/// A strict page (no inline script runs without its nonce) framing an ad
+/// from another site (`localhost` is a different site from `127.0.0.1`).
+const FRAMES: &str = "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'nonce-ns'\"><title>Smoke frames</title><div class=\"adsbygoogle\">ad</div><script nonce=\"ns\">window.__report = null; addEventListener('message', (e) => { window.__report = e.data; }); const f = document.createElement('iframe'); f.src = 'http://localhost:' + location.port + '/ad.html'; document.body.appendChild(f);</script>";
+/// The framed ad: reports what the page scripts did in it, and what its
+/// IPC may reach.
+const AD: &str = "<!doctype html><title>Smoke ad frame</title><div class=\"adsbygoogle\" id=\"ad\">ad</div><script>const ask = (ch) => fetch('nsipc://ipc/invoke', { method: 'POST', body: JSON.stringify({ channel: ch, args: [location.hostname] }), headers: { 'Content-Type': 'text/plain' } }).then((r) => r.text()).catch((e) => 'failed ' + e); addEventListener('load', () => setTimeout(async () => { parent.postMessage({ hidden: getComputedStyle(document.getElementById('ad')).display, style: !!document.getElementById('__northstar-adblock'), bridge: typeof window.__nsBridge, spoof: !!Object.getOwnPropertyDescriptor(navigator, 'userAgentData'), hardened: !!window.__inkPrivH, cosmetic: await ask('cosmetic-filter-state'), other: await ask('ipc-guard:is-internal') }, '*'); }, 800));</script>";
 /// Counts its own loads (a reload is the second) and tells its opener.
 const STAY: &str = "<!doctype html><title>Popup visit title</title><p>Stays open.</p><script>const n = +(sessionStorage.n || 0) + 1; sessionStorage.n = n; window.opener && window.opener.postMessage('load ' + n, '*');</script>";
 
@@ -51,6 +58,8 @@ struct Run {
     base: String,
     tab: u32,
     opener: u32,
+    frames: u32,
+    private_frames: u32,
 }
 
 thread_local! {
@@ -80,7 +89,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
     match n {
         // ── Glance expand adopts the preview ─────────────────────────────────
         560 => {
-            static ROUTES: &[(&str, &str)] = &[("/tall.html", TALL), ("/opener.html", OPENER), ("/stay.html", STAY)];
+            static ROUTES: &[(&str, &str)] = &[("/tall.html", TALL), ("/opener.html", OPENER), ("/stay.html", STAY), ("/frames.html", FRAMES), ("/ad.html", AD)];
             let base = serve(ROUTES);
             let t = app.create_tab(w, &format!("{base}/tall.html?from"), TabOpts { active: true, ..Default::default() })?;
             RUN.with(|r| {
@@ -169,6 +178,41 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let id = app.windows.get(&w).and_then(|x| x.tabs.get(&o)).and_then(|t| t.view.as_ref()).map(|v| v.id());
             let open = ns_engine::page_popups().into_iter().filter(|(p, _)| Some(*p) == id).count();
             smoke.check("Ctrl+W closes the popup", open == 0, format!("{open} open"));
+            let base = RUN.with(|r| r.borrow().base.clone());
+            let f = app.create_tab(w, &format!("{base}/frames.html"), TabOpts { active: true, ..Default::default() })?;
+            RUN.with(|r| r.borrow_mut().frames = f);
+            schedule(app, 570, 3000);
+        }
+        // ── Page scripts in every frame ──────────────────────────────────────
+        570 => {
+            let (base, f) = RUN.with(|r| (r.borrow().base.clone(), r.borrow().frames));
+            probe_tab(app, w, f, "frames", "[window.__report, !!Object.getOwnPropertyDescriptor(navigator, 'userAgentData')]");
+            let p = app.create_tab(w, &format!("{base}/frames.html"), TabOpts { active: true, private: true, ..Default::default() })?;
+            RUN.with(|r| r.borrow_mut().private_frames = p);
+            schedule(app, 571, 3000);
+        }
+        571 => {
+            let got = probe_value(smoke, "frames").cloned().unwrap_or(Value::Null);
+            let r = &got[0];
+            smoke.check("a cross-origin iframe gets the cosmetic stylesheet", r["style"] == json!(true) && r["hidden"] == json!("none"), r);
+            smoke.check("and the JS-surface alignment", r["spoof"] == json!(true), r);
+            smoke.check("but no bridge", r["bridge"] == json!("undefined"), r);
+            let cosmetic = r["cosmetic"].as_str().unwrap_or("");
+            let other = r["other"].as_str().unwrap_or("");
+            smoke.check(
+                "an iframe may ask only for its cosmetic state",
+                cosmetic.contains("\"value\":true") && other.contains("__error"),
+                format!("cosmetic {cosmetic}, other {other}"),
+            );
+            smoke.check("the JS-surface alignment runs under a strict CSP (main frame)", got[1] == json!(true), &got);
+            smoke.check("a normal tab's iframe is not hardened", r["hardened"] == json!(false), r);
+            let p = RUN.with(|r| r.borrow().private_frames);
+            probe_tab(app, w, p, "private-frames", "window.__report");
+            schedule(app, 572, 600);
+        }
+        572 => {
+            let r = probe_value(smoke, "private-frames").cloned().unwrap_or(Value::Null);
+            smoke.check("a private tab's iframe gets the fingerprint hardening", r["hardened"] == json!(true), &r);
             return finish(smoke);
         }
         _ => return Some(1),

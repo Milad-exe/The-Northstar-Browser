@@ -45,6 +45,8 @@ struct ViewRec {
     region: Option<(i32, i32, i32)>,
     /// The bridge and preload its pages run (a page popup it opens runs them too).
     script: String,
+    /// What every frame of its pages runs (ViewOpts::frame_script).
+    frame_script: String,
     _devtools: Option<Registration>,
     /// Commands given before the browser existed, run once it does.
     queued: Vec<Queued>,
@@ -55,6 +57,7 @@ struct Spec {
     url: String,
     background: u32,
     script: String,
+    frame_script: String,
     ctx: Option<RequestContext>,
 }
 
@@ -564,9 +567,17 @@ pub fn private_sessions() -> usize {
     CONTEXTS.with(|c| c.borrow().keys().filter(|k| k.starts_with("\u{0}private:")).count())
 }
 
-/// The script a view's pages run (the opener's, for a page popup).
-pub(crate) fn script_of(id: ViewId) -> Option<String> {
-    VIEWS.with(|v| v.borrow().get(&id).map(|r| r.script.clone())).or_else(|| crate::webpopup::script_of(id))
+/// The scripts a view's pages run, main frame and every frame (the
+/// opener's, for a page popup).
+pub(crate) fn script_of(id: ViewId) -> Option<(String, String)> {
+    VIEWS.with(|v| v.borrow().get(&id).map(|r| (r.script.clone(), r.frame_script.clone()))).or_else(|| crate::webpopup::script_of(id))
+}
+
+/// What a browser's renderer is given at creation: its scripts and, for an
+/// internal page, its trust key.
+fn put_scripts(d: &mut DictionaryValue, script: &str, frame_script: &str) {
+    d.set_string(Some(&s("ns_script")), Some(&s(script)));
+    d.set_string(Some(&s("ns_frame_script")), Some(&s(frame_script)));
 }
 
 /// Make a view in window `win`. On a profile not ready yet it is made once
@@ -578,7 +589,7 @@ pub fn create_view(win: WinId, o: ViewOpts) -> Option<ViewId> {
     if o.profile.is_some() && ctx.is_none() {
         log::error!("engine: no request context for profile {:?}", o.profile);
     }
-    let spec = Spec { url: o.url.clone(), background: o.background, script: script.clone(), ctx: ctx.as_ref().map(|c| c.1.clone()) };
+    let spec = Spec { url: o.url.clone(), background: o.background, script: script.clone(), frame_script: o.frame_script.clone(), ctx: ctx.as_ref().map(|c| c.1.clone()) };
     VIEWS.with(|v| {
         v.borrow_mut().insert(
             id,
@@ -598,6 +609,7 @@ pub fn create_view(win: WinId, o: ViewOpts) -> Option<ViewId> {
                 child: None,
                 region: None,
                 script,
+                frame_script: o.frame_script,
                 _devtools: None,
                 queued: Vec::new(),
             },
@@ -632,7 +644,7 @@ fn build(id: ViewId) -> bool {
     let settings = BrowserSettings { background_color: spec.background, ..Default::default() };
     let mut extra = dictionary_value_create();
     if let Some(d) = extra.as_mut() {
-        d.set_string(Some(&s("ns_script")), Some(&s(&spec.script)));
+        put_scripts(d, &spec.script, &spec.frame_script);
         if crate::is_internal(&spec.url) {
             let key = crate::scheme::new_trust_key();
             d.set_string(Some(&s("ns_trust")), Some(&s(&key)));
@@ -1539,7 +1551,8 @@ wrap_life_span_handler! {
                 if let Some(x) = extra_info {
                     let mut d = dictionary_value_create();
                     if let Some(d) = d.as_mut() {
-                        d.set_string(Some(&s("ns_script")), Some(&s(&script_of(self.id).unwrap_or_default())));
+                        let (script, frame_script) = script_of(self.id).unwrap_or_default();
+                        put_scripts(d, &script, &frame_script);
                     }
                     *x = d;
                 }

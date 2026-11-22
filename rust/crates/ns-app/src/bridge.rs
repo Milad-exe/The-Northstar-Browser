@@ -17,6 +17,12 @@ pub fn preload_for_page(url: &str) -> &'static str {
 }
 
 fn wrap(name: &str) -> String {
+    wrap_in(name, "window.__nsBridge.require, window.__nsBridge.process")
+}
+
+/// A preload as a function of `require` and `process` (`with`: the two
+/// arguments it is called with).
+fn wrap_in(name: &str, with: &str) -> String {
     let path = assets::root().join("preload").join(name);
     let src = match std::fs::read_to_string(&path) {
         Ok(s) => s,
@@ -32,7 +38,7 @@ fn wrap(name: &str) -> String {
         "(location.protocol === 'file:' || location.origin === 'northstar://app')",
     );
     format!(
-        "(function(require, process, __dirname){{\ntry {{\n{src}\n}} catch (e) {{ console.error('[preload {name}]', e); }}\n}})(window.__nsBridge.require, window.__nsBridge.process, '/preload');"
+        "(function(require, process, __dirname){{\ntry {{\n{src}\n}} catch (e) {{ console.error('[preload {name}]', e); }}\n}})({with}, '/preload');"
     )
 }
 
@@ -82,22 +88,47 @@ pub fn card_script(selector: &str) -> String {
     )
 }
 
-/// A tab's script: its preload, then the page scripts every web page runs
-/// (the Electron build's session preloads): the browser's JS surface, cosmetic
-/// ad hiding and, in private tabs, fingerprint hardening. Each skips the
-/// app's own pages itself.
-pub fn tab_script(preload: &str, private: bool) -> String {
-    let mut s = script(preload);
-    let mut extra = vec!["chrome-spoof.js", "ad-block-cosmetic.js"];
+/// The page scripts every frame of a web page runs, cross-origin frames
+/// included (the Electron build's session preloads): the browser's JS
+/// surface, cosmetic ad hiding and, in private tabs, fingerprint hardening.
+/// Each skips the app's own pages itself. The main frame hands them its
+/// bridge; a subframe never gets one: its `require('electron')` can only ask
+/// for its cosmetic state (the one channel the shell answers a subframe on,
+/// view.rs). `webFrame.executeJavaScript` code is handed back to the engine,
+/// which runs it as the frame's own (past the page's CSP).
+pub fn frame_script(private: bool) -> String {
+    let mut names = vec!["chrome-spoof.js", "ad-block-cosmetic.js"];
     if private {
-        extra.push("private-hardening.js");
+        names.push("private-hardening.js");
     }
-    for name in extra {
-        s.push_str("\n;\n");
-        s.push_str(&wrap(name));
-    }
-    s
+    let body: Vec<String> = names.iter().map(|n| wrap_in(n, "require, process")).collect();
+    format!("{FRAME_HEAD}\n{}\n{FRAME_TAIL}", body.join("\n;\n"))
 }
+
+/// Opens [`frame_script`]: the `require` and `process` its preloads get.
+const FRAME_HEAD: &str = r#";(function () {
+  const pending = [];
+  const bridge = window.__nsBridge;
+  const ipcRenderer = bridge ? bridge.ipcRenderer : {
+    invoke(channel, ...args) {
+      if (channel !== 'cosmetic-filter-state') return Promise.reject(new Error('not available in a frame: ' + channel));
+      return fetch('nsipc://ipc/invoke', { method: 'POST', body: JSON.stringify({ channel, args }), headers: { 'Content-Type': 'text/plain' } })
+        .then((r) => r.text())
+        .then((t) => { const m = t ? JSON.parse(t) : {}; if (m.__error) throw new Error(m.__error); return m.value; });
+    },
+    on() { return ipcRenderer; },
+    send() {},
+  };
+  const webFrame = { executeJavaScript(code) { pending.push(String(code)); return Promise.resolve(); } };
+  const electron = { ipcRenderer, webFrame };
+  const require = (name) => { if (name === 'electron') return electron; throw new Error('[frame] module not available: ' + name); };
+  const process = bridge ? bridge.process : {
+    platform: 'win32', env: {}, argv: [],
+    versions: { chrome: (navigator.userAgent.match(/Chrome\/([\d.]+)/) || [])[1] || '', electron: '' },
+  };"#;
+
+/// Closes [`frame_script`]: its value is the code to run as the frame's own.
+const FRAME_TAIL: &str = "  return pending.join('\\n;\\n');\n})();";
 
 /// The script a surface runs before its page: the shim, then its preload.
 /// (The engine moves and resizes frameless windows from the chrome's

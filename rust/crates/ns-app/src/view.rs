@@ -52,6 +52,10 @@ thread_local! {
     static DL_SEEN: RefCell<HashMap<u32, (Instant, ne::DownloadState)>> = RefCell::new(HashMap::new());
 }
 
+/// The only channels a subframe may use: its page scripts asking whether
+/// cosmetic hiding stays on for its host (bridge::frame_script).
+const FRAME_CHANNELS: &[&str] = &["cosmetic-filter-state"];
+
 pub fn key_of(id: ViewId) -> Option<ViewKey> {
     VIEWS.with(|v| v.borrow().get(&id).map(|r| r.key.clone()))
 }
@@ -83,6 +87,8 @@ pub struct Build<'a> {
     pub url: &'a str,
     pub bounds: Bounds,
     pub preload: String,
+    /// Run in every frame of its pages (ns_engine::ViewOpts::frame_script).
+    pub frame_script: String,
     pub chrome: bool,
     pub page: bool,
     pub private: bool,
@@ -115,6 +121,7 @@ impl WebView {
             placement,
             url: b.url.to_string(),
             preload,
+            frame_script: b.frame_script,
             profile,
             private: b.private,
             visible: b.visible,
@@ -514,10 +521,13 @@ pub fn translate(ev: ne::Event) -> Shell {
             }
             Shell::Nothing
         }
-        E::Ipc { view, kind, channel, args, trusted, token } => {
-            let Some(from) = key_of(view) else {
+        E::Ipc { view, kind, channel, args, trusted, main_frame, token } => {
+            let Some(from) = key_of(view).filter(|_| main_frame || FRAME_CHANNELS.contains(&channel.as_str())) else {
+                if !main_frame {
+                    log::debug!("view: refused {channel} from a subframe");
+                }
                 if kind != ne::IpcKind::Send {
-                    ne::reply(token, Err("unknown sender".into()));
+                    ne::reply(token, Err(if main_frame { "unknown sender" } else { "not from a frame" }.into()));
                 }
                 return Shell::Nothing;
             };

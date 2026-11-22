@@ -38,7 +38,8 @@ struct Pending {
 struct Open {
     /// The view (a tab) at the root of its chain of openers.
     root: ViewId,
-    script: String,
+    /// Its opener's scripts: (main frame, every frame).
+    script: (String, String),
     window: Option<Window>,
     /// A popup from a page in a native child window is itself a native
     /// top-level window (Windows; see crate::native): its handle.
@@ -76,7 +77,7 @@ pub(crate) fn root_of(id: ViewId) -> ViewId {
     OPEN.with(|o| o.borrow().get(&id).map(|p| p.root)).unwrap_or(id)
 }
 
-pub(crate) fn script_of(id: ViewId) -> Option<String> {
+pub(crate) fn script_of(id: ViewId) -> Option<(String, String)> {
     OPEN.with(|o| o.borrow().get(&id).map(|p| p.script.clone()))
 }
 

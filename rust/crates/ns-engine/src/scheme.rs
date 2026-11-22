@@ -198,7 +198,8 @@ wrap_scheme_handler_factory! {
                 let args = msg["args"].as_array().cloned().unwrap_or_default();
                 let key = view.and_then(|v| trust_keys().lock().unwrap_or_else(|e| e.into_inner()).get(&v).cloned());
                 let proven = matches!((&key, msg["trust"].as_str()), (Some(k), Some(t)) if k == t);
-                let is_trusted = proven || trusted(frame);
+                let main_frame = frame.as_deref().is_some_and(|f| f.is_main() != 0);
+                let is_trusted = main_frame && (proven || trusted(frame));
                 let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
                 let slot = Arc::new(Mutex::new(Parked::default()));
                 if kind == IpcKind::Send {
@@ -207,7 +208,7 @@ wrap_scheme_handler_factory! {
                     parked().lock().unwrap_or_else(|e| e.into_inner()).insert(token, slot.clone());
                 }
                 match view {
-                    Some(view) => crate::post(move || crate::emit(Event::Ipc { view, kind, channel, args, trusted: is_trusted, token })),
+                    Some(view) => crate::post(move || crate::emit(Event::Ipc { view, kind, channel, args, trusted: is_trusted, main_frame, token })),
                     // Not one of ours (a DevTools page, a popup in flight).
                     None => reply(token, Err("unknown sender".into())),
                 }

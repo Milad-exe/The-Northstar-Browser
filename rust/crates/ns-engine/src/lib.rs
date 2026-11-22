@@ -15,7 +15,9 @@
 //!   Requests become [`Event::Ipc`] and are answered with [`reply`] —
 //!   immediately, or later (the request is parked until then).
 //! - **The bridge and the view's preload** are run by the renderer in every
-//!   main frame before page scripts (`on_context_created`).
+//!   main frame before page scripts (`on_context_created`); a view's
+//!   [`ViewOpts::frame_script`] runs in every frame, subframes included,
+//!   which never get the bridge.
 //! - **Profiles**: each named profile is its own on-disk request context;
 //!   `None` is the default one; private views get an in-memory context
 //!   (one per private session name — see [`ViewOpts::profile`]).
@@ -95,6 +97,12 @@ pub struct ViewOpts {
     pub url: String,
     /// Preload source run in the page before its own scripts (after the bridge).
     pub preload: String,
+    /// Run in the page's own world of every frame before its scripts (in the
+    /// main frame after the preload), cross-origin frames included. A
+    /// subframe gets this alone, never the bridge. A string it evaluates to
+    /// is run too, as the frame's own script (where a page's CSP would block
+    /// an inline `<script>`).
+    pub frame_script: String,
     /// Named profile (its own cookies and storage); `None` = the default.
     /// For a private view it names the in-memory session instead (each name
     /// its own, until [`forget_private`]; `None` = one shared session).
@@ -112,7 +120,7 @@ pub struct ViewOpts {
 
 impl Default for ViewOpts {
     fn default() -> Self {
-        ViewOpts { placement: Placement::Page, url: String::new(), preload: String::new(), profile: None, private: false, visible: true, background: 0xff15_1a24, activatable: true }
+        ViewOpts { placement: Placement::Page, url: String::new(), preload: String::new(), frame_script: String::new(), profile: None, private: false, visible: true, background: 0xff15_1a24, activatable: true }
     }
 }
 
@@ -187,7 +195,9 @@ pub enum Event {
     /// The Alt key was released in a view (an Alt tap opens the menu bar).
     AltReleased(ViewId),
     /// An IPC request; answer with [`reply`] using its `token` (except Send).
-    Ipc { view: ViewId, kind: IpcKind, channel: String, args: Vec<serde_json::Value>, trusted: bool, token: u64 },
+    /// `main_frame`: it came from the page's main frame (a subframe is never
+    /// trusted).
+    Ipc { view: ViewId, kind: IpcKind, channel: String, args: Vec<serde_json::Value>, trusted: bool, main_frame: bool, token: u64 },
     /// The result of [`eval_with_result`] / [`devtools_method`].
     EvalResult(u64, Option<serde_json::Value>),
     Closed(ViewId),
