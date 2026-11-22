@@ -44,8 +44,18 @@ pub fn classify(kind: &str) -> Class {
     }
 }
 
+/// A camera and microphone asked for together: one prompt names both, and
+/// its answer covers both (permission-prompt.js `labelFor`).
+pub const CAMERA_AND_MIC: &str = "camera+microphone";
+
+/// The managed permissions a request's name stands for.
+fn parts(name: &str) -> impl Iterator<Item = &str> {
+    name.split('+')
+}
+
 pub fn label_for(name: &str) -> &'static str {
     match name {
+        CAMERA_AND_MIC => "use your camera and microphone",
         "location" => "see your location",
         "camera" => "use your camera",
         "microphone" => "use your microphone",
@@ -117,7 +127,7 @@ pub fn list_private(app: &mut App, origin: &str) -> Value {
 }
 
 pub fn has_temp_allow(app: &App, origin: &str, name: &str) -> bool {
-    app.ext.panels.perms.temp.values().flatten().any(|(o, n, a)| *a && o == origin && n == name)
+    app.ext.panels.perms.temp.values().flatten().any(|(o, n, a)| *a && o == origin && parts(n).any(|p| p == name))
 }
 
 fn clear_temp_origin(app: &mut App, origin: &str) {
@@ -152,7 +162,8 @@ pub fn on_request(app: &mut App, d: &Value) {
         return;
     };
     let persist = !(win.private || win.tabs.get(&i).map(|t| t.private).unwrap_or(false));
-    let class = classify(kind);
+    let both = ["camera", "microphone"].iter().all(|k| d["kinds"].as_array().is_some_and(|a| a.iter().any(|v| v == k)));
+    let class = if both { Class::Managed(CAMERA_AND_MIC) } else { classify(kind) };
     let (name, action, icon, once) = match class {
         Class::Allow => {
             com::permission_finish(id, true);
@@ -163,7 +174,8 @@ pub fn on_request(app: &mut App, d: &Value) {
             com::permission_finish(id, false);
             return;
         }
-        Class::Managed(n) => (n.to_string(), label_for(n).to_string(), n.to_string(), false),
+        // The camera's icon stands for a combined request.
+        Class::Managed(n) => (n.to_string(), label_for(n).to_string(), parts(n).next().unwrap_or(n).to_string(), false),
         Class::Once(a, ic) => (kind.to_string(), a.to_string(), ic.to_string(), true),
     };
     let Some(origin) = origin else {
@@ -171,16 +183,15 @@ pub fn on_request(app: &mut App, d: &Value) {
         return;
     };
     if !once {
-        match stored_state(app, &origin, &name, persist).as_str() {
-            "block" => {
-                com::permission_finish(id, false);
-                return;
-            }
-            "allow" => {
-                com::permission_finish(id, true);
-                return;
-            }
-            _ => {}
+        // One blocked part vetoes a combined request; all must be allowed.
+        let states: Vec<String> = parts(&name).map(|p| stored_state(app, &origin, p, persist)).collect();
+        if states.iter().any(|s| s == "block") {
+            com::permission_finish(id, false);
+            return;
+        }
+        if states.iter().all(|s| s == "allow") {
+            com::permission_finish(id, true);
+            return;
         }
     }
     if let Some((_, _, a)) = app.ext.panels.perms.temp.get(&(w, i)).and_then(|v| v.iter().find(|(o, n, _)| *o == origin && *n == name)) {
@@ -263,7 +274,9 @@ pub fn decide(app: &mut App, w: u32, id: u64, allowed: bool, remember: bool, dis
     }
     com::permission_finish(id, allowed);
     if remember && item.persist && !item.once {
-        app.state.store.site_permissions.set(&item.origin, &item.name, if allowed { "allow" } else { "block" });
+        for p in parts(&item.name) {
+            app.state.store.site_permissions.set(&item.origin, p, if allowed { "allow" } else { "block" });
+        }
         clear_temp_origin(app, &item.origin);
     } else if !dismissed {
         app.ext.panels.perms.temp.entry((w, item.tab)).or_default().push((item.origin.clone(), item.name.clone(), allowed));
@@ -371,5 +384,7 @@ mod tests {
         assert_eq!(classify("other"), Class::Deny);
         assert_eq!(label_for("notifications"), "send you notifications");
         assert!(live_use("microphone") && !live_use("notifications"));
+        assert_eq!(label_for(CAMERA_AND_MIC), "use your camera and microphone");
+        assert_eq!(parts(CAMERA_AND_MIC).collect::<Vec<_>>(), ["camera", "microphone"]);
     }
 }

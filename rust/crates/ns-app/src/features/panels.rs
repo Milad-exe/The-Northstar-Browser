@@ -124,6 +124,11 @@ pub fn menu_labels(app: &App, w: u32) -> Vec<String> {
     app.ext.panels.menu.get(&w).map(|o| o.rows.iter().map(|r| r.label.clone()).collect()).unwrap_or_default()
 }
 
+/// The permission requests waiting in window `w`: (id, what the prompt asks).
+pub fn permission_queue(app: &App, w: u32) -> Vec<(u64, String)> {
+    app.ext.panels.perms.queue.get(&w).map(|q| q.iter().map(|x| (x.id, x.action.clone())).collect()).unwrap_or_default()
+}
+
 /// Roughly once a second, on the UI thread.
 pub fn on_tick(app: &mut App, _target: &Target) {
     find::tick(app);

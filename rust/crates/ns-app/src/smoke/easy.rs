@@ -1,11 +1,15 @@
-//! Smoke steps for smaller behaviours: the default-browser offer.
+//! Smoke steps for smaller behaviours: the default-browser offer, one
+//! prompt for camera and microphone together.
 
 use serde_json::{json, Value};
 
-use super::{call, finish, Smoke};
+use super::{call, finish, schedule, Smoke};
 use crate::{
     app::{App, Target},
-    features::looks::default_browser,
+    event::UserEvent,
+    features::{self, looks::default_browser},
+    handlers,
+    ipc::{Call, Kind, ViewKey},
 };
 
 pub const FIRST: usize = 500;
@@ -41,8 +45,27 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let none = notices(app, target, w);
             smoke.check("a dismissed offer is not made again", none == json!([]), &none);
             std::env::remove_var(STAND_IN);
+            // ── Camera and microphone in one request ─────────────────────────
+            let tab = app.windows.get(&w).and_then(|x| x.active)?;
+            let origin = "https://camera-and-mic.invalid";
+            let req = json!({"id": 9_100_000u64, "w": w, "i": tab, "uri": format!("{origin}/call"), "kind": "microphone", "kinds": ["microphone", "camera"]});
+            features::on_event(app, target, &UserEvent::Feature("panels", "perm-request".into(), req));
+            let queue = features::panels::permission_queue(app, w);
+            smoke.check("camera and microphone together get one prompt naming both", queue.len() == 1 && queue[0].1 == "use your camera and microphone", format!("{queue:?}"));
+            schedule(app, 501, 800);
+        }
+        501 => {
+            // Block, remembered: both are blocked for the site.
+            let id = features::panels::permission_queue(app, w).first().map(|x| x.0).unwrap_or(0);
+            let c = Call { from: ViewKey::Overlay(w, "permission".into()), kind: Kind::Invoke, channel: "permission-decide".into(), args: vec![json!({"id": id, "allowed": false, "remember": true})], trusted: true };
+            let _ = handlers::route(app, target, &c);
+            let origin = "https://camera-and-mic.invalid";
+            let perms = &mut app.state.store.site_permissions;
+            let (cam, mic) = (perms.state(origin, "camera"), perms.state(origin, "microphone"));
+            smoke.check("its remembered answer covers both", cam == "block" && mic == "block" && features::panels::permission_queue(app, w).is_empty(), format!("{cam} {mic}"));
             return finish(smoke);
         }
         _ => return Some(1),
     }
+    None
 }

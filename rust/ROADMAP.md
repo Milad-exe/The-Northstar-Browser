@@ -193,7 +193,7 @@ user benefit. Everything that Electron's main process did is Rust.
 - **Glance expand reloads**: the preview's view is not adopted as the tab's own; expanding loads the URL into the tab (usually from cache) and scroll position is not carried over.
 - **Console signals quit cleanly on Windows only**: Ctrl+C, Ctrl+Break and the console closing save the session and quit (`features/process.rs`, as main.js's SIGINT/SIGTERM/SIGHUP); the handler is added once the engine is up, since the engine installs its own (which quit without saving) and the last one added runs first; macOS/Linux signals are not handled yet (E4). A shipped build has no console, so the OS closing its windows is the path there.
 - **Dormant containers leave their jar on disk**: the container GC (6 s after start) drops unnamed containers no tab uses whose jar holds no cookies, as removing a container in Settings does, but the jar's folder stays (Electron cleared its storage).
-- **Media permission requests ask for their first kind**: a page asking for camera and microphone in one request gets one doorhanger (for the microphone) whose answer covers both.
+- **Camera and microphone in one request** get one doorhanger that names both ("use your camera and microphone", as permission-prompt.js): a remembered answer is stored for each, either one blocked refuses the pair, and both must be allowed for it to go through unasked.
 - **Copy video frame / Copy image to the clipboard** is Windows-only for now (PNG plus a bitmap); other systems log that it is unsupported (E4).
 
 ## Main-process behaviour (decisions)
