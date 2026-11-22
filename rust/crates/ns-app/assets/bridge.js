@@ -14,9 +14,14 @@
   if (window.__nsBridge) return;
   const IPC = 'nsipc://ipc/';
   const listeners = new Map();
+  // Filled in by the engine, for an internal page only: it proves the page to
+  // the host before the host has seen the document commit.
+  const TRUST = '__NS_TRUST__';
 
   function encode(channel, args) {
-    return JSON.stringify({ channel, args: Array.from(args) });
+    const msg = { channel, args: Array.from(args) };
+    if (TRUST) msg.trust = TRUST;
+    return JSON.stringify(msg);
   }
   function post(kind, channel, args) {
     return fetch(IPC + kind, { method: 'POST', body: encode(channel, args), headers: { 'Content-Type': 'text/plain' } });

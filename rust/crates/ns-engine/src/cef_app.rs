@@ -61,11 +61,15 @@ pub(crate) fn post_drain() {
 
 // ── Renderer: bridge + preload before page scripts ───────────────────────────
 
-/// Per browser (renderer side): the script to run in each new main frame.
-fn scripts() -> &'static Mutex<HashMap<i32, String>> {
-    static S: OnceLock<Mutex<HashMap<i32, String>>> = OnceLock::new();
+/// Per browser (renderer side): the script to run in each new main frame,
+/// and the key that proves an internal page to the host (scheme.rs).
+fn scripts() -> &'static Mutex<HashMap<i32, (String, String)>> {
+    static S: OnceLock<Mutex<HashMap<i32, (String, String)>>> = OnceLock::new();
     S.get_or_init(Default::default)
 }
+
+/// Where the bridge (assets/bridge.js) takes its trust key from.
+const TRUST_SLOT: &str = "__NS_TRUST__";
 
 wrap_render_process_handler! {
     struct Renderer {}
@@ -73,10 +77,10 @@ wrap_render_process_handler! {
     impl RenderProcessHandler {
         fn on_browser_created(&self, browser: Option<&mut Browser>, extra_info: Option<&mut DictionaryValue>) {
             let (Some(b), Some(info)) = (browser, extra_info) else { return };
-            let key = CefString::from("ns_script");
-            let code = CefString::from(&info.string(Some(&key))).to_string();
+            let get = |k: &str| CefString::from(&info.string(Some(&CefString::from(k)))).to_string();
+            let code = get("ns_script");
             if !code.is_empty() {
-                scripts().lock().unwrap_or_else(|e| e.into_inner()).insert(b.identifier(), code);
+                scripts().lock().unwrap_or_else(|e| e.into_inner()).insert(b.identifier(), (code, get("ns_trust")));
             }
         }
 
@@ -91,11 +95,20 @@ wrap_render_process_handler! {
             if frame.is_main() == 0 {
                 return;
             }
-            let code = scripts().lock().unwrap_or_else(|e| e.into_inner()).get(&b.identifier()).cloned();
-            if let Some(code) = code {
-                let (mut ret, mut exc) = (None, None);
-                ctx.eval(Some(&CefString::from(code.as_str())), Some(&CefString::from("northstar://app/__bridge.js")), 0, Some(&mut ret), Some(&mut exc));
+            // The page's own world only: an extension's content scripts get
+            // isolated worlds of their own, and the bridge (with its preloads)
+            // is no business of theirs.
+            let Some(mut main) = frame.v8_context() else { return };
+            if ctx.is_same(Some(&mut main)) == 0 {
+                return;
             }
+            let Some((code, key)) = scripts().lock().unwrap_or_else(|e| e.into_inner()).get(&b.identifier()).cloned() else { return };
+            // The renderer knows which document this context is for; the
+            // browser may not have heard yet that it committed.
+            let internal = crate::is_internal(&CefString::from(&frame.url()).to_string());
+            let code = code.replacen(TRUST_SLOT, if internal { &key } else { "" }, 1);
+            let (mut ret, mut exc) = (None, None);
+            ctx.eval(Some(&CefString::from(code.as_str())), Some(&CefString::from("northstar://app/__bridge.js")), 0, Some(&mut ret), Some(&mut exc));
         }
     }
 }

@@ -26,6 +26,31 @@ pub(crate) fn browser_views() -> &'static Mutex<HashMap<i32, ViewId>> {
     M.get_or_init(Default::default)
 }
 
+/// View → the key its internal pages prove themselves with. Issued to a view
+/// made on an internal page; the renderer hands it only to a main-world
+/// context whose document is an internal page (cef_app.rs). It decides trust
+/// for a request made before the browser has heard that the document
+/// committed, when the frame's URL still names the page before it.
+pub(crate) fn trust_keys() -> &'static Mutex<HashMap<ViewId, String>> {
+    static M: OnceLock<Mutex<HashMap<ViewId, String>>> = OnceLock::new();
+    M.get_or_init(Default::default)
+}
+
+/// A key no page can guess: SipHash under the process's random keys.
+pub(crate) fn new_trust_key() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    (0..2)
+        .map(|k| {
+            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+            h.write_u64(N.fetch_add(1, Ordering::Relaxed));
+            h.write_u128(nanos ^ k);
+            format!("{:016x}", h.finish())
+        })
+        .collect()
+}
+
 // ── Parked responses ─────────────────────────────────────────────────────────
 
 struct SendCallback(Callback);
@@ -171,7 +196,9 @@ wrap_scheme_handler_factory! {
                 let msg: Value = serde_json::from_slice(&post_body(request)).unwrap_or(Value::Null);
                 let channel = msg["channel"].as_str().unwrap_or("").to_string();
                 let args = msg["args"].as_array().cloned().unwrap_or_default();
-                let is_trusted = trusted(frame);
+                let key = view.and_then(|v| trust_keys().lock().unwrap_or_else(|e| e.into_inner()).get(&v).cloned());
+                let proven = matches!((&key, msg["trust"].as_str()), (Some(k), Some(t)) if k == t);
+                let is_trusted = proven || trusted(frame);
                 let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
                 let slot = Arc::new(Mutex::new(Parked::default()));
                 if kind == IpcKind::Send {
@@ -201,5 +228,16 @@ pub(crate) fn register_on(ctx: Option<RequestContext>) {
         ctx.register_scheme_handler_factory(Some(&CefString::from(crate::SCHEME)), Some(&CefString::from("app")), Some(&mut f));
         let mut f = Pages::new();
         ctx.register_scheme_handler_factory(Some(&CefString::from(crate::IPC_SCHEME)), Some(&CefString::from("ipc")), Some(&mut f));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn trust_keys_are_long_and_unrepeated() {
+        let (a, b) = (super::new_trust_key(), super::new_trust_key());
+        assert_eq!(a.len(), 32);
+        assert!(a.bytes().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, b);
     }
 }
