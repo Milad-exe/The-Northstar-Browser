@@ -5,8 +5,10 @@
 //! - `editor` — user themes, the theme popup, a space's own theme
 //! - `prefs`  — engines, language, zoom, passwords, profiles, About
 //! - `data`   — bookmark / password / history import and export
+//! - `default_browser` — the default-browser status, offer and "Make default"
 
 mod data;
+pub mod default_browser;
 mod editor;
 mod prefs;
 

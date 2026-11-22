@@ -6,7 +6,8 @@
 //! - `menubar`   — the Alt menu bar's menus
 //! - `clear`     — clearing cache, cookies and site data in the engine
 //!
-//! And three small channels: a dismissed notice is remembered
+//! And four small channels: the window's pending notice (`notices:pending`,
+//! the default-browser offer) and a dismissed one being remembered
 //! (`notice-dismissed`), the omnibox's suggestions panel is made ahead of the
 //! first keystroke (`suggestions-warm`), and a press on the page closes the
 //! chrome's own open menus (`chrome-menu-open` / `-close`).
@@ -51,6 +52,13 @@ pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
                 app.state.set("dismissedNotices", Value::Array(seen));
             }
             return Some(Ok(Value::Null));
+        }
+        // Offer to become the default browser once, where the answer is kept
+        // (ipc/user-data.js).
+        "notices:pending" => {
+            let dismissed = app.state.get("dismissedNotices").as_array().is_some_and(|a| a.iter().any(|v| v.as_str() == Some("default-browser")));
+            let offer = !dismissed && crate::features::looks::default_browser::should_offer();
+            return Some(Ok(if offer { json!([{"id": "default-browser"}]) } else { json!([]) }));
         }
         "suggestions-warm" => return Some(Ok(json!(app.ensure_overlay(call.from.window(), "suggestions")))),
         "chrome-menu-open" | "chrome-menu-close" => {
