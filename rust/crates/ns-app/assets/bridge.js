@@ -88,6 +88,8 @@
     if (name === 'electron') return electron;
     if (name === 'os') return os;
     if (name === 'path') return pathMod;
+    // The chrome's extension toolbar (assets/browser-action.js).
+    if (/electron-chrome-extensions[\/]dist[\/]cjs[\/]browser-action\.js$/.test(name)) return { injectBrowserAction: () => __nsInjectBrowserAction(ipcRenderer) };
     throw new Error('[bridge] module not available in the native shell: ' + name);
   }
   const shimProcess = {

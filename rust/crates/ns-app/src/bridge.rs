@@ -2,7 +2,9 @@
 
 use crate::assets;
 
-const SHIM: &str = include_str!("../assets/bridge.js");
+/// The shim, after the chrome's extension toolbar it hands out
+/// (assets/browser-action.js).
+const SHIM: &str = concat!(include_str!("../assets/browser-action.js"), "\n;\n", include_str!("../assets/bridge.js"));
 
 /// Which preload a surface gets — mirrors features/tabs/preload-for-page.js
 /// plus the per-overlay preloads.
@@ -34,9 +36,6 @@ fn wrap(name: &str) -> String {
     )
 }
 
-/// The script a surface runs before its page: the shim, then its preload.
-/// (The engine moves and resizes frameless windows from the chrome's
-/// `-webkit-app-region` areas itself, so the chrome needs no frame script.)
 /// For an overlay view: report the box of its card (`selector`, every match
 /// that shows) whenever it may have moved, so the engine shows only that.
 /// Cards are square here — a view's corners cannot be see-through.
@@ -83,6 +82,13 @@ pub fn card_script(selector: &str) -> String {
     )
 }
 
+/// The script a surface runs before its page: the shim, then its preload.
+/// (The engine moves and resizes frameless windows from the chrome's
+/// `-webkit-app-region` areas itself, so the chrome needs no frame script.)
+/// An empty name is the shim alone (an extension's own page).
 pub fn script(preload: &str) -> String {
+    if preload.is_empty() {
+        return SHIM.to_string();
+    }
     format!("{SHIM}\n;\n{}", wrap(preload))
 }

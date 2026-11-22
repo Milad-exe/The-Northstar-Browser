@@ -1,4 +1,4 @@
-//! `northstar --smoke`: boot a real window, drive tabs and overlays through the
+﻿//! `northstar --smoke`: boot a real window, drive tabs and overlays through the
 //! same paths the chrome uses, check what the chrome drew, exit 0/1.
 
 use std::time::Duration;
@@ -19,6 +19,7 @@ pub struct Smoke {
     pub blocked_before: u64,
     pub media_from: Option<u32>,
     pub media_tab: Option<u32>,
+    pub popup_tab: Option<u32>,
     /// A plain web page on a local server (Essentials, containers and
     /// downloads act on web pages, not the app's own).
     pub web_page: Option<String>,
@@ -26,7 +27,7 @@ pub struct Smoke {
 
 impl Smoke {
     pub fn new() -> Smoke {
-        Smoke { failures: Vec::new(), passes: 0, probes: Vec::new(), blocked_before: 0, media_from: None, media_tab: None, web_page: None }
+        Smoke { failures: Vec::new(), passes: 0, probes: Vec::new(), blocked_before: 0, media_from: None, media_tab: None, popup_tab: None, web_page: None }
     }
     fn check(&mut self, name: &str, ok: bool, detail: impl std::fmt::Display) {
         if ok {
@@ -151,8 +152,10 @@ pub fn seed_profile(data_dir: &std::path::Path) {
     let _ = std::fs::create_dir_all(&ext);
     let _ = std::fs::write(
         ext.join("manifest.json"),
-        r#"{"manifest_version": 3, "name": "Smoke Seed", "version": "1.0", "content_scripts": [{"matches": ["<all_urls>"], "js": ["cs.js"], "run_at": "document_end"}]}"#,
+        r#"{"manifest_version": 3, "name": "Smoke Seed", "version": "1.0", "permissions": ["storage"], "action": {"default_title": "Seed", "default_popup": "popup.html"}, "content_scripts": [{"matches": ["<all_urls>"], "js": ["cs.js"], "run_at": "document_end"}]}"#,
     );
+    let _ = std::fs::write(ext.join("popup.html"), "<!doctype html><html><body style='width:220px;height:90px'>Seed popup<script src='popup.js'></script></body></html>");
+    let _ = std::fs::write(ext.join("popup.js"), "document.title = 'popup:' + (chrome.runtime && chrome.runtime.id) + ':' + typeof chrome.storage + ':' + typeof chrome.tabs + ':' + typeof chrome.action;");
     let _ = std::fs::write(ext.join("cs.js"), "document.documentElement.dataset.nsext = '1';");
     let reg = json!([{"id": null, "name": "Smoke Seed", "version": "1.0", "description": "", "path": ext.to_string_lossy(), "enabled": true}]);
     let _ = std::fs::write(data_dir.join("extensions.json"), serde_json::to_vec_pretty(&reg).unwrap_or_default());
@@ -337,7 +340,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         }
         6 => {
             let blocked = app.state.shield.stats().blocked;
-            smoke.check("tracker requests are blocked", blocked > smoke.blocked_before, format!("{} → {blocked}", smoke.blocked_before));
+            smoke.check("tracker requests are blocked", blocked > smoke.blocked_before, format!("{} â†’ {blocked}", smoke.blocked_before));
             // Theme switch: every surface repaints (looks area).
             call(app, target, w, "settings-set", vec![json!("theme"), json!("fog")]);
             schedule(app, 7, 1500);
@@ -798,6 +801,14 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         51 => {
             let t = smoke.media_from?;
             probe_tab(app, w, t, "ext-web", "document.documentElement.dataset.nsext || ''");
+            let seed = app.state.data_dir.join("smoke-seed-ext");
+            let id = crate::features::extensions::unpacked_id_pub(&seed.to_string_lossy());
+            let url = format!("chrome-extension://{id}/popup.html");
+            let n = app.create_tab(w, "about:blank", TabOpts { active: false, ..Default::default() });
+            if let Some(v) = n.and_then(|n| app.windows.get(&w).and_then(|x| x.tabs.get(&n)).and_then(|t| t.view.as_ref())) {
+                let _ = v.load_url(&url);
+            }
+            smoke.popup_tab = n;
             let n = app.create_tab(w, "home", TabOpts { active: true, ..Default::default() })?;
             smoke.media_tab = Some(n);
             schedule(app, 49, 2000);
@@ -808,6 +819,9 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             schedule(app, 50, 700);
         }
         50 => {
+            // An extension's own page (its action popup) runs with the extension APIs.
+            let popup = smoke.popup_tab.and_then(|n| app.windows.get(&w).and_then(|x| x.tabs.get(&n))).map(|t| t.title.clone()).unwrap_or_default();
+            smoke.check("an extension's popup page runs with its APIs", popup.starts_with("popup:") && popup.ends_with(":object:object:object"), &popup);
             shot(app, w, "12-extension-isolation");
             // The seeded extension (seed_profile) loaded with the engine.
             let web = probe_value(smoke, "ext-web").cloned().unwrap_or_default();
@@ -831,6 +845,36 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let gone = after.as_array().map(|a| !a.iter().any(|e| e["name"] == "Smoke Marker")).unwrap_or(false);
             smoke.check("removing an extension takes it off the list", gone, &after);
             smoke.check("a removed extension is not loaded on the next launch", !loads(app), "still in the engine's switches");
+            // The toolbar: the seeded extension's action, and its popup.
+            let state = call(app, target, w, "crx-msg-remote", vec![json!("_self"), json!("browserAction.getState")]);
+            let seed = state["actions"].as_array().and_then(|a| a.iter().find(|x| x["title"] == "Seed")).cloned().unwrap_or_default();
+            smoke.check("the toolbar lists an extension's action", seed["popup"] == "popup.html" && seed["id"].as_str().is_some_and(|s| s.len() == 32), &state);
+            let id = seed["id"].as_str().unwrap_or("").to_string();
+            let anchor = json!({"x": 1100, "y": 10, "width": 28, "height": 28});
+            let opened = call(app, target, w, "crx-msg-remote", vec![json!("_self"), json!("browserAction.activate"), json!({"extensionId": id, "anchorRect": anchor})]);
+            smoke.check("clicking an action opens its popup", opened == json!(true), &opened);
+            schedule(app, 52, 2500);
+        }
+        52 => {
+            let popup = app.windows.get(&w).and_then(|x| x.overlays.get(crate::features::extensions::POPUP)).map(|o| (o.bounds.w, o.bounds.h, o.view.url().unwrap_or_default()));
+            shot(app, w, "13-extension-popup");
+            // The seed popup's body is 220×90 plus the page's margins.
+            let fitted = popup.as_ref().is_some_and(|(pw, ph, u)| u.starts_with("chrome-extension://") && (220.0..300.0).contains(pw) && (90.0..200.0).contains(ph));
+            smoke.check("the popup is sized to its page", fitted, format!("{popup:?}"));
+            call(app, target, w, "extensions-close-action-popup", vec![]);
+            let gone = app.windows.get(&w).is_some_and(|x| !x.overlays.contains_key(crate::features::extensions::POPUP));
+            smoke.check("the popup closes", gone, "still open");
+            let shown = call(app, target, w, "extensions-panel-toggle", vec![json!({"left": 1180, "right": 1210, "top": 10, "bottom": 40})]);
+            smoke.check("the extensions panel opens", shown == json!(true) && app.overlay_visible(w, "extensions"), &shown);
+            let id = call(app, target, w, "extensions-list", vec![])
+                .as_array()
+                .and_then(|a| a.iter().find(|e| e["name"] == "Smoke Seed").map(|e| e["id"].as_str().unwrap_or("").to_string()))
+                .unwrap_or_default();
+            call(app, target, w, "extensions-set-pinned", vec![json!(id), json!(false)]);
+            let row = call(app, target, w, "extensions-list", vec![]).as_array().and_then(|a| a.iter().find(|e| e["id"] == json!(id)).cloned()).unwrap_or_default();
+            smoke.check("unpinning an extension is remembered", row["pinned"] == json!(false) && app.state.get("extPinned")[&id] == json!(false), &row);
+            call(app, target, w, "extensions-panel-close", vec![]);
+            smoke.check("the extensions panel closes", !app.overlay_visible(w, "extensions"), "still open");
             println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
             return Some(if smoke.failures.is_empty() { 0 } else { 1 });
         }

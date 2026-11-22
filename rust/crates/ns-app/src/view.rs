@@ -103,7 +103,7 @@ impl WebView {
         // The browser's own surfaces share the default profile.
         let profile = b.profile.filter(|p| p != crate::app::UI_PROFILE);
         let preload = match (placement, b.key) {
-            (Placement::Overlay, ViewKey::Overlay(_, name)) => format!("{}
+            (Placement::Overlay, ViewKey::Overlay(_, name)) if name != crate::features::extensions::POPUP => format!("{}
 ;
 {}", b.preload, crate::bridge::card_script(crate::overlays::card_selector(name))),
             _ => b.preload,
@@ -115,7 +115,8 @@ impl WebView {
             profile,
             private: b.private,
             visible: b.visible,
-            background: if b.page { 0xffff_ffff } else { 0xff1b_1f2a },
+            // Web pages (and an extension's popup) start white, as in Chrome.
+            background: if b.page || matches!(b.key, ViewKey::Overlay(_, n) if n == crate::features::extensions::POPUP) { 0xffff_ffff } else { 0xff1b_1f2a },
         };
         let id = ne::create_view(win.id, opts).ok_or_else(|| "the engine could not make a view".to_string())?;
         let keys = if glance {
@@ -231,9 +232,9 @@ impl WebView {
     }
 
     /// A browser surface drawn over the page (a panel, menu or prompt), not a
-    /// web page.
+    /// web page or an extension's popup.
     pub fn is_panel(&self) -> bool {
-        VIEWS.with(|v| v.borrow().get(&self.id).map(|r| matches!(&r.key, ViewKey::Overlay(_, n) if n != crate::overlays::GLANCE)).unwrap_or(false))
+        VIEWS.with(|v| v.borrow().get(&self.id).map(|r| matches!(&r.key, ViewKey::Overlay(_, n) if n != crate::overlays::GLANCE && n != crate::features::extensions::POPUP)).unwrap_or(false))
     }
 
     pub fn raise(&self) {

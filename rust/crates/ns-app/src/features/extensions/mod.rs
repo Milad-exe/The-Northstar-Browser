@@ -18,8 +18,12 @@
 
 pub mod crx;
 mod com;
+mod toolbar;
+
+pub use toolbar::{after_event, POPUP};
 
 pub use com::startup_switches;
+pub use com::unpacked_id as unpacked_id_pub;
 
 use std::{
     collections::HashSet,
@@ -260,6 +264,7 @@ fn changed(app: &mut App) {
     for win in app.windows.values() {
         win.emit_all("extensions-changed", &[]);
     }
+    toolbar::changed(app);
 }
 
 fn register(app: &mut App, e: Ext) -> Value {
@@ -309,13 +314,16 @@ pub fn sync(app: &mut App, force: bool) {
 }
 
 fn list_rows(app: &mut App) -> Value {
+    let pins = app.state.get("extPinned").clone();
     let rows: Vec<Value> = reg(app)
         .iter()
         .map(|e| {
+            let id = e.id.clone().unwrap_or_else(|| e.path.clone());
             json!({
-                "id": e.id.clone().unwrap_or_else(|| e.path.clone()),
+                "pinned": pins[&id].as_bool() != Some(false),
+                "id": id,
                 "name": e.name, "version": e.version, "description": e.description,
-                "icon": e.icon, "enabled": e.enabled, "pinned": false,
+                "icon": e.icon, "enabled": e.enabled,
                 "optionsUrl": e.options.as_ref().zip(e.id.as_ref()).map(|(p, id)| format!("chrome-extension://{id}/{p}")),
             })
         })
@@ -390,6 +398,9 @@ fn cleanup(app: &mut App) {
 // ── Hooks ────────────────────────────────────────────────────────────────────
 
 pub fn route(app: &mut App, _target: &Target, call: &Call) -> Option<Reply> {
+    if let Some(r) = toolbar::route(app, call) {
+        return Some(r);
+    }
     if !call.channel.starts_with("extensions-") {
         return None;
     }
@@ -470,6 +481,7 @@ fn install_from_store(url: &str, id: &str, into: &Path) -> Result<PathBuf, Strin
 }
 
 pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
+    toolbar::on_event(app, ev);
     let UserEvent::Feature("extensions", kind, d) = ev else { return };
     match kind.as_str() {
         "store" => {
@@ -501,6 +513,7 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
                 for win in app.windows.values() {
                     win.emit_all("extensions-changed", &[]);
                 }
+                toolbar::changed(app);
             }
         }
         "add-failed" => log::warn!("extensions: the engine refused {}: {}", d["path"], d["error"]),

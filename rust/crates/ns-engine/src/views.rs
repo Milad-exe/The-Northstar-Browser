@@ -240,12 +240,12 @@ pub fn native_handle(win: WinId) -> Option<usize> {
 }
 
 #[cfg(target_os = "windows")]
-fn handle_bits(h: sys::cef_window_handle_t) -> usize {
+pub(crate) fn handle_bits(h: sys::cef_window_handle_t) -> usize {
     h.0 as usize
 }
 
 #[cfg(not(target_os = "windows"))]
-fn handle_bits(h: sys::cef_window_handle_t) -> usize {
+pub(crate) fn handle_bits(h: sys::cef_window_handle_t) -> usize {
     h as usize
 }
 
@@ -277,6 +277,10 @@ pub fn maximize_toggle(win: WinId) -> bool {
             true
         }
     })
+}
+
+pub(crate) fn cef_window(win: WinId) -> Option<Window> {
+    WINDOWS.with(|w| w.borrow().get(&win).map(|r| r.window.clone()))
 }
 
 fn with_window<T>(win: WinId, f: impl FnOnce(&Window) -> T) -> Option<T> {

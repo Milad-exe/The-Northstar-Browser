@@ -27,7 +27,10 @@
 mod cef_app;
 mod page;
 mod scheme;
+mod popup;
 mod views;
+
+pub use popup::{close_popup, create_popup, popup_handle};
 
 use std::{cell::RefCell, collections::VecDeque, path::PathBuf, sync::Arc};
 

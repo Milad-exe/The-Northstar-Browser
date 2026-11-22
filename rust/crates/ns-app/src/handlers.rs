@@ -18,6 +18,9 @@ const PUBLIC: &[&str] = &[
     "ipc-guard:is-internal", "nav:mouse", "glance:from-page", "content-view-click", "link-preconnect",
     "page:scroll", "page-dirty", "page-pip", "passwords-get-for-origin", "passwords-offer",
     "hovercard:show", "hovercard:hide", "log:write",
+    // An extension's popup page closing itself when it loses focus, and
+    // reporting its size (features/extensions/toolbar.rs).
+    "extensions-close-action-popup", "extensions-popup-size",
 ];
 
 pub fn route(app: &mut App, target: &Target, call: &Call) -> Reply {

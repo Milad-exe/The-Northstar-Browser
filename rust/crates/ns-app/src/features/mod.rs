@@ -88,6 +88,7 @@ pub fn after_event(app: &mut App) {
     focus::after_event(app);
     mini::after_event(app);
     nav::after_event(app);
+    extensions::after_event(app);
 }
 
 pub fn on_view_created(app: &mut App, key: &ViewKey) {
