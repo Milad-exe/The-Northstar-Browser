@@ -533,6 +533,7 @@ pub fn destroy_view(id: ViewId) {
     let Some(rec) = VIEWS.with(|v| v.borrow_mut().remove(&id)) else { return };
     log::debug!("engine: destroy view {}", id.0);
     crate::page::forget_view(id);
+    crate::watchdog::reset(id);
     // A browser in a Views layout closes by leaving it: once the view is out
     // of the window and nothing holds it, CEF destroys the browser (no
     // DoClose). CloseBrowser would instead close whatever widget holds it —
@@ -561,6 +562,19 @@ pub fn destroy_view(id: ViewId) {
         crate::scheme::browser_views().lock().unwrap_or_else(|e| e.into_inner()).remove(&b.identifier());
     }
     drop(rec);
+}
+
+/// Every page view on screen whose browser exists (what the watchdog
+/// pings), except one being inspected: it may be paused in the debugger.
+pub(crate) fn visible_pages() -> Vec<ViewId> {
+    VIEWS.with(|v| {
+        v.borrow()
+            .iter()
+            .filter(|(_, r)| r.placement == Placement::Page && r.visible)
+            .filter(|(_, r)| r.browser.as_ref().and_then(|b| b.host()).map(|h| h.has_dev_tools() == 0).unwrap_or(false))
+            .map(|(id, _)| *id)
+            .collect()
+    })
 }
 
 /// The page layer covers the visible page views; each sits inside it.
@@ -945,6 +959,14 @@ pub fn eval_with_result(id: ViewId, js: &str, request: u64) -> bool {
     send_devtools(id, "Runtime.evaluate", json!({"expression": js, "returnByValue": true, "awaitPromise": true}), request, true)
 }
 
+/// A DevTools call of the engine's own (`request` carries
+/// [`crate::watchdog::PING_BIT`]); only sent once the browser exists.
+pub(crate) fn devtools_internal(id: ViewId, method: &str, params: Value, request: u64) {
+    if let Some(host) = browser_of(id).and_then(|b| b.host()) {
+        send_now(&host, id, method, params, request, false);
+    }
+}
+
 /// Send now, or once the view's browser exists. False when the view is gone.
 fn send_devtools(id: ViewId, method: &str, params: Value, request: u64, is_eval: bool) -> bool {
     match browser_of(id).and_then(|b| b.host()) {
@@ -978,6 +1000,10 @@ wrap_dev_tools_message_observer! {
     impl DevToolsMessageObserver {
         fn on_dev_tools_method_result(&self, _browser: Option<&mut Browser>, message_id: i32, success: i32, result: Option<&[u8]>) {
             let Some((request, is_eval)) = PENDING.with(|p| p.borrow_mut().remove(&(self.view, message_id))) else { return };
+            if request & crate::watchdog::PING_BIT != 0 {
+                crate::watchdog::answered(self.view, request);
+                return;
+            }
             if success == 0 {
                 log::debug!("engine: devtools call {message_id} failed: {}", String::from_utf8_lossy(result.unwrap_or_default()));
             }
@@ -1035,6 +1061,9 @@ wrap_load_handler! {
 
     impl LoadHandler {
         fn on_loading_state_change(&self, _browser: Option<&mut Browser>, is_loading: i32, can_go_back: i32, can_go_forward: i32) {
+            if is_loading != 0 {
+                crate::watchdog::reset(self.id);
+            }
             crate::emit(Event::Loading { view: self.id, loading: is_loading != 0, can_back: can_go_back != 0, can_forward: can_go_forward != 0 });
         }
 
