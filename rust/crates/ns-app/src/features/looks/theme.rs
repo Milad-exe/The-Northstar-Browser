@@ -343,9 +343,6 @@ fn paint_with(app: &mut App, key: &ViewKey, lk: &Look, force: bool) {
     if !(changed || force) {
         return;
     }
-    if let (ViewKey::Chrome(w), Some((r, g, b, _))) = (key, hex_rgba(&lk.shell)) {
-        super::corners::theme_changed(*w, 0xff00_0000 | (r as u32) << 16 | (g as u32) << 8 | b as u32);
-    }
     let id_changed = rt.painted.get(key).map(|p| p.id != want.id).unwrap_or(true);
     if let Err(e) = view.evaluate_script(&apply_script(&want.id, &want.css)) {
         log::warn!("looks: paint {key:?}: {e}");

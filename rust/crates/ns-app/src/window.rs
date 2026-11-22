@@ -262,11 +262,11 @@ impl BrowserWindow {
         let _ = self.chrome.set_bounds(Bounds { x: 0.0, y: 0.0, w, h }.rect());
         let b = self.page_bounds();
         let radius = if self.layout.top_strip || self.layout.html_fullscreen { 0 } else { PAGE_RADIUS };
-        let cards = std::cell::RefCell::new(Vec::new());
+        let scale = self.scale();
         let place = |idx: u32, b: Bounds| {
             if let Some(v) = self.tabs.get(&idx).and_then(|t| t.view.as_ref()) {
                 let _ = v.set_bounds(b.rect());
-                cards.borrow_mut().push(b);
+                surface::round(v, b.w as i32, b.h as i32, radius, scale);
             }
         };
         match self.split {
@@ -281,7 +281,6 @@ impl BrowserWindow {
                 }
             }
         }
-        crate::features::looks::corners::place(self.id, self.window.id(), cards.into_inner(), radius as f64);
         crate::features::layout::place(self, b);
         self.place_glance(b, radius);
         if let Some(o) = self.overlays.get(crate::features::mini::NAME).filter(|o| o.visible) {

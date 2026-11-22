@@ -38,7 +38,7 @@ fn wrap(name: &str) -> String {
 
 /// For an overlay view: report the box of its card (`selector`, every match
 /// that shows) whenever it may have moved, so the engine shows only that.
-/// Cards are square here — a view's corners cannot be see-through.
+/// Cards are square in the page; the popup window the OS rounds is the edge.
 pub fn card_script(selector: &str) -> String {
     let sel = serde_json::to_string(selector).unwrap_or_else(|_| "\"body\"".into());
     format!(

@@ -214,10 +214,6 @@ impl ns_engine::Host for Shellhost {
                 features::on_tick(&mut self.app, &Target);
                 return;
             }
-            if let Some(s) = b.downcast_ref::<features::looks::corners::Sample>() {
-                features::looks::corners::sample(&self.app, s);
-                return;
-            }
             if b.is::<features::process::QuitSignal>() {
                 self.quit_all();
                 return;

@@ -34,6 +34,9 @@ struct Open {
     root: ViewId,
     script: String,
     window: Option<Window>,
+    /// A popup from a page in a native child window is itself a native
+    /// top-level window (Windows; see crate::native): its handle.
+    hwnd: Option<usize>,
     title: String,
 }
 
@@ -75,7 +78,7 @@ pub(crate) fn pending(opener: ViewId, popup_id: i32, url: &str, features: Option
     let f = features.cloned().unwrap_or_default();
     let size = (if f.width_set != 0 { f.width.max(100) } else { DEFAULT_SIZE.0 }, if f.height_set != 0 { f.height.max(100) } else { DEFAULT_SIZE.1 });
     let at = (f.x_set != 0 && f.y_set != 0).then_some((f.x, f.y));
-    let open = Open { root: root_of(opener), script: crate::views::script_of(opener).unwrap_or_default(), window: None, title: title_for(url) };
+    let open = Open { root: root_of(opener), script: crate::views::script_of(opener).unwrap_or_default(), window: None, hwnd: None, title: title_for(url) };
     OPEN.with(|o| o.borrow_mut().insert(id, open));
     PENDING.with(|p| p.borrow_mut().push(Pending { opener, popup_id, id, size, at }));
     log::debug!("engine: page popup {} from view {} ({url})", id.0, opener.0);
@@ -126,6 +129,75 @@ pub(crate) fn created(opener_view: Option<&mut BrowserView>, view: &mut BrowserV
     true
 }
 
+/// A popup from a native page (Windows): CEF makes it as a native
+/// top-level window, described here — framed, the size and place the page
+/// asked for (else centred on the opener's window), titled with its origin.
+#[cfg(windows)]
+pub(crate) fn native_window_info(id: ViewId, info: &mut WindowInfo) {
+    use windows::Win32::UI::WindowsAndMessaging::{WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_OVERLAPPEDWINDOW, WS_VISIBLE};
+    let Some(p) = PENDING.with(|p| {
+        let mut p = p.borrow_mut();
+        let i = p.iter().position(|x| x.id == id)?;
+        Some(p.remove(i))
+    }) else {
+        return;
+    };
+    let win = crate::views::window_of(root_of(id));
+    let s = win.map(crate::views::scale_factor).unwrap_or(1.0);
+    let (w, h) = (((p.size.0 as f64) * s).round() as i32, ((p.size.1 as f64) * s).round() as i32);
+    let (x, y) = match (p.at, win.and_then(crate::views::cef_window).map(|w| w.bounds())) {
+        (Some((x, y)), _) => (((x as f64) * s).round() as i32, ((y as f64) * s).round() as i32),
+        (None, Some(o)) => (((o.x as f64 + (o.width - p.size.0) as f64 / 2.0) * s).round() as i32, ((o.y as f64 + (o.height - p.size.1) as f64 / 2.0) * s).round() as i32),
+        (None, None) => (100, 100),
+    };
+    let title = OPEN.with(|o| o.borrow().get(&id).map(|x| x.title.clone())).unwrap_or_default();
+    info.style = WS_OVERLAPPEDWINDOW.0 | WS_CLIPCHILDREN.0 | WS_CLIPSIBLINGS.0 | WS_VISIBLE.0;
+    info.parent_window = sys::HWND::default();
+    info.bounds = cef::Rect { x, y, width: w, height: h };
+    info.window_name = CefString::from(title.as_str());
+    info.runtime_style = RuntimeStyle::ALLOY;
+}
+
+/// A native popup's browser exists: remember its window, give it the app's
+/// icon (the opener's window's) and its title.
+#[cfg(windows)]
+pub(crate) fn native_created(id: ViewId, b: &Browser) {
+    use windows::Win32::{
+        Foundation::{HWND, LPARAM, WPARAM},
+        UI::WindowsAndMessaging::{GetAncestor, SendMessageW, GA_ROOT, ICON_BIG, ICON_SMALL, WM_GETICON, WM_SETICON},
+    };
+    let Some(child) = crate::native::browser_hwnd(b) else { return };
+    // SAFETY: window handles; the icons stay owned by the opener's window.
+    let top = unsafe { GetAncestor(HWND(child as _), GA_ROOT) };
+    let opener = crate::views::window_of(root_of(id)).and_then(crate::views::native_handle);
+    unsafe {
+        if let Some(o) = opener {
+            for which in [ICON_BIG, ICON_SMALL] {
+                let icon = SendMessageW(HWND(o as _), WM_GETICON, Some(WPARAM(which as usize)), Some(LPARAM(0)));
+                if icon.0 != 0 {
+                    SendMessageW(top, WM_SETICON, Some(WPARAM(which as usize)), Some(LPARAM(icon.0)));
+                }
+            }
+        }
+    }
+    let title = OPEN.with(|o| {
+        let mut o = o.borrow_mut();
+        let p = o.get_mut(&id)?;
+        p.hwnd = Some(top.0 as usize);
+        Some(p.title.clone())
+    });
+    if let Some(t) = title {
+        set_native_title(top.0 as usize, &t);
+    }
+}
+
+#[cfg(windows)]
+fn set_native_title(h: usize, title: &str) {
+    use windows::{core::HSTRING, Win32::{Foundation::HWND, UI::WindowsAndMessaging::SetWindowTextW}};
+    // SAFETY: a window handle.
+    let _ = unsafe { SetWindowTextW(HWND(h as _), &HSTRING::from(title)) };
+}
+
 /// The popup's browser closed.
 pub(crate) fn closed(id: ViewId) {
     OPEN.with(|o| o.borrow_mut().remove(&id));
@@ -134,15 +206,23 @@ pub(crate) fn closed(id: ViewId) {
 /// Its page navigated: the title bar follows.
 pub(crate) fn retitle(id: ViewId, url: &str) {
     let title = title_for(url);
-    let window = OPEN.with(|o| {
+    let Some((window, hwnd)) = OPEN.with(|o| {
         let mut o = o.borrow_mut();
         let p = o.get_mut(&id)?;
         p.title = title.clone();
-        p.window.clone()
-    });
+        Some((p.window.clone(), p.hwnd))
+    }) else {
+        return;
+    };
     if let Some(w) = window {
         w.set_title(Some(&CefString::from(title.as_str())));
     }
+    #[cfg(windows)]
+    if let Some(h) = hwnd {
+        set_native_title(h, &title);
+    }
+    #[cfg(not(windows))]
+    let _ = hwnd;
 }
 
 /// Close every page popup (the browser is quitting).
@@ -151,12 +231,21 @@ pub(crate) fn close_all() {
     for w in windows {
         w.close();
     }
+    #[cfg(windows)]
+    {
+        use windows::Win32::{Foundation::{HWND, LPARAM, WPARAM}, UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE}};
+        let native: Vec<usize> = OPEN.with(|o| o.borrow().values().filter_map(|p| p.hwnd).collect());
+        for h in native {
+            // SAFETY: a window handle; a closed one fails harmlessly.
+            let _ = unsafe { PostMessageW(Some(HWND(h as _)), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+        }
+    }
 }
 
 /// Each open page popup: the view that opened it (at the root of its chain
 /// of openers) and its title bar.
 pub fn page_popups() -> Vec<(ViewId, String)> {
-    OPEN.with(|o| o.borrow().values().filter(|p| p.window.is_some()).map(|p| (p.root, p.title.clone())).collect())
+    OPEN.with(|o| o.borrow().values().filter(|p| p.window.is_some() || p.hwnd.is_some()).map(|p| (p.root, p.title.clone())).collect())
 }
 
 wrap_window_delegate! {

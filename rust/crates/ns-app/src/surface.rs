@@ -2,12 +2,12 @@
 
 use crate::view::WebView;
 
-/// Round an overlay view's corners.
-///
-/// The engine's views are opaque rectangles with no corner radius to set.
-/// Overlays are popup windows the OS rounds (ns-engine popup.rs); the page
-/// card is rounded from outside by corner caps (features/looks/corners).
-pub fn round(_view: &WebView, _width: i32, _height: i32, _radius: i32, _scale: f64) {}
+/// Round a view's corners (layout pixels). A page view's own window is
+/// clipped to the shape (ns-engine native.rs); overlays are popup windows
+/// the OS rounds already (ns-engine popup.rs), so for them this is a no-op.
+pub fn round(view: &WebView, _width: i32, _height: i32, radius: i32, _scale: f64) {
+    ns_engine::set_corner_radius(view.id(), radius as f64);
+}
 
 /// Lift a view above its siblings (a page-layer view over the tabs).
 pub fn raise(view: &WebView) {

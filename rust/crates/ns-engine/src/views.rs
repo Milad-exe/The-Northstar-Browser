@@ -37,6 +37,12 @@ struct ViewRec {
     browser: Option<Browser>,
     bounds: Rect,
     visible: bool,
+    /// A page view's corner radius (layout pixels; 0 = square).
+    radius: f64,
+    /// A page view's native child window, once it exists (Windows: see
+    /// crate::native), and the size its rounded region was made for.
+    child: Option<usize>,
+    region: Option<(i32, i32, i32)>,
     /// The bridge and preload its pages run (a page popup it opens runs them too).
     script: String,
     _devtools: Option<Registration>,
@@ -178,7 +184,6 @@ wrap_window_delegate! {
                 crate::emit(Event::WindowResized(self.id, r.width as f64, r.height as f64));
             }
             place_overlays(self.id);
-            crate::corners::follow(self.id);
         }
 
         fn on_window_activation_changed(&self, _window: Option<&mut Window>, active: i32) {
@@ -221,7 +226,6 @@ wrap_window_delegate! {
 
         fn on_window_destroyed(&self, _window: Option<&mut Window>) {
             WINDOWS.with(|w| w.borrow_mut().remove(&self.id));
-            crate::corners::forget(self.id);
             crate::emit(Event::WindowCloseRequested(self.id));
         }
     }
@@ -590,6 +594,9 @@ pub fn create_view(win: WinId, o: ViewOpts) -> Option<ViewId> {
                 browser: None,
                 bounds: Rect::default(),
                 visible: o.visible,
+                radius: 0.0,
+                child: None,
+                region: None,
                 script,
                 _devtools: None,
                 queued: Vec::new(),
@@ -633,6 +640,15 @@ fn build(id: ViewId) -> bool {
         }
     }
     let mut ctx = spec.ctx;
+    #[cfg(windows)]
+    if placement == Placement::Page {
+        let Some(parent) = native_handle(win) else { return false };
+        if !crate::native::create(parent, &mut client, &spec.url, &settings, extra.as_mut(), ctx.as_mut()) {
+            log::error!("engine: the page browser was not made");
+            return false;
+        }
+        return true;
+    }
     let mut delegate = Alloy::new();
     let Some(view) = browser_view_create(Some(&mut client), Some(&s(&spec.url)), Some(&settings), extra.as_mut(), ctx.as_mut(), Some(&mut delegate)) else {
         log::error!("engine: the browser view was not made");
@@ -716,6 +732,10 @@ pub fn destroy_view(id: ViewId) {
             }
         }
         Placement::Page => {
+            #[cfg(windows)]
+            if let (Some(h), Some(b)) = (rec.child, &rec.browser) {
+                crate::native::close(b, h);
+            }
             let panel = WINDOWS.with(|w| w.borrow().get(&rec.win).and_then(|r| r.page.as_ref().map(|(p, _)| p.clone())));
             if let (Some(p), Some(v)) = (panel, &rec.view) {
                 p.remove_child_view(Some(&mut View::from(v)));
@@ -826,6 +846,27 @@ pub fn move_view(id: ViewId, to: WinId) -> bool {
     if placement != Placement::Page || from == to {
         return false;
     }
+    #[cfg(windows)]
+    {
+        let _ = view;
+        let child = VIEWS.with(|v| v.borrow().get(&id).and_then(|r| r.child));
+        let Some(parent) = native_handle(to) else { return false };
+        VIEWS.with(|v| {
+            if let Some(r) = v.borrow_mut().get_mut(&id) {
+                r.win = to;
+            }
+        });
+        // Not made yet: it is made in `to` (its record says so) when ready.
+        if let Some(h) = child {
+            if !crate::native::reparent(h, parent) {
+                log::warn!("engine: moving a page window failed");
+                return false;
+            }
+            place_native(id);
+        }
+        return true;
+    }
+    #[allow(unreachable_code)]
     let layer = |w: WinId| WINDOWS.with(|x| x.borrow().get(&w).and_then(|r| r.page.as_ref().map(|(p, _)| p.clone())));
     let (Some(src), Some(dst)) = (layer(from), layer(to)) else { return false };
     VIEWS.with(|v| {
@@ -861,9 +902,62 @@ pub fn set_bounds(id: ViewId, b: Rect) {
     };
     match placement {
         Placement::Overlay => place_overlay(id),
-        Placement::Page => relayout_page(win),
+        Placement::Page => {
+            place_native(id);
+            relayout_page(win);
+        }
         Placement::Chrome => {}
     }
+}
+
+/// Round a page view's corners (layout pixels; 0 = square). On Windows the
+/// page's window is clipped to the shape (crate::native).
+pub fn set_corner_radius(id: ViewId, radius: f64) {
+    let changed = VIEWS.with(|v| {
+        let mut v = v.borrow_mut();
+        let Some(r) = v.get_mut(&id) else { return false };
+        let changed = (r.radius - radius).abs() > f64::EPSILON;
+        r.radius = radius;
+        changed
+    });
+    if changed {
+        place_native(id);
+    }
+}
+
+/// Whether page view `id` is clipped to rounded corners on screen (tests).
+pub fn page_is_rounded(id: ViewId) -> bool {
+    #[cfg(windows)]
+    {
+        VIEWS.with(|v| v.borrow().get(&id).and_then(|r| r.child)).map(crate::native::is_rounded).unwrap_or(false)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = id;
+        false
+    }
+}
+
+/// A native page window at its bounds, shape and visibility (no-op for any
+/// other view, or before its window exists).
+fn place_native(id: ViewId) {
+    #[cfg(windows)]
+    {
+        let Some((win, b, radius, visible, Some(child), mut region)) =
+            VIEWS.with(|v| v.borrow().get(&id).filter(|r| r.placement == Placement::Page).map(|r| (r.win, r.bounds, r.radius, r.visible, r.child, r.region)))
+        else {
+            return;
+        };
+        let Some(parent) = native_handle(win) else { return };
+        crate::native::apply(child, parent, b, radius, visible, &mut region);
+        VIEWS.with(|v| {
+            if let Some(r) = v.borrow_mut().get_mut(&id) {
+                r.region = region;
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    let _ = id;
 }
 
 /// Show only `clip` of an overlay view (its own pixels; None = all of it).
@@ -930,12 +1024,6 @@ pub(crate) fn focus_left(win: WinId) {
     );
 }
 
-/// Which browser window `window` is.
-pub(crate) fn win_of(window: &Window) -> Option<WinId> {
-    let id = window.id();
-    WINDOWS.with(|w| w.borrow().iter().find(|(_, r)| r.window.id() == id).map(|(k, _)| *k))
-}
-
 /// The browser window a popup belongs to.
 pub(crate) fn owner_of_popup(popup: &Window) -> Option<WinId> {
     let id = popup.id();
@@ -985,7 +1073,6 @@ pub fn set_visible(id: ViewId, on: bool) {
                 if on {
                     place_overlay(id);
                     p.show();
-                    crate::corners::restack(win);
                 } else {
                     p.hide();
                 }
@@ -995,6 +1082,7 @@ pub fn set_visible(id: ViewId, on: bool) {
             if let Some(v) = &view {
                 View::from(v).set_visible(on as i32);
             }
+            place_native(id);
             relayout_page(win);
         }
         Placement::Chrome => {
@@ -1007,10 +1095,14 @@ pub fn set_visible(id: ViewId, on: bool) {
 
 /// Bring a page view above its siblings (overlays keep creation order).
 pub fn raise(id: ViewId) {
-    let Some((win, placement, Some(view))) = VIEWS.with(|v| v.borrow().get(&id).map(|r| (r.win, r.placement, r.view.clone()))) else { return };
+    let Some((win, placement, view)) = VIEWS.with(|v| v.borrow().get(&id).map(|r| (r.win, r.placement, r.view.clone()))) else { return };
     if placement == Placement::Page {
+        #[cfg(windows)]
+        if let Some(h) = VIEWS.with(|v| v.borrow().get(&id).and_then(|r| r.child)) {
+            crate::native::raise(h);
+        }
         let panel = WINDOWS.with(|w| w.borrow().get(&win).and_then(|r| r.page.as_ref().map(|(p, _)| p.clone())));
-        if let Some(p) = panel {
+        if let (Some(p), Some(view)) = (panel, view) {
             p.reorder_child_view(Some(&mut View::from(&view)), -1);
         }
     }
@@ -1025,6 +1117,12 @@ pub(crate) fn each_context(f: impl Fn(&RequestContext)) {
 }
 
 /// The window a view is in.
+/// Whether a popup of `win` that takes the keyboard (a menu, a prompt) is
+/// showing.
+fn keyboard_popup_shown(win: WinId) -> bool {
+    VIEWS.with(|v| v.borrow().values().any(|r| r.win == win && r.placement == Placement::Overlay && r.visible && r.activatable))
+}
+
 pub(crate) fn window_of(id: ViewId) -> Option<WinId> {
     VIEWS.with(|v| v.borrow().get(&id).map(|r| r.win))
 }
@@ -1349,13 +1447,46 @@ wrap_life_span_handler! {
             let Some(b) = browser else { return };
             LIVE.with(|l| l.set(l.get() + 1));
             crate::scheme::browser_views().lock().unwrap_or_else(|e| e.into_inner()).insert(b.identifier(), self.id);
+            #[cfg(windows)]
+            let native = VIEWS.with(|v| v.borrow().get(&self.id).map(|r| r.placement == Placement::Page && r.view.is_none()));
+            #[cfg(windows)]
+            match native {
+                Some(true) => {
+                    let h = crate::native::browser_hwnd(b);
+                    VIEWS.with(|v| {
+                        if let Some(r) = v.borrow_mut().get_mut(&self.id) {
+                            r.child = h;
+                        }
+                    });
+                }
+                // Destroyed before it existed (a page popup has no record).
+                None if !crate::webpopup::is_popup(self.id) => {
+                    if let Some(h) = crate::native::browser_hwnd(b) {
+                        crate::native::close(b, h);
+                    }
+                    return;
+                }
+                _ => {}
+            }
             let queued = VIEWS.with(|v| {
                 let mut v = v.borrow_mut();
                 let r = v.get_mut(&self.id)?;
                 r.browser = Some(b.clone());
                 Some(std::mem::take(&mut r.queued))
             });
+            place_native(self.id);
+            #[cfg(windows)]
+            if crate::webpopup::is_popup(self.id) {
+                crate::webpopup::native_created(self.id, b);
+            }
+            // A focus asked for before the browser existed is stale if a menu
+            // or prompt has taken the keyboard since: taking it back would
+            // close that popup (it closes when it loses focus).
+            let busy = window_of(self.id).is_some_and(keyboard_popup_shown);
             for q in queued.unwrap_or_default() {
+                if busy && matches!(q, Queued::Focus) {
+                    continue;
+                }
                 run_queued(b, q);
             }
             crate::emit(Event::Created(self.id));
@@ -1371,7 +1502,7 @@ wrap_life_span_handler! {
             target_disposition: WindowOpenDisposition,
             _user_gesture: i32,
             popup_features: Option<&PopupFeatures>,
-            _window_info: Option<&mut WindowInfo>,
+            window_info: Option<&mut WindowInfo>,
             client: Option<&mut Option<Client>>,
             _settings: Option<&mut BrowserSettings>,
             extra_info: Option<&mut Option<DictionaryValue>>,
@@ -1392,6 +1523,17 @@ wrap_life_span_handler! {
                 if let Some(c) = client {
                     *c = Some(Handlers::new(id, win));
                 }
+                // A page in a native child window opens a native popup (a
+                // Views page's popup gets its Views window in
+                // on_popup_browser_view_created).
+                #[cfg(windows)]
+                if !VIEWS.with(|v| v.borrow().get(&self.id).is_some_and(|r| r.view.is_some())) {
+                    if let Some(info) = window_info {
+                        crate::webpopup::native_window_info(id, info);
+                    }
+                }
+                #[cfg(not(windows))]
+                let _ = window_info;
                 if let Some(x) = extra_info {
                     let mut d = dictionary_value_create();
                     if let Some(d) = d.as_mut() {
@@ -1414,7 +1556,12 @@ wrap_life_span_handler! {
         /// Never let CEF close a window or layer on a browser's behalf: the
         /// shell tears views down itself (see destroy_view). A page popup's
         /// own window does close with it (window.close()).
-        fn do_close(&self, _browser: Option<&mut Browser>) -> i32 {
+        fn do_close(&self, browser: Option<&mut Browser>) -> i32 {
+            #[cfg(windows)]
+            if browser.as_deref().is_some_and(crate::native::do_close) {
+                return 1;
+            }
+            let _ = browser;
             !crate::webpopup::is_popup(self.id) as i32
         }
 
