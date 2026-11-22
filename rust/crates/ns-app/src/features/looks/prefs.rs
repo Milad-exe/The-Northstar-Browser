@@ -127,7 +127,6 @@ pub fn route(app: &mut App, call: &Call) -> Option<Reply> {
         }
         "app:relaunch" => Ok(json!(relaunch(app))),
         "gpu:launched-with" => Ok(json!(app.state.get("hardwareAcceleration").as_bool() != Some(false))),
-        "cert:clear-exceptions" => Ok(json!(true)),
         "privacy-get-stats" => {
             let s = app.state.shield.stats();
             Ok(json!({"blocked": s.blocked, "rules": s.rules, "listsLoaded": s.lists_loaded, "enabled": s.enabled}))

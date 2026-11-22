@@ -601,10 +601,39 @@ fn page_event(ev: ne::Event) -> Option<UserEvent> {
             d["i"] = json!(i);
             feature("ctx-request", d)
         }
+        E::CertificateError { view, id, url, error, cert } => {
+            let Some((w, i)) = tab_of(Some(view)) else {
+                log::warn!("cert: {error} for {url} outside a tab: cancelled");
+                ne::certificate_answer(id, false);
+                return None;
+            };
+            let c = cert.unwrap_or_default();
+            let fingerprint = if c.der.is_empty() { String::new() } else { cert_fingerprint(&c.der) };
+            let d = json!({"w": w, "i": i, "id": id, "url": url, "error": error, "subject": c.subject, "issuer": c.issuer,
+                "validFrom": c.valid_from, "validTo": c.valid_to, "fingerprint": fingerprint});
+            Some(UserEvent::Feature("safety", "cert-error".into(), d))
+        }
+        E::Unresponsive { view, id } => {
+            let Some((w, i)) = tab_of(Some(view)) else {
+                ne::unresponsive_answer(id, false);
+                return None;
+            };
+            Some(UserEvent::Feature("safety", "hang".into(), json!({"w": w, "i": i, "id": id})))
+        }
+        E::Responsive(view) => {
+            let (w, i) = tab_of(Some(view))?;
+            Some(UserEvent::Feature("safety", "responsive".into(), json!({"w": w, "i": i})))
+        }
         E::FindResult { view, active, count, .. } => {
             let (w, i) = tab_of(Some(view))?;
             feature("find-result", json!({"w": w, "i": i, "active": active, "count": count}))
         }
         _ => None,
     }
+}
+
+/// A certificate's fingerprint as Electron gives it: `sha256/<base64 of the DER's SHA-256>`.
+pub fn cert_fingerprint(der: &[u8]) -> String {
+    use sha2::Digest;
+    format!("sha256/{}", crate::surface::b64(&sha2::Sha256::digest(der)))
 }

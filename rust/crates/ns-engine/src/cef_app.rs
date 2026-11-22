@@ -111,6 +111,7 @@ wrap_browser_process_handler! {
             if let Some(g) = request_context_get_global_context() {
                 crate::spell::apply(&g);
             }
+            crate::watchdog::start();
             crate::emit(Event::Ready);
         }
     }

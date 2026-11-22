@@ -17,6 +17,7 @@
 //! - `reading` — glance previews, reader view, picture-in-picture
 //! - `layout`  — split view, tabs moving between windows, the side panel
 //! - `tools`   — cosmetic ad hiding, Save page as, spell check, the Alt menu bar, clearing site data
+//! - `safety`  — save-password, hung-page and certificate prompts, the crash page
 
 pub mod extensions;
 pub mod focus;
@@ -29,6 +30,7 @@ pub mod panels;
 pub mod peek;
 pub mod reading;
 pub mod resize;
+pub mod safety;
 pub mod session;
 pub mod tools;
 pub mod update;
@@ -55,6 +57,7 @@ pub struct Ext {
     pub extensions: extensions::State,
     pub layout: layout::State,
     pub tools: tools::State,
+    pub safety: safety::State,
 }
 
 pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
@@ -69,6 +72,7 @@ pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
         .or_else(|| mini::route(app, target, call))
         .or_else(|| update::route(app, target, call))
         .or_else(|| nav::route(app, target, call))
+        .or_else(|| safety::route(app, target, call))
         .or_else(|| library::route(app, target, call))
         .or_else(|| panels::route(app, target, call))
         .or_else(|| looks::route(app, target, call))
@@ -91,6 +95,7 @@ pub fn on_event(app: &mut App, target: &Target, ev: &UserEvent) {
     extensions::on_event(app, target, ev);
     layout::on_event(app, target, ev);
     tools::on_event(app, target, ev);
+    safety::on_event(app, target, ev);
 }
 
 /// After the shell has handled any event or IPC call.
@@ -101,6 +106,7 @@ pub fn after_event(app: &mut App) {
     nav::after_event(app);
     extensions::after_event(app);
     layout::after_event(app);
+    safety::after_event(app);
 }
 
 pub fn on_view_created(app: &mut App, key: &ViewKey) {

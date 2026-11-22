@@ -30,16 +30,18 @@ mod scheme;
 mod popup;
 mod spell;
 mod views;
+mod watchdog;
 
 pub use popup::{close_popup, create_popup, popup_active, popup_handle, window_active};
 
 use std::{cell::RefCell, collections::VecDeque, path::PathBuf, sync::Arc};
 
 pub use page::{
-    add_navigation_filter, clear_auth_credentials, context_command, context_spelling, edit_command, download_continue, download_op, permission_answer, DownloadState, NavFilter,
-    Navigation, NetDecision, NetRequest, RequestFilter, Resource,
+    add_navigation_filter, cert_error_name, certificate_answer, clear_auth_credentials, context_command, context_spelling, download_continue, download_op, edit_command,
+    permission_answer, Certificate, DownloadState, NavFilter, Navigation, NetDecision, NetRequest, RequestFilter, Resource,
 };
 pub use spell::{add_dictionary_word, set_spellcheck, spellcheck_languages};
+pub use watchdog::{unresponsive_answer, HANG_AFTER};
 pub use views::{
     activate_window, close_window, create_view, create_window, destroy_view, dev_tools, devtools_method, eval, eval_with_gesture,
     eval_with_result, find, focus, go_back, go_forward, is_fullscreen, is_maximized, load_url, maximize_toggle, minimize, move_view, native_handle,
@@ -160,6 +162,13 @@ pub enum Event {
     /// with [`context_command`].
     ContextMenu { view: ViewId, id: u64, info: serde_json::Value },
     FindResult { view: ViewId, active: i32, count: i32, done: bool },
+    /// A main-frame load hit a bad certificate: answer with [`certificate_answer`].
+    CertificateError { view: ViewId, id: u64, url: String, error: String, cert: Option<Certificate> },
+    /// A visible page stopped answering for [`HANG_AFTER`] (see the
+    /// watchdog): answer with [`unresponsive_answer`].
+    Unresponsive { view: ViewId, id: u64 },
+    /// …and answers again (any held report is dropped).
+    Responsive(ViewId),
     /// Something the shell posted to itself with [`wake`] (from any thread).
     User(Box<dyn std::any::Any + Send>),
 }

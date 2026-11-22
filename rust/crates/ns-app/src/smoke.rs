@@ -12,6 +12,8 @@ use crate::{
     ipc::{Call, Kind, ViewKey},
 };
 
+mod safety;
+
 pub struct Smoke {
     pub failures: Vec<String>,
     pub passes: usize,
@@ -880,6 +882,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         }
         n @ 60..=99 => return layout_step(app, target, smoke, w, n),
         n @ 100..=119 => return tools_step(app, target, smoke, w, n),
+        n if n >= safety::FIRST => return safety::step(app, target, smoke, n),
         _ => return Some(1),
     }
     None
@@ -1219,7 +1222,7 @@ fn tools_step(app: &mut App, target: &Target, smoke: &mut Smoke, w: u32, n: usiz
             let g = call(app, target, w, "google-login", vec![json!("id"), json!("secret")]);
             let d = call(app, target, w, "devtools-panel-open", vec![json!("x")]);
             smoke.check("dropped channels answer as unavailable", g["success"] == false && d["ok"] == false, format!("{g} {d}"));
-            return finish(smoke);
+            schedule(app, safety::FIRST, 300);
         }
         _ => return Some(1),
     }
