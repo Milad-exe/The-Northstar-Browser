@@ -1,15 +1,13 @@
 //! Feature area: extensions (features/extensions.js, ipc/extensions.js).
 //!
-//! WebView2 runs Chrome extensions per profile (`AddBrowserExtension`):
-//! content scripts, request blocking, background workers. It has no host for
-//! toolbar buttons, popups or side panels, so those parts of an extension do
-//! not appear; Settings › Extensions lists, adds, removes and switches them.
+//! The engine runs Chrome extensions — content scripts, request blocking,
+//! background workers — loaded at startup from the registry (com.rs), so a
+//! change applies on the next launch. Toolbar buttons, popups and side
+//! panels have no host yet; Settings › Extensions lists, adds, removes and
+//! switches them. Content scripts cannot match `northstar://`, so no
+//! extension script runs beside trusted IPC.
 //!
-//! The registry (`extensions.json` in the profile folder) is the truth; each
-//! web profile in use is brought in line with it (com.rs) when its first view
-//! appears and after every change. Extensions are only ever installed in web
-//! profiles: the browser's own surfaces live in `UI_PROFILE`, so no extension
-//! script runs beside trusted IPC.
+//! The registry (`extensions.json` in the profile folder) is the truth.
 //!
 //! Installs:
 //! - an unpacked folder, loaded in place;
@@ -20,6 +18,8 @@
 
 pub mod crx;
 mod com;
+
+pub use com::startup_switches;
 
 use std::{
     collections::HashSet,
@@ -248,7 +248,7 @@ pub fn store_id(input: &str) -> Option<String> {
 }
 
 fn store_download_url(id: &str) -> String {
-    let ver = wry::webview_version().unwrap_or_else(|_| "130.0.0.0".into());
+    let ver = ns_engine::chromium_version();
     format!("https://clients2.google.com/service/update2/crx?response=redirect&prodversion={ver}&acceptformat=crx2,crx3&x=id%3D{id}%26installsource%3Dondemand%26uc")
 }
 
@@ -279,7 +279,7 @@ fn register(app: &mut App, e: Ext) -> Value {
 /// Bring every web profile in use in line with the registry (`force`), or
 /// only those not yet seen this run.
 pub fn sync(app: &mut App, force: bool) {
-    let wanted: Vec<com::Wanted> = reg(app).iter().map(|e| com::Wanted { id: e.id.clone(), path: e.path.clone(), enabled: e.enabled }).collect();
+    let wanted: Vec<com::Wanted> = reg(app).iter().map(|e| com::Wanted { id: e.id.clone(), path: e.path.clone() }).collect();
     let gone = removed(app).clone();
     let mut seen: HashSet<String> = HashSet::new();
     let mut targets: Vec<(u32, u32, String)> = Vec::new();

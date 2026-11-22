@@ -126,7 +126,7 @@ pub fn exe_icon_data_url(exe: &Path) -> String {
                         }
                     }
                     if !png_bytes.is_empty() {
-                        out = format!("data:image/png;base64,{}", crate::wv2::b64(&png_bytes));
+                        out = format!("data:image/png;base64,{}", crate::surface::b64(&png_bytes));
                     }
                 }
             }

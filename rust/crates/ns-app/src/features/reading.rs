@@ -28,7 +28,7 @@ use crate::{
     ipc::{Call, Reply, ViewKey},
     overlays::{GLANCE, GLANCE_BACKDROP, GLANCE_BAR},
     window::{Bounds, Overlay},
-    wv2,
+    surface,
 };
 
 const PROBE_JS: &str = include_str!("../../assets/page/reader-probe.js");
@@ -75,8 +75,13 @@ fn is_reader_page(url: &str) -> bool {
 }
 
 /// The app's own pages (NTP, Settings, …) are never articles.
+/// Web pages, and the shell's own non-UI pages (its fixtures); never the
+/// browser's UI pages.
 fn probe_worthy(url: &str) -> bool {
-    is_web(url) && !(assets::is_internal(url) && url[assets::ORIGIN.len()..].starts_with("/renderer/"))
+    if assets::is_internal(url) {
+        return !url[assets::ORIGIN.len()..].starts_with("/renderer/");
+    }
+    is_web(url)
 }
 
 /// Keys the glance view takes for itself.
@@ -118,15 +123,13 @@ pub fn open_glance(app: &mut App, w: u32, url: &str) {
         .unwrap_or((win.private, win.workspace.clone(), None));
     let profile = own.or_else(|| app.space_profile.as_ref().and_then(|f| f(&ws)));
     let key = ViewKey::Overlay(w, GLANCE.into());
-    let ctx = if private { &mut app.private_ctx } else { &mut app.ctx };
     let built = App::build_view_pub(
-        ctx,
-        &app.proxy,
         &win.window,
+        &app.proxy,
         &key,
         url,
         Bounds { x: 0.0, y: 0.0, w: 10.0, h: 10.0 },
-        &ViewOpts { preload: bridge::preload_for_page(url), chrome: false, transparent: false, private, visible: false, page: true, profile },
+        &ViewOpts { preload: bridge::preload_for_page(url), chrome: false, private, visible: false, page: true, profile },
     );
     let view = match built {
         Ok(v) => v,
@@ -135,9 +138,6 @@ pub fn open_glance(app: &mut App, w: u32, url: &str) {
             return;
         }
     };
-    if let Err(e) = crate::netfilter::attach(&view, app.state.shield.clone()) {
-        log::warn!("glance: netfilter: {e}");
-    }
     let furniture = app.ensure_overlay(w, GLANCE_BACKDROP) & app.ensure_overlay(w, GLANCE_BAR);
     let Some(win) = app.windows.get_mut(&w) else { return };
     win.overlays.insert(
@@ -290,7 +290,7 @@ fn probe(app: &App, w: u32, i: u32) {
 
 pub fn toggle_pip(app: &App, w: u32, i: u32) {
     if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&i)).and_then(|t| t.view.as_ref()) {
-        wv2::eval_with_gesture(v, PIP_JS);
+        surface::eval_with_gesture(v, PIP_JS);
     }
 }
 
@@ -320,43 +320,20 @@ fn refresh_peek(app: &mut App) {
 /// Watch a tab's link clicks: one that would take an Essential off its site
 /// is cancelled and opens as a glance over it instead.
 fn attach_peek(app: &App, w: u32, i: u32) {
-    use webview2_com::{take_pwstr, NavigationStartingEventHandler};
-    use windows::core::{BOOL, PWSTR};
-    use wry::WebViewExtWindows;
     let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&i)).and_then(|t| t.view.as_ref()) else { return };
     let proxy = app.proxy.clone();
-    let mut token = 0i64;
-    let r = unsafe {
-        v.webview().add_NavigationStarting(
-            &NavigationStartingEventHandler::create(Box::new(move |sender, args| {
-                let (Some(wv), Some(args)) = (sender, args) else { return Ok(()) };
-                let home = PEEK.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(pw, pi, _)| *pw == w && *pi == i).map(|(_, _, h)| h.clone());
-                let Some(home) = home else { return Ok(()) };
-                let mut user = BOOL::default();
-                args.IsUserInitiated(&mut user)?;
-                let mut redirected = BOOL::default();
-                args.IsRedirected(&mut redirected)?;
-                if !user.as_bool() || redirected.as_bool() {
-                    return Ok(());
-                }
-                let mut uri = PWSTR::null();
-                args.Uri(&mut uri)?;
-                let target = take_pwstr(uri);
-                let mut src = PWSTR::null();
-                wv.Source(&mut src)?;
-                let current = take_pwstr(src);
-                if ns_core::essentials::should_peek(&home, Some(&current), &target) {
-                    args.SetCancel(true)?;
-                    crate::app::post(&proxy, UserEvent::Feature("reading", "peek".into(), json!({"w": w, "url": target})));
-                }
-                Ok(())
-            })),
-            &mut token,
-        )
-    };
-    if let Err(e) = r {
-        log::warn!("reading: essential peek hook: {e}");
-    }
+    v.on_navigate(move |nav| {
+        let home = PEEK.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(pw, pi, _)| *pw == w && *pi == i).map(|(_, _, h)| h.clone());
+        let Some(home) = home else { return false };
+        if !nav.user_gesture || nav.redirect {
+            return false;
+        }
+        if ns_core::essentials::should_peek(&home, Some(&nav.current), &nav.url) {
+            crate::app::post(&proxy, UserEvent::Feature("reading", "peek".into(), json!({"w": w, "url": nav.url})));
+            return true;
+        }
+        false
+    });
 }
 
 /// A view was built: tabs get the Essential peek hook.
@@ -542,8 +519,8 @@ mod tests {
     #[test]
     fn probes_web_pages_only() {
         assert!(probe_worthy("https://example.com/post"));
-        assert!(probe_worthy("http://northstar.localhost/__ns/fixtures/article.html"));
-        assert!(!probe_worthy("http://northstar.localhost/renderer/NewTab/index.html"));
+        assert!(probe_worthy("northstar://app/__ns/fixtures/article.html"));
+        assert!(!probe_worthy("northstar://app/renderer/NewTab/index.html"));
         assert!(!probe_worthy("about:blank"));
         assert!(is_reader_page(&format!("{}/renderer/Reader/index.html", assets::ORIGIN)));
     }

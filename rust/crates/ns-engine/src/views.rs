@@ -21,24 +21,72 @@ struct WinRec {
 
 struct ViewRec {
     win: WinId,
-    view: BrowserView,
+    /// None until its profile is ready and the browser view is made.
+    view: Option<BrowserView>,
+    spec: Option<Spec>,
     placement: Placement,
     overlay: Option<OverlayController>,
     browser: Option<Browser>,
     bounds: Rect,
     visible: bool,
     _devtools: Option<Registration>,
+    /// Commands given before the browser existed, run once it does.
+    queued: Vec<Queued>,
+}
+
+/// What a view is made from, kept until it can be made.
+struct Spec {
+    url: String,
+    background: u32,
+    script: String,
+    ctx: Option<RequestContext>,
+}
+
+/// A profile's request context. CEF makes a browser view only on an
+/// initialized context, so views on a new one wait for it.
+struct Ctx {
+    ctx: RequestContext,
+    ready: bool,
+    waiting: Vec<ViewId>,
+}
+
+#[derive(Clone)]
+enum Queued {
+    Load(String),
+    Eval(String),
+    Focus,
+    Zoom(f64),
+    Muted(bool),
+    Devtools(String, Value, u64, bool),
 }
 
 thread_local! {
     static WINDOWS: RefCell<HashMap<WinId, WinRec>> = RefCell::new(HashMap::new());
     static VIEWS: RefCell<HashMap<ViewId, ViewRec>> = RefCell::new(HashMap::new());
-    static CONTEXTS: RefCell<HashMap<String, RequestContext>> = RefCell::new(HashMap::new());
+    static CONTEXTS: RefCell<HashMap<String, Ctx>> = RefCell::new(HashMap::new());
+    /// Contexts whose initialization was reported before they were recorded.
+    static READY_EARLY: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static NEXT_WIN: Cell<u32> = const { Cell::new(1) };
     static NEXT_VIEW: Cell<u64> = const { Cell::new(1) };
     static NEXT_MSG: Cell<i32> = const { Cell::new(1) };
+    /// Browsers alive (created, not yet closed), and whether the shell has
+    /// asked to quit once they are all gone.
+    static LIVE: Cell<usize> = const { Cell::new(0) };
+    static QUIT_PENDING: Cell<bool> = const { Cell::new(false) };
     /// DevTools-protocol message id → (view, the shell's request id, is eval).
     static PENDING: RefCell<HashMap<(ViewId, i32), (u64, bool)>> = RefCell::new(HashMap::new());
+}
+
+/// Stop the message loop once every browser has closed (CEF must not shut
+/// down under a closing browser).
+pub(crate) fn quit_when_closed() {
+    if LIVE.with(|l| l.get()) == 0 {
+        cef::quit_message_loop();
+    } else {
+        QUIT_PENDING.with(|q| q.set(true));
+        // A browser that never reports closing must not keep the browser alive.
+        crate::cef_app::post_fn_delayed(Box::new(cef::quit_message_loop), 3000);
+    }
 }
 
 pub(crate) fn forget_all() {
@@ -66,6 +114,10 @@ wrap_window_delegate! {
     impl ViewDelegate {
         fn preferred_size(&self, _view: Option<&mut View>) -> Size {
             Size { width: self.size.0, height: self.size.1 }
+        }
+
+        fn minimum_size(&self, _view: Option<&mut View>) -> Size {
+            Size { width: 800, height: 600 }
         }
     }
 
@@ -206,6 +258,56 @@ pub fn maximize_toggle(win: WinId) -> bool {
     })
 }
 
+fn with_window<T>(win: WinId, f: impl FnOnce(&Window) -> T) -> Option<T> {
+    WINDOWS.with(|w| w.borrow().get(&win).map(|r| f(&r.window)))
+}
+
+pub fn is_maximized(win: WinId) -> bool {
+    with_window(win, |w| w.is_maximized() != 0).unwrap_or(false)
+}
+
+pub fn is_fullscreen(win: WinId) -> bool {
+    with_window(win, |w| w.is_fullscreen() != 0).unwrap_or(false)
+}
+
+/// Device pixels per layout pixel on the window's display.
+pub fn scale_factor(win: WinId) -> f64 {
+    with_window(win, |w| w.display().map(|d| d.device_scale_factor() as f64)).flatten().unwrap_or(1.0)
+}
+
+/// The client area's top-left corner on screen (layout pixels).
+pub fn window_origin(win: WinId) -> (f64, f64) {
+    with_window(win, |w| {
+        let b = w.client_area_bounds_in_screen();
+        (b.x as f64, b.y as f64)
+    })
+    .unwrap_or((0.0, 0.0))
+}
+
+/// The window's (and taskbar's) icon, from PNG bytes.
+pub fn set_icon_png(win: WinId, png: &[u8]) {
+    let Some(mut img) = image_create() else { return };
+    if img.add_png(1.0, Some(png)) == 0 {
+        return;
+    }
+    with_window(win, |w| {
+        w.set_window_icon(Some(&mut img.clone()));
+        w.set_window_app_icon(Some(&mut img));
+    });
+}
+
+pub fn set_title(win: WinId, title: &str) {
+    with_window(win, |w| w.set_title(Some(&s(title))));
+}
+
+/// Bring the window to the front and give it focus.
+pub fn activate_window(win: WinId) {
+    with_window(win, |w| {
+        w.show();
+        w.activate();
+    });
+}
+
 pub fn set_fullscreen(win: WinId, on: bool) {
     WINDOWS.with(|w| {
         if let Some(r) = w.borrow().get(&win) {
@@ -228,107 +330,202 @@ wrap_browser_view_delegate! {
     }
 }
 
-fn context_for(profile: Option<&str>, private: bool) -> Option<RequestContext> {
-    if private {
-        // In memory: an empty cache path.
-        let ctx = request_context_create_context(Some(&RequestContextSettings::default()), None);
-        crate::scheme::register_on(ctx.clone());
-        return ctx;
+wrap_request_context_handler! {
+    struct CtxReady {
+        key: String,
     }
-    let name = profile?;
-    if let Some(c) = CONTEXTS.with(|c| c.borrow().get(name).cloned()) {
-        return Some(c);
+
+    impl RequestContextHandler {
+        fn on_request_context_initialized(&self, _ctx: Option<&mut RequestContext>) {
+            let waiting = CONTEXTS.with(|c| {
+                let mut c = c.borrow_mut();
+                match c.get_mut(&self.key) {
+                    Some(x) => {
+                        x.ready = true;
+                        Some(std::mem::take(&mut x.waiting))
+                    }
+                    None => None,
+                }
+            });
+            match waiting {
+                Some(ids) => {
+                    for id in ids {
+                        build(id);
+                    }
+                }
+                None => READY_EARLY.with(|r| r.borrow_mut().push(self.key.clone())),
+            }
+        }
     }
-    let root = crate::cef_app::shared().data_dir.join("engine");
-    let safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
-    let settings = RequestContextSettings {
-        cache_path: s(&root.join(&safe).to_string_lossy()),
-        persist_session_cookies: 1,
-        ..Default::default()
-    };
-    let ctx = request_context_create_context(Some(&settings), None);
-    crate::scheme::register_on(ctx.clone());
-    if let Some(c) = &ctx {
-        CONTEXTS.with(|m| m.borrow_mut().insert(name.to_string(), c.clone()));
-    }
-    ctx
 }
 
-/// Make a view in window `win`.
+/// The context for a profile: (its key, the context, whether it is ready).
+/// `None` = the global context, ready once the engine is.
+fn context_for(profile: Option<&str>, private: bool) -> Option<(String, RequestContext, bool)> {
+    // Private views share one in-memory context (an empty cache path) that
+    // goes when the browser quits.
+    let key = if private { "\u{0}private".to_string() } else { profile?.to_string() };
+    if let Some(c) = CONTEXTS.with(|c| c.borrow().get(&key).map(|x| (x.ctx.clone(), x.ready))) {
+        return Some((key, c.0, c.1));
+    }
+    let settings = if private {
+        RequestContextSettings::default()
+    } else {
+        let root = crate::cef_app::shared().data_dir.join("engine");
+        let safe: String = key.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+        RequestContextSettings { cache_path: s(&root.join(&safe).to_string_lossy()), persist_session_cookies: 1, ..Default::default() }
+    };
+    let mut handler = CtxReady::new(key.clone());
+    let ctx = request_context_create_context(Some(&settings), Some(&mut handler))?;
+    crate::scheme::register_on(Some(ctx.clone()));
+    let early = READY_EARLY.with(|r| {
+        let mut r = r.borrow_mut();
+        let hit = r.contains(&key);
+        r.retain(|k| *k != key);
+        hit
+    });
+    CONTEXTS.with(|m| m.borrow_mut().insert(key.clone(), Ctx { ctx: ctx.clone(), ready: early, waiting: Vec::new() }));
+    Some((key, ctx, early))
+}
+
+/// Make a view in window `win`. On a profile not ready yet it is made once
+/// the profile is; commands given meanwhile wait for it.
 pub fn create_view(win: WinId, o: ViewOpts) -> Option<ViewId> {
     let id = ViewId(NEXT_VIEW.with(|n| n.replace(n.get() + 1)));
-    let mut client = Handlers::new(id, win);
-    let settings = BrowserSettings { background_color: o.background, ..Default::default() };
-    let mut extra = dictionary_value_create();
-    if let Some(d) = extra.as_mut() {
-        let script = format!("{}\n;\n{}", crate::cef_app::shared().bridge, o.preload);
-        d.set_string(Some(&s("ns_script")), Some(&s(&script)));
+    let script = format!("{}\n;\n{}", crate::cef_app::shared().bridge, o.preload);
+    let ctx = context_for(o.profile.as_deref(), o.private);
+    if o.profile.is_some() && ctx.is_none() {
+        log::error!("engine: no request context for profile {:?}", o.profile);
     }
-    let mut ctx = context_for(o.profile.as_deref(), o.private);
-    let mut delegate = Alloy::new();
-    let view = browser_view_create(Some(&mut client), Some(&s(&o.url)), Some(&settings), extra.as_mut(), ctx.as_mut(), Some(&mut delegate))?;
-    let mut as_view = View::from(&view);
-    let overlay = WINDOWS.with(|w| {
-        let w = w.borrow();
-        let r = w.get(&win)?;
-        match o.placement {
-            Placement::Chrome => {
-                r.window.add_child_view(Some(&mut as_view));
-                None
-            }
-            Placement::Page => {
-                if let Some((panel, _)) = &r.page {
-                    panel.add_child_view(Some(&mut as_view));
-                }
-                None
-            }
-            Placement::Overlay => r.window.add_overlay_view(Some(&mut as_view), DockingMode::CUSTOM, 1),
-        }
-    });
+    let spec = Spec { url: o.url.clone(), background: o.background, script, ctx: ctx.as_ref().map(|c| c.1.clone()) };
     VIEWS.with(|v| {
         v.borrow_mut().insert(
             id,
-            ViewRec { win, view, placement: o.placement, overlay, browser: None, bounds: Rect::default(), visible: o.visible, _devtools: None },
+            ViewRec {
+                win,
+                view: None,
+                spec: Some(spec),
+                placement: o.placement,
+                overlay: None,
+                browser: None,
+                bounds: Rect::default(),
+                visible: o.visible,
+                _devtools: None,
+                queued: Vec::new(),
+            },
         )
     });
-    set_visible(id, o.visible);
-    Some(id)
+    match ctx {
+        Some((key, _, false)) => {
+            CONTEXTS.with(|c| {
+                if let Some(x) = c.borrow_mut().get_mut(&key) {
+                    x.waiting.push(id);
+                }
+            });
+            Some(id)
+        }
+        _ => {
+            if build(id) {
+                Some(id)
+            } else {
+                VIEWS.with(|v| v.borrow_mut().remove(&id));
+                None
+            }
+        }
+    }
+}
+
+/// Make view `id`'s browser view and place it in its window.
+fn build(id: ViewId) -> bool {
+    let Some((win, placement, spec)) = VIEWS.with(|v| v.borrow_mut().get_mut(&id).and_then(|r| r.spec.take().map(|s| (r.win, r.placement, s)))) else {
+        return false;
+    };
+    let mut client = Handlers::new(id, win);
+    let settings = BrowserSettings { background_color: spec.background, ..Default::default() };
+    let mut extra = dictionary_value_create();
+    if let Some(d) = extra.as_mut() {
+        d.set_string(Some(&s("ns_script")), Some(&s(&spec.script)));
+    }
+    let mut ctx = spec.ctx;
+    let mut delegate = Alloy::new();
+    let Some(view) = browser_view_create(Some(&mut client), Some(&s(&spec.url)), Some(&settings), extra.as_mut(), ctx.as_mut(), Some(&mut delegate)) else {
+        log::error!("engine: the browser view was not made");
+        return false;
+    };
+    // Record it first: the browser is created as soon as the view joins a
+    // window, and its creation callback looks for the record.
+    let (bounds, visible) = VIEWS.with(|v| {
+        let mut v = v.borrow_mut();
+        let r = v.get_mut(&id).expect("view record");
+        r.view = Some(view.clone());
+        (r.bounds, r.visible)
+    });
+    let mut as_view = View::from(&view);
+    // No registry borrow is held while CEF runs callbacks.
+    let Some((window, panel)) = WINDOWS.with(|w| w.borrow().get(&win).map(|r| (r.window.clone(), r.page.as_ref().map(|(p, _)| p.clone())))) else {
+        return false;
+    };
+    let overlay = match placement {
+        Placement::Chrome => {
+            window.add_child_view(Some(&mut as_view));
+            None
+        }
+        Placement::Page => {
+            if let Some(p) = panel {
+                p.add_child_view(Some(&mut as_view));
+            }
+            None
+        }
+        Placement::Overlay => window.add_overlay_view(Some(&mut as_view), DockingMode::CUSTOM, 1),
+    };
+    VIEWS.with(|v| {
+        if let Some(r) = v.borrow_mut().get_mut(&id) {
+            r.overlay = overlay;
+        }
+    });
+    set_bounds(id, bounds);
+    set_visible(id, visible);
+    true
 }
 
 pub fn destroy_view(id: ViewId) {
     let Some(rec) = VIEWS.with(|v| v.borrow_mut().remove(&id)) else { return };
-    if let Some(b) = &rec.browser {
-        crate::scheme::browser_views().lock().unwrap_or_else(|e| e.into_inner()).remove(&b.identifier());
-        if let Some(h) = b.host() {
-            h.close_browser(1);
-        }
-    }
+    log::debug!("engine: destroy view {}", id.0);
+    crate::page::forget_view(id);
+    // A browser in a Views layout closes by leaving it: once the view is out
+    // of the window and nothing holds it, CEF destroys the browser (no
+    // DoClose). CloseBrowser would instead close whatever widget holds it —
+    // for a tab, the shared page layer with every other tab in it.
     match rec.placement {
         Placement::Overlay => {
-            if let Some(c) = rec.overlay {
+            if let Some(c) = &rec.overlay {
                 c.destroy();
             }
         }
         Placement::Page => {
             let panel = WINDOWS.with(|w| w.borrow().get(&rec.win).and_then(|r| r.page.as_ref().map(|(p, _)| p.clone())));
-            if let Some(p) = panel {
-                p.remove_child_view(Some(&mut View::from(&rec.view)));
+            if let (Some(p), Some(v)) = (panel, &rec.view) {
+                p.remove_child_view(Some(&mut View::from(v)));
             }
             relayout_page(rec.win);
         }
         Placement::Chrome => {
             let w = WINDOWS.with(|w| w.borrow().get(&rec.win).map(|r| r.window.clone()));
-            if let Some(w) = w {
-                w.remove_child_view(Some(&mut View::from(&rec.view)));
+            if let (Some(w), Some(v)) = (w, &rec.view) {
+                w.remove_child_view(Some(&mut View::from(v)));
             }
         }
     }
+    if let Some(b) = &rec.browser {
+        crate::scheme::browser_views().lock().unwrap_or_else(|e| e.into_inner()).remove(&b.identifier());
+    }
+    drop(rec);
 }
 
 /// The page layer covers the visible page views; each sits inside it.
 fn relayout_page(win: WinId) {
     let views: Vec<(BrowserView, Rect)> = VIEWS.with(|v| {
-        v.borrow().values().filter(|r| r.win == win && r.placement == Placement::Page && r.visible).map(|r| (r.view.clone(), r.bounds)).collect()
+        v.borrow().values().filter(|r| r.win == win && r.placement == Placement::Page && r.visible).filter_map(|r| r.view.clone().map(|v| (v, r.bounds))).collect()
     });
     let area = views.iter().map(|(_, b)| *b).reduce(|a, b| {
         let (x, y) = (a.x.min(b.x), a.y.min(b.y));
@@ -350,6 +547,11 @@ fn relayout_page(win: WinId) {
             None => c.set_visible(0),
         }
     });
+}
+
+/// Where a view was last placed (window layout pixels).
+pub fn view_bounds(id: ViewId) -> Option<Rect> {
+    VIEWS.with(|v| v.borrow().get(&id).map(|r| r.bounds))
 }
 
 /// Place a view (window layout pixels). The chrome always fills its window.
@@ -389,16 +591,22 @@ pub fn set_visible(id: ViewId, on: bool) {
             }
         }
         Placement::Page => {
-            View::from(&view).set_visible(on as i32);
+            if let Some(v) = &view {
+                View::from(v).set_visible(on as i32);
+            }
             relayout_page(win);
         }
-        Placement::Chrome => View::from(&view).set_visible(on as i32),
+        Placement::Chrome => {
+            if let Some(v) = &view {
+                View::from(v).set_visible(on as i32);
+            }
+        }
     }
 }
 
 /// Bring a page view above its siblings (overlays keep creation order).
 pub fn raise(id: ViewId) {
-    let Some((win, placement, view)) = VIEWS.with(|v| v.borrow().get(&id).map(|r| (r.win, r.placement, r.view.clone()))) else { return };
+    let Some((win, placement, Some(view))) = VIEWS.with(|v| v.borrow().get(&id).map(|r| (r.win, r.placement, r.view.clone()))) else { return };
     if placement == Placement::Page {
         let panel = WINDOWS.with(|w| w.borrow().get(&win).and_then(|r| r.page.as_ref().map(|(p, _)| p.clone())));
         if let Some(p) = panel {
@@ -408,28 +616,111 @@ pub fn raise(id: ViewId) {
 }
 
 fn browser_of(id: ViewId) -> Option<Browser> {
-    VIEWS.with(|v| v.borrow().get(&id).and_then(|r| r.browser.clone().or_else(|| r.view.browser())))
+    VIEWS.with(|v| v.borrow().get(&id).and_then(|r| r.browser.clone()))
+}
+
+/// Run `q` now, or once the view's browser exists. False when the view is gone.
+fn run_or_queue(id: ViewId, q: Queued) -> bool {
+    let b = VIEWS.with(|v| {
+        let mut v = v.borrow_mut();
+        let r = v.get_mut(&id)?;
+        match &r.browser {
+            Some(b) => Some(Some(b.clone())),
+            None => {
+                r.queued.push(q.clone());
+                Some(None)
+            }
+        }
+    });
+    match b {
+        None => false,
+        Some(None) => true,
+        Some(Some(b)) => {
+            run_queued(&b, q);
+            true
+        }
+    }
+}
+
+fn run_queued(b: &Browser, q: Queued) {
+    match q {
+        Queued::Load(url) => {
+            if let Some(f) = b.main_frame() {
+                f.load_url(Some(&s(&url)));
+            }
+        }
+        Queued::Eval(js) => {
+            if let Some(f) = b.main_frame() {
+                f.execute_java_script(Some(&s(&js)), None, 0);
+            }
+        }
+        Queued::Focus => {
+            if let Some(h) = b.host() {
+                h.set_focus(1);
+            }
+        }
+        Queued::Zoom(factor) => {
+            if let Some(h) = b.host() {
+                // Chromium's zoom level: 1.2^level = factor.
+                h.set_zoom_level(factor.max(0.01).ln() / 1.2f64.ln());
+            }
+        }
+        Queued::Muted(on) => {
+            if let Some(h) = b.host() {
+                h.set_audio_muted(on as i32);
+            }
+        }
+        Queued::Devtools(method, params, request, is_eval) => {
+            let id = crate::scheme::browser_views().lock().unwrap_or_else(|e| e.into_inner()).get(&b.identifier()).copied();
+            if let (Some(id), Some(h)) = (id, b.host()) {
+                send_now(&h, id, &method, params, request, is_eval);
+            }
+        }
+    }
 }
 
 pub fn focus(id: ViewId) {
-    if let Some(h) = browser_of(id).and_then(|b| b.host()) {
-        h.set_focus(1);
-    }
+    run_or_queue(id, Queued::Focus);
 }
 
-pub fn load_url(id: ViewId, url: &str) {
-    if let Some(f) = browser_of(id).and_then(|b| b.main_frame()) {
-        f.load_url(Some(&s(url)));
-    }
+pub fn load_url(id: ViewId, url: &str) -> bool {
+    run_or_queue(id, Queued::Load(url.to_string()))
 }
 
 pub fn view_url(id: ViewId) -> Option<String> {
     browser_of(id).and_then(|b| b.main_frame()).map(|f| CefString::from(&f.url()).to_string())
 }
 
-pub fn eval(id: ViewId, js: &str) {
-    if let Some(f) = browser_of(id).and_then(|b| b.main_frame()) {
-        f.execute_java_script(Some(&s(js)), None, 0);
+/// Run `js` in the view's page (queued until the page exists). False when
+/// the view is gone.
+pub fn eval(id: ViewId, js: &str) -> bool {
+    run_or_queue(id, Queued::Eval(js.to_string()))
+}
+
+/// Run `js` as though the user had just acted on the page (DevTools
+/// `Runtime.evaluate` with `userGesture`): what picture-in-picture, audio
+/// and fullscreen require.
+pub fn eval_with_gesture(id: ViewId, js: &str) -> bool {
+    send_devtools(id, "Runtime.evaluate", json!({"expression": js, "userGesture": true, "awaitPromise": false}), 0, false)
+}
+
+/// Find `text` in the page; results arrive as [`Event::FindResult`].
+pub fn find(id: ViewId, text: &str, forward: bool, find_next: bool) {
+    if let Some(h) = browser_of(id).and_then(|b| b.host()) {
+        h.find(Some(&s(text)), forward as i32, 0, find_next as i32);
+    }
+}
+
+pub fn stop_finding(id: ViewId) {
+    if let Some(h) = browser_of(id).and_then(|b| b.host()) {
+        h.stop_finding(1);
+    }
+}
+
+/// Download `url` as though the page had (it comes back as Event::DownloadStart).
+pub fn start_download(id: ViewId, url: &str) {
+    if let Some(h) = browser_of(id).and_then(|b| b.host()) {
+        h.start_download(Some(&s(url)));
     }
 }
 
@@ -459,16 +750,11 @@ pub fn stop(id: ViewId) {
 
 /// Zoom as a factor (1.0 = 100%).
 pub fn set_zoom(id: ViewId, factor: f64) {
-    if let Some(h) = browser_of(id).and_then(|b| b.host()) {
-        // Chromium's zoom level: 1.2^level = factor.
-        h.set_zoom_level(factor.max(0.01).ln() / 1.2f64.ln());
-    }
+    run_or_queue(id, Queued::Zoom(factor));
 }
 
 pub fn set_muted(id: ViewId, on: bool) {
-    if let Some(h) = browser_of(id).and_then(|b| b.host()) {
-        h.set_audio_muted(on as i32);
-    }
+    run_or_queue(id, Queued::Muted(on));
 }
 
 pub fn print(id: ViewId) {
@@ -495,8 +781,15 @@ pub fn eval_with_result(id: ViewId, js: &str, request: u64) -> bool {
     send_devtools(id, "Runtime.evaluate", json!({"expression": js, "returnByValue": true, "awaitPromise": true}), request, true)
 }
 
+/// Send now, or once the view's browser exists. False when the view is gone.
 fn send_devtools(id: ViewId, method: &str, params: Value, request: u64, is_eval: bool) -> bool {
-    let Some(host) = browser_of(id).and_then(|b| b.host()) else { return false };
+    match browser_of(id).and_then(|b| b.host()) {
+        Some(host) => send_now(&host, id, method, params, request, is_eval),
+        None => run_or_queue(id, Queued::Devtools(method.to_string(), params, request, is_eval)),
+    }
+}
+
+fn send_now(host: &BrowserHost, id: ViewId, method: &str, params: Value, request: u64, is_eval: bool) -> bool {
     // One observer per view, registered on first use.
     VIEWS.with(|v| {
         let mut v = v.borrow_mut();
@@ -521,6 +814,9 @@ wrap_dev_tools_message_observer! {
     impl DevToolsMessageObserver {
         fn on_dev_tools_method_result(&self, _browser: Option<&mut Browser>, message_id: i32, success: i32, result: Option<&[u8]>) {
             let Some((request, is_eval)) = PENDING.with(|p| p.borrow_mut().remove(&(self.view, message_id))) else { return };
+            if success == 0 {
+                log::debug!("engine: devtools call {message_id} failed: {}", String::from_utf8_lossy(result.unwrap_or_default()));
+            }
             let v: Option<Value> = if success != 0 { result.and_then(|r| serde_json::from_slice(r).ok()) } else { None };
             let v = if is_eval { v.map(|v| v["result"]["value"].clone()) } else { v };
             crate::emit(Event::EvalResult(request, v));
@@ -554,6 +850,17 @@ wrap_display_handler! {
         fn on_fullscreen_mode_change(&self, _browser: Option<&mut Browser>, fullscreen: i32) {
             crate::emit(Event::Fullscreen(self.id, fullscreen != 0));
         }
+
+        fn on_console_message(&self, _browser: Option<&mut Browser>, level: LogSeverity, message: Option<&CefString>, source: Option<&CefString>, line: i32) -> i32 {
+            let msg = message.map(CefString::to_string).unwrap_or_default();
+            let src = source.map(CefString::to_string).unwrap_or_default();
+            if *level.as_ref() as i32 >= sys::cef_log_severity_t::LOGSEVERITY_ERROR as i32 {
+                log::warn!("console[{}] {msg} ({src}:{line})", self.id.0);
+            } else {
+                log::debug!("console[{}] {msg} ({src}:{line})", self.id.0);
+            }
+            0
+        }
     }
 }
 
@@ -584,12 +891,17 @@ wrap_life_span_handler! {
     impl LifeSpanHandler {
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             let Some(b) = browser else { return };
+            LIVE.with(|l| l.set(l.get() + 1));
             crate::scheme::browser_views().lock().unwrap_or_else(|e| e.into_inner()).insert(b.identifier(), self.id);
-            VIEWS.with(|v| {
-                if let Some(r) = v.borrow_mut().get_mut(&self.id) {
-                    r.browser = Some(b.clone());
-                }
+            let queued = VIEWS.with(|v| {
+                let mut v = v.borrow_mut();
+                let r = v.get_mut(&self.id)?;
+                r.browser = Some(b.clone());
+                Some(std::mem::take(&mut r.queued))
             });
+            for q in queued.unwrap_or_default() {
+                run_queued(b, q);
+            }
             crate::emit(Event::Created(self.id));
         }
 
@@ -614,11 +926,21 @@ wrap_life_span_handler! {
             1
         }
 
+        /// Never let CEF close a window or layer on a browser's behalf: the
+        /// shell tears views down itself (see destroy_view).
+        fn do_close(&self, _browser: Option<&mut Browser>) -> i32 {
+            1
+        }
+
         fn on_before_close(&self, browser: Option<&mut Browser>) {
             if let Some(b) = browser {
                 crate::scheme::browser_views().lock().unwrap_or_else(|e| e.into_inner()).remove(&b.identifier());
             }
+            LIVE.with(|l| l.set(l.get().saturating_sub(1)));
             crate::emit(Event::Closed(self.id));
+            if QUIT_PENDING.with(|q| q.get()) && LIVE.with(|l| l.get()) == 0 {
+                crate::cef_app::post_fn(Box::new(cef::quit_message_loop));
+            }
         }
     }
 }
@@ -645,22 +967,6 @@ wrap_keyboard_handler! {
             let m = e.modifiers;
             let key = Key { ctrl: m & 4 != 0, shift: m & 2 != 0, alt: m & 8 != 0, vk: e.windows_key_code as u32 };
             crate::deliver_key_now(Event::Key(self.id, key)) as i32
-        }
-    }
-}
-
-wrap_audio_handler! {
-    struct Audio {
-        id: ViewId,
-    }
-
-    impl AudioHandler {
-        fn on_audio_stream_started(&self, _browser: Option<&mut Browser>, _params: Option<&AudioParameters>, _channels: i32) {
-            crate::emit(Event::Audio(self.id, true));
-        }
-
-        fn on_audio_stream_stopped(&self, _browser: Option<&mut Browser>) {
-            crate::emit(Event::Audio(self.id, false));
         }
     }
 }
@@ -705,12 +1011,29 @@ wrap_client! {
             Some(Keys::new(self.id))
         }
 
-        fn audio_handler(&self) -> Option<AudioHandler> {
-            Some(Audio::new(self.id))
-        }
 
         fn drag_handler(&self) -> Option<DragHandler> {
             Some(Drags::new(self.win))
+        }
+
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            Some(crate::page::Downloads::new())
+        }
+
+        fn permission_handler(&self) -> Option<PermissionHandler> {
+            Some(crate::page::Permissions::new())
+        }
+
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
+            Some(crate::page::Menus::new())
+        }
+
+        fn find_handler(&self) -> Option<FindHandler> {
+            Some(crate::page::Finds::new())
+        }
+
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(crate::page::Browsing::new(self.id))
         }
     }
 }

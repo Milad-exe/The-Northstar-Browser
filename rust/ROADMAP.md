@@ -2,12 +2,13 @@
 
 A Rust rebuild of the Northstar main process.
 
-> **Engine change in progress: WebView2 → CEF.** Northstar is cross-platform
-> and does not use a system WebView. The shell described below (M0–M7) runs
-> on WebView2 through `wry`; it is being moved onto the Chromium Embedded
-> Framework. See [Engine: CEF](#engine-cef) for the decision, what the spike
-> proved, and the migration plan. Everything above the engine layer (the
-> pure crates, `renderer/`, the preloads, the feature logic) carries over.
+> **Engine: CEF.** Northstar is cross-platform and does not use a system
+> WebView: the shell runs on the Chromium Embedded Framework through
+> `ns-engine` (it ran on WebView2 through `wry` until E3). See
+> [Engine: CEF](#engine-cef) for the decision, what was proven, and what is
+> left (per-OS services, packaging, overlay transparency). Everything above
+> the engine layer (the pure crates, `renderer/`, the preloads, the feature
+> logic) carried over.
 
 ## Engine: CEF
 
@@ -51,7 +52,12 @@ passes on Windows:
 2. **Windowed browsers cannot be transparent** (only off-screen rendering
    can). Overlay panels are opaque rectangles: a card fills its view in the
    theme's panel colour, and rounded corners need per-OS native clipping
-   (Windows region, macOS layer corner radius; none on Linux).
+   (Windows region, macOS layer corner radius; none on Linux). Card-sized
+   panels (the app menu, context menus) look right; surfaces that relied on
+   a see-through view do not yet — the glance's dimmed backdrop, and any
+   panel drawn inside a larger click-catching view. Next: size every panel
+   view to its card (click-away comes from window focus and the chrome), and
+   clip corners per OS; off-screen rendering only if that falls short.
 3. **Build and ship:** CEF is ~600 MB unpacked (downloaded once by the
    `cef-dll-sys` build script; `CEF_PATH` keeps it outside `target/`), its
    wrapper builds with CMake + Ninja, the runtime files sit next to the
@@ -63,8 +69,8 @@ passes on Windows:
 |---|---|---|
 | E0 | Spike | done — the hard parts proven on Windows |
 | E1 | Engine layer | **done** (`crates/ns-engine`; `cargo run -p ns-engine --example chrome` boots the real chrome page with the real bridge and preload) — an `ns-engine` interface the shell codes against: create a view (role, URL, profile, preload), bounds / visibility / stacking, navigation (load, back/forward, reload, stop), script evaluation, the DevTools protocol, and the events the shell consumes (title, URL, loading, favicon, audio, fullscreen, new window, download, permission, context menu, keys, find) |
-| E2 | CEF backend | **in progress** — done: Views windows (frameless, native drag regions), the chrome / page-layer / overlay placements, `northstar://` (display-isolated) pages and IPC with parked replies, trust by the requesting frame's URL, bridge + preload injection, per-profile and private request contexts, DevTools-protocol calls; to do: downloads, permissions, context menus, find, the request filter, cookies, and keeping Chromium from adopting another browser's registry-installed extensions. That interface on CEF: Views windows and overlays, `northstar://` pages and IPC routes (deferred replies continue the parked request), preload delivery through the browser's `extra_info`, one `RequestContext` per Space/container profile, `on_before_resource_load` for the shield |
-| E3 | Shell port | `ns-app` moves from `wry`/`tao`/WebView2 COM onto the engine layer feature by feature (shell and tabs first, then the areas under `features/`), the smoke run kept green at each step; the WebView2 backend is deleted at the end |
+| E2 | CEF backend | **done** — Views windows (frameless, native drag regions, minimum size, icon), the chrome / page-layer / overlay placements, `northstar://` (display-isolated) pages, IPC on its own `nsipc://` scheme with parked replies (cancel-safe), trust by the requesting frame's URL, bridge + preload injection, per-profile and private request contexts (views wait for a new profile's context to initialize), commands and DevTools calls queued until a view's browser exists, downloads, permission prompts, context menus (our overlay; edit commands run on the frame), find, the request filter (`on_before_resource_load` → ns-shield), navigation filters, crash events, a cross-thread wake for the shell, extensions loaded at startup with every other one switched off. Views close by leaving the hierarchy (never `CloseBrowser`, which closes the containing widget — for a tab, the shared page layer); quitting waits for every browser to close. `cargo run -p ns-engine --example layers` checks the view layers under churn |
+| E3 | Shell port | **done** — `ns-app` runs on `ns-engine`; wry, tao and WebView2 are gone. `view.rs` is the boundary (the `WebView` / `Window` handles the shell holds, and the translation of engine events into the shell's own events); feature areas are unchanged above it. The smoke run passes on CEF (72 checks); `cef-dev.ps1 -Test -Smoke` builds, unit-tests and runs it |
 | E4 | OS services | everything still Windows-only gets a per-OS path: the store key (DPAPI → macOS Keychain / Secret Service), browser-import locations, the real-cursor polls (peek, sidebar drag), window capture for the smoke run |
 | E5 | Packaging | per-OS bundles (`bundle-cef-app`: Windows exe + runtime, macOS `.app` with helpers, Linux tree), signed where the OS needs it; the updater's release assets per OS |
 
@@ -91,7 +97,8 @@ user benefit. Everything that Electron's main process did is Rust.
 | `ns-theme` | OKLCH theme derivation (port of `features/theme-derive.js`) + built-in themes | — |
 | `ns-store` | On-disk state, format-compatible with the Electron build's userData: settings (DEFAULTS), spaces/profiles, history, bookmarks, favicons, session snapshot, passwords (DPAPI) | `ns-core` |
 | `ns-shield` | Privacy: ad/tracker blocking (Brave `adblock` engine), HTTPS upgrade, tracking-parameter stripping | — |
-| `ns-app` | The `northstar` binary: windows, tab/overlay views, IPC router, protocols, shortcuts, WebView2 event wiring (being moved onto CEF) | all of the above |
+| `ns-engine` | The engine: CEF behind a small interface — windows, views and their placements, page commands, IPC, downloads, permissions, menus, find, request and navigation filters, DevTools calls, and an event stream | `cef` |
+| `ns-app` | The `northstar` binary: windows, tab/overlay views, IPC router, shortcuts, feature areas — on `ns-engine` | all of the above |
 | `ns-cef-spike` | The CEF spike: Views window, overlays, `northstar://` scheme, bridge injection, IPC round trips | `cef` |
 
 ## Milestones
@@ -100,7 +107,7 @@ user benefit. Everything that Electron's main process did is Rust.
 |---|---|---|
 | M0 | Bridge: asset + `nsipc` protocols, preload shim, origin trust | done |
 | M1 | Shell: frameless window, chrome view, tab views on the mirrored geometry, tab lifecycle and page events | done |
-| M2 | Model: Spaces with per-space WebView2 profiles, folders, pinned, Essentials, session save/restore (lazy tabs), recently closed, tab sleep | done (`features/session`) |
+| M2 | Model: Spaces with per-space profiles, folders, pinned, Essentials, session save/restore (lazy tabs), recently closed, tab sleep | done (`features/session`) |
 | M3 | Omnibox & data: suggestions overlay, history, bookmarks (+ bar menus, prompt, folder dropdown), search engines, favicons | done (`features/library`) |
 | M4 | Overlays & pages: app menu, context menus (chrome + page), downloads, find, site info, permissions, hover card, page actions; NTP / History / Bookmarks / Settings | done (`features/panels`, `features/looks`) |
 | M5 | Theming: derivation, per-space themes, CSS on every surface, theme panel, colour scheme | done (`features/looks`) |
@@ -109,21 +116,29 @@ user benefit. Everything that Electron's main process did is Rust.
 
 ## Known gaps (engine-bound)
 
-- **Extensions: no toolbar host**: extensions run (content scripts, request blocking, background workers) in the web profiles via `AddBrowserExtension`, installed from a folder, a .crx/.zip, or a store id/link in Settings (signatures checked, ids bound to the signing key). WebView2 has no host for toolbar buttons, popups or side panels, and the store page's own "Add" button does nothing; internal pages run in their own extension-free profile.
-- **Widevine**: WebView2 plays PlayReady; the castlabs Widevine/VMP signing
-  path has no equivalent.
-- **declarativeNetRequest / per-extension proxies**: Electron-extension-only.
-- **Auto-update needs native release assets**: the updater installs only from a GitHub release that carries `Northstar-native-win-x64.zip` and its `.sha256` (both written by `package.ps1`); releases with only the Electron installers offer this build nothing.
-- **Safari import**: macOS-only in the Electron build; this build is Windows-only, so it is not offered.
-- **Spellcheck languages**: WebView2 uses the OS checker; the setting is stored but has no effect.
-- **Glance expand reloads**: Electron adopts the preview's view as the tab's own; a WebView2 view's identity is fixed at creation, so expanding loads the previewed URL into the tab (usually from cache) and scroll position is not carried over.
+- **Overlay transparency and rounded corners** (Engine: CEF, constraint 2): the glance backdrop and full-window overlays draw opaque; page and panel corners are square.
+- **Extensions apply on the next launch**: the engine loads them at startup, so an install, removal or switch takes effect after a restart (Settings should say so). Toolbar buttons and popups have no host yet (a panel overlay showing the extension's `popup.html` is the plan); the store page's own "Add" button does nothing.
+- **"Playing sound" comes from the page**: CEF's audio hook captures sound instead of playing it, so the bridge reports media elements and Web Audio contexts; media in cross-origin iframes is not seen yet.
+- **Clearing browsing data by time range** clears all cached data and cookies (the engine's calls take no range); history honours the range.
+- **Header removal** by the shield sets the header empty (CEF has no remove).
+- **Widevine**: CEF's Widevine CDM path (component updater, VMP signing) is not set up yet.
+- **Auto-update ships the exe and `resources/`**: a release that moves to a new CEF version also replaces the runtime files beside the exe, which the updater does not swap yet.
+- **This machine's GPU process** crashes at startup and Chromium falls back to software rendering; nothing to fix in the shell, but worth checking on other machines.
+- **Safari import**: macOS-only in the Electron build; offered once the macOS build runs.
+- **Spellcheck languages**: stored, not yet passed to the engine.
+- **Glance expand reloads**: the preview's view is not adopted as the tab's own; expanding loads the URL into the tab (usually from cache) and scroll position is not carried over.
 
 ## Testing
 
-- `cargo test` — pure crates carry the unit vectors ported from
-  `tests/unit.js` (theme derivation, URL rules, omnibox ranking, nav history).
-  (The default members; the CEF spike builds with `cef-dev.ps1`.)
-- `cargo run -p ns-app -- --smoke` — boots a window, drives tabs, overlays,
-  the shield and themes through the real IPC path (71 checks) and exits
-  non-zero on any failure. `NORTHSTAR_SHOTS=<dir>` also saves screenshots.
-- `powershell -File package.ps1` — portable release in `rust/dist/Northstar`, plus the updater's release assets (`Northstar-native-win-x64.zip` + `.sha256`).
+- `cargo test` — the pure crates (the default members) carry the unit vectors
+  ported from `tests/unit.js` (theme derivation, URL rules, omnibox ranking,
+  nav history); no CEF needed.
+- `powershell -File cef-dev.ps1 -Test -Smoke` — builds the shell and the
+  engine examples on CEF, copies the engine runtime next to them, runs
+  `ns-app`'s and `ns-engine`'s unit tests, then the smoke run: a window driven
+  through tabs, overlays, the shield, themes, reader, glance, media, history,
+  downloads, containers, extensions and updates over the real IPC path (72
+  checks), exiting non-zero on any failure, in a temporary profile with local
+  stand-in sites. `NORTHSTAR_SHOTS=<dir>` also saves screenshots;
+  `NORTHSTAR_ENGINE_SWITCHES=a,b=c` adds engine switches for diagnosis.
+- `powershell -File package.ps1` — portable release in `rust/dist/Northstar` (the exe, the engine runtime, `resources/`), plus the updater's release assets (`Northstar-native-win-x64.zip` + `.sha256`).

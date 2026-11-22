@@ -4,9 +4,6 @@
 
 use ns_core::search::EngineInput;
 use serde_json::{json, Value};
-use webview2_com::{ClearBrowsingDataCompletedHandler, Microsoft::Web::WebView2::Win32::*};
-use windows::core::Interface;
-use wry::WebViewExtWindows;
 
 use super::theme;
 use crate::{
@@ -135,7 +132,7 @@ pub fn route(app: &mut App, call: &Call) -> Option<Reply> {
         "app:version" => Ok(json!({
             "app": env!("CARGO_PKG_VERSION"),
             "mode": "native",
-            "chrome": wry::webview_version().map(|v| format!("WebView2 {v}")).unwrap_or_default(),
+            "chrome": format!("Chromium {}", ns_engine::chromium_version()),
             "platform": format!("win32 {}", if cfg!(target_arch = "x86_64") { "x64" } else { std::env::consts::ARCH }),
         })),
         "app:default-browser-status" => Ok(json!({"isDefault": false, "canPrompt": false, "supported": false})),
@@ -537,16 +534,15 @@ fn clear_browsing_data(app: &mut App, payload: &Value) -> Value {
             app.state.store.history_for(&id).clear_since(since);
         }
     }
-    let mut kinds = COREWEBVIEW2_BROWSING_DATA_KINDS(0);
-    if types["cache"].as_bool() == Some(true) {
-        kinds = COREWEBVIEW2_BROWSING_DATA_KINDS(kinds.0 | COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE.0 | COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE.0);
-    }
-    if types["cookies"].as_bool() == Some(true) {
-        kinds = COREWEBVIEW2_BROWSING_DATA_KINDS(kinds.0 | COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE.0);
-    }
-    if kinds.0 != 0 {
-        // One view per WebView2 profile: the chrome (default profile) and the
-        // first live tab of each space.
+    let cache = types["cache"].as_bool() == Some(true);
+    let cookies = types["cookies"].as_bool() == Some(true);
+    if cache || cookies {
+        if since != 0 {
+            // The engine clears caches and cookies whole, not by time.
+            log::info!("looks: clearing {range} of cache/cookies clears all of them");
+        }
+        // One view per profile: the chrome (default profile) and the first
+        // live tab of each space.
         let mut seen = std::collections::HashSet::new();
         for win in app.windows.values() {
             let mut views = vec![("".to_string(), &win.chrome)];
@@ -559,25 +555,16 @@ fn clear_browsing_data(app: &mut App, payload: &Value) -> Value {
                 if !seen.insert(k) {
                     continue;
                 }
-                let r = v.webview().cast::<ICoreWebView2_13>().and_then(|wv| unsafe { wv.Profile() }).and_then(|p| p.cast::<ICoreWebView2Profile2>());
-                match r {
-                    Ok(p) => {
-                        let done = ClearBrowsingDataCompletedHandler::create(Box::new(|hr| {
-                            if let Err(e) = hr {
-                                log::warn!("looks: clear browsing data: {e}");
-                            }
-                            Ok(())
-                        }));
-                        let res = if since == 0 {
-                            unsafe { p.ClearBrowsingData(kinds, &done) }
-                        } else {
-                            unsafe { p.ClearBrowsingDataInTimeRange(kinds, since as f64 / 1000.0, now as f64 / 1000.0, &done) }
-                        };
-                        if let Err(e) = res {
-                            log::warn!("looks: clear browsing data: {e}");
-                        }
+                let done = |r: Option<Value>| {
+                    if r.is_none() {
+                        log::warn!("looks: clear browsing data failed");
                     }
-                    Err(e) => log::warn!("looks: clear browsing data profile: {e}"),
+                };
+                if cache {
+                    v.cdp("Network.clearBrowserCache", json!({}), done);
+                }
+                if cookies {
+                    v.cdp("Network.clearBrowserCookies", json!({}), done);
                 }
             }
         }

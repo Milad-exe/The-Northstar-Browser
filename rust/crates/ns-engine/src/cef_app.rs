@@ -15,6 +15,8 @@ pub(crate) struct Shared {
     pub data_dir: std::path::PathBuf,
     pub assets: crate::Assets,
     pub bridge: String,
+    pub request_filter: Option<crate::RequestFilter>,
+    pub request_headers: Vec<String>,
 }
 
 static SHARED: OnceLock<Shared> = OnceLock::new();
@@ -139,6 +141,13 @@ wrap_app! {
                 | SchemeOptions::CORS_ENABLED.get_raw()
                 | SchemeOptions::FETCH_ENABLED.get_raw();
             r.add_custom_scheme(Some(&CefString::from(crate::SCHEME)), opts);
+            // IPC: reachable by fetch from any page (its trust is decided per
+            // request), never shown as a page.
+            let ipc = SchemeOptions::STANDARD.get_raw()
+                | SchemeOptions::SECURE.get_raw()
+                | SchemeOptions::CORS_ENABLED.get_raw()
+                | SchemeOptions::FETCH_ENABLED.get_raw();
+            r.add_custom_scheme(Some(&CefString::from(crate::IPC_SCHEME)), ipc);
         }
 
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
@@ -169,12 +178,13 @@ pub(crate) fn run(config: Config, make_host: impl FnOnce() -> Box<dyn Host>) -> 
     }
     let root = config.data_dir.join("engine");
     let _ = std::fs::create_dir_all(&root);
-    let _ = SHARED.set(Shared { data_dir: config.data_dir.clone(), assets: config.assets.clone(), bridge: config.bridge.clone() });
+    let _ = SHARED.set(Shared { data_dir: config.data_dir.clone(), assets: config.assets.clone(), bridge: config.bridge.clone(), request_filter: config.request_filter.clone(), request_headers: config.request_headers.clone() });
     let settings = Settings {
         no_sandbox: 1,
         root_cache_path: CefString::from(root.to_string_lossy().as_ref()),
         cache_path: CefString::from(root.join("Default").to_string_lossy().as_ref()),
         user_agent_product: CefString::from(config.user_agent_product.as_deref().unwrap_or("")),
+        user_agent: CefString::from(config.user_agent.as_deref().unwrap_or("")),
         persist_session_cookies: 1,
         ..Default::default()
     };

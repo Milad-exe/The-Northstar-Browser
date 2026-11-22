@@ -5,7 +5,7 @@
 //! written into a `<style id="ns-theme-css">` on each surface. Two paths keep
 //! it there:
 //!
-//! - a script registered with `AddScriptToExecuteOnDocumentCreated`, carrying
+//! - a script registered with `Page.addScriptToEvaluateOnNewDocument`, carrying
 //!   the current theme, so every new document (a reload, an internal
 //!   navigation, a reloaded overlay) comes up wearing it with no flash;
 //! - an `evaluate_script` of the same script on a change, for the document
@@ -21,12 +21,9 @@ use std::{
 };
 
 use ns_theme::{registry, registry::CustomTheme, Mode};
-use serde_json::Value;
-use webview2_com::{
-    AddScriptToExecuteOnDocumentCreatedCompletedHandler, Microsoft::Web::WebView2::Win32::*,
-};
-use windows::core::{Interface, HSTRING};
-use wry::{WebView, WebViewExtWindows};
+use serde_json::{json, Value};
+
+use crate::view::WebView;
 
 use crate::{
     app::App,
@@ -408,49 +405,43 @@ pub fn broadcast(app: &App, channel: &str, args: &[Value]) {
     }
 }
 
-// ── WebView2 ─────────────────────────────────────────────────────────────────
+// ── Engine ───────────────────────────────────────────────────────────────────
 
 fn set_color_scheme(view: &WebView, mode: Mode) {
-    let scheme = if mode.is_light() { COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT } else { COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK };
-    let r = view
-        .webview()
-        .cast::<ICoreWebView2_13>()
-        .and_then(|wv| unsafe { wv.Profile() })
-        .and_then(|p| unsafe { p.SetPreferredColorScheme(scheme) });
-    if let Err(e) = r {
-        log::warn!("looks: preferred colour scheme: {e}");
-    }
+    let value = if mode.is_light() { "light" } else { "dark" };
+    view.cdp("Emulation.setEmulatedMedia", json!({"features": [{"name": "prefers-color-scheme", "value": value}]}), |r| {
+        if r.is_none() {
+            log::warn!("looks: preferred colour scheme was not set");
+        }
+    });
 }
 
+/// Replace the view's document script with `script` (a newer call wins
+/// over one still in flight).
 fn register_doc_script(view: &WebView, slot: &Arc<Mutex<DocSlot>>, script: &str) {
-    let wv = view.webview();
     let gen = {
         let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
         s.gen += 1;
         if let Some(old) = s.id.take() {
-            if let Err(e) = unsafe { wv.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(old.as_str())) } {
-                log::warn!("looks: remove document script: {e}");
-            }
+            view.cdp("Page.removeScriptToEvaluateOnNewDocument", json!({"identifier": old}), |_| {});
         }
         s.gen
     };
-    let (slot2, wv2) = (slot.clone(), wv.clone());
-    let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |hr, id: String| {
-        if let Err(e) = hr {
-            log::warn!("looks: document script: {e}");
-            return Ok(());
-        }
+    let slot2 = slot.clone();
+    let id = view.id();
+    view.cdp("Page.addScriptToEvaluateOnNewDocument", json!({"source": script}), move |r| {
+        let Some(new) = r.as_ref().and_then(|v| v["identifier"].as_str()).map(String::from) else {
+            log::warn!("looks: document script was not registered");
+            return;
+        };
         let mut s = slot2.lock().unwrap_or_else(|e| e.into_inner());
         if s.gen == gen {
-            s.id = Some(id);
-        } else if let Err(e) = unsafe { wv2.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(id.as_str())) } {
-            log::warn!("looks: remove superseded document script: {e}");
+            s.id = Some(new);
+        } else {
+            // Superseded while in flight.
+            ns_engine::devtools_method(id, "Page.removeScriptToEvaluateOnNewDocument", json!({"identifier": new}), 0);
         }
-        Ok(())
-    }));
-    if let Err(e) = unsafe { wv.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(script), &handler) } {
-        log::warn!("looks: add document script: {e}");
-    }
+    });
 }
 
 #[cfg(test)]
@@ -485,7 +476,7 @@ mod tests {
     #[test]
     fn apply_script_guards_origin_and_escapes() {
         let s = apply_script("custom:\"x", "html[data-theme=\"custom:\\\"x\"]{--page:#000}</style>");
-        assert!(s.contains("location.origin !== \"http://northstar.localhost\""));
+        assert!(s.contains("location.origin !== \"northstar://app\""));
         assert!(s.contains(r#"id: "custom:\"x""#));
         assert!(!s.contains("</style>"));
         assert!(s.contains(STYLE_ID));

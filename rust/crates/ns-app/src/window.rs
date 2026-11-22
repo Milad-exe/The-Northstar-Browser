@@ -7,16 +7,12 @@ use std::{
 };
 
 use serde_json::{json, Value};
-use tao::window::Window;
-use wry::{
-    dpi::{LogicalPosition, LogicalSize},
-    Rect, WebView,
-};
 
 use crate::{
     assets,
     ipc::{emit_script, ViewKey},
-    wv2,
+    surface,
+    view::{WebView, Window},
 };
 
 /// The chrome's mirrored geometry: must equal the METRICS block in ui.css.
@@ -37,11 +33,8 @@ pub struct Bounds {
 }
 
 impl Bounds {
-    pub fn rect(&self) -> Rect {
-        Rect {
-            position: LogicalPosition::new(self.x, self.y).into(),
-            size: LogicalSize::new(self.w.max(0.0), self.h.max(0.0)).into(),
-        }
+    pub fn rect(&self) -> ns_engine::Rect {
+        ns_engine::Rect { x: self.x, y: self.y, w: self.w.max(0.0), h: self.h.max(0.0) }
     }
 }
 
@@ -96,7 +89,7 @@ pub struct Tab {
     /// The preload its view was built with (fixed for the view's life).
     pub preload: &'static str,
     /// Opened in a container (`tab:openInContainer`): its id, and the
-    /// WebView2 profile (cookie jar) its views use instead of the space's.
+    /// profile (cookie jar) its views use instead of the space's.
     pub container: Option<String>,
     pub profile: Option<String>,
     /// Its view is on the browser's own profile (an internal page).
@@ -212,8 +205,7 @@ impl BrowserWindow {
     }
 
     pub fn content_size(&self) -> (f64, f64) {
-        let s = self.window.inner_size().to_logical::<f64>(self.scale());
-        (s.width, s.height)
+        self.window.content_size()
     }
 
     pub fn page_bounds(&self) -> Bounds {
@@ -230,7 +222,7 @@ impl BrowserWindow {
         let place = |idx: u32, b: Bounds| {
             if let Some(v) = self.tabs.get(&idx).and_then(|t| t.view.as_ref()) {
                 let _ = v.set_bounds(b.rect());
-                wv2::round(v, b.w as i32, b.h as i32, radius, self.scale());
+                surface::round(v, b.w as i32, b.h as i32, radius, self.scale());
             }
         };
         match self.split {
@@ -250,7 +242,7 @@ impl BrowserWindow {
         if let Some(o) = self.overlays.get(crate::features::mini::NAME).filter(|o| o.visible) {
             let m = crate::features::mini::bar_bounds(w, h);
             let _ = o.view.set_bounds(m.rect());
-            wv2::round(&o.view, m.w as i32, m.h as i32, crate::overlays::PANEL_RADIUS, self.scale());
+            surface::round(&o.view, m.w as i32, m.h as i32, crate::overlays::PANEL_RADIUS, self.scale());
         }
     }
 
@@ -260,13 +252,13 @@ impl BrowserWindow {
         let Some(g) = self.overlays.get(GLANCE) else { return };
         let (bar, card) = glance_layout(page);
         let _ = g.view.set_bounds(card.rect());
-        wv2::round(&g.view, card.w as i32, card.h as i32, PANEL_RADIUS, self.scale());
+        surface::round(&g.view, card.w as i32, card.h as i32, PANEL_RADIUS, self.scale());
         if let Some(o) = self.overlays.get(GLANCE_BAR) {
             let _ = o.view.set_bounds(bar.rect());
         }
         if let Some(o) = self.overlays.get(GLANCE_BACKDROP) {
             let _ = o.view.set_bounds(page.rect());
-            wv2::round(&o.view, page.w as i32, page.h as i32, radius, self.scale());
+            surface::round(&o.view, page.w as i32, page.h as i32, radius, self.scale());
         }
     }
 
@@ -274,7 +266,7 @@ impl BrowserWindow {
         let mut shown: Vec<(&String, &Overlay)> = self.overlays.iter().filter(|(_, o)| o.visible).collect();
         shown.sort_by_key(|(n, _)| crate::overlays::stack_rank(n));
         for (_, o) in shown {
-            wv2::raise(&o.view);
+            surface::raise(&o.view);
         }
     }
 

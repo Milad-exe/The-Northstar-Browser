@@ -1,5 +1,5 @@
-//! The application: every window, the shared WebView2 context and the
-//! dispatch of page events. IPC channels live in handlers.rs.
+//! The application: every window and the dispatch of page events. IPC
+//! channels live in handlers.rs.
 
 use std::{
     collections::BTreeMap,
@@ -7,11 +7,6 @@ use std::{
 };
 
 use serde_json::{json, Value};
-use tao::{
-    event_loop::{EventLoopProxy, EventLoopWindowTarget},
-    window::WindowBuilder,
-};
-use wry::{WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows};
 
 use crate::{
     assets, bridge,
@@ -19,25 +14,40 @@ use crate::{
     ipc::{self, ViewKey},
     shortcuts,
     state::State,
+    surface,
+    view::{Build, WebView, Window},
     window::{Bounds, BrowserWindow, Layout, Tab},
-    wv2,
 };
 
-pub type Proxy = Arc<Mutex<EventLoopProxy<UserEvent>>>;
-pub type Target = EventLoopWindowTarget<UserEvent>;
+/// Posts events to the shell's loop from any thread (they arrive as
+/// `ns_engine::Event::User`).
+#[derive(Clone, Default)]
+pub struct EventProxy;
+
+impl EventProxy {
+    pub fn send_event(&self, ev: UserEvent) -> Result<(), String> {
+        ns_engine::wake(Box::new(ev));
+        Ok(())
+    }
+}
+
+pub type Proxy = Arc<Mutex<EventProxy>>;
+
+/// What loop-bound calls take as proof they run on the loop (the engine's
+/// UI thread); it carries nothing.
+pub struct Target;
 
 pub struct ViewOpts {
     pub preload: &'static str,
     pub chrome: bool,
-    pub transparent: bool,
     pub private: bool,
     pub visible: bool,
     pub page: bool,
-    /// WebView2 profile (cookie jar) — one per Space; `None` = the default.
+    /// Profile (cookie jar) — one per Space; `None` = the default.
     pub profile: Option<String>,
 }
 
-/// The WebView2 profile of the browser's own surfaces: the chrome, the
+/// The profile of the browser's own surfaces: the chrome, the
 /// overlays and every internal page. Extensions are never installed in it, so
 /// no extension script runs beside trusted IPC; web pages live in their
 /// space's (or container's) profile instead, and a tab crossing between the
@@ -82,8 +92,6 @@ pub fn token_for(url: &str) -> Option<String> {
 
 pub struct App {
     pub proxy: Proxy,
-    pub ctx: WebContext,
-    pub private_ctx: WebContext,
     pub windows: BTreeMap<u32, BrowserWindow>,
     pub next_window: u32,
     pub state: State,
@@ -92,7 +100,7 @@ pub struct App {
     pub seq: u64,
     /// Feature-area state (features/mod.rs).
     pub ext: crate::features::Ext,
-    /// Maps a Space id to its WebView2 profile name (set by the session area);
+    /// Maps a Space id to its profile name (set by the session area);
     /// `None` everywhere means every Space shares the default profile.
     pub space_profile: Option<Box<dyn Fn(&str) -> Option<String>>>,
     /// IPC replies a handler deferred (`ipc::deferred`), by id.
@@ -100,12 +108,9 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(proxy: EventLoopProxy<UserEvent>, state: State, smoke: bool) -> App {
-        let wv_dir = state.data_dir.join("WebView2");
+    pub fn new(state: State, smoke: bool) -> App {
         App {
-            proxy: Arc::new(Mutex::new(proxy)),
-            ctx: WebContext::new(Some(wv_dir.clone())),
-            private_ctx: WebContext::new(Some(wv_dir)),
+            proxy: Arc::new(Mutex::new(EventProxy)),
             windows: BTreeMap::new(),
             next_window: 1,
             state,
@@ -125,131 +130,50 @@ impl App {
         }
     }
 
-    pub fn build_view_pub(
-        ctx: &mut WebContext,
-        proxy: &Proxy,
-        win: &tao::window::Window,
-        key: &ViewKey,
-        url: &str,
-        bounds: Bounds,
-        o: &ViewOpts,
-    ) -> wry::Result<WebView> {
-        Self::build_view(ctx, proxy, win, key, url, bounds, o)
+    pub fn build_view_pub(win: &Window, proxy: &Proxy, key: &ViewKey, url: &str, bounds: Bounds, o: &ViewOpts) -> Result<WebView, String> {
+        Self::build_view(win, proxy, key, url, bounds, o)
     }
 
-    fn build_view(
-        ctx: &mut WebContext,
-        proxy: &Proxy,
-        win: &tao::window::Window,
-        key: &ViewKey,
-        url: &str,
-        bounds: Bounds,
-        o: &ViewOpts,
-    ) -> wry::Result<WebView> {
-        let id = key.encode();
-        let mut b = WebViewBuilder::new_with_web_context(ctx)
-            .with_id(&id)
-            .with_bounds(bounds.rect())
-            .with_visible(o.visible)
-            .with_devtools(true)
-            .with_transparent(o.transparent)
-            .with_incognito(o.private)
-            .with_default_context_menus(o.page)
-            // One environment per data folder: every view must agree.
-            .with_browser_extensions_enabled(true)
-            .with_custom_protocol("northstar".into(), |_id, req| assets::serve(req))
-            .with_asynchronous_custom_protocol("nsipc".into(), ipc::handler(proxy.lock().unwrap().clone()));
-        for s in bridge::scripts(o.preload, o.chrome) {
-            b = b.with_initialization_script(s);
-        }
-        {
-            let (p, k) = (proxy.clone(), key.clone());
-            b = b.with_document_title_changed_handler(move |t| post(&p, UserEvent::Title(k.clone(), t)));
-        }
-        {
-            let (p, k) = (proxy.clone(), key.clone());
-            b = b.with_on_page_load_handler(move |ev, url| {
-                let e = match ev {
-                    wry::PageLoadEvent::Started => UserEvent::LoadStarted(k.clone(), url),
-                    wry::PageLoadEvent::Finished => UserEvent::LoadFinished(k.clone(), url),
-                };
-                post(&p, e);
-            });
-        }
-        {
-            let (p, k) = (proxy.clone(), key.clone());
-            b = b.with_new_window_req_handler(move |url, _features| {
-                post(&p, UserEvent::NewWindow(k.clone(), url));
-                wry::NewWindowResponse::Deny
-            });
-        }
-        {
-            let (p, k) = (proxy.clone(), key.clone());
-            b = b.with_download_started_handler(move |url, path| {
-                post(&p, UserEvent::Download(k.clone(), url, path.clone()));
-                true
-            });
-            let (p, k) = (proxy.clone(), key.clone());
-            b = b.with_download_completed_handler(move |url, path, ok| {
-                post(&p, UserEvent::DownloadDone(k.clone(), url, path, ok));
-            });
-        }
-        let b = match &o.profile {
-            Some(p) if !o.private => b.with_profile_name(p.as_str()),
-            _ => b,
-        };
-        let b = if url.is_empty() { b } else { b.with_url(url) };
-        let view = b.build_as_child(win)?;
-        if o.page || o.chrome {
-            // The glance preview also takes Esc (close) and Ctrl+Enter (expand).
-            let glance = matches!(key, ViewKey::Overlay(_, n) if n == crate::overlays::GLANCE);
-            let keys = move |c: &crate::event::Chord| shortcuts::action_for(c).is_some() || (glance && crate::features::reading::is_glance_key(c));
-            if let Err(e) = wv2::attach_keys(&view, key.clone(), proxy.clone(), keys) {
-                log::warn!("keys: {e}");
-            }
-        }
-        if o.page {
-            if let Err(e) = wv2::attach_page(&view, key.clone(), proxy.clone()) {
-                log::warn!("page events: {e}");
-            }
-            let ui = o.profile.as_deref() == Some(UI_PROFILE);
-            if let Err(e) = wv2::attach_internal_guard(&view, key.clone(), ui, proxy.clone()) {
-                log::warn!("internal-page guard: {e}");
-            }
+    fn build_view(win: &Window, proxy: &Proxy, key: &ViewKey, url: &str, bounds: Bounds, o: &ViewOpts) -> Result<WebView, String> {
+        let view = WebView::build(
+            win,
+            Build {
+                key,
+                url,
+                bounds,
+                preload: bridge::script(o.preload),
+                chrome: o.chrome,
+                page: o.page,
+                private: o.private,
+                visible: o.visible,
+                profile: o.profile.clone(),
+            },
+        )?;
+        if o.page && o.profile.as_deref() == Some(UI_PROFILE) && matches!(key, ViewKey::Tab(..)) {
+            surface::guard_ui_view(&view, key.clone(), proxy.clone());
         }
         Ok(view)
     }
 
     // ── Windows ──────────────────────────────────────────────────────────────
 
-    pub fn open_window(&mut self, target: &Target, private: bool) -> Option<u32> {
+    pub fn open_window(&mut self, _target: &Target, private: bool) -> Option<u32> {
         let id = self.next_window;
         self.next_window += 1;
         let title = if private { "Northstar (Private)" } else { "Northstar" };
-        let window = match WindowBuilder::new()
-            .with_title(title)
-            .with_decorations(false)
-            .with_inner_size(tao::dpi::LogicalSize::new(1280.0, 820.0))
-            .with_min_inner_size(tao::dpi::LogicalSize::new(800.0, 600.0))
-            .with_window_icon(window_icon())
-            .build(target)
-        {
-            Ok(w) => w,
-            Err(e) => {
-                log::error!("window: {e}");
-                return None;
-            }
-        };
-        let size = window.inner_size().to_logical::<f64>(window.scale_factor());
+        let window = Window::new(1280.0, 820.0, title);
+        if let Some(png) = window_icon() {
+            window.set_icon_png(&png);
+        }
+        let (w, h) = window.content_size();
         let key = ViewKey::Chrome(id);
         let chrome = Self::build_view(
-            &mut self.ctx,
-            &self.proxy,
             &window,
+            &self.proxy,
             &key,
             &assets::url("renderer/Browser/index.html"),
-            Bounds { x: 0.0, y: 0.0, w: size.width, h: size.height },
-            &ViewOpts { preload: "preload.js", chrome: true, transparent: false, private, visible: true, page: false, profile: Some(UI_PROFILE.into()) },
+            Bounds { x: 0.0, y: 0.0, w, h },
+            &ViewOpts { preload: "preload.js", chrome: true, private, visible: true, page: false, profile: Some(UI_PROFILE.into()) },
         );
         let chrome = match chrome {
             Ok(c) => c,
@@ -336,28 +260,21 @@ impl App {
         let view = if o.lazy && !o.active {
             None
         } else {
-            let ctx = if private { &mut self.private_ctx } else { &mut self.ctx };
             let profile = if assets::is_internal(&url) {
                 Some(UI_PROFILE.to_string())
             } else {
                 o.profile.clone().or_else(|| self.space_profile.as_ref().and_then(|f| f(&ws)))
             };
             let built = Self::build_view(
-                ctx,
-                &self.proxy,
                 &win.window,
+                &self.proxy,
                 &key,
                 &url,
                 bounds,
-                &ViewOpts { preload, chrome: false, transparent: false, private, visible: false, page: true, profile },
+                &ViewOpts { preload, chrome: false, private, visible: false, page: true, profile },
             );
             match built {
-                Ok(v) => {
-                    if let Err(e) = crate::netfilter::attach(&v, self.state.shield.clone()) {
-                        log::warn!("netfilter: {e}");
-                    }
-                    Some(v)
-                }
+                Ok(v) => Some(v),
                 Err(e) => {
                     log::error!("tab view: {e}");
                     return None;
@@ -453,7 +370,6 @@ impl App {
         if needs_rebuild {
             self.rebuild_tab_view(w, idx, &url, preload);
         } else if let Some(v) = self.windows.get(&w).and_then(|win| win.tabs.get(&idx)).and_then(|t| t.view.as_ref()) {
-            wv2::allow_internal_once(&ViewKey::Tab(w, idx), &url);
             if let Err(e) = v.load_url(&url) {
                 log::warn!("load {url}: {e}");
             }
@@ -480,21 +396,16 @@ impl App {
         let own = win.tabs.get(&idx).and_then(|t| t.profile.clone());
         let ui = assets::is_internal(url);
         let profile = if ui { Some(UI_PROFILE.to_string()) } else { own.or_else(|| self.space_profile.as_ref().and_then(|f| f(&ws))) };
-        let ctx = if private { &mut self.private_ctx } else { &mut self.ctx };
         let built = Self::build_view(
-            ctx,
-            &self.proxy,
             &win.window,
+            &self.proxy,
             &ViewKey::Tab(w, idx),
             url,
             bounds,
-            &ViewOpts { preload, chrome: false, transparent: false, private, visible, page: true, profile },
+            &ViewOpts { preload, chrome: false, private, visible, page: true, profile },
         );
         match built {
             Ok(v) => {
-                if let Err(e) = crate::netfilter::attach(&v, self.state.shield.clone()) {
-                    log::warn!("netfilter: {e}");
-                }
                 if let Some(t) = win.tabs.get_mut(&idx) {
                     t.view = Some(v);
                     t.preload = preload;
@@ -576,7 +487,7 @@ impl App {
             UserEvent::Fullscreen(ViewKey::Tab(w, _), on) => {
                 if let Some(win) = self.windows.get_mut(&w) {
                     win.layout.html_fullscreen = on;
-                    win.window.set_fullscreen(on.then_some(tao::window::Fullscreen::Borderless(None)));
+                    win.window.set_fullscreen(on);
                     win.relayout();
                 }
             }
@@ -600,10 +511,6 @@ impl App {
                     crate::handlers::run_action(self, target, from.window(), action);
                 }
             }
-            // The panels area tracks downloads itself (features/panels) and
-            // emits `downloads-changed` with full records; these only log.
-            UserEvent::Download(_, url, path) => log::debug!("download started {url} → {}", path.display()),
-            UserEvent::DownloadDone(_, url, _, ok) => log::debug!("download finished {url} ok={ok}"),
             _ => {}
         }
     }
@@ -630,7 +537,7 @@ pub struct TabOpts {
     pub lazy: bool,
     /// Title to show before the page reports one (restored tabs).
     pub title: Option<String>,
-    /// A container to open in, and the WebView2 profile of its cookie jar.
+    /// A container to open in, and the profile of its cookie jar.
     pub container: Option<String>,
     pub profile: Option<String>,
 }
@@ -646,20 +553,11 @@ fn token_or(target: &str, url: &str) -> String {
     url.to_string()
 }
 
-/// The app icon (logo-win.png in the source tree, icons/icon.png when packaged).
-fn window_icon() -> Option<tao::window::Icon> {
+/// The app icon (logo-win.png in the source tree, icons/icon.png when packaged), as PNG.
+fn window_icon() -> Option<Vec<u8>> {
     let root = assets::root();
     let path = [root.join("logo-win.png"), root.join("icons/icon.png")].into_iter().find(|p| p.is_file())?;
-    let dec = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).ok()?));
-    let mut reader = dec.read_info().ok()?;
-    let mut buf = vec![0; reader.output_buffer_size()];
-    let info = reader.next_frame(&mut buf).ok()?;
-    let rgba: Vec<u8> = match info.color_type {
-        png::ColorType::Rgba => buf[..info.buffer_size()].to_vec(),
-        png::ColorType::Rgb => buf[..info.buffer_size()].chunks(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
-        _ => return None,
-    };
-    tao::window::Icon::from_rgba(rgba, info.width, info.height).ok()
+    std::fs::read(path).ok()
 }
 
 pub fn post(proxy: &Proxy, ev: UserEvent) {

@@ -62,6 +62,7 @@ pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
 pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
     match ev {
         UserEvent::Feature("panels", kind, d) => match kind.as_str() {
+            "engine-download" => com::engine_download(d, &app.proxy),
             "dl-start" | "dl-progress" | "dl-state" => downloads::on_feature(app, kind, d),
             "find-result" | "find-js" => find::on_feature(app, kind, d),
             "site-cookies" => siteinfo::on_cookies(app, d),
@@ -98,7 +99,7 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
     }
 }
 
-/// A view was just built (tab, chrome or overlay) — attach WebView2 hooks here.
+/// A view was just built (tab, chrome or overlay).
 pub fn on_view_created(app: &mut App, key: &ViewKey) {
     if let ViewKey::Tab(w, i) = key {
         if let Some(v) = app.windows.get(w).and_then(|x| x.tabs.get(i)).and_then(|t| t.view.as_ref()) {

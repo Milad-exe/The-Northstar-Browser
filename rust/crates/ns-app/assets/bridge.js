@@ -12,7 +12,7 @@
 //   on/once    → host pushes events with window.__nsEmit(channel, ...args)
 (function () {
   if (window.__nsBridge) return;
-  const IPC = (window.location.protocol === 'https:' ? 'https' : 'http') + '://nsipc.localhost/';
+  const IPC = 'nsipc://ipc/';
   const listeners = new Map();
 
   function encode(channel, args) {
@@ -99,4 +99,46 @@
   };
 
   window.__nsBridge = { require: shimRequire, process: shimProcess, ipcRenderer };
+
+  // Whether the page is making sound, for the tab's speaker icon and the
+  // mini player (the engine reports no such state): a media element playing
+  // with sound, or a running Web Audio context. Sent on change only.
+  (function () {
+    let last = false;
+    const contexts = new Set();
+    function mediaPlaying() {
+      for (const m of document.querySelectorAll('audio, video')) {
+        if (!m.paused && !m.ended && !m.muted && m.volume > 0) return true;
+      }
+      return false;
+    }
+    function check() {
+      let now = mediaPlaying();
+      if (!now) for (const c of contexts) if (c.state === 'running') { now = true; break; }
+      if (now === last) return;
+      last = now;
+      try { ipcRenderer.send('__ns:audible', now); } catch (e) {}
+    }
+    const soon = () => setTimeout(check, 0);
+    for (const ev of ['play', 'playing', 'pause', 'ended', 'emptied', 'volumechange']) {
+      document.addEventListener(ev, soon, true);
+    }
+    for (const name of ['AudioContext', 'webkitAudioContext']) {
+      const Real = window[name];
+      if (typeof Real !== 'function') continue;
+      window[name] = new Proxy(Real, {
+        construct(target, args, newTarget) {
+          const c = Reflect.construct(target, args, newTarget);
+          contexts.add(c);
+          c.addEventListener('statechange', () => {
+            if (c.state === 'closed') contexts.delete(c);
+            check();
+          });
+          soon();
+          return c;
+        },
+      });
+    }
+    window.addEventListener('pagehide', () => { if (last) { last = false; try { ipcRenderer.send('__ns:audible', false); } catch (e) {} } });
+  })();
 })();

@@ -1,5 +1,6 @@
-//! Overlay panels: each one its own transparent child view, stacked above the
-//! page views (features/overlay-registry.js + overlay-bounds.js).
+//! Overlay panels: each one its own view, stacked above the page views
+//! (features/overlay-registry.js + overlay-bounds.js). The engine draws them
+//! opaque (see ROADMAP, Engine: CEF), so a panel view should be its card.
 
 use serde_json::{json, Value};
 
@@ -8,7 +9,7 @@ use crate::{
     assets,
     ipc::ViewKey,
     window::{Bounds, Overlay, BAR_H_PUB as BAR_H, SHELL_PAD, SHELL_TOP},
-    wv2,
+    surface,
 };
 
 pub const CARD_TOP: f64 = SHELL_TOP + BAR_H + SHELL_PAD;
@@ -162,17 +163,16 @@ impl App {
         }
     }
 
-    fn build_overlay(&mut self, w: u32, key: &ViewKey, url: &str, b: Bounds, preload: &'static str) -> wry::Result<wry::WebView> {
+    fn build_overlay(&mut self, w: u32, key: &ViewKey, url: &str, b: Bounds, preload: &'static str) -> Result<crate::view::WebView, String> {
         let win = self.windows.get(&w).unwrap();
         let private = win.private;
         App::build_view_pub(
-            &mut self.ctx,
-            &self.proxy,
             &win.window,
+            &self.proxy,
             key,
             url,
             b,
-            &ViewOpts { preload, chrome: false, transparent: true, private, visible: false, page: false, profile: Some(crate::app::UI_PROFILE.into()) },
+            &ViewOpts { preload, chrome: false, private, visible: false, page: false, profile: Some(crate::app::UI_PROFILE.into()) },
         )
     }
 
@@ -186,11 +186,11 @@ impl App {
             o.bounds = b;
             let _ = o.view.set_bounds(b.rect());
             if radius > 0 {
-                wv2::round(&o.view, b.w as i32, b.h as i32, radius, scale);
+                surface::round(&o.view, b.w as i32, b.h as i32, radius, scale);
             }
             let _ = o.view.set_visible(true);
             o.visible = true;
-            wv2::raise(&o.view);
+            surface::raise(&o.view);
         }
     }
 
@@ -200,7 +200,7 @@ impl App {
         if let Some(o) = win.overlays.get_mut(name) {
             o.bounds.h = height;
             let _ = o.view.set_bounds(o.bounds.rect());
-            wv2::round(&o.view, o.bounds.w as i32, o.bounds.h as i32, PANEL_RADIUS, scale);
+            surface::round(&o.view, o.bounds.w as i32, o.bounds.h as i32, PANEL_RADIUS, scale);
         }
     }
 

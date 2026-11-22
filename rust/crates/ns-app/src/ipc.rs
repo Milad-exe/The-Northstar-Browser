@@ -1,25 +1,14 @@
-//! The `nsipc` transport and the identities of the views that use it.
+//! IPC calls and the identities of the views that make them.
 //!
-//! Pages reach the host at `http://nsipc.localhost/{send,invoke,sync}` (see
-//! assets/bridge.js). The protocol handler runs on the UI thread but cannot
-//! borrow the app, so it forwards each call to the event loop as a
-//! [`UserEvent::Ipc`] carrying the responder; the loop answers once handled.
-//! A synchronous XHR only blocks the calling renderer, so deferring the reply
-//! to the next loop turn is safe.
-
-use std::{borrow::Cow, sync::Mutex};
+//! Pages reach the host at `nsipc://ipc/{send,invoke,sync}` (see
+//! assets/bridge.js). The engine hands each request to the loop as an event
+//! (view.rs makes it a [`crate::event::UserEvent::Ipc`]); its response stays
+//! open until the loop answers. A synchronous XHR only blocks the calling
+//! renderer, so answering on a later loop turn is safe.
 
 use serde_json::{json, Value};
-use tao::event_loop::EventLoopProxy;
-use wry::{
-    http::{Request, Response},
-    RequestAsyncResponder,
-};
 
-use crate::{assets, event::UserEvent};
-
-/// Which surface a webview is. Encoded into the wry webview id so every
-/// callback (and every IPC request) knows its sender without a lookup.
+/// Which surface a view is; every engine event is tagged with its sender's.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ViewKey {
     Chrome(u32),
@@ -66,9 +55,9 @@ pub struct Call {
     pub kind: Kind,
     pub channel: String,
     pub args: Vec<Value>,
-    /// The request came from a page on the app origin. Web content can reach
-    /// the protocol too, but cannot forge its Origin header — this is the
-    /// native counterpart of features/ipc-guard.js.
+    /// The request came from a frame showing an internal page. Web content
+    /// can reach the scheme too, but cannot make its own frame internal —
+    /// the native counterpart of features/ipc-guard.js.
     pub trusted: bool,
 }
 
@@ -91,15 +80,6 @@ impl Call {
 
 pub type Reply = Result<Value, String>;
 
-fn respond_json(status: u16, body: Vec<u8>) -> Response<Cow<'static, [u8]>> {
-    Response::builder()
-        .status(status)
-        .header("Access-Control-Allow-Origin", "*")
-        .header("Content-Type", "application/json")
-        .body(Cow::Owned(body))
-        .unwrap()
-}
-
 /// A handler that cannot answer yet returns `deferred(id)`; the page's
 /// promise stays open until `App::answer(id, value)` (an async invoke, as
 /// Electron's `ipcMain.handle` returning a promise).
@@ -114,75 +94,14 @@ pub fn deferred_id(reply: &Reply) -> Option<u64> {
     v.as_object().filter(|o| o.len() == 1)?.get(DEFER_KEY)?.as_u64()
 }
 
-pub fn finish(responder: RequestAsyncResponder, reply: Reply) {
-    let body = match reply {
-        Ok(v) => json!({ "value": v }),
-        Err(e) => json!({ "__error": e }),
-    };
-    responder.respond(respond_json(200, serde_json::to_vec(&body).unwrap_or_default()));
+/// Answer an open request.
+pub fn finish(token: u64, reply: Reply) {
+    ns_engine::reply(token, reply);
 }
 
-/// The asynchronous `nsipc` protocol handler for one webview.
-pub fn handler(
-    proxy: EventLoopProxy<UserEvent>,
-) -> impl Fn(wry::WebViewId, Request<Vec<u8>>, RequestAsyncResponder) + Send + Sync + 'static {
-    let proxy = Mutex::new(proxy);
-    move |id, req, responder| {
-        let Some(from) = ViewKey::decode(id) else {
-            responder.respond(respond_json(400, Vec::new()));
-            return;
-        };
-        let kind = match req.uri().path() {
-            "/send" => Kind::Send,
-            "/invoke" => Kind::Invoke,
-            "/sync" => Kind::Sync,
-            _ => {
-                responder.respond(respond_json(404, Vec::new()));
-                return;
-            }
-        };
-        let trusted = req
-            .headers()
-            .get("Origin")
-            .and_then(|v| v.to_str().ok())
-            .map(|o| o == assets::ORIGIN)
-            // A synchronous same-thread XHR may omit Origin; fall back to the
-            // Referer, which a page cannot forge either.
-            .or_else(|| {
-                req.headers()
-                    .get("Referer")
-                    .and_then(|v| v.to_str().ok())
-                    .map(assets::is_internal)
-            })
-            .unwrap_or(false);
-        let msg: Value = serde_json::from_slice(req.body()).unwrap_or(Value::Null);
-        let channel = msg["channel"].as_str().unwrap_or("").to_string();
-        let args = match msg.get("args") {
-            Some(Value::Array(a)) => a.clone(),
-            _ => Vec::new(),
-        };
-        let call = Call { from, kind, channel, args, trusted };
-        // `send` needs no answer: release the page now.
-        let responder = if kind == Kind::Send {
-            responder.respond(respond_json(204, Vec::new()));
-            None
-        } else {
-            Some(responder)
-        };
-        let proxy = proxy.lock().unwrap_or_else(|p| p.into_inner());
-        if let Err(e) = proxy.send_event(UserEvent::Ipc(call, responder.map(Responder))) {
-            log::error!("ipc: event loop gone: {e}");
-        }
-    }
-}
-
-/// Wrapper so the event enum stays `Debug`.
-pub struct Responder(pub RequestAsyncResponder);
-impl std::fmt::Debug for Responder {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Responder")
-    }
-}
+/// An open IPC request (the engine's token for it).
+#[derive(Debug)]
+pub struct Responder(pub u64);
 
 /// JS that delivers `channel(...args)` to a page's ipcRenderer listeners.
 pub fn emit_script(channel: &str, args: &[Value]) -> String {

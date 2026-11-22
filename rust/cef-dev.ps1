@@ -1,30 +1,31 @@
-# Build and run the CEF shell on Windows.
-#   powershell -File rust/cef-dev.ps1 [-Run]
-# CEF itself (~600 MB) is downloaded once into %LOCALAPPDATA%\cef-dist by the
-# cef-dll-sys build script; its wrapper is built with CMake + Ninja (Ninja is
-# taken from Visual Studio Build Tools when it is not on PATH). The runtime
-# files (libcef.dll, paks, locales, …) are copied next to the binary.
-param([switch]$Run)
+# Build the shell on the CEF engine (Windows) and, optionally, run it.
+#   powershell -File rust/cef-dev.ps1           build ns-app and the engine examples
+#   powershell -File rust/cef-dev.ps1 -Run      … and start the browser (its own profile)
+#   powershell -File rust/cef-dev.ps1 -Smoke    … and run the smoke suite (temporary profile)
+#   powershell -File rust/cef-dev.ps1 -Test     … and run ns-app's and ns-engine's unit tests
+param([switch]$Run, [switch]$Smoke, [switch]$Test)
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$env:CEF_PATH = Join-Path $env:LOCALAPPDATA 'cef-dist'
-if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
-    $ninja = Get-ChildItem 'C:\Program Files*\Microsoft Visual Studio\*\*\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $ninja) { throw 'Ninja not found: install it, or the "C++ CMake tools" Visual Studio component.' }
-    $env:PATH = "$($ninja.DirectoryName);$env:PATH"
-}
-$cargo = (Get-Command cargo -ErrorAction SilentlyContinue).Source
-if (-not $cargo) { $cargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe' }
+. (Join-Path $here 'cef-env.ps1')
 Push-Location $here
 try {
+    # Cargo reports progress on stderr; let it through as plain output.
     $ErrorActionPreference = 'Continue'
-    & $cargo build -p ns-cef-spike 2>&1 | ForEach-Object { "$_" }
+    & $cargo build -p ns-app -p ns-engine --bins --examples 2>&1 | ForEach-Object { "$_" }
     if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
     $ErrorActionPreference = 'Stop'
-    $dist = Get-ChildItem (Join-Path $env:CEF_PATH '*\cef_windows_x86_64') -Directory | Select-Object -First 1
     $out = Join-Path $here 'target\debug'
-    foreach ($pat in '*.dll', '*.pak', '*.dat', '*.bin', '*.json') { Copy-Item (Join-Path $dist.FullName $pat) $out -Force }
-    Copy-Item (Join-Path $dist.FullName 'locales') $out -Recurse -Force
-    if ($Run) { & (Join-Path $out 'ns-cef-spike.exe') }
+    Copy-CefRuntime $out | Out-Null
+    Copy-CefRuntime (Join-Path $out 'examples') | Out-Null
+    if ($Test) {
+        $ErrorActionPreference = 'Continue'
+        & $cargo test -p ns-app -p ns-engine 2>&1 | ForEach-Object { "$_" }
+        if ($LASTEXITCODE -ne 0) { throw 'unit tests failed' }
+    }
+    if ($Smoke) {
+        & (Join-Path $out 'northstar.exe') --smoke
+        if ($LASTEXITCODE -ne 0) { throw "smoke run failed ($LASTEXITCODE)" }
+    }
+    if ($Run) { & (Join-Path $out 'northstar.exe') }
 }
 finally { Pop-Location }

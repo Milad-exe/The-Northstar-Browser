@@ -79,7 +79,6 @@ fn button_down() -> Option<bool> {
 
 /// The cursor's x within window `w`'s content, in layout pixels.
 fn cursor_x(app: &App, w: u32) -> Option<f64> {
-    use tao::platform::windows::WindowExtWindows;
     use windows::Win32::{
         Foundation::{HWND, POINT},
         Graphics::Gdi::ClientToScreen,

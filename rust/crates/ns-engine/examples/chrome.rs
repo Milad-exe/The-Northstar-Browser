@@ -154,9 +154,9 @@ fn main() {
     });
     let bridge = std::fs::read_to_string(self::root().join("rust/crates/ns-app/assets/bridge.js"))
         .unwrap_or_default()
-        .replace("(window.location.protocol === 'https:' ? 'https' : 'http') + '://nsipc.localhost/'", "'northstar://app/__ipc/'");
+        ;
     let data = std::env::temp_dir().join(format!("ns-engine-chrome-{}", std::process::id()));
-    let config = ns_engine::Config { data_dir: data.clone(), assets, bridge, switches: vec![], user_agent_product: None };
+    let config = ns_engine::Config::new(data.clone(), assets, bridge);
     let code = ns_engine::run(config, || {
         Box::new(Demo { win: None, channels: BTreeMap::new(), settings: json!({"theme": "default", "tabBarSide": "side", "sidebarWidth": 256}) })
     });

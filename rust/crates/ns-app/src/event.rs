@@ -1,4 +1,4 @@
-//! Everything that reaches the event loop from webview callbacks.
+//! Everything that reaches the event loop from the engine.
 
 use crate::ipc::{Call, Responder, ViewKey};
 
@@ -26,8 +26,6 @@ pub enum UserEvent {
     Fullscreen(ViewKey, bool),
     Shortcut(ViewKey, Chord),
     ProcessFailed(ViewKey),
-    Download(ViewKey, String, std::path::PathBuf),
-    DownloadDone(ViewKey, String, Option<std::path::PathBuf>, bool),
     /// Posted by a feature area from a background thread: (area, kind, data).
     /// Areas match on their own name in `on_event`.
     Feature(&'static str, String, serde_json::Value),

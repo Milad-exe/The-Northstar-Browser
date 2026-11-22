@@ -244,6 +244,6 @@ mod tests {
         assert_eq!(i["internal"], false);
         assert_eq!(compute_info("http://e.com/")["secure"], false);
         assert_eq!(compute_info("about:blank")["internal"], true);
-        assert_eq!(compute_info("http://northstar.localhost/renderer/NewTab/index.html")["internal"], true);
+        assert_eq!(compute_info("northstar://app/renderer/NewTab/index.html")["internal"], true);
     }
 }

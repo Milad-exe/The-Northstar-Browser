@@ -1,7 +1,9 @@
 //! Northstar — native shell.
 //!
-//! One tao event loop owns every window. Webview callbacks and IPC requests
-//! arrive as [`UserEvent`]s; nothing touches app state off the UI thread.
+//! The engine (ns-engine, Chromium through CEF) owns the UI thread and its
+//! message loop; the shell is its [`ns_engine::Host`]. Engine events and IPC
+//! requests arrive one at a time on that thread (view.rs turns them into
+//! [`UserEvent`]s); nothing touches app state off it.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -16,21 +18,24 @@ mod ipc;
 mod logging;
 mod netfilter;
 mod ops;
+mod os;
 mod overlays;
 mod shortcuts;
 mod smoke;
 mod state;
+mod surface;
+mod view;
 mod window;
-mod wv2;
 
-use std::{path::PathBuf, time::{Duration, Instant}};
+use std::{cell::Cell, path::PathBuf, sync::Arc};
 
-use tao::{
-    event::{Event, StartCause, WindowEvent},
-    event_loop::{ControlFlow, EventLoopBuilder},
+use crate::{
+    app::{App, Target},
+    event::UserEvent,
+    ipc::finish,
+    state::State,
+    view::Shell,
 };
-
-use crate::{app::App, event::UserEvent, ipc::finish, state::State};
 
 struct Args {
     smoke: bool,
@@ -61,43 +66,50 @@ fn args() -> Args {
     Args { smoke, data_dir, urls }
 }
 
-fn main() {
-    let args = args();
-    let data_dir = if args.smoke { std::env::temp_dir().join(format!("northstar-smoke-{}", std::process::id())) } else { args.data_dir };
-    logging::init(&data_dir);
-    log::info!("profile: {}", data_dir.display());
+/// A one-second heartbeat (features' `on_tick`).
+struct Tick;
 
-    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
-    let mut app = App::new(event_loop.create_proxy(), State::open(data_dir.clone()), args.smoke);
-    let mut smoke = smoke::Smoke::new();
-    let urls = args.urls;
-    let mut next_tick = Instant::now() + Duration::from_secs(1);
+fn schedule_tick() {
+    ns_engine::post_delayed(1000, || {
+        ns_engine::wake(Box::new(Tick));
+        schedule_tick();
+    });
+}
 
-    event_loop.run(move |event, target, flow| {
-        *flow = ControlFlow::WaitUntil(next_tick);
-        match event {
-            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
-                next_tick = Instant::now() + Duration::from_secs(1);
-                *flow = ControlFlow::WaitUntil(next_tick);
-                app.state.tick();
-                features::on_tick(&mut app, target);
-            }
-            Event::NewEvents(StartCause::Init) => {
-                if let Some(w) = app.open_window(target, false) {
-                    for u in &urls {
-                        app.pending_url(w, u);
-                    }
-                }
-                if app.smoke {
-                    smoke::schedule(&app, 0, 4000);
-                }
-            }
-            Event::UserEvent(UserEvent::Ipc(call, responder)) => {
+thread_local! {
+    /// The code the smoke run asked to exit with, once the loop has ended.
+    static EXIT: Cell<Option<i32>> = const { Cell::new(None) };
+}
+
+struct Shellhost {
+    app: App,
+    smoke: smoke::Smoke,
+    urls: Vec<String>,
+}
+
+impl Shellhost {
+    fn quit_if_empty(&mut self) {
+        if self.app.windows.is_empty() {
+            features::on_quit(&mut self.app);
+            self.app.state.flush();
+            ns_engine::quit();
+        }
+    }
+
+    fn window_of(&self, id: ns_engine::WinId) -> Option<u32> {
+        self.app.windows.iter().find(|(_, x)| x.window.id() == id).map(|(k, _)| *k)
+    }
+
+    fn user(&mut self, ev: UserEvent) {
+        let target = Target;
+        let app = &mut self.app;
+        match ev {
+            UserEvent::Ipc(call, responder) => {
                 if call.channel == "__ns:smoke" {
-                    smoke.probes.push((call.str(0).to_string(), call.arg(1).clone()));
+                    self.smoke.probes.push((call.str(0).to_string(), call.arg(1).clone()));
                     return;
                 }
-                let reply = handlers::route(&mut app, target, &call);
+                let reply = handlers::route(app, &target, &call);
                 if let Err(e) = &reply {
                     log::debug!("ipc {} → error {e}", call.channel);
                 }
@@ -109,49 +121,128 @@ fn main() {
                         None => finish(r.0, reply),
                     }
                 }
-                features::after_event(&mut app);
-                // A window closed over IPC (the chrome's close button) never
-                // produces a window event, so check for the last one here too.
-                if app.windows.is_empty() {
-                    features::on_quit(&mut app);
-                    app.state.flush();
-                    *flow = ControlFlow::Exit;
-                }
+                features::after_event(app);
+                // A window closed over IPC (the chrome's close button).
+                self.quit_if_empty();
             }
-            Event::UserEvent(UserEvent::Smoke(n)) => {
-                if let Some(code) = smoke::step(&mut app, target, &mut smoke, n) {
+            UserEvent::Smoke(n) => {
+                if let Some(code) = smoke::step(app, &target, &mut self.smoke, n) {
+                    EXIT.with(|e| e.set(Some(code)));
                     app.windows.clear();
-                    let _ = std::fs::remove_dir_all(&data_dir);
-                    std::process::exit(code);
+                    ns_engine::quit();
                 }
             }
-            Event::UserEvent(ev) => {
-                features::on_event(&mut app, target, &ev);
-                app.on_page_event(target, ev);
-                features::after_event(&mut app);
+            ev => {
+                features::on_event(app, &target, &ev);
+                app.on_page_event(&target, ev);
+                features::after_event(app);
             }
-            Event::WindowEvent { window_id, event, .. } => {
-                let Some(w) = app.windows.iter().find(|(_, x)| x.window.id() == window_id).map(|(k, _)| *k) else { return };
-                match event {
-                    WindowEvent::CloseRequested => app.close_window(w),
-                    WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-                        if let Some(win) = app.windows.get(&w) {
-                            win.relayout();
-                            let m = win.window.is_maximized();
-                            win.emit("window-maximize-changed", &[serde_json::json!(m)]);
-                            let _ = win.chrome.evaluate_script(&format!("document.documentElement.dataset.maximized = '{m}';"));
-                        }
-                    }
-                    WindowEvent::Focused(false) => app.dismiss_popups(w, None),
-                    _ => {}
-                }
-                if app.windows.is_empty() {
-                    features::on_quit(&mut app);
-                    app.state.flush();
-                    *flow = ControlFlow::Exit;
-                }
-            }
-            _ => {}
         }
+    }
+}
+
+impl ns_engine::Host for Shellhost {
+    fn handle(&mut self, ev: ns_engine::Event) {
+        if let ns_engine::Event::User(b) = &ev {
+            if b.is::<Tick>() {
+                self.app.state.tick();
+                features::on_tick(&mut self.app, &Target);
+                return;
+            }
+        }
+        match view::translate(ev) {
+            Shell::Ready => {
+                if let Some(w) = self.app.open_window(&Target, false) {
+                    for u in std::mem::take(&mut self.urls) {
+                        self.app.pending_url(w, &u);
+                    }
+                }
+                if self.app.smoke {
+                    smoke::schedule(&self.app, 0, 4000);
+                }
+                schedule_tick();
+            }
+            Shell::Event(ev) => self.user(ev),
+            Shell::Events(evs) => {
+                for ev in evs {
+                    self.user(ev);
+                }
+            }
+            Shell::Resized(id) => {
+                let Some(w) = self.window_of(id) else { return };
+                if let Some(win) = self.app.windows.get(&w) {
+                    win.relayout();
+                    let m = win.window.is_maximized();
+                    win.emit("window-maximize-changed", &[serde_json::json!(m)]);
+                    let _ = win.chrome.evaluate_script(&format!("document.documentElement.dataset.maximized = '{m}';"));
+                }
+            }
+            Shell::Focus(id, false) => {
+                if let Some(w) = self.window_of(id) {
+                    self.app.dismiss_popups(w, None);
+                }
+            }
+            Shell::CloseRequested(id) => {
+                // The OS closed it (Alt+F4, the taskbar); one the shell closed is gone already.
+                if let Some(w) = self.window_of(id) {
+                    self.app.close_window(w);
+                }
+                self.quit_if_empty();
+            }
+            Shell::Focus(..) | Shell::Nothing => {}
+        }
+    }
+}
+
+fn main() {
+    // The engine's helper processes (renderer, GPU, …) run this same binary.
+    let helper = std::env::args().any(|a| a.starts_with("--type="));
+    let args = args();
+    let data_dir = if args.smoke { std::env::temp_dir().join(format!("northstar-smoke-{}", std::process::id())) } else { args.data_dir.clone() };
+    if !helper {
+        logging::init(&data_dir);
+        // A panic inside an engine callback aborts the process; say why first.
+        let default = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            log::error!("panic: {info}");
+            default(info);
+        }));
+        log::info!("profile: {}", data_dir.display());
+    }
+    let assets: ns_engine::Assets = Arc::new(assets::serve);
+    let mut config = ns_engine::Config::new(data_dir.clone(), assets, String::new());
+    config.request_headers = netfilter::READ_HEADERS.iter().map(|h| h.to_string()).collect();
+    if args.smoke && !helper {
+        smoke::seed_profile(&data_dir);
+    }
+    config.switches = features::extensions::startup_switches(&data_dir);
+    // Extra engine switches for diagnosis, e.g. `disable-gpu,enable-logging`.
+    if let Ok(extra) = std::env::var("NORTHSTAR_ENGINE_SWITCHES") {
+        for s in extra.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let (k, v) = s.split_once('=').map(|(k, v)| (k.to_string(), Some(v.to_string()))).unwrap_or((s.to_string(), None));
+            config.switches.push((k, v));
+        }
+    }
+    let state = if helper { None } else { Some(State::open(data_dir.clone())) };
+    if let Some(s) = &state {
+        config.request_filter = Some(netfilter::filter(s.shield.clone()));
+        let ua = s.shield.user_agent();
+        if !ua.is_empty() {
+            config.user_agent = Some(ua);
+        }
+    }
+    let smoke_run = args.smoke;
+    let urls = args.urls;
+    let code = ns_engine::run(config, move || {
+        let state = state.expect("browser process state");
+        Box::new(Shellhost { app: App::new(state, smoke_run), smoke: smoke::Smoke::new(), urls })
     });
+    if helper {
+        std::process::exit(code);
+    }
+    let code = EXIT.with(|e| e.get()).unwrap_or(code);
+    if smoke_run {
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+    std::process::exit(code);
 }

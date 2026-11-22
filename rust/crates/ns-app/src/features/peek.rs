@@ -136,7 +136,7 @@ fn stop_ticker_if_idle(app: &mut App, w: u32) {
 }
 
 /// The page view a peek moves: the active tab's (none in split view).
-fn page_view(app: &App, w: u32) -> Option<&wry::WebView> {
+fn page_view(app: &App, w: u32) -> Option<&crate::view::WebView> {
     let win = app.windows.get(&w)?;
     if win.split.is_some() {
         return None;
@@ -206,14 +206,13 @@ pub fn end(app: &mut App, w: u32, reason: &str, relayout: bool) {
     }
     // Take the compact size where the page stands, then slide back.
     let to = win.page_bounds();
-    let from_x = page_view(app, w).and_then(|v| v.bounds().ok()).map(|r| r.position.to_logical::<f64>(app.windows[&w].scale()).x).unwrap_or(to.x);
+    let from_x = page_view(app, w).and_then(|v| v.bounds().ok()).map(|r| r.x).unwrap_or(to.x);
     animate(app, w, Bounds { x: from_x, ..to }, to.x, p.close);
     stop_ticker_if_idle(app, w);
 }
 
 /// Is the real cursor over the docked sidebar (or the edge strip)?
 fn pointer_inside(app: &App, w: u32) -> Option<bool> {
-    use tao::platform::windows::WindowExtWindows;
     use windows::Win32::{
         Foundation::{HWND, POINT},
         Graphics::Gdi::ClientToScreen,

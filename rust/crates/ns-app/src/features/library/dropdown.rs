@@ -21,7 +21,7 @@ use crate::{
     event::UserEvent,
     ipc::{Call, Reply},
     overlays::{panel_bounds, Anchor, PANEL_RADIUS, W_SM},
-    wv2,
+    surface,
 };
 
 const NAME: &str = "folderdropdown";
@@ -42,7 +42,7 @@ pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
         }
         "folder-dropdown-raise" => {
             if let Some(o) = app.windows.get(&w).and_then(|x| x.overlays.get(NAME)) {
-                wv2::raise(&o.view);
+                surface::raise(&o.view);
             }
             Ok(Value::Null)
         }
@@ -143,7 +143,7 @@ fn update_bounds(app: &mut App, w: u32, width: f64, height: f64) {
         o.bounds.x = (cw - o.bounds.w).max(0.0);
     }
     let _ = o.view.set_bounds(o.bounds.rect());
-    wv2::round(&o.view, o.bounds.w as i32, o.bounds.h as i32, PANEL_RADIUS, scale);
+    surface::round(&o.view, o.bounds.w as i32, o.bounds.h as i32, PANEL_RADIUS, scale);
 }
 
 /// Re-send one folder's children to the open dropdown (refreshPanel).

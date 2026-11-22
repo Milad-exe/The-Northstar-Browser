@@ -1,13 +1,12 @@
 # Build a portable release of the native shell:
-#   rust/dist/Northstar/northstar.exe
+#   rust/dist/Northstar/northstar.exe + the engine's runtime (libcef.dll, paks, locales/, …)
 #   rust/dist/Northstar/resources/{renderer,locales,icons,preload}  (DOMPurify is built in)
 #   rust/dist/Northstar-native-win-x64.zip (+ .sha256)  — the release assets the
 #   built-in updater looks for (ns-app/src/features/update.rs)
 # The exe finds its UI in resources/ next to itself (see ns-app/src/assets.rs).
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = Split-Path -Parent $here
-$cargo = (Get-Command cargo -ErrorAction SilentlyContinue).Source
-if (-not $cargo) { $cargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe' }
+. (Join-Path $here 'cef-env.ps1')
 Push-Location $here
 try {
     # Cargo reports progress on stderr; let it through as plain output.
@@ -19,6 +18,9 @@ try {
     $res = Join-Path $out 'resources'
     New-Item -ItemType Directory -Force $res | Out-Null
     Copy-Item (Join-Path $here 'target\release\northstar.exe') $out
+    $cef = Copy-CefRuntime $out
+    # The engine's own third-party notices.
+    Copy-Item (Join-Path $cef 'CREDITS.html') (Join-Path $out 'CEF_CREDITS.html')
     foreach ($dir in 'renderer', 'locales', 'icons', 'preload') {
         Copy-Item -Recurse (Join-Path $repo $dir) (Join-Path $res $dir)
     }

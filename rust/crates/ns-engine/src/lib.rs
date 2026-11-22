@@ -10,10 +10,10 @@
 //!   many). Each has a [`Placement`]: the chrome fills its window; tabs sit in
 //!   one page-area layer created with the window, so they are always under
 //!   the panels; panels are overlays stacked in the order they are made.
-//! - **Pages and IPC** live on `northstar://app/`. Files come from the
-//!   shell's [`Config::assets`]; `__ipc/{send,invoke,sync}` requests become
-//!   [`Event::Ipc`] and are answered with [`reply`] — immediately, or later
-//!   (the request is parked until then).
+//! - **Pages** live on `northstar://app/` (files from the shell's
+//!   [`Config::assets`]); **IPC** goes to `nsipc://ipc/{send,invoke,sync}`.
+//!   Requests become [`Event::Ipc`] and are answered with [`reply`] —
+//!   immediately, or later (the request is parked until then).
 //! - **The bridge and the view's preload** are run by the renderer in every
 //!   main frame before page scripts (`on_context_created`).
 //! - **Profiles**: each named profile is its own on-disk request context;
@@ -25,15 +25,21 @@
 //! Every function here must be called on that thread.
 
 mod cef_app;
+mod page;
 mod scheme;
 mod views;
 
 use std::{cell::RefCell, collections::VecDeque, path::PathBuf, sync::Arc};
 
+pub use page::{
+    add_navigation_filter, context_command, download_continue, download_op, permission_answer, DownloadState, NavFilter,
+    Navigation, NetDecision, NetRequest, RequestFilter, Resource,
+};
 pub use views::{
-    close_window, create_view, create_window, destroy_view, dev_tools, devtools_method, eval, eval_with_result, focus, go_back,
-    go_forward, load_url, maximize_toggle, minimize, native_handle, print, raise, reload, set_bounds, set_fullscreen, set_muted, set_visible,
-    set_zoom, stop, view_url, window_size,
+    activate_window, close_window, create_view, create_window, destroy_view, dev_tools, devtools_method, eval, eval_with_gesture,
+    eval_with_result, find, focus, go_back, go_forward, is_fullscreen, is_maximized, load_url, maximize_toggle, minimize, native_handle,
+    print, raise, reload, scale_factor, set_bounds, set_fullscreen, set_icon_png, set_muted, set_title, set_visible, set_zoom, start_download, stop,
+    stop_finding, view_bounds, view_url, window_origin, window_size,
 };
 
 /// A browser window.
@@ -105,7 +111,6 @@ pub struct Key {
 }
 
 /// What the engine tells the shell.
-#[derive(Debug)]
 pub enum Event {
     /// CEF is up; windows can be made.
     Ready,
@@ -119,6 +124,8 @@ pub enum Event {
     LoadEnd(ViewId, String, i32),
     Favicon(ViewId, Vec<String>),
     Fullscreen(ViewId, bool),
+    /// (Not sent by the engine — CEF's audio hook captures sound instead of
+    /// playing it; pages report it themselves.)
     Audio(ViewId, bool),
     /// The page asked for a new window / tab.
     NewWindow(ViewId, String),
@@ -130,6 +137,20 @@ pub enum Event {
     /// The result of [`eval_with_result`] / [`devtools_method`].
     EvalResult(u64, Option<serde_json::Value>),
     Closed(ViewId),
+    /// A page's renderer process died.
+    Crashed(ViewId),
+    /// A download wants a path: answer with [`download_continue`].
+    DownloadStart { view: Option<ViewId>, id: u32, url: String, suggested: String, mime: String, total: i64 },
+    DownloadUpdate { id: u32, state: DownloadState, received: i64, total: i64, path: String },
+    /// A site asks for a permission: answer with [`permission_answer`].
+    Permission { view: ViewId, id: u64, origin: String, kinds: Vec<&'static str> },
+    /// The page's context menu: `info` holds what was clicked and `native`,
+    /// the engine commands on offer as `[name, command, enabled]`. Close it
+    /// with [`context_command`].
+    ContextMenu { view: ViewId, id: u64, info: serde_json::Value },
+    FindResult { view: ViewId, active: i32, count: i32, done: bool },
+    /// Something the shell posted to itself with [`wake`] (from any thread).
+    User(Box<dyn std::any::Any + Send>),
 }
 
 /// The shell.
@@ -150,10 +171,29 @@ pub struct Config {
     /// Extra Chromium switches, e.g. `("load-extension", Some(paths))`.
     pub switches: Vec<(String, Option<String>)>,
     pub user_agent_product: Option<String>,
+    /// Replaces the whole user agent.
+    pub user_agent: Option<String>,
+    /// Sees every web request (on CEF's IO thread) and may block, redirect
+    /// or edit it.
+    pub request_filter: Option<RequestFilter>,
+    /// The request headers the filter reads.
+    pub request_headers: Vec<String>,
+}
+
+impl Config {
+    pub fn new(data_dir: PathBuf, assets: Assets, bridge: String) -> Config {
+        Config { data_dir, assets, bridge, switches: Vec::new(), user_agent_product: None, user_agent: None, request_filter: None, request_headers: Vec::new() }
+    }
 }
 
 /// The scheme internal pages are served on.
 pub const SCHEME: &str = "northstar";
+/// The scheme IPC requests go to (`nsipc://ipc/{send,invoke,sync}`). Not
+/// display-isolated like the pages' scheme, so a web page's bridge can reach
+/// it; what a request may do is still decided by the frame that made it.
+pub const IPC_SCHEME: &str = "nsipc";
+/// Where the bridge sends IPC.
+pub const IPC_BASE: &str = "nsipc://ipc/";
 /// The origin internal pages share.
 pub const ORIGIN: &str = "northstar://app";
 
@@ -233,14 +273,24 @@ pub fn run(config: Config, make_host: impl FnOnce() -> Box<dyn Host>) -> i32 {
     cef_app::run(config, make_host)
 }
 
-/// Stop the message loop (the shell quits).
+/// Stop the message loop (the shell quits) once every browser has closed.
 pub fn quit() {
-    cef::quit_message_loop();
+    views::quit_when_closed();
 }
 
 /// Run `f` on the UI thread soon (from any thread).
 pub fn post(f: impl FnOnce() + Send + 'static) {
     cef_app::post_fn(Box::new(f));
+}
+
+/// Hand `v` to the host as [`Event::User`] (from any thread).
+pub fn wake(v: Box<dyn std::any::Any + Send>) {
+    cef_app::post_fn(Box::new(move || emit(Event::User(v))));
+}
+
+/// The Chromium version the engine runs.
+pub fn chromium_version() -> String {
+    format!("{}.{}.{}.{}", cef::sys::CHROME_VERSION_MAJOR, cef::sys::CHROME_VERSION_MINOR, cef::sys::CHROME_VERSION_BUILD, cef::sys::CHROME_VERSION_PATCH)
 }
 
 /// Run `f` on the UI thread after `ms` milliseconds.

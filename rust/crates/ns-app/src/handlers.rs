@@ -77,19 +77,8 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
             Ok(Value::Null)
         }
         "window-is-maximized" => Ok(json!(app.windows.get(&w).map(|x| x.window.is_maximized()).unwrap_or(false))),
-        "__ns:drag" => with_win(app, w, |win| {
-            let _ = win.window.drag_window();
-        }),
-        "__ns:resize" => {
-            use tao::window::ResizeDirection as R;
-            let d = match call.str(0) {
-                "n" => R::North, "s" => R::South, "e" => R::East, "w" => R::West,
-                "ne" => R::NorthEast, "nw" => R::NorthWest, "se" => R::SouthEast, _ => R::SouthWest,
-            };
-            with_win(app, w, |win| {
-                let _ = win.window.drag_resize_window(d);
-            })
-        }
+        // The engine moves and resizes the frameless window itself.
+        "__ns:drag" | "__ns:resize" => Ok(Value::Null),
         "newWindow" => {
             app.open_window(target, false);
             app.hide_overlay(w, "menu");
@@ -250,7 +239,7 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
                     t.muted = !t.muted;
                     muted = t.muted;
                     if let Some(v) = &t.view {
-                        crate::wv2::set_muted(v, t.muted);
+                        crate::surface::set_muted(v, t.muted);
                     }
                 }
                 win.send_media(i);
@@ -570,7 +559,7 @@ fn tab_command(app: &mut App, w: u32, i: u32, cmd: &str) {
         "goForward" => v.go_forward(),
         "reload" => v.reload(),
         _ => {
-            crate::wv2::stop(v);
+            crate::surface::stop(v);
             Ok(())
         }
     };
@@ -692,8 +681,8 @@ fn run_action_inner(app: &mut App, target: &Target, w: u32, action: &str) {
         }
         "fullscreen" => {
             if let Some(win) = app.windows.get(&w) {
-                let on = win.window.fullscreen().is_none();
-                win.window.set_fullscreen(on.then_some(tao::window::Fullscreen::Borderless(None)));
+                let on = !win.window.is_fullscreen();
+                win.window.set_fullscreen(on);
             }
         }
         "devtools" => {

@@ -277,7 +277,7 @@ mod tests {
         assert_eq!(rows[1].label, "Copy link to highlight");
         assert_eq!(rows[2].label, "Search Bing for “a fairly long selection that goes past f…”");
 
-        let t = Target { page_url: "http://northstar.localhost/renderer/NewTab/index.html".into(), editable: true, ..Default::default() };
+        let t = Target { page_url: "northstar://app/renderer/NewTab/index.html".into(), editable: true, ..Default::default() };
         let rows = build(&t, |n| match n {
             "paste" => Some(true),
             "cut" | "copy" => Some(false),

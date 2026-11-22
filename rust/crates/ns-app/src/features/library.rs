@@ -172,7 +172,7 @@ mod tests {
         assert!(!is_recordable("about:blank"));
         assert!(!is_recordable("data:text/html,hi"));
         assert!(!is_recordable("file:///C:/x.html"));
-        assert!(!is_recordable("http://northstar.localhost/renderer/History/index.html"));
+        assert!(!is_recordable("northstar://app/renderer/History/index.html"));
         assert!(!is_recordable("newtab"));
     }
 

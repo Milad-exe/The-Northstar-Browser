@@ -18,9 +18,6 @@ use std::collections::HashMap;
 
 use ns_core::nav_history::{RestoreEntry, TabHistory, NEWTAB};
 use serde_json::{json, Value};
-use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
-use windows::core::HSTRING;
-use wry::WebViewExtWindows;
 
 use crate::{
     app::{post, token_for, App, TabOpts, Target},
@@ -43,6 +40,10 @@ struct Nav {
     /// We started the navigation the next native report shows (a step or a
     /// load of a tree entry): the tree has already moved.
     pending: bool,
+    /// A title the page reported before the tree reached its entry (the
+    /// engine can name a page before its history report arrives): (page in
+    /// tree form, title), applied once the tree stands on that page.
+    title: Option<(String, String)>,
 }
 
 #[derive(Default)]
@@ -68,7 +69,7 @@ pub fn state(app: &App, w: u32, i: u32) -> Option<(bool, bool)> {
 pub fn restore(app: &mut App, w: u32, i: u32, entries: &[(String, Option<String>)], index: usize) {
     let list: Vec<RestoreEntry> = entries.iter().map(|(u, t)| RestoreEntry { url: u.clone(), title: t.clone() }).collect();
     if let Some(tree) = TabHistory::restore(&list, index as i64) {
-        app.ext.nav.tabs.insert((w, i), Nav { tree, native: None, pending: false });
+        app.ext.nav.tabs.insert((w, i), Nav { tree, native: None, pending: false, title: None });
         send_state(app, w, i);
     }
 }
@@ -103,7 +104,7 @@ pub fn go(app: &mut App, w: u32, i: u32, dir: i32) -> bool {
     // A tab never reported on yet starts its tree at what it shows.
     if !app.ext.nav.tabs.contains_key(&(w, i)) {
         let Some(url) = app.windows.get(&w).and_then(|x| x.tabs.get(&i)).map(|t| t.url.clone()) else { return false };
-        app.ext.nav.tabs.insert((w, i), Nav { tree: TabHistory::new(&url), native: None, pending: false });
+        app.ext.nav.tabs.insert((w, i), Nav { tree: TabHistory::new(&url), native: None, pending: false, title: None });
     }
     let nav = app.ext.nav.tabs.get_mut(&(w, i)).unwrap();
     let target = if dir < 0 { nav.tree.go_back() } else { nav.tree.go_forward() };
@@ -180,27 +181,14 @@ pub fn go_to_index(app: &mut App, w: u32, i: u32, index: usize) -> bool {
 fn query_native(app: &App, w: u32, i: u32) {
     let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&i)).and_then(|t| t.view.as_ref()) else { return };
     let proxy = app.proxy.clone();
-    let r = unsafe {
-        v.webview().CallDevToolsProtocolMethod(
-            &HSTRING::from("Page.getNavigationHistory"),
-            &HSTRING::from("{}"),
-            &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |hr, json| {
-                if hr.is_err() {
-                    return Ok(());
-                }
-                let v: Value = serde_json::from_str(&json).unwrap_or(Value::Null);
-                let urls: Vec<String> = v["entries"].as_array().map(|a| a.iter().map(|e| e["url"].as_str().unwrap_or("").to_string()).collect()).unwrap_or_default();
-                let idx = v["currentIndex"].as_u64().unwrap_or(0) as usize;
-                if !urls.is_empty() {
-                    post(&proxy, UserEvent::Feature("nav", "native".into(), json!({"w": w, "i": i, "urls": urls, "idx": idx})));
-                }
-                Ok(())
-            })),
-        )
-    };
-    if let Err(e) = r {
-        log::debug!("nav: history query: {e}");
-    }
+    v.cdp("Page.getNavigationHistory", json!({}), move |r| {
+        let Some(v) = r else { return };
+        let urls: Vec<String> = v["entries"].as_array().map(|a| a.iter().map(|e| e["url"].as_str().unwrap_or("").to_string()).collect()).unwrap_or_default();
+        let idx = v["currentIndex"].as_u64().unwrap_or(0) as usize;
+        if !urls.is_empty() {
+            post(&proxy, UserEvent::Feature("nav", "native".into(), json!({"w": w, "i": i, "urls": urls, "idx": idx})));
+        }
+    });
 }
 
 /// How the tree moves when the engine's list goes from `prev` to `now`.
@@ -233,7 +221,7 @@ fn reconcile(app: &mut App, d: &Value) {
         urls: d["urls"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default(),
         idx: d["idx"].as_u64().unwrap_or(0) as usize,
     };
-    let nav = app.ext.nav.tabs.entry((w, i)).or_insert_with(|| Nav { tree: TabHistory::new(&shown), native: None, pending: false });
+    let nav = app.ext.nav.tabs.entry((w, i)).or_insert_with(|| Nav { tree: TabHistory::new(&shown), native: None, pending: false, title: None });
     let step = classify(nav.native.as_ref(), &now);
     if nav.pending {
         // Our own step or load; a redirect on the way is the same entry.
@@ -263,6 +251,13 @@ fn reconcile(app: &mut App, d: &Value) {
         }
     }
     nav.native = Some(now);
+    if let Some((page, title)) = nav.title.take() {
+        if nav.tree.current_url() == page {
+            nav.tree.set_current_title(&title);
+        } else {
+            nav.title = Some((page, title));
+        }
+    }
     send_state(app, w, i);
 }
 
@@ -274,7 +269,7 @@ fn open_in_new_tab(app: &mut App, w: u32, i: u32, which: &str) {
     let target = if which == "back" { tree.go_back() } else { tree.go_forward() };
     let Some(target) = target.filter(|t| t != NEWTAB) else { return };
     if let Some(n) = app.create_tab(w, &target, TabOpts { opener: Some(i), ..Default::default() }) {
-        app.ext.nav.tabs.insert((w, n), Nav { tree, native: None, pending: true });
+        app.ext.nav.tabs.insert((w, n), Nav { tree, native: None, pending: true, title: None });
         send_state(app, w, n);
     }
 }
@@ -308,8 +303,13 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
         // but the answer comes back as its own event, after the shell's turn).
         UserEvent::Source(ViewKey::Tab(w, i), _) => query_native(app, *w, *i),
         UserEvent::Title(ViewKey::Tab(w, i), title) => {
+            // The page the title belongs to is the one the view shows now.
+            let live = app.windows.get(w).and_then(|x| x.tabs.get(i)).and_then(|t| t.view.as_ref()).and_then(|v| v.url().ok()).map(|u| tree_form(&u));
             if let Some(n) = app.ext.nav.tabs.get_mut(&(*w, *i)) {
-                n.tree.set_current_title(title);
+                match live {
+                    Some(page) if page != n.tree.current_url() => n.title = Some((page, title.clone())),
+                    _ => n.tree.set_current_title(title),
+                }
             }
         }
         _ => {}
@@ -351,7 +351,7 @@ mod tests {
     }
     #[test]
     fn internal_pages_compare_by_token() {
-        assert_eq!(tree_form("http://northstar.localhost/renderer/NewTab/index.html"), "home");
+        assert_eq!(tree_form("northstar://app/renderer/NewTab/index.html"), "home");
         assert_eq!(tree_form("about:blank"), NEWTAB);
         assert!(same_page("https://example.com/", "https://example.com/index.html"));
     }

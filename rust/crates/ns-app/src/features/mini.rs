@@ -16,7 +16,7 @@ use crate::{
     event::UserEvent,
     ipc::{Call, Reply, ViewKey},
     window::Bounds,
-    wv2,
+    surface,
 };
 
 pub const NAME: &str = "miniplayer";
@@ -171,7 +171,7 @@ fn act(app: &mut App, w: u32, what: &str, value: &Value) {
             };
             if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&i)).and_then(|t| t.view.as_ref()) {
                 // play() from a background tab needs activation, as from a click.
-                wv2::eval_with_gesture(v, &js);
+                surface::eval_with_gesture(v, &js);
             }
             push_state(app, w);
         }
@@ -180,7 +180,7 @@ fn act(app: &mut App, w: u32, what: &str, value: &Value) {
                 if let Some(t) = win.tabs.get_mut(&i) {
                     t.muted = !t.muted;
                     if let Some(v) = &t.view {
-                        wv2::set_muted(v, t.muted);
+                        surface::set_muted(v, t.muted);
                     }
                 }
                 win.send_media(i);

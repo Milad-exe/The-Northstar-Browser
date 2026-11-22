@@ -62,7 +62,6 @@ fn probe(app: &App, w: u32, name: &str, expr: &str) {
 fn shot(app: &App, w: u32, name: &str) {
     let Ok(dir) = std::env::var("NORTHSTAR_SHOTS") else { return };
     let Some(win) = app.windows.get(&w) else { return };
-    use tao::platform::windows::WindowExtWindows;
     let hwnd = windows::Win32::Foundation::HWND(win.window.hwnd() as _);
     let path = std::path::Path::new(&dir).join(format!("{name}.png"));
     match crate::capture::window_png(hwnd, &path) {
@@ -117,7 +116,7 @@ fn serve_update_feed() -> String {
 }
 
 fn media_fixture() -> String {
-    crate::assets::url("__ns/fixtures/media.html")
+    format!("{}/media.html", fixture_site())
 }
 
 /// The page `serve_page` hands the Essentials, container and download steps.
@@ -142,6 +141,53 @@ fn serve_page(html: &'static str) -> String {
         }
     });
     url
+}
+
+/// Before the engine starts: an extension in the (fresh, temporary) smoke
+/// profile, so the run sees one load the way a user's does at startup. It
+/// marks every page its content script runs on.
+pub fn seed_profile(data_dir: &std::path::Path) {
+    let ext = data_dir.join("smoke-seed-ext");
+    let _ = std::fs::create_dir_all(&ext);
+    let _ = std::fs::write(
+        ext.join("manifest.json"),
+        r#"{"manifest_version": 3, "name": "Smoke Seed", "version": "1.0", "content_scripts": [{"matches": ["<all_urls>"], "js": ["cs.js"], "run_at": "document_end"}]}"#,
+    );
+    let _ = std::fs::write(ext.join("cs.js"), "document.documentElement.dataset.nsext = '1';");
+    let reg = json!([{"id": null, "name": "Smoke Seed", "version": "1.0", "description": "", "path": ext.to_string_lossy(), "enabled": true}]);
+    let _ = std::fs::write(data_dir.join("extensions.json"), serde_json::to_vec_pretty(&reg).unwrap_or_default());
+}
+
+/// The reader article and the media page, on a local web origin (what a
+/// real site is to the browser); started once, returns its base URL.
+fn fixture_site() -> &'static str {
+    static BASE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    BASE.get_or_init(|| {
+        use std::io::{Read, Write};
+        const ARTICLE: &[u8] = include_bytes!("../assets/fixtures/article.html");
+        const MEDIA: &[u8] = include_bytes!("../assets/fixtures/media.html");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                std::thread::spawn(move || {
+                    let mut req = [0u8; 2048];
+                    let n = stream.read(&mut req).unwrap_or(0);
+                    let line = String::from_utf8_lossy(&req[..n]);
+                    let (status, body): (&str, &[u8]) = if line.starts_with("GET /article.html") {
+                        ("200 OK", ARTICLE)
+                    } else if line.starts_with("GET /media.html") {
+                        ("200 OK", MEDIA)
+                    } else {
+                        ("404 Not Found", b"")
+                    };
+                    let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                    let _ = stream.write_all(body);
+                });
+            }
+        });
+        base
+    })
 }
 
 /// Serve one PNG icon on a local port; returns its URL.
@@ -173,7 +219,7 @@ fn serve_icon() -> String {
 
 /// The local article the reader and glance steps use.
 fn fixture() -> String {
-    crate::assets::url("__ns/fixtures/article.html")
+    format!("{}/article.html", fixture_site())
 }
 
 fn reading_probe(app: &App, w: u32, i: u32) -> bool {
@@ -221,7 +267,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let missing = probe_value(smoke, "bridges").cloned().unwrap_or(json!("no reply"));
             smoke.check("preload bridges exposed to the chrome", missing == json!([]), missing);
             let a = call(app, target, w, "tab:openAt", vec![json!("northstar://history"), Value::Null, Value::Null, json!(true)]);
-            let b = call(app, target, w, "tab:openAt", vec![json!("http://northstar.localhost/renderer/StyleGuide/index.html"), Value::Null, Value::Null, json!(true)]);
+            let b = call(app, target, w, "tab:openAt", vec![json!("northstar://app/renderer/StyleGuide/index.html"), Value::Null, Value::Null, json!(true)]);
             smoke.check("tabs open through tab:openAt", a.is_u64() && b.is_u64(), format!("{a} {b}"));
             let blocked = app.state.resolve_input("javascript:alert(1)");
             smoke.check("unsafe schemes never navigate", !blocked.starts_with("javascript:"), blocked);
@@ -387,7 +433,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             smoke.check("leaving focus mode restores colour", f == json!("none"), &f);
             // Mini player: a muted tab plays a tone, then we walk away from it.
             smoke.media_from = app.windows.get(&w).and_then(|x| x.active);
-            app.create_tab(w, &crate::assets::url("__ns/fixtures/media.html"), TabOpts { active: true, ..Default::default() });
+            app.create_tab(w, &media_fixture(), TabOpts { active: true, ..Default::default() });
             schedule(app, 18, 1500);
         }
         18 => {
@@ -395,8 +441,8 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             if let Some(t) = app.windows.get_mut(&w).and_then(|x| x.tabs.get_mut(&a)) {
                 t.muted = true;
                 if let Some(v) = &t.view {
-                    crate::wv2::set_muted(v, true);
-                    crate::wv2::eval_with_gesture(v, "window.startTone()");
+                    crate::surface::set_muted(v, true);
+                    crate::surface::eval_with_gesture(v, "window.startTone()");
                 }
             }
             schedule(app, 19, 1500);
@@ -528,7 +574,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         29 => {
             let a = app.windows.get(&w).and_then(|x| x.active)?;
             if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&a)).and_then(|t| t.view.as_ref()) {
-                crate::wv2::eval_with_gesture(v, "document.getElementById('away').click()");
+                crate::surface::eval_with_gesture(v, "document.getElementById('away').click()");
             }
             smoke.media_from = Some(a);
             schedule(app, 30, 1500);
@@ -547,7 +593,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let a = app.windows.get(&w).and_then(|x| x.active)?;
             crate::features::panels::prompt_next_download(w, a);
             if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&a)).and_then(|t| t.view.as_ref()) {
-                crate::wv2::eval_with_gesture(v, "(() => { const l = document.createElement('a'); l.href = location.href; l.download = 'article.html'; document.body.append(l); l.click(); })()");
+                crate::surface::eval_with_gesture(v, "(() => { const l = document.createElement('a'); l.href = location.href; l.download = 'article.html'; document.body.append(l); l.click(); })()");
             }
             schedule(app, 31, 2500);
         }
@@ -679,7 +725,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             smoke.check("a released drag ends and keeps the width", !crate::features::resize::is_dragging(app, w) && saved.is_number(), &saved);
             // A web page may not navigate itself onto an internal page.
             let page = serve_page(
-                "<!doctype html><title>Plain page</title><script>setTimeout(() => { location.href = 'http://northstar.localhost/renderer/Settings/index.html'; }, 300);</script>",
+                "<!doctype html><title>Plain page</title><script>setTimeout(() => { location.href = 'northstar://app/renderer/Settings/index.html'; }, 300);</script>",
             );
             smoke.media_from = app.create_tab(w, &page, TabOpts { active: true, ..Default::default() });
             schedule(app, 43, 2500);
@@ -763,33 +809,28 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         }
         50 => {
             shot(app, w, "12-extension-isolation");
+            // The seeded extension (seed_profile) loaded with the engine.
             let web = probe_value(smoke, "ext-web").cloned().unwrap_or_default();
             let ui = probe_value(smoke, "ext-ui").cloned().unwrap_or_default();
             smoke.check("an extension's content script runs on web pages", web == json!("1"), &web);
             smoke.check("and never on the browser's own pages", ui == json!(""), &ui);
+            // One installed now loads from the next launch on.
             let listed = call(app, target, w, "extensions-list", vec![]);
-            let id = listed[0]["id"].as_str().unwrap_or("").to_string();
+            let marker = listed.as_array().and_then(|a| a.iter().find(|e| e["name"] == "Smoke Marker")).cloned().unwrap_or_default();
+            let id = marker["id"].as_str().unwrap_or("").to_string();
             smoke.check("the engine's id is recorded", id.len() == 32, &id);
+            let path = app.state.data_dir.join("smoke-ext").to_string_lossy().into_owned();
+            let loads = |app: &App| {
+                crate::features::extensions::startup_switches(&app.state.data_dir)
+                    .iter()
+                    .any(|(k, v)| k == "load-extension" && v.as_deref().is_some_and(|v| v.split(',').any(|p| p == path)))
+            };
+            smoke.check("an installed extension loads from the next launch", loads(app), "not in the engine's switches");
             call(app, target, w, "extensions-remove", vec![json!(id)]);
             let after = call(app, target, w, "extensions-list", vec![]);
-            smoke.check("removing an extension takes it off the list", after.as_array().map(|a| a.is_empty()).unwrap_or(false), &after);
-            schedule(app, 52, 2000);
-        }
-        52 => {
-            let t = smoke.media_from?;
-            if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&t)).and_then(|x| x.view.as_ref()) {
-                let _ = v.reload();
-            }
-            schedule(app, 53, 2500);
-        }
-        53 => {
-            let t = smoke.media_from?;
-            probe_tab(app, w, t, "ext-gone", "document.documentElement.dataset.nsext || ''");
-            schedule(app, 54, 700);
-        }
-        54 => {
-            let v = probe_value(smoke, "ext-gone").cloned().unwrap_or_default();
-            smoke.check("a removed extension no longer runs", v == json!(""), &v);
+            let gone = after.as_array().map(|a| !a.iter().any(|e| e["name"] == "Smoke Marker")).unwrap_or(false);
+            smoke.check("removing an extension takes it off the list", gone, &after);
+            smoke.check("a removed extension is not loaded on the next launch", !loads(app), "still in the engine's switches");
             println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
             return Some(if smoke.failures.is_empty() { 0 } else { 1 });
         }

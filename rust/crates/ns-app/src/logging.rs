@@ -7,7 +7,7 @@ use std::path::Path;
 use ns_store::logfile::FileLogger;
 
 /// Crates whose chatter only matters when something is wrong.
-const QUIET: &[&str] = &["wry", "tao", "rustls", "ureq", "adblock", "html5ever", "selectors"];
+const QUIET: &[&str] = &["wry", "tao", "cef", "rustls", "ureq", "adblock", "html5ever", "selectors"];
 
 struct Both {
     file: FileLogger,

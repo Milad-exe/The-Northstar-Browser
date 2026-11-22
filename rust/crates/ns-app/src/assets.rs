@@ -1,14 +1,13 @@
-//! App files served at `http://northstar.localhost/`.
+//! App files served at `northstar://app/`.
 //!
 //! The chrome UI, overlays and internal pages are the same files the Electron
 //! build ships (`renderer/`, `locales/`, DOMPurify). They are read from the
 //! resource root at request time, so a source checkout picks up edits on reload.
 
-use std::{borrow::Cow, path::{Component, Path, PathBuf}};
-use wry::http::{Request, Response};
+use std::path::{Component, Path, PathBuf};
 
 /// Origin every internal page is served from. Trust checks compare against it.
-pub const ORIGIN: &str = "http://northstar.localhost";
+pub const ORIGIN: &str = ns_engine::ORIGIN;
 
 /// Where `renderer/` lives: `NORTHSTAR_ROOT`, else `resources/` next to the
 /// executable (an installed build), else the source checkout this crate is in.
@@ -110,48 +109,34 @@ fn allow_ipc(html: &str) -> Option<String> {
     if !policy.contains("default-src") || policy.contains("connect-src") {
         return None;
     }
-    Some(format!("{}connect-src http://nsipc.localhost; {}", &html[..at], &html[at..]))
+    Some(format!("{}connect-src {}; {}", &html[..at], ns_engine::IPC_BASE.trim_end_matches('/'), &html[at..]))
 }
 
-pub fn serve(req: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
-    let rel = percent_decode(req.uri().path());
-    if rel.trim_start_matches('/') == "node_modules/dompurify/dist/purify.min.js" {
-        return Response::builder()
-            .header("Content-Type", mime(&rel))
-            .body(Cow::Borrowed(PURIFY))
-            .unwrap();
+/// An app file for `northstar://app/<rel>`: (mime type, bytes). Runs on the
+/// engine's IO thread. (No web page can frame or open one: the scheme is
+/// display-isolated, so the headers the old origin needed are gone.)
+pub fn serve(rel: &str) -> Option<(String, Vec<u8>)> {
+    let rel = percent_decode(rel);
+    let rel = rel.trim_start_matches('/');
+    if rel == "node_modules/dompurify/dist/purify.min.js" {
+        return Some((mime(rel).into(), PURIFY.to_vec()));
     }
-    if let Some((_, bytes)) = BUILT_IN.iter().find(|(p, _)| rel.trim_start_matches('/') == *p) {
-        return Response::builder()
-            .header("Content-Type", mime(&rel))
-            .header("Cache-Control", "no-cache")
-            .header("Content-Security-Policy", "frame-ancestors 'none'")
-            .header("X-Frame-Options", "DENY")
-            .body(Cow::Borrowed(*bytes))
-            .unwrap();
+    if let Some((_, bytes)) = BUILT_IN.iter().find(|(p, _)| rel == *p) {
+        return Some((mime(rel).into(), bytes.to_vec()));
     }
-    let read = |p: PathBuf| {
-        std::fs::read(&p).map(|b| {
-            if rel.ends_with(".html") {
-                if let Some(h) = std::str::from_utf8(&b).ok().and_then(allow_ipc) {
-                    return h.into_bytes();
-                }
-            }
-            b
-        })
-    };
-    match resolve(&rel).map(read) {
-        Some(Ok(bytes)) => Response::builder()
-            .header("Content-Type", mime(&rel))
-            .header("Cache-Control", "no-cache")
-            // Internal pages carry trusted IPC: no web page may frame one.
-            .header("Content-Security-Policy", "frame-ancestors 'none'")
-            .header("X-Frame-Options", "DENY")
-            .body(Cow::Owned(bytes))
-            .unwrap(),
-        _ => {
+    let path = resolve(rel)?;
+    match std::fs::read(&path) {
+        Ok(b) => {
+            let b = if rel.ends_with(".html") {
+                std::str::from_utf8(&b).ok().and_then(allow_ipc).map(String::into_bytes).unwrap_or(b)
+            } else {
+                b
+            };
+            Some((mime(rel).into(), b))
+        }
+        Err(_) => {
             log::debug!("assets: 404 {rel}");
-            Response::builder().status(404).body(Cow::Borrowed(&[][..])).unwrap()
+            None
         }
     }
 }
@@ -170,14 +155,14 @@ mod tests {
         let strict = r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'">"#;
         assert_eq!(
             allow_ipc(strict).unwrap(),
-            r#"<meta http-equiv="Content-Security-Policy" content="connect-src http://nsipc.localhost; default-src 'none'; script-src 'self'">"#
+            r#"<meta http-equiv="Content-Security-Policy" content="connect-src nsipc://ipc; default-src 'none'; script-src 'self'">"#
         );
         assert!(allow_ipc(r#"<meta http-equiv="Content-Security-Policy" content="object-src 'none'; script-src 'self';">"#).is_none());
         assert!(allow_ipc("<p>no policy</p>").is_none());
     }
     #[test]
     fn internal_origin() {
-        assert!(is_internal("http://northstar.localhost/renderer/NewTab/index.html"));
-        assert!(!is_internal("http://northstar.localhost.evil.com/"));
+        assert!(is_internal("northstar://app/renderer/NewTab/index.html"));
+        assert!(!is_internal("northstar://application/"));
     }
 }

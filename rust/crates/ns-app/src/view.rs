@@ -1,0 +1,537 @@
+//! The shell's side of the engine boundary.
+//!
+//! [`WebView`] and [`Window`] are the handles the rest of the shell holds
+//! (a view or window goes when its handle is dropped). [`translate`] turns
+//! the engine's [`ns_engine::Event`]s into the shell's own [`UserEvent`]s,
+//! keyed by [`ViewKey`], so feature areas never see the engine.
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    time::Instant,
+};
+
+use ns_engine::{self as ne, Placement, ViewId, WinId};
+use serde_json::Value;
+
+use crate::{
+    event::{Chord, UserEvent},
+    ipc::{Call, Kind, Responder, ViewKey},
+    window::Bounds,
+};
+
+pub type Result<T> = std::result::Result<T, String>;
+
+// ── Registry ─────────────────────────────────────────────────────────────────
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Keys {
+    /// The page gets every key.
+    None,
+    /// Browser shortcuts are taken before the page sees them.
+    Shortcuts,
+    /// …and the glance's own keys (Esc, Ctrl+Enter).
+    Glance,
+}
+
+struct Rec {
+    key: ViewKey,
+    keys: Keys,
+    private: bool,
+}
+
+thread_local! {
+    static VIEWS: RefCell<HashMap<ViewId, Rec>> = RefCell::new(HashMap::new());
+    static FOCUSED: RefCell<HashMap<WinId, bool>> = RefCell::new(HashMap::new());
+    static NEXT_REQ: Cell<u64> = const { Cell::new(1) };
+    /// DevTools calls waiting for their result, by request id.
+    static CDP: RefCell<HashMap<u64, Box<dyn FnOnce(Option<Value>)>>> = RefCell::new(HashMap::new());
+    /// Throttle for download progress: id → last report.
+    static DL_SEEN: RefCell<HashMap<u32, (Instant, ne::DownloadState)>> = RefCell::new(HashMap::new());
+}
+
+pub fn key_of(id: ViewId) -> Option<ViewKey> {
+    VIEWS.with(|v| v.borrow().get(&id).map(|r| r.key.clone()))
+}
+
+// ── Views ────────────────────────────────────────────────────────────────────
+
+/// One browser view. Dropping it destroys the view.
+pub struct WebView {
+    id: ViewId,
+}
+
+impl std::fmt::Debug for WebView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "WebView({})", self.id.0)
+    }
+}
+
+impl Drop for WebView {
+    fn drop(&mut self) {
+        VIEWS.with(|v| v.borrow_mut().remove(&self.id));
+        ne::destroy_view(self.id);
+    }
+}
+
+/// How to build a view (the shell's names for the engine's options).
+pub struct Build<'a> {
+    pub key: &'a ViewKey,
+    pub url: &'a str,
+    pub bounds: Bounds,
+    pub preload: String,
+    pub chrome: bool,
+    pub page: bool,
+    pub private: bool,
+    pub visible: bool,
+    pub profile: Option<String>,
+}
+
+impl WebView {
+    pub fn build(win: &Window, b: Build<'_>) -> Result<WebView> {
+        let glance = matches!(b.key, ViewKey::Overlay(_, n) if n == crate::overlays::GLANCE);
+        // The glance trio stacks over the page it floats on: backdrop, then
+        // the card (both in the page layer, raised above the tab), then its bar.
+        let page_layer = b.page || matches!(b.key, ViewKey::Overlay(_, n) if n == crate::overlays::GLANCE_BACKDROP);
+        let placement = if b.chrome {
+            Placement::Chrome
+        } else if page_layer {
+            Placement::Page
+        } else {
+            Placement::Overlay
+        };
+        // The browser's own surfaces share the default profile.
+        let profile = b.profile.filter(|p| p != crate::app::UI_PROFILE);
+        let opts = ne::ViewOpts {
+            placement,
+            url: b.url.to_string(),
+            preload: b.preload,
+            profile,
+            private: b.private,
+            visible: b.visible,
+            background: if b.page { 0xffff_ffff } else { 0xff1b_1f2a },
+        };
+        let id = ne::create_view(win.id, opts).ok_or_else(|| "the engine could not make a view".to_string())?;
+        let keys = if glance {
+            Keys::Glance
+        } else if b.page || b.chrome {
+            Keys::Shortcuts
+        } else {
+            Keys::None
+        };
+        VIEWS.with(|v| v.borrow_mut().insert(id, Rec { key: b.key.clone(), keys, private: b.private }));
+        ne::set_bounds(id, b.bounds.rect());
+        Ok(WebView { id })
+    }
+
+    pub fn id(&self) -> ViewId {
+        self.id
+    }
+
+    pub fn evaluate_script(&self, js: &str) -> Result<()> {
+        if ne::eval(self.id, js) {
+            Ok(())
+        } else {
+            Err("view is gone".into())
+        }
+    }
+
+    /// Run `js` and hand its value, as JSON text, to `done`.
+    pub fn evaluate_script_with_callback(&self, js: &str, done: impl FnOnce(String) + 'static) -> Result<()> {
+        self.eval_value(js, move |v| done(v.map(|v| v.to_string()).unwrap_or_else(|| "null".into())));
+        Ok(())
+    }
+
+    /// The colour shown before (and behind) the page.
+    pub fn set_background_color(&self, (r, g, b, a): (u8, u8, u8, u8)) -> Result<()> {
+        let color = serde_json::json!({"r": r, "g": g, "b": b, "a": a as f64 / 255.0});
+        self.cdp("Emulation.setDefaultBackgroundColorOverride", serde_json::json!({"color": color}), |_| {});
+        Ok(())
+    }
+
+    /// Where the view was last placed (window layout pixels).
+    pub fn bounds(&self) -> Result<ne::Rect> {
+        ne::view_bounds(self.id).ok_or_else(|| "view is gone".into())
+    }
+
+    pub fn set_bounds(&self, r: ne::Rect) -> Result<()> {
+        ne::set_bounds(self.id, r);
+        Ok(())
+    }
+
+    pub fn set_visible(&self, on: bool) -> Result<()> {
+        ne::set_visible(self.id, on);
+        Ok(())
+    }
+
+    pub fn focus(&self) -> Result<()> {
+        ne::focus(self.id);
+        Ok(())
+    }
+
+    pub fn url(&self) -> Result<String> {
+        ne::view_url(self.id).ok_or_else(|| "no page yet".into())
+    }
+
+    pub fn load_url(&self, url: &str) -> Result<()> {
+        if ne::load_url(self.id, url) {
+            Ok(())
+        } else {
+            Err("view is gone".into())
+        }
+    }
+
+    pub fn reload(&self) -> Result<()> {
+        ne::reload(self.id);
+        Ok(())
+    }
+
+    pub fn print(&self) -> Result<()> {
+        ne::print(self.id);
+        Ok(())
+    }
+
+    pub fn zoom(&self, factor: f64) -> Result<()> {
+        ne::set_zoom(self.id, factor);
+        Ok(())
+    }
+
+    pub fn open_devtools(&self) {
+        ne::dev_tools(self.id);
+    }
+
+    pub fn go_back(&self) -> Result<()> {
+        ne::go_back(self.id);
+        Ok(())
+    }
+
+    pub fn go_forward(&self) -> Result<()> {
+        ne::go_forward(self.id);
+        Ok(())
+    }
+
+    pub fn stop(&self) {
+        ne::stop(self.id);
+    }
+
+    pub fn set_muted(&self, on: bool) {
+        ne::set_muted(self.id, on);
+    }
+
+    /// Lift this view above its siblings (a page-layer view over the tabs).
+    pub fn raise(&self) {
+        ne::raise(self.id);
+    }
+
+    /// Run `js` with a user gesture (PiP, audio and fullscreen want one).
+    pub fn eval_with_gesture(&self, js: &str) -> bool {
+        ne::eval_with_gesture(self.id, js)
+    }
+
+    /// Call a DevTools-protocol method; `done` gets its result (None on failure).
+    pub fn cdp(&self, method: &str, params: Value, done: impl FnOnce(Option<Value>) + 'static) {
+        let req = NEXT_REQ.with(|n| n.replace(n.get() + 1));
+        CDP.with(|c| c.borrow_mut().insert(req, Box::new(done)));
+        if !ne::devtools_method(self.id, method, params, req) {
+            if let Some(f) = CDP.with(|c| c.borrow_mut().remove(&req)) {
+                f(None);
+            }
+        }
+    }
+
+    /// Evaluate `js` and get its JSON value (promises awaited).
+    pub fn eval_value(&self, js: &str, done: impl FnOnce(Option<Value>) + 'static) {
+        let req = NEXT_REQ.with(|n| n.replace(n.get() + 1));
+        CDP.with(|c| c.borrow_mut().insert(req, Box::new(done)));
+        if !ne::eval_with_result(self.id, js, req) {
+            if let Some(f) = CDP.with(|c| c.borrow_mut().remove(&req)) {
+                f(None);
+            }
+        }
+    }
+
+    /// Decide this view's main-frame navigations; `true` cancels one. Runs
+    /// while the engine waits, so it may only post events.
+    pub fn on_navigate(&self, f: impl Fn(&ne::Navigation) -> bool + 'static) {
+        ne::add_navigation_filter(self.id, Box::new(f));
+    }
+
+    pub fn find(&self, text: &str, forward: bool, next: bool) {
+        ne::find(self.id, text, forward, next);
+    }
+
+    pub fn stop_finding(&self) {
+        ne::stop_finding(self.id);
+    }
+
+}
+
+// ── Windows ──────────────────────────────────────────────────────────────────
+
+/// A top-level window. Dropping it closes the window (and its views).
+pub struct Window {
+    id: WinId,
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        FOCUSED.with(|f| f.borrow_mut().remove(&self.id));
+        ne::close_window(self.id);
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Position {
+    pub x: i32,
+    pub y: i32,
+}
+
+impl Window {
+    pub fn new(w: f64, h: f64, title: &str) -> Window {
+        let id = ne::create_window(w, h, title);
+        Window { id }
+    }
+
+    pub fn id(&self) -> WinId {
+        self.id
+    }
+
+    pub fn scale_factor(&self) -> f64 {
+        ne::scale_factor(self.id)
+    }
+
+    /// The client area in layout pixels.
+    pub fn content_size(&self) -> (f64, f64) {
+        ne::window_size(self.id)
+    }
+
+    pub fn is_maximized(&self) -> bool {
+        ne::is_maximized(self.id)
+    }
+
+    pub fn set_minimized(&self, on: bool) {
+        if on {
+            ne::minimize(self.id);
+        }
+    }
+
+    pub fn set_maximized(&self, on: bool) {
+        if on != self.is_maximized() {
+            ne::maximize_toggle(self.id);
+        }
+    }
+
+    pub fn is_fullscreen(&self) -> bool {
+        ne::is_fullscreen(self.id)
+    }
+
+    pub fn set_fullscreen(&self, on: bool) {
+        ne::set_fullscreen(self.id, on);
+    }
+
+    pub fn is_focused(&self) -> bool {
+        FOCUSED.with(|f| f.borrow().get(&self.id).copied().unwrap_or(false))
+    }
+
+    pub fn set_icon_png(&self, png: &[u8]) {
+        ne::set_icon_png(self.id, png);
+    }
+
+    /// The client area's top-left on screen, in device pixels.
+    pub fn inner_position(&self) -> Result<Position> {
+        let (x, y) = ne::window_origin(self.id);
+        let s = self.scale_factor();
+        Ok(Position { x: (x * s).round() as i32, y: (y * s).round() as i32 })
+    }
+
+    /// The native handle (HWND on Windows), for OS work the engine does not do.
+    pub fn hwnd(&self) -> isize {
+        ne::native_handle(self.id).unwrap_or(0) as isize
+    }
+}
+
+#[cfg(windows)]
+impl raw_window_handle::HasWindowHandle for Window {
+    fn window_handle(&self) -> std::result::Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+        let h = std::num::NonZeroIsize::new(self.hwnd()).ok_or(raw_window_handle::HandleError::Unavailable)?;
+        let raw = raw_window_handle::RawWindowHandle::Win32(raw_window_handle::Win32WindowHandle::new(h));
+        // The window outlives this borrow of its handle.
+        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(raw) })
+    }
+}
+
+#[cfg(windows)]
+impl raw_window_handle::HasDisplayHandle for Window {
+    fn display_handle(&self) -> std::result::Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> {
+        Ok(raw_window_handle::DisplayHandle::windows())
+    }
+}
+
+// ── Events ───────────────────────────────────────────────────────────────────
+
+/// An engine event, as the shell's event loop handles it.
+pub enum Shell {
+    Ready,
+    /// For the window with this engine id.
+    Resized(WinId),
+    CloseRequested(WinId),
+    Focus(WinId, bool),
+    Event(UserEvent),
+    Events(Vec<UserEvent>),
+    Nothing,
+}
+
+fn chord(k: ne::Key) -> Chord {
+    Chord { ctrl: k.ctrl, shift: k.shift, alt: k.alt, vk: k.vk }
+}
+
+fn tab_of(view: Option<ViewId>) -> Option<(u32, u32)> {
+    match view.and_then(key_of) {
+        Some(ViewKey::Tab(w, i)) => Some((w, i)),
+        _ => None,
+    }
+}
+
+/// Turn an engine event into what the shell's loop handles.
+pub fn translate(ev: ne::Event) -> Shell {
+    use ne::Event as E;
+    match ev {
+        E::Ready => Shell::Ready,
+        E::WindowResized(w, ..) => Shell::Resized(w),
+        E::WindowCloseRequested(w) => Shell::CloseRequested(w),
+        E::WindowFocus(w, on) => {
+            FOCUSED.with(|f| f.borrow_mut().insert(w, on));
+            Shell::Focus(w, on)
+        }
+        E::User(b) => match b.downcast::<UserEvent>() {
+            Ok(ev) => Shell::Event(*ev),
+            Err(_) => Shell::Nothing,
+        },
+        E::EvalResult(req, v) => {
+            if let Some(f) = CDP.with(|c| c.borrow_mut().remove(&req)) {
+                f(v);
+            }
+            Shell::Nothing
+        }
+        E::Ipc { view, kind, channel, args, trusted, token } => {
+            let Some(from) = key_of(view) else {
+                if kind != ne::IpcKind::Send {
+                    ne::reply(token, Err("unknown sender".into()));
+                }
+                return Shell::Nothing;
+            };
+            let kind = match kind {
+                ne::IpcKind::Send => Kind::Send,
+                ne::IpcKind::Invoke => Kind::Invoke,
+                ne::IpcKind::Sync => Kind::Sync,
+            };
+            log::trace!("view: ipc {kind:?} {channel} from {from:?} trusted={trusted}");
+            // The page's own report of whether it is making sound (bridge.js).
+            if channel == "__ns:audible" {
+                if kind != Kind::Send {
+                    ne::reply(token, Ok(Value::Null));
+                }
+                return Shell::Event(UserEvent::Audio(from, args.first().and_then(Value::as_bool).unwrap_or(false)));
+            }
+            let responder = (kind != Kind::Send).then_some(Responder(token));
+            Shell::Event(UserEvent::Ipc(Call { from, kind, channel, args, trusted }, responder))
+        }
+        E::Key(view, k) => {
+            let Some((key, mode)) = VIEWS.with(|v| v.borrow().get(&view).map(|r| (r.key.clone(), r.keys))) else { return Shell::Nothing };
+            let c = chord(k);
+            let take = match mode {
+                Keys::None => false,
+                Keys::Shortcuts => crate::shortcuts::action_for(&c).is_some(),
+                Keys::Glance => crate::shortcuts::action_for(&c).is_some() || crate::features::reading::is_glance_key(&c),
+            };
+            if take {
+                // Claimed now (the engine is waiting); acted on next turn.
+                ne::set_key_handled();
+                ne::wake(Box::new(UserEvent::Shortcut(key, c)));
+            }
+            Shell::Nothing
+        }
+        E::Loading { view, loading, can_back, can_forward } => {
+            let Some(key) = key_of(view) else { return Shell::Nothing };
+            let url = ne::view_url(view).unwrap_or_default();
+            let ev = if loading { UserEvent::LoadStarted(key.clone(), url) } else { UserEvent::LoadFinished(key.clone(), url) };
+            Shell::Events(vec![ev, UserEvent::History(key, can_back, can_forward)])
+        }
+        other => page_event(other).map(Shell::Event).unwrap_or(Shell::Nothing),
+    }
+}
+
+/// Page events with a view key, or the panels' engine requests.
+fn page_event(ev: ne::Event) -> Option<UserEvent> {
+    use ne::Event as E;
+    use serde_json::json;
+    let feature = |kind: &str, data: Value| Some(UserEvent::Feature("panels", kind.to_string(), data));
+    match ev {
+        E::Title(v, t) => Some(UserEvent::Title(key_of(v)?, t)),
+        E::Url(v, u) => Some(UserEvent::Source(key_of(v)?, u)),
+        E::Favicon(v, urls) => {
+            let private = VIEWS.with(|m| m.borrow().get(&v).map(|r| r.private)).unwrap_or(true);
+            // A private tab never fetches a remote favicon.
+            let url = urls.into_iter().find(|u| !private || u.starts_with("data:"))?;
+            Some(UserEvent::Favicon(key_of(v)?, url))
+        }
+        E::Fullscreen(v, on) => Some(UserEvent::Fullscreen(key_of(v)?, on)),
+        E::Audio(v, on) => Some(UserEvent::Audio(key_of(v)?, on)),
+        E::NewWindow(v, url) => Some(UserEvent::NewWindow(key_of(v)?, url)),
+        E::Crashed(v) => Some(UserEvent::ProcessFailed(key_of(v)?)),
+        E::DownloadStart { view, id, url, suggested, mime: _, total } => {
+            let (w, i) = tab_of(view).unwrap_or((0, 0));
+            feature("engine-download", json!({"id": id, "w": w, "i": i, "url": url, "name": suggested, "total": total}))
+        }
+        E::DownloadUpdate { id, state, received, total, path } => {
+            let now = Instant::now();
+            let changed = DL_SEEN.with(|m| {
+                let mut m = m.borrow_mut();
+                let prev = m.get(&id).copied();
+                let changed = prev.map(|(_, s)| s != state).unwrap_or(true);
+                let due = prev.map(|(t, _)| now.duration_since(t).as_millis() >= 200).unwrap_or(true);
+                if changed || due {
+                    m.insert(id, (now, state));
+                }
+                if !matches!(state, ne::DownloadState::Progressing | ne::DownloadState::Paused) {
+                    m.remove(&id);
+                }
+                (changed, due)
+            });
+            match changed {
+                (true, _) => {
+                    let name = match state {
+                        ne::DownloadState::Completed => "completed",
+                        ne::DownloadState::Cancelled => "cancelled",
+                        ne::DownloadState::Interrupted => "interrupted",
+                        ne::DownloadState::Progressing | ne::DownloadState::Paused => "progressing",
+                    };
+                    feature("dl-state", json!({"id": id, "state": name, "received": received, "total": total, "path": path, "paused": state == ne::DownloadState::Paused}))
+                }
+                (false, true) => feature("dl-progress", json!({"id": id, "received": received, "total": total})),
+                _ => None,
+            }
+        }
+        E::Permission { view, id, origin, kinds } => {
+            let (w, i) = tab_of(Some(view))?;
+            let kind = kinds.first().copied().unwrap_or("other");
+            feature("perm-request", json!({"id": id, "w": w, "i": i, "uri": origin, "kind": kind, "kinds": kinds}))
+        }
+        E::ContextMenu { view, id, info } => {
+            let Some((w, i)) = tab_of(Some(view)) else {
+                ne::context_command(id, None);
+                return None;
+            };
+            let mut d = info;
+            d["id"] = json!(id);
+            d["w"] = json!(w);
+            d["i"] = json!(i);
+            feature("ctx-request", d)
+        }
+        E::FindResult { view, active, count, .. } => {
+            let (w, i) = tab_of(Some(view))?;
+            feature("find-result", json!({"w": w, "i": i, "active": active, "count": count}))
+        }
+        _ => None,
+    }
+}

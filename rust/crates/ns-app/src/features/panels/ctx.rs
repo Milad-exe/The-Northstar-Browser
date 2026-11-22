@@ -75,10 +75,7 @@ pub fn on_request(app: &mut App, d: &Value) {
         .view
         .as_ref()
         .and_then(|v| v.bounds().ok())
-        .map(|r| {
-            let p = r.position.to_logical::<f64>(scale);
-            (p.x, p.y)
-        })
+        .map(|r| (r.x, r.y))
         .unwrap_or_else(|| {
             let b = win.page_bounds();
             (b.x, b.y)
@@ -126,7 +123,7 @@ fn hide(app: &mut App, w: u32) {
     }
 }
 
-fn tab_view(app: &App, w: u32, tab: u32) -> Option<&wry::WebView> {
+fn tab_view(app: &App, w: u32, tab: u32) -> Option<&crate::view::WebView> {
     app.windows.get(&w)?.tabs.get(&tab)?.view.as_ref()
 }
 
@@ -181,7 +178,7 @@ fn run(app: &mut App, target: &Loop, w: u32, owner: Owner, act: Act) {
     }
 }
 
-fn log_err(r: wry::Result<()>, what: &str) {
+fn log_err(r: crate::view::Result<()>, what: &str) {
     if let Err(e) = r {
         log::warn!("ctxmenu {what}: {e}");
     }

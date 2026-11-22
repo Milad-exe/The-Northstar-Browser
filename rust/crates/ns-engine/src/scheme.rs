@@ -37,6 +37,9 @@ struct Parked {
     body: Option<Vec<u8>>,
     pos: usize,
     waiting: Option<SendCallback>,
+    /// The engine dropped the request (its page went away): its callback
+    /// must never be continued.
+    cancelled: bool,
 }
 
 fn parked() -> &'static Mutex<HashMap<u64, Arc<Mutex<Parked>>>> {
@@ -53,6 +56,9 @@ pub(crate) fn reply(token: u64, result: Result<Value, String>) {
         Err(e) => json!({ "__error": e }),
     };
     let mut p = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if p.cancelled {
+        return;
+    }
     p.body = Some(serde_json::to_vec(&body).unwrap_or_default());
     if let Some(cb) = p.waiting.take() {
         cb.0.cont();
@@ -89,6 +95,12 @@ wrap_resource_handler! {
             }
         }
 
+        fn cancel(&self) {
+            let mut p = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+            p.cancelled = true;
+            p.waiting = None;
+        }
+
         fn read(&self, data_out: *mut u8, bytes_to_read: i32, bytes_read: Option<&mut i32>, _callback: Option<&mut ResourceReadCallback>) -> i32 {
             let mut p = self.slot.lock().unwrap_or_else(|e| e.into_inner());
             let Some(out) = bytes_read else { return 0 };
@@ -111,8 +123,12 @@ wrap_resource_handler! {
 // ── Files ────────────────────────────────────────────────────────────────────
 
 fn bytes_response(mime: &str, mut body: Vec<u8>) -> Option<ResourceHandler> {
+    // The engine wants a bare type ("text/html"); a parameter such as
+    // "; charset=utf-8" makes it show the page as text.
+    let mime = mime.split(';').next().unwrap_or(mime).trim().to_string();
+    // (The reader copies the bytes.)
     let stream = stream_reader_create_for_data(body.as_mut_ptr(), body.len())?;
-    Some(wrapper::stream_resource_handler::StreamResourceHandler::new_with_stream(mime.to_string(), stream))
+    Some(wrapper::stream_resource_handler::StreamResourceHandler::new_with_stream(mime, stream))
 }
 
 fn post_body(request: &mut Request) -> Vec<u8> {
@@ -144,9 +160,8 @@ wrap_scheme_handler_factory! {
         fn create(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _scheme: Option<&CefString>, request: Option<&mut Request>) -> Option<ResourceHandler> {
             let request = request?;
             let url = CefString::from(&request.url()).to_string();
-            let rel = url.strip_prefix(crate::ORIGIN).unwrap_or("").trim_start_matches('/');
-            let rel = rel.split(['?', '#']).next().unwrap_or("").to_string();
-            if let Some(kind) = rel.strip_prefix("__ipc/") {
+            if let Some(kind) = url.strip_prefix(crate::IPC_BASE) {
+                let kind = kind.split(['?', '#']).next().unwrap_or("");
                 let kind = match kind {
                     "send" => IpcKind::Send,
                     "sync" => IpcKind::Sync,
@@ -171,6 +186,8 @@ wrap_scheme_handler_factory! {
                 }
                 return Some(IpcResponse::new(slot));
             }
+            let rel = url.strip_prefix(crate::ORIGIN).unwrap_or("").trim_start_matches('/');
+            let rel = rel.split(['?', '#']).next().unwrap_or("").to_string();
             let (mime, body) = (crate::cef_app::shared().assets)(&rel)?;
             bytes_response(&mime, body)
         }
@@ -182,5 +199,7 @@ pub(crate) fn register_on(ctx: Option<RequestContext>) {
     if let Some(ctx) = ctx {
         let mut f = Pages::new();
         ctx.register_scheme_handler_factory(Some(&CefString::from(crate::SCHEME)), Some(&CefString::from("app")), Some(&mut f));
+        let mut f = Pages::new();
+        ctx.register_scheme_handler_factory(Some(&CefString::from(crate::IPC_SCHEME)), Some(&CefString::from("ipc")), Some(&mut f));
     }
 }

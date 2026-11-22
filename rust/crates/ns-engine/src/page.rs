@@ -1,0 +1,557 @@
+//! What a page asks of the browser: downloads, permissions, the context
+//! menu, find in page, navigations and every network request.
+//!
+//! Each request that waits on the shell keeps its CEF callback here, keyed
+//! by the id the matching [`Event`] carried, until the shell answers.
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    path::Path,
+};
+
+use cef::*;
+use serde_json::{json, Value};
+
+use crate::{Event, ViewId};
+
+thread_local! {
+    static NEXT: Cell<u64> = const { Cell::new(1) };
+    static BEFORE_DL: RefCell<HashMap<u32, BeforeDownloadCallback>> = RefCell::new(HashMap::new());
+    static DL: RefCell<HashMap<u32, DownloadItemCallback>> = RefCell::new(HashMap::new());
+    static PERMS: RefCell<HashMap<u64, Perm>> = RefCell::new(HashMap::new());
+    static MENUS: RefCell<HashMap<u64, Menu>> = RefCell::new(HashMap::new());
+    /// Per view: navigation filters (true = cancel).
+    static NAV: RefCell<HashMap<ViewId, Vec<NavFilter>>> = RefCell::new(HashMap::new());
+}
+
+fn next_id() -> u64 {
+    NEXT.with(|n| n.replace(n.get() + 1))
+}
+
+fn s(v: &str) -> CefString {
+    CefString::from(v)
+}
+
+fn us(v: &CefStringUserfree) -> String {
+    CefString::from(v).to_string()
+}
+
+fn view_of(browser: Option<&mut Browser>) -> Option<ViewId> {
+    let id = browser?.identifier();
+    crate::scheme::browser_views().lock().unwrap_or_else(|e| e.into_inner()).get(&id).copied()
+}
+
+pub(crate) fn forget_view(view: ViewId) {
+    NAV.with(|n| n.borrow_mut().remove(&view));
+}
+
+// ── Downloads ────────────────────────────────────────────────────────────────
+
+/// Where a download is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadState {
+    Progressing,
+    Paused,
+    Completed,
+    Cancelled,
+    Interrupted,
+}
+
+/// Start the held download `id` at `path`, or cancel it (`None`).
+pub fn download_continue(id: u32, path: Option<&Path>) {
+    let Some(cb) = BEFORE_DL.with(|m| m.borrow_mut().remove(&id)) else { return };
+    match path {
+        Some(p) => cb.cont(Some(&s(&p.to_string_lossy())), 0),
+        // A held download that is never continued is dropped by the engine;
+        // continuing to nowhere is not possible, so cancel on the first update.
+        None => {
+            DL_CANCEL.with(|c| c.borrow_mut().push(id));
+        }
+    }
+}
+
+thread_local! {
+    static DL_CANCEL: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+}
+
+/// cancel | pause | resume a live download. False when it is gone.
+pub fn download_op(id: u32, action: &str) -> bool {
+    DL.with(|m| {
+        let m = m.borrow();
+        let Some(cb) = m.get(&id) else { return false };
+        match action {
+            "cancel" => cb.cancel(),
+            "pause" => cb.pause(),
+            _ => cb.resume(),
+        }
+        true
+    })
+}
+
+wrap_download_handler! {
+    pub(crate) struct Downloads {}
+
+    impl DownloadHandler {
+        fn can_download(&self, _browser: Option<&mut Browser>, _url: Option<&CefString>, _request_method: Option<&CefString>) -> i32 {
+            1
+        }
+
+        fn on_before_download(&self, browser: Option<&mut Browser>, item: Option<&mut DownloadItem>, suggested_name: Option<&CefString>, callback: Option<&mut BeforeDownloadCallback>) -> i32 {
+            let (Some(item), Some(cb)) = (item, callback) else { return 0 };
+            let id = item.id();
+            BEFORE_DL.with(|m| m.borrow_mut().insert(id, cb.clone()));
+            let view = view_of(browser);
+            crate::emit(Event::DownloadStart {
+                view,
+                id,
+                url: us(&item.url()),
+                suggested: suggested_name.map(CefString::to_string).unwrap_or_default(),
+                mime: us(&item.mime_type()),
+                total: item.total_bytes(),
+            });
+            1
+        }
+
+        fn on_download_updated(&self, _browser: Option<&mut Browser>, item: Option<&mut DownloadItem>, callback: Option<&mut DownloadItemCallback>) {
+            let Some(item) = item else { return };
+            let id = item.id();
+            if let Some(cb) = callback {
+                if DL_CANCEL.with(|c| {
+                    let mut c = c.borrow_mut();
+                    let hit = c.contains(&id);
+                    c.retain(|x| *x != id);
+                    hit
+                }) {
+                    cb.cancel();
+                    return;
+                }
+                DL.with(|m| m.borrow_mut().insert(id, cb.clone()));
+            }
+            let state = if item.is_complete() != 0 {
+                DownloadState::Completed
+            } else if item.is_canceled() != 0 {
+                DownloadState::Cancelled
+            } else if item.is_interrupted() != 0 {
+                DownloadState::Interrupted
+            } else if item.is_paused() != 0 {
+                DownloadState::Paused
+            } else {
+                DownloadState::Progressing
+            };
+            if !matches!(state, DownloadState::Progressing | DownloadState::Paused) {
+                DL.with(|m| m.borrow_mut().remove(&id));
+            }
+            crate::emit(Event::DownloadUpdate {
+                id,
+                state,
+                received: item.received_bytes(),
+                total: item.total_bytes(),
+                path: us(&item.full_path()),
+            });
+        }
+    }
+}
+
+// ── Permissions ──────────────────────────────────────────────────────────────
+
+enum Perm {
+    Media(MediaAccessCallback, u32),
+    Prompt(PermissionPromptCallback),
+}
+
+fn media_kinds(bits: u32) -> Vec<&'static str> {
+    let mut v = Vec::new();
+    if bits & 1 != 0 {
+        v.push("microphone");
+    }
+    if bits & 2 != 0 {
+        v.push("camera");
+    }
+    if bits & 12 != 0 {
+        v.push("screen");
+    }
+    v
+}
+
+fn prompt_kinds(bits: u32) -> Vec<&'static str> {
+    const NAMES: &[(u32, &str)] = &[
+        (4, "camera"),
+        (2, "camera"),
+        (4096, "microphone"),
+        (256, "location"),
+        (32768, "notifications"),
+        (16, "clipboard-read"),
+        (16384, "automatic-downloads"),
+        (128, "local-fonts"),
+        (8192, "midi"),
+        (8388608, "window-management"),
+        (16777216, "file-system"),
+        (268435456, "sensors"),
+        (131072, "pointer-lock"),
+        (65536, "keyboard-lock"),
+        (1048576, "storage-access"),
+        (32, "storage-access"),
+        (262144, "protected-media"),
+        (2048, "idle-detection"),
+    ];
+    let mut v: Vec<&'static str> = Vec::new();
+    for (bit, name) in NAMES {
+        if bits & bit != 0 && !v.contains(name) {
+            v.push(name);
+        }
+    }
+    if v.is_empty() && bits != 0 {
+        v.push("other");
+    }
+    v
+}
+
+/// Answer permission request `id`. False when it was already answered.
+pub fn permission_answer(id: u64, allow: bool) -> bool {
+    let Some(p) = PERMS.with(|m| m.borrow_mut().remove(&id)) else { return false };
+    match p {
+        Perm::Media(cb, bits) => {
+            if allow {
+                cb.cont(bits)
+            } else {
+                cb.cancel()
+            }
+        }
+        Perm::Prompt(cb) => {
+            let r = if allow { sys::cef_permission_request_result_t::CEF_PERMISSION_RESULT_ACCEPT } else { sys::cef_permission_request_result_t::CEF_PERMISSION_RESULT_DENY };
+            cb.cont(PermissionRequestResult::from(r));
+        }
+    }
+    true
+}
+
+wrap_permission_handler! {
+    pub(crate) struct Permissions {}
+
+    impl PermissionHandler {
+        fn on_request_media_access_permission(&self, browser: Option<&mut Browser>, _frame: Option<&mut cef::Frame>, origin: Option<&CefString>, requested: u32, callback: Option<&mut MediaAccessCallback>) -> i32 {
+            let (Some(view), Some(cb)) = (view_of(browser), callback) else { return 0 };
+            let id = next_id();
+            PERMS.with(|m| m.borrow_mut().insert(id, Perm::Media(cb.clone(), requested)));
+            crate::emit(Event::Permission { view, id, origin: origin.map(CefString::to_string).unwrap_or_default(), kinds: media_kinds(requested) });
+            1
+        }
+
+        fn on_show_permission_prompt(&self, browser: Option<&mut Browser>, _prompt_id: u64, origin: Option<&CefString>, requested: u32, callback: Option<&mut PermissionPromptCallback>) -> i32 {
+            let (Some(view), Some(cb)) = (view_of(browser), callback) else { return 0 };
+            let id = next_id();
+            PERMS.with(|m| m.borrow_mut().insert(id, Perm::Prompt(cb.clone())));
+            crate::emit(Event::Permission { view, id, origin: origin.map(CefString::to_string).unwrap_or_default(), kinds: prompt_kinds(requested) });
+            1
+        }
+    }
+}
+
+// ── Context menu ─────────────────────────────────────────────────────────────
+
+struct Menu {
+    browser: Browser,
+    frame: Option<cef::Frame>,
+    x: i32,
+    y: i32,
+    link: String,
+    src: String,
+    page: String,
+}
+
+/// The commands a context menu can run, as (name, command id).
+const COMMANDS: &[(&str, i32)] = &[
+    ("undo", 1),
+    ("redo", 2),
+    ("cut", 3),
+    ("copy", 4),
+    ("paste", 5),
+    ("pasteAndMatchStyle", 6),
+    ("selectAll", 7),
+    ("saveLinkAs", 8),
+    ("saveImageAs", 9),
+    ("saveAs", 10),
+    ("inspectElement", 11),
+];
+
+/// Close context menu `id`, running command `cmd` (from its `native` list).
+pub fn context_command(id: u64, cmd: Option<i32>) {
+    let Some(m) = MENUS.with(|x| x.borrow_mut().remove(&id)) else { return };
+    let Some(cmd) = cmd else { return };
+    let frame = m.frame.clone().or_else(|| m.browser.focused_frame()).or_else(|| m.browser.main_frame());
+    let host = m.browser.host();
+    match cmd {
+        1..=7 => {
+            if let Some(f) = frame {
+                match cmd {
+                    1 => f.undo(),
+                    2 => f.redo(),
+                    3 => f.cut(),
+                    4 => f.copy(),
+                    5 => f.paste(),
+                    6 => f.paste_and_match_style(),
+                    _ => f.select_all(),
+                }
+            }
+        }
+        8 | 9 | 10 => {
+            let url = match cmd {
+                8 => &m.link,
+                9 => &m.src,
+                _ => &m.page,
+            };
+            if let Some(h) = host {
+                h.start_download(Some(&s(url)));
+            }
+        }
+        11 => {
+            if let Some(h) = host {
+                h.show_dev_tools(Some(&WindowInfo::default()), None, None, Some(&Point { x: m.x, y: m.y }));
+            }
+        }
+        _ => {}
+    }
+}
+
+wrap_context_menu_handler! {
+    pub(crate) struct Menus {}
+
+    impl ContextMenuHandler {
+        fn on_before_context_menu(&self, browser: Option<&mut Browser>, frame: Option<&mut cef::Frame>, params: Option<&mut ContextMenuParams>, model: Option<&mut MenuModel>) {
+            // The shell draws its own menu; the engine's never shows.
+            if let Some(m) = model {
+                m.clear();
+            }
+            let (Some(b), Some(p)) = (browser, params) else { return };
+            let Some(view) = view_of(Some(&mut b.clone())) else { return };
+            let flags = p.edit_state_flags().as_ref().0 as u32;
+            let media = match *p.media_type().as_ref() {
+                sys::cef_context_menu_media_type_t::CM_MEDIATYPE_IMAGE => "image",
+                sys::cef_context_menu_media_type_t::CM_MEDIATYPE_VIDEO => "video",
+                sys::cef_context_menu_media_type_t::CM_MEDIATYPE_AUDIO => "audio",
+                _ => "",
+            };
+            let opt = |v: String| if v.is_empty() { Value::Null } else { Value::String(v) };
+            let (link, src, page) = (us(&p.link_url()), us(&p.source_url()), us(&p.page_url()));
+            let selection = us(&p.selection_text());
+            let editable = p.is_editable() != 0;
+            let mut native: Vec<Value> = Vec::new();
+            let mut add = |name: &str, on: bool| {
+                if let Some((_, c)) = COMMANDS.iter().find(|(n, _)| *n == name) {
+                    native.push(json!([name, c, on]));
+                }
+            };
+            if editable {
+                add("undo", flags & 1 != 0);
+                add("redo", flags & 2 != 0);
+                add("cut", flags & 4 != 0);
+                add("paste", flags & 16 != 0);
+                add("pasteAndMatchStyle", flags & 16 != 0);
+            }
+            add("copy", flags & 8 != 0);
+            add("selectAll", flags & 64 != 0 || !editable);
+            if !link.is_empty() {
+                add("saveLinkAs", true);
+            }
+            if media == "image" && !src.is_empty() {
+                add("saveImageAs", true);
+            }
+            if link.is_empty() && media.is_empty() && selection.is_empty() && !editable {
+                add("saveAs", true);
+            }
+            add("inspectElement", true);
+            let (x, y) = (p.xcoord(), p.ycoord());
+            let id = next_id();
+            let info = json!({
+                "x": x, "y": y, "media": media, "link": opt(link.clone()), "linkText": Value::Null,
+                "src": opt(src.clone()), "selection": opt(selection), "editable": editable,
+                "page": page, "native": native,
+            });
+            MENUS.with(|m| m.borrow_mut().insert(id, Menu { browser: b.clone(), frame: frame.map(|f| f.clone()), x, y, link, src, page }));
+            crate::emit(Event::ContextMenu { view, id, info });
+        }
+    }
+}
+
+// ── Find ─────────────────────────────────────────────────────────────────────
+
+wrap_find_handler! {
+    pub(crate) struct Finds {}
+
+    impl FindHandler {
+        fn on_find_result(&self, browser: Option<&mut Browser>, _identifier: i32, count: i32, _selection_rect: Option<&cef::Rect>, active: i32, final_update: i32) {
+            if let Some(view) = view_of(browser) {
+                crate::emit(Event::FindResult { view, active, count, done: final_update != 0 });
+            }
+        }
+    }
+}
+
+// ── Navigations ──────────────────────────────────────────────────────────────
+
+/// A main-frame navigation about to start.
+#[derive(Clone, Debug)]
+pub struct Navigation {
+    pub url: String,
+    /// Where the view is now.
+    pub current: String,
+    pub user_gesture: bool,
+    pub redirect: bool,
+}
+
+/// Decides a navigation; `true` cancels it. Runs on the UI thread while CEF
+/// waits, so it must not call back into the shell's state (post instead).
+pub type NavFilter = Box<dyn Fn(&Navigation) -> bool>;
+
+/// Add a filter to `view`'s main-frame navigations.
+pub fn add_navigation_filter(view: ViewId, f: NavFilter) {
+    NAV.with(|n| n.borrow_mut().entry(view).or_default().push(f));
+}
+
+fn navigation_cancelled(view: ViewId, nav: &Navigation) -> bool {
+    NAV.with(|n| n.borrow().get(&view).map(|fs| fs.iter().any(|f| f(nav))).unwrap_or(false))
+}
+
+// ── Network requests ─────────────────────────────────────────────────────────
+
+/// What a request is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resource {
+    MainFrame,
+    SubFrame,
+    Stylesheet,
+    Script,
+    Image,
+    Font,
+    Media,
+    Xhr,
+    Ping,
+    CspReport,
+    Other,
+}
+
+fn resource_of(r: &Request) -> Resource {
+    use sys::cef_resource_type_t as T;
+    match *r.resource_type().as_ref() {
+        T::RT_MAIN_FRAME | T::RT_NAVIGATION_PRELOAD_MAIN_FRAME => Resource::MainFrame,
+        T::RT_SUB_FRAME | T::RT_NAVIGATION_PRELOAD_SUB_FRAME => Resource::SubFrame,
+        T::RT_STYLESHEET => Resource::Stylesheet,
+        T::RT_SCRIPT | T::RT_WORKER | T::RT_SHARED_WORKER | T::RT_SERVICE_WORKER => Resource::Script,
+        T::RT_IMAGE | T::RT_FAVICON => Resource::Image,
+        T::RT_FONT_RESOURCE => Resource::Font,
+        T::RT_MEDIA => Resource::Media,
+        T::RT_XHR => Resource::Xhr,
+        T::RT_PING => Resource::Ping,
+        T::RT_CSP_REPORT => Resource::CspReport,
+        _ => Resource::Other,
+    }
+}
+
+/// One web request, as the shell's filter sees it (on CEF's IO thread).
+#[derive(Clone, Debug)]
+pub struct NetRequest {
+    pub view: Option<ViewId>,
+    pub url: String,
+    pub method: String,
+    pub resource: Resource,
+    /// The view's top-level document.
+    pub top: Option<String>,
+    /// The request headers the filter asked for (see [`crate::Config::request_headers`]).
+    pub headers: Vec<(String, String)>,
+}
+
+/// The filter's answer.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NetDecision {
+    Allow,
+    Block,
+    Redirect(String),
+    /// Set (`Some`) or remove (`None`) request headers.
+    Headers(Vec<(String, Option<String>)>),
+}
+
+pub type RequestFilter = std::sync::Arc<dyn Fn(&NetRequest) -> NetDecision + Send + Sync>;
+
+fn is_web(url: &str) -> bool {
+    url.starts_with("http://") || url.starts_with("https://") || url.starts_with("ws://") || url.starts_with("wss://")
+}
+
+wrap_resource_request_handler! {
+    pub(crate) struct Requests {}
+
+    impl ResourceRequestHandler {
+        fn on_before_resource_load(&self, browser: Option<&mut Browser>, _frame: Option<&mut cef::Frame>, request: Option<&mut Request>, _callback: Option<&mut Callback>) -> ReturnValue {
+            let cont = ReturnValue::from(sys::cef_return_value_t::RV_CONTINUE);
+            let Some(req) = request else { return cont };
+            let Some(filter) = crate::cef_app::shared().request_filter.clone() else { return cont };
+            let url = us(&req.url());
+            if !is_web(&url) {
+                return cont;
+            }
+            let top = browser.as_ref().and_then(|b| b.main_frame()).map(|f| us(&f.url())).filter(|u| is_web(u));
+            let view = view_of(browser);
+            let headers = crate::cef_app::shared()
+                .request_headers
+                .iter()
+                .filter_map(|h| {
+                    let v = us(&req.header_by_name(Some(&s(h))));
+                    (!v.is_empty()).then(|| (h.clone(), v))
+                })
+                .collect();
+            let info = NetRequest { view, url, method: us(&req.method()), resource: resource_of(req), top, headers };
+            match filter(&info) {
+                NetDecision::Allow => cont,
+                NetDecision::Block => ReturnValue::from(sys::cef_return_value_t::RV_CANCEL),
+                NetDecision::Redirect(to) => {
+                    req.set_url(Some(&s(&to)));
+                    cont
+                }
+                NetDecision::Headers(edits) => {
+                    for (name, value) in edits {
+                        match value {
+                            Some(v) => req.set_header_by_name(Some(&s(&name)), Some(&s(&v)), 1),
+                            None => req.set_header_by_name(Some(&s(&name)), Some(&s("")), 1),
+                        }
+                    }
+                    cont
+                }
+            }
+        }
+    }
+}
+
+wrap_request_handler! {
+    pub(crate) struct Browsing {
+        id: ViewId,
+    }
+
+    impl RequestHandler {
+        fn on_before_browse(&self, browser: Option<&mut Browser>, frame: Option<&mut cef::Frame>, request: Option<&mut Request>, user_gesture: i32, is_redirect: i32) -> i32 {
+            let (Some(f), Some(r)) = (frame, request) else { return 0 };
+            if f.is_main() == 0 {
+                return 0;
+            }
+            let current = browser.and_then(|b| b.main_frame()).map(|m| us(&m.url())).unwrap_or_default();
+            let nav = Navigation { url: us(&r.url()), current, user_gesture: user_gesture != 0, redirect: is_redirect != 0 };
+            navigation_cancelled(self.id, &nav) as i32
+        }
+
+        fn resource_request_handler(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut cef::Frame>,
+            _request: Option<&mut Request>,
+            _is_navigation: i32,
+            _is_download: i32,
+            _request_initiator: Option<&CefString>,
+            _disable_default_handling: Option<&mut i32>,
+        ) -> Option<ResourceRequestHandler> {
+            crate::cef_app::shared().request_filter.as_ref().map(|_| Requests::new())
+        }
+
+        fn on_render_process_terminated(&self, _browser: Option<&mut Browser>, _status: TerminationStatus, _error_code: i32, _error_string: Option<&CefString>) {
+            crate::emit(Event::Crashed(self.id));
+        }
+    }
+}

@@ -26,7 +26,7 @@ fn shield_config(store: &mut Store, data_dir: &std::path::Path) -> ShieldConfig 
         privacy_signals: s.get_bool("privacySignals"),
         trim_referrer: s.get_bool("trimReferrer"),
         block_third_party_cookies: s.get_bool("blockThirdPartyCookies"),
-        chromium_version: wry::webview_version().unwrap_or_default(),
+        chromium_version: ns_engine::chromium_version(),
         ..ShieldConfig::default()
     }
 }

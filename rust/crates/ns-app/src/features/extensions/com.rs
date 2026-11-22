@@ -1,17 +1,20 @@
-//! The WebView2 side of extensions: make one profile's installed set match
-//! the registry (`ICoreWebView2Profile7`).
+//! The engine side of extensions.
+//!
+//! The engine loads extensions once, at startup (`--load-extension`), and
+//! nothing else: every other extension — including ones another browser
+//! registered on this machine — stays off (`--disable-extensions-except`).
+//! So an install, removal or switch takes effect on the next launch; the
+//! registry is written at once and read here then.
+
+use std::path::Path;
 
 use serde_json::json;
-use webview2_com::{
-    take_pwstr, BrowserExtensionEnableCompletedHandler, BrowserExtensionRemoveCompletedHandler, Microsoft::Web::WebView2::Win32::*,
-    ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler,
-};
-use windows::core::{Interface, BOOL, HSTRING, PWSTR};
-use wry::{WebView, WebViewExtWindows};
+use sha2::{Digest, Sha256};
 
 use crate::{
     app::{post, Proxy},
     event::UserEvent,
+    view::WebView,
 };
 
 /// One registry entry as the profile should have it.
@@ -19,114 +22,55 @@ use crate::{
 pub struct Wanted {
     pub id: Option<String>,
     pub path: String,
-    pub enabled: bool,
 }
 
-fn profile_of(view: &WebView) -> windows::core::Result<ICoreWebView2Profile7> {
-    unsafe { view.webview().cast::<ICoreWebView2_13>()?.Profile()?.cast::<ICoreWebView2Profile7>() }
+/// The id Chromium gives an unpacked extension loaded from `path`: the
+/// SHA-256 of the absolute path (UTF-16 on Windows, drive letter upper-cased),
+/// its first 16 bytes written with the letters a–p.
+pub fn unpacked_id(path: &str) -> String {
+    let abs = std::path::absolute(path).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| path.to_string());
+    let bytes: Vec<u8> = if cfg!(windows) {
+        let mut s: Vec<u16> = abs.encode_utf16().collect();
+        if s.len() >= 2 && s[1] == b':' as u16 && (b'a' as u16..=b'z' as u16).contains(&s[0]) {
+            s[0] -= 32;
+        }
+        s.iter().flat_map(|c| c.to_le_bytes()).collect()
+    } else {
+        abs.into_bytes()
+    };
+    let hash = Sha256::digest(&bytes);
+    hash[..16].iter().flat_map(|b| [b >> 4, b & 15]).map(|n| (b'a' + n) as char).collect()
 }
 
-unsafe fn ext_id(e: &ICoreWebView2BrowserExtension) -> String {
-    let mut p = PWSTR::null();
-    let _ = e.Id(&mut p);
-    take_pwstr(p)
-}
-
-unsafe fn set_enabled(e: &ICoreWebView2BrowserExtension, on: bool) {
-    let r = e.Enable(
-        on,
-        &BrowserExtensionEnableCompletedHandler::create(Box::new(|hr| {
-            if let Err(err) = hr {
-                log::warn!("extensions: enable: {err}");
-            }
-            Ok(())
-        })),
-    );
-    if let Err(err) = r {
-        log::warn!("extensions: enable: {err}");
+/// Report the engine id of every registry entry that lacks one (the engine
+/// loads it on the next launch under that id).
+pub fn apply(_view: &WebView, wanted: Vec<Wanted>, _removed: Vec<String>, proxy: Proxy) {
+    for w in wanted.iter().filter(|w| w.id.is_none()) {
+        post(&proxy, UserEvent::Feature("extensions", "added".into(), json!({"path": w.path, "id": unpacked_id(&w.path), "name": ""})));
     }
 }
 
-/// Bring the profile of `view` in line with `wanted`: add what is missing,
-/// match each one's enabled state, and remove the ids in `removed` (only
-/// those: the runtime ships extensions of its own, such as its PDF viewer,
-/// which are never ours to touch). Added extensions report their engine id
-/// back as `Feature("extensions", "added")`.
-pub fn apply(view: &WebView, wanted: Vec<Wanted>, removed: Vec<String>, proxy: Proxy) {
-    let profile = match profile_of(view) {
-        Ok(p) => p,
-        Err(e) => {
-            log::warn!("extensions: this runtime cannot host extensions: {e}");
-            return;
-        }
-    };
-    let p2 = profile.clone();
-    let r = unsafe {
-        profile.GetBrowserExtensions(&ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |hr, list| {
-            hr?;
-            let Some(list) = list else { return Ok(()) };
-            let mut count = 0u32;
-            list.Count(&mut count)?;
-            let mut present: Vec<String> = Vec::new();
-            for n in 0..count {
-                let e = list.GetValueAtIndex(n)?;
-                let id = ext_id(&e);
-                match wanted.iter().find(|w| w.id.as_deref() == Some(id.as_str())) {
-                    Some(want) => {
-                        let mut on = BOOL::default();
-                        let _ = e.IsEnabled(&mut on);
-                        if on.as_bool() != want.enabled {
-                            set_enabled(&e, want.enabled);
-                        }
-                        present.push(id);
-                    }
-                    None if removed.contains(&id) => {
-                        let r = e.Remove(&BrowserExtensionRemoveCompletedHandler::create(Box::new(|hr| {
-                            if let Err(err) = hr {
-                                log::warn!("extensions: remove: {err}");
-                            }
-                            Ok(())
-                        })));
-                        if let Err(err) = r {
-                            log::warn!("extensions: remove: {err}");
-                        }
-                    }
-                    None => {}
-                }
-            }
-            for want in wanted.iter().filter(|w| w.id.as_ref().map(|i| !present.contains(i)).unwrap_or(true)) {
-                let (path, enabled, proxy) = (want.path.clone(), want.enabled, proxy.clone());
-                let r = p2.AddBrowserExtension(
-                    &HSTRING::from(want.path.as_str()),
-                    &ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |hr, ext| {
-                        match (hr, ext) {
-                            (Ok(()), Some(e)) => {
-                                let id = ext_id(&e);
-                                let mut name = PWSTR::null();
-                                let _ = e.Name(&mut name);
-                                let name = take_pwstr(name);
-                                if !enabled {
-                                    set_enabled(&e, false);
-                                }
-                                post(&proxy, UserEvent::Feature("extensions", "added".into(), json!({"path": path, "id": id, "name": name})));
-                            }
-                            (Err(err), _) => {
-                                log::warn!("extensions: add {path}: {err}");
-                                post(&proxy, UserEvent::Feature("extensions", "add-failed".into(), json!({"path": path, "error": err.message()})));
-                            }
-                            _ => {}
-                        }
-                        Ok(())
-                    })),
-                );
-                if let Err(err) = r {
-                    log::warn!("extensions: add: {err}");
-                }
-            }
-            Ok(())
-        })))
-    };
-    if let Err(e) = r {
-        log::warn!("extensions: list: {e}");
+/// The engine switches for the registry in `data_dir`: load the enabled
+/// extensions, and only those.
+pub fn startup_switches(data_dir: &Path) -> Vec<(String, Option<String>)> {
+    let list: Vec<super::Ext> = std::fs::read_to_string(data_dir.join("extensions.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let paths: Vec<String> = list.iter().filter(|e| e.enabled && Path::new(&e.path).join("manifest.json").is_file()).map(|e| e.path.clone()).collect();
+    if paths.is_empty() {
+        // (A list naming a missing folder would raise the engine's
+        // load-error dialog; built-in parts such as the PDF viewer stay on.)
+        return vec![("disable-extensions".into(), None)];
+    }
+    let joined = paths.join(",");
+    vec![("load-extension".into(), Some(joined.clone())), ("disable-extensions-except".into(), Some(joined))]
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn unpacked_ids_use_the_letters_a_to_p() {
+        let id = super::unpacked_id(r"C:\ext\demo");
+        assert_eq!(id.len(), 32);
+        assert!(id.bytes().all(|b| (b'a'..=b'p').contains(&b)));
+        assert_eq!(super::unpacked_id(r"c:\ext\demo"), id, "drive letter case does not matter");
     }
 }

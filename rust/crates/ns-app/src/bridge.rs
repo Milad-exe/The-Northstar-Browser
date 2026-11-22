@@ -3,7 +3,6 @@
 use crate::assets;
 
 const SHIM: &str = include_str!("../assets/bridge.js");
-const CHROME_FRAME: &str = include_str!("../assets/chrome-frame.js");
 
 /// Which preload a surface gets — mirrors features/tabs/preload-for-page.js
 /// plus the per-overlay preloads.
@@ -28,18 +27,16 @@ fn wrap(name: &str) -> String {
     // trust decision itself is still the host's (ipc-guard:is-internal).
     let src = src.replace(
         "location.protocol === 'file:'",
-        "(location.protocol === 'file:' || location.origin === 'http://northstar.localhost')",
+        "(location.protocol === 'file:' || location.origin === 'northstar://app')",
     );
     format!(
         "(function(require, process, __dirname){{\ntry {{\n{src}\n}} catch (e) {{ console.error('[preload {name}]', e); }}\n}})(window.__nsBridge.require, window.__nsBridge.process, '/preload');"
     )
 }
 
-/// Init scripts for a surface, in order.
-pub fn scripts(preload: &str, chrome: bool) -> Vec<String> {
-    let mut v = vec![SHIM.to_string(), wrap(preload)];
-    if chrome {
-        v.push(CHROME_FRAME.to_string());
-    }
-    v
+/// The script a surface runs before its page: the shim, then its preload.
+/// (The engine moves and resizes frameless windows from the chrome's
+/// `-webkit-app-region` areas itself, so the chrome needs no frame script.)
+pub fn script(preload: &str) -> String {
+    format!("{SHIM}\n;\n{}", wrap(preload))
 }
