@@ -18,8 +18,6 @@ use std::{
     sync::{atomic::AtomicBool, Arc},
 };
 
-use serde_json::Value;
-
 use crate::{
     app::{App, Target},
     event::UserEvent,
@@ -115,13 +113,6 @@ fn space_of(app: &App, from: &ViewKey) -> String {
         }
     }
     win.workspace.clone()
-}
-
-/// Send to every window's chrome (no internal pages / overlays).
-fn emit_chromes(app: &App, channel: &str, args: &[Value]) {
-    for win in app.windows.values() {
-        win.emit(channel, args);
-    }
 }
 
 /// `bookmarks-changed` to every surface of every window (broadcastBookmarksChanged).

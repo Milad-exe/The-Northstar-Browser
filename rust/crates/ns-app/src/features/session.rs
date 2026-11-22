@@ -175,7 +175,7 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
                 app.ext.session.capturing.remove(&(*w, *i));
             }
         }
-        UserEvent::LoadStarted(ViewKey::Tab(w, i), _) => {
+        UserEvent::LoadStarted(ViewKey::Tab(w, i)) => {
             // A fresh document has no edits yet (its preload re-arms the flag).
             app.ext.session.dirty_pages.remove(&(*w, *i));
         }

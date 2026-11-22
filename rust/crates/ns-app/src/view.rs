@@ -572,8 +572,7 @@ pub fn translate(ev: ne::Event) -> Shell {
                     l.remove(&view);
                 }
             });
-            let url = ne::view_url(view).unwrap_or_default();
-            let ev = if loading { UserEvent::LoadStarted(key.clone(), url) } else { UserEvent::LoadFinished(key.clone(), url) };
+            let ev = if loading { UserEvent::LoadStarted(key.clone()) } else { UserEvent::LoadFinished(key.clone(), ne::view_url(view).unwrap_or_default()) };
             Shell::Events(vec![ev, UserEvent::History(key, can_back, can_forward)])
         }
         other => page_event(other).map(Shell::Event).unwrap_or(Shell::Nothing),

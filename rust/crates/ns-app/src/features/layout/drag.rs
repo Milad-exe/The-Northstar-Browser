@@ -207,10 +207,6 @@ fn sheet_dropped(app: &mut App, w: u32, zone: Option<&str>) {
     }
 }
 
-pub fn sheet_shown(app: &App, w: u32) -> bool {
-    app.overlay_visible(w, SHEET)
-}
-
 // ── Geometry ─────────────────────────────────────────────────────────────────
 
 /// Where a window-local point sits in the page card, as fractions.

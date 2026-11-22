@@ -96,7 +96,7 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
         UserEvent::Shortcut(from, chord) if crate::shortcuts::action_for(chord) == Some("find") => {
             find::open(app, from.window());
         }
-        UserEvent::LoadStarted(key @ ViewKey::Tab(..), _) => perms::on_navigate(app, key),
+        UserEvent::LoadStarted(key @ ViewKey::Tab(..)) => perms::on_navigate(app, key),
         UserEvent::LoadFinished(ViewKey::Overlay(w, name), _) if name == "siteinfo" => siteinfo::on_loaded(app, *w),
         _ => {}
     }
