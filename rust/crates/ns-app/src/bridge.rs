@@ -82,6 +82,23 @@ pub fn card_script(selector: &str) -> String {
     )
 }
 
+/// A tab's script: its preload, then the page scripts every web page runs
+/// (the Electron build's session preloads): the browser's JS surface, cosmetic
+/// ad hiding and, in private tabs, fingerprint hardening. Each skips the
+/// app's own pages itself.
+pub fn tab_script(preload: &str, private: bool) -> String {
+    let mut s = script(preload);
+    let mut extra = vec!["chrome-spoof.js", "ad-block-cosmetic.js"];
+    if private {
+        extra.push("private-hardening.js");
+    }
+    for name in extra {
+        s.push_str("\n;\n");
+        s.push_str(&wrap(name));
+    }
+    s
+}
+
 /// The script a surface runs before its page: the shim, then its preload.
 /// (The engine moves and resizes frameless windows from the chrome's
 /// `-webkit-app-region` areas itself, so the chrome needs no frame script.)

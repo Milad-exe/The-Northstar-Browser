@@ -151,6 +151,12 @@ impl SitePermissions {
         !site.is_empty() && self.sites_off.get(site).is_some_and(crate::settings::truthy)
     }
 
+    /// The sites with protections off.
+    pub fn sites_off(&mut self) -> Vec<String> {
+        self.load();
+        self.sites_off.iter().filter(|(_, v)| crate::settings::truthy(v)).map(|(k, _)| k.clone()).collect()
+    }
+
     pub fn has_any_protection_off(&mut self) -> bool {
         self.load();
         if self.any_off.is_none() {

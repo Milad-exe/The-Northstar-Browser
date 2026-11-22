@@ -141,7 +141,7 @@ impl App {
                 key,
                 url,
                 bounds,
-                preload: bridge::script(o.preload),
+                preload: if matches!(key, ViewKey::Tab(..)) { bridge::tab_script(o.preload, o.private) } else { bridge::script(o.preload) },
                 chrome: o.chrome,
                 page: o.page,
                 private: o.private,

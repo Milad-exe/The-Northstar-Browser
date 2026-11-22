@@ -372,7 +372,10 @@ wrap_request_context_handler! {
     }
 
     impl RequestContextHandler {
-        fn on_request_context_initialized(&self, _ctx: Option<&mut RequestContext>) {
+        fn on_request_context_initialized(&self, ctx: Option<&mut RequestContext>) {
+            if let Some(c) = ctx {
+                crate::spell::apply(c);
+            }
             let waiting = CONTEXTS.with(|c| {
                 let mut c = c.borrow_mut();
                 match c.get_mut(&self.key) {
@@ -820,7 +823,15 @@ pub fn raise(id: ViewId) {
     }
 }
 
-fn browser_of(id: ViewId) -> Option<Browser> {
+/// Run `f` on every profile's (and the private) request context.
+pub(crate) fn each_context(f: impl Fn(&RequestContext)) {
+    let all: Vec<RequestContext> = CONTEXTS.with(|c| c.borrow().values().map(|x| x.ctx.clone()).collect());
+    for c in &all {
+        f(c);
+    }
+}
+
+pub(crate) fn browser_of(id: ViewId) -> Option<Browser> {
     VIEWS.with(|v| v.borrow().get(&id).and_then(|r| r.browser.clone()))
 }
 
@@ -1166,6 +1177,11 @@ wrap_keyboard_handler! {
     impl KeyboardHandler {
         fn on_pre_key_event(&self, _browser: Option<&mut Browser>, event: Option<&KeyEvent>, _os_event: OsEvent<'_>, _is_keyboard_shortcut: Option<&mut i32>) -> i32 {
             let Some(e) = event else { return 0 };
+            const VK_MENU: i32 = 0x12;
+            if e.type_ == KeyEventType::KEYUP && e.windows_key_code == VK_MENU {
+                crate::emit(Event::AltReleased(self.id));
+                return 0;
+            }
             if e.type_ != KeyEventType::RAWKEYDOWN {
                 return 0;
             }

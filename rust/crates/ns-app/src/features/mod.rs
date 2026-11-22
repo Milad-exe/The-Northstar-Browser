@@ -16,6 +16,7 @@
 //! - `extensions` — Chrome extensions in the web profiles (no toolbar host)
 //! - `reading` — glance previews, reader view, picture-in-picture
 //! - `layout`  — split view, tabs moving between windows, the side panel
+//! - `tools`   — cosmetic ad hiding, Save page as, spell check, the Alt menu bar, clearing site data
 
 pub mod extensions;
 pub mod focus;
@@ -29,6 +30,7 @@ pub mod peek;
 pub mod reading;
 pub mod resize;
 pub mod session;
+pub mod tools;
 pub mod update;
 
 use crate::{
@@ -52,11 +54,14 @@ pub struct Ext {
     pub resize: resize::State,
     pub extensions: extensions::State,
     pub layout: layout::State,
+    pub tools: tools::State,
 }
 
 pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
-    // Focus and mini go first: they observe `settings-set` without answering it.
+    // Layout, tools, focus and mini go first: they observe `settings-set`
+    // without answering it, and tools takes picks of the menu bar's own menus.
     layout::route(app, target, call)
+        .or_else(|| tools::route(app, target, call))
         .or_else(|| peek::route(app, target, call))
         .or_else(|| resize::route(app, target, call))
         .or_else(|| extensions::route(app, target, call))
@@ -85,6 +90,7 @@ pub fn on_event(app: &mut App, target: &Target, ev: &UserEvent) {
     resize::on_event(app, target, ev);
     extensions::on_event(app, target, ev);
     layout::on_event(app, target, ev);
+    tools::on_event(app, target, ev);
 }
 
 /// After the shell has handled any event or IPC call.
@@ -114,6 +120,7 @@ pub fn on_window_ready(app: &mut App, target: &Target, w: u32) {
     looks::on_window_ready(app, target, w);
     library::on_window_ready(app, target, w);
     panels::on_window_ready(app, target, w);
+    tools::on_window_ready(app, target, w);
 }
 
 pub fn on_tick(app: &mut App, target: &Target) {
@@ -124,6 +131,7 @@ pub fn on_tick(app: &mut App, target: &Target) {
     mini::on_tick(app, target);
     update::on_tick(app, target);
     reading::on_tick(app, target);
+    tools::on_tick(app, target);
 }
 
 pub fn on_quit(app: &mut App) {

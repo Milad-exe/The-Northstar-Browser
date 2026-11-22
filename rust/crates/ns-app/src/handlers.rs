@@ -20,7 +20,7 @@ const PUBLIC: &[&str] = &[
     "hovercard:show", "hovercard:hide", "log:write",
     // An extension's popup page closing itself when it loses focus, and
     // reporting its size (features/extensions/toolbar.rs).
-    "extensions-close-action-popup", "extensions-popup-size",
+    "extensions-close-action-popup", "extensions-popup-size", "cosmetic-filter-state",
 ];
 
 pub fn route(app: &mut App, target: &Target, call: &Call) -> Reply {
@@ -133,7 +133,6 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
             }
             Ok(Value::Null)
         }
-        "chrome-menu-open" | "chrome-menu-close" => Ok(Value::Null),
         "page:focus" => with_win(app, w, |win| {
             if let Some(v) = win.active.and_then(|a| win.tabs.get(&a)).and_then(|t| t.view.as_ref()) {
                 let _ = v.focus();
@@ -330,7 +329,7 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
         }
         "essentials:list" => Ok(json!([])),
         "folders:list" => Ok(app.folders_payload(w)),
-        "containers:listNamed" | "containers:profiles" | "notices:pending" | "menubar:labels"
+        "containers:listNamed" | "containers:profiles" | "notices:pending"
         | "downloads-get" | "bookmarks-get" | "history-get" | "history-search" | "passwords-get-for-origin"
         | "extensions-list" | "devtools-panels-list" => Ok(json!([])),
         "bookmarks-has" => Ok(json!(false)),
@@ -356,7 +355,7 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
             Ok(Value::Null)
         }
         "link-preconnect" | "page:scroll" | "page-dirty" | "page-pip" | "passwords-offer" | "omnibox-preconnect"
-        | "hovercard:show" | "hovercard:hide" | "suggestions-warm" | "menubar:state" | "notice-dismissed"
+        | "hovercard:show" | "hovercard:hide"
         | "folder-dropdown-close" | "overlay:leave-done" => Ok(Value::Null),
 
         // ── App menu overlay ─────────────────────────────────────────────────

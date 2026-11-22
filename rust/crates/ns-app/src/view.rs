@@ -500,6 +500,11 @@ pub fn translate(ev: ne::Event) -> Shell {
         E::Key(view, k) => {
             let Some((key, mode)) = VIEWS.with(|v| v.borrow().get(&view).map(|r| (r.key.clone(), r.keys))) else { return Shell::Nothing };
             let c = chord(k);
+            // The Alt menu bar: Alt taps, F10, and keys while it is open.
+            if mode != Keys::None && crate::features::tools::menubar::key(&key, &c) {
+                ne::set_key_handled();
+                return Shell::Nothing;
+            }
             let take = match mode {
                 Keys::None => false,
                 Keys::Shortcuts => crate::shortcuts::action_for(&c).is_some(),
@@ -509,6 +514,12 @@ pub fn translate(ev: ne::Event) -> Shell {
                 // Claimed now (the engine is waiting); acted on next turn.
                 ne::set_key_handled();
                 ne::wake(Box::new(UserEvent::Shortcut(key, c)));
+            }
+            Shell::Nothing
+        }
+        E::AltReleased(view) => {
+            if let Some(key) = key_of(view) {
+                crate::features::tools::menubar::alt_released(&key);
             }
             Shell::Nothing
         }

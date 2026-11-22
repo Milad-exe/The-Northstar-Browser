@@ -1,0 +1,103 @@
+//! Feature area: tools — smaller browser features with no area of their own.
+//!
+//! - `cosmetic`  — cosmetic ad hiding in web tabs (`cosmetic-filter-state`)
+//! - `save_page` — the app menu's "Save page as…"
+//! - `spell`     — spell check languages and the custom dictionary
+//! - `menubar`   — the Alt menu bar's menus
+//! - `clear`     — clearing cache, cookies and site data in the engine
+//!
+//! And three small channels: a dismissed notice is remembered
+//! (`notice-dismissed`), the omnibox's suggestions panel is made ahead of the
+//! first keystroke (`suggestions-warm`), and a press on the page closes the
+//! chrome's own open menus (`chrome-menu-open` / `-close`).
+//!
+//! Two channels of the Electron build are answered as unavailable:
+//! `google-login` (an OAuth sign-in nothing in the UI calls, which the
+//! provider refuses in embedded browsers) and `devtools-panel-open` (DevTools
+//! extension panels need the DevTools frontend's extension host, which an
+//! embedded engine does not run; `devtools-panels-list` lists none).
+
+pub mod clear;
+pub mod cosmetic;
+pub mod menubar;
+pub mod save_page;
+pub mod spell;
+
+use serde_json::{json, Value};
+
+use crate::{
+    app::{App, Target},
+    event::UserEvent,
+    ipc::{Call, Reply, ViewKey},
+};
+
+#[derive(Default)]
+pub struct State {
+    pub menubar: menubar::State,
+    pub spell: spell::State,
+    /// Windows whose chrome has a menu of its own open.
+    pub chrome_menu: std::collections::HashSet<u32>,
+}
+
+pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
+    match call.channel.as_str() {
+        "google-login" => return Some(Ok(json!({"success": false, "error": "not available in this build"}))),
+        "devtools-panel-open" => return Some(Ok(json!({"ok": false, "error": "DevTools extension panels are not available"}))),
+        "notice-dismissed" => {
+            let id: String = call.str(0).chars().take(40).collect();
+            let mut seen: Vec<Value> = app.state.get("dismissedNotices").as_array().cloned().unwrap_or_default();
+            if !id.is_empty() && !seen.iter().any(|v| v.as_str() == Some(id.as_str())) {
+                seen.push(json!(id));
+                app.state.set("dismissedNotices", Value::Array(seen));
+            }
+            return Some(Ok(Value::Null));
+        }
+        "suggestions-warm" => return Some(Ok(json!(app.ensure_overlay(call.from.window(), "suggestions")))),
+        "chrome-menu-open" | "chrome-menu-close" => {
+            let w = call.from.window();
+            if call.channel == "chrome-menu-open" {
+                app.ext.tools.chrome_menu.insert(w);
+            } else {
+                app.ext.tools.chrome_menu.remove(&w);
+            }
+            return Some(Ok(Value::Null));
+        }
+        // Observed, not answered: the shell's own arm also runs.
+        "content-view-click" => {
+            let w = call.from.window();
+            if app.ext.tools.chrome_menu.remove(&w) {
+                if let Some(win) = app.windows.get(&w) {
+                    win.emit("close-chrome-menus", &[]);
+                }
+            }
+        }
+        _ => {}
+    }
+    cosmetic::route(app, call)
+        .or_else(|| save_page::route(app, call))
+        .or_else(|| spell::route(app, call))
+        .or_else(|| menubar::route(app, target, call))
+}
+
+pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
+    match ev {
+        UserEvent::Feature("tools", kind, d) => match kind.as_str() {
+            "page-saved" => {
+                let id = d["id"].as_u64().unwrap_or(0);
+                app.answer(id, Value::Bool(d["ok"].as_bool().unwrap_or(false)));
+            }
+            "menubar" => menubar::on_feature(app, d),
+            other => log::debug!("tools: unknown event {other}"),
+        },
+        UserEvent::LoadFinished(key @ ViewKey::Tab(..), _) => spell::on_tab_loaded(app, key),
+        _ => {}
+    }
+}
+
+pub fn on_window_ready(app: &mut App, _target: &Target, _w: u32) {
+    spell::on_window_ready(app);
+}
+
+pub fn on_tick(app: &mut App, _target: &Target) {
+    menubar::on_tick(app);
+}

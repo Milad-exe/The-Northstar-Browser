@@ -108,6 +108,9 @@ wrap_browser_process_handler! {
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
             crate::scheme::register_on(request_context_get_global_context());
+            if let Some(g) = request_context_get_global_context() {
+                crate::spell::apply(&g);
+            }
             crate::emit(Event::Ready);
         }
     }

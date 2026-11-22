@@ -63,6 +63,8 @@ pub fn on_request(app: &mut App, d: &Value) {
         can_back: tab.can_back,
         can_forward: tab.can_forward,
         engine_name: engine.name,
+        misspelled: str_opt(&d["misspelled"]),
+        suggestions: d["suggestions"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
     };
     let rows = menu_rows::build(&t, |n| native.iter().find(|(x, _, _)| x == n).map(|(_, _, e)| *e));
     if rows.is_empty() {
@@ -137,9 +139,22 @@ fn run(app: &mut App, target: &Loop, w: u32, owner: Owner, act: Act) {
         com::menu_finish(owner.id, cmd);
         return;
     }
+    match &act {
+        Act::Respell(word) => {
+            ns_engine::context_spelling(owner.id, Some(word));
+            return;
+        }
+        Act::AddToDictionary(word) => {
+            // Into every space's dictionary, not only this tab's (features/spellcheck.js).
+            ns_engine::context_spelling(owner.id, None);
+            crate::features::tools::spell::add_word(app, word);
+            return;
+        }
+        _ => {}
+    }
     com::menu_finish(owner.id, None);
     match act {
-        Act::Native(_) => {}
+        Act::Native(_) | Act::Respell(_) | Act::AddToDictionary(_) | Act::Inert => {}
         Act::HistoryIndex(ix) => {
             crate::features::nav::go_to_index(app, w, tab, ix);
         }
