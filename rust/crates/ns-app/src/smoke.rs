@@ -12,7 +12,8 @@ use crate::{
     ipc::{Call, Kind, ViewKey},
 };
 
-mod safety;
+pub(crate) mod links;
+pub(crate) mod safety;
 
 pub struct Smoke {
     pub failures: Vec<String>,
@@ -882,6 +883,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         }
         n @ 60..=99 => return layout_step(app, target, smoke, w, n),
         n @ 100..=119 => return tools_step(app, target, smoke, w, n),
+        n if n >= links::FIRST => return links::step(app, target, smoke, n),
         n if n >= safety::FIRST => return safety::step(app, target, smoke, n),
         _ => return Some(1),
     }
