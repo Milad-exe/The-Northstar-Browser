@@ -1363,6 +1363,7 @@ wrap_display_handler! {
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
             // A page popup's title bar shows its origin, never the page's own title.
             if crate::webpopup::is_popup(self.id) {
+                crate::webpopup::titled(self.id, &title.map(CefString::to_string).unwrap_or_default());
                 return;
             }
             crate::emit(Event::Title(self.id, title.map(CefString::to_string).unwrap_or_default()));
@@ -1475,8 +1476,9 @@ wrap_life_span_handler! {
                 Some(std::mem::take(&mut r.queued))
             });
             place_native(self.id);
-            #[cfg(windows)]
             if crate::webpopup::is_popup(self.id) {
+                crate::webpopup::browser_created(self.id, b);
+                #[cfg(windows)]
                 crate::webpopup::native_created(self.id, b);
             }
             // A focus asked for before the browser existed is stale if a menu
@@ -1615,6 +1617,10 @@ wrap_keyboard_handler! {
             }
             let m = e.modifiers;
             let key = Key { ctrl: m & 4 != 0, shift: m & 2 != 0, alt: m & 8 != 0, vk: e.windows_key_code as u32 };
+            // A page popup is not the shell's: its few browser keys are the engine's.
+            if crate::webpopup::is_popup(self.id) {
+                return crate::webpopup::key(self.id, &key) as i32;
+            }
             crate::deliver_key_now(Event::Key(self.id, key)) as i32
         }
     }

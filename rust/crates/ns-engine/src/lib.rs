@@ -42,7 +42,7 @@ mod watchdog;
 mod webpopup;
 
 pub use popup::{close_popup, create_popup, popup_active, popup_handle, window_active};
-pub use webpopup::page_popups;
+pub use webpopup::{page_popup_key, page_popups};
 
 use std::{cell::RefCell, collections::VecDeque, path::PathBuf, sync::Arc};
 
@@ -172,6 +172,12 @@ pub enum Event {
     /// A main-frame load failed (`code` is Chromium's net error, e.g. -105;
     /// `error` its name, e.g. `ERR_NAME_NOT_RESOLVED`).
     LoadError { view: ViewId, code: i32, error: String, url: String },
+    /// A page popup committed `url` (and later learned its `title`): a visit
+    /// for history, credited to `opener`, the view at the root of its chain
+    /// of openers.
+    PopupVisit { opener: ViewId, url: String, title: Option<String> },
+    /// Text to put on the clipboard (a page popup's "Copy address").
+    CopyText(String),
     /// The app was launched again with the same data directory: the second
     /// launch's command line (without the program), handed to this one.
     Relaunch(Vec<String>),

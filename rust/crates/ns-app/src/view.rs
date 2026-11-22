@@ -621,6 +621,17 @@ fn page_event(ev: ne::Event) -> Option<UserEvent> {
             Some(UserEvent::Feature("safety", "load-error".into(), json!({"w": w, "i": i, "code": code, "error": error, "url": url})))
         }
         E::Relaunch(args) => Some(UserEvent::Relaunch(args)),
+        // A page popup's visit counts for the tab that opened it.
+        E::PopupVisit { opener, url, title } => {
+            let (w, i) = tab_of(Some(opener))?;
+            Some(UserEvent::Feature("library", "popup-visit".into(), json!({"w": w, "i": i, "url": url, "title": title})))
+        }
+        E::CopyText(text) => {
+            if !crate::os::clipboard_write(&text) {
+                log::warn!("view: the address was not copied");
+            }
+            None
+        }
         E::Crashed(v) => Some(UserEvent::ProcessFailed(key_of(v)?)),
         E::DownloadStart { view, id, url, suggested, mime: _, total } => {
             let (w, i) = tab_of(view).unwrap_or((0, 0));
