@@ -1350,6 +1350,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ns-setup"
+version = "1.2.2"
+dependencies = [
+ "windows",
+ "windows-core",
+ "zip",
+]
+
+[[package]]
 name = "ns-shield"
 version = "1.2.2"
 dependencies = [

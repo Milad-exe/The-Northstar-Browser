@@ -3,6 +3,8 @@
 #   rust/dist/Northstar/resources/{renderer,locales,icons,preload}  (DOMPurify is built in)
 #   rust/dist/Northstar-native-win-x64.zip (+ .sha256)  — the release assets the
 #   built-in updater looks for (ns-app/src/features/update.rs)
+#   rust/dist/Northstar-Setup-x64.exe  — the installer: ns-setup with that zip
+#   appended (per user, no administrator prompt; see crates/ns-setup)
 # The exe finds its UI in resources/ next to itself (see ns-app/src/assets.rs).
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = Split-Path -Parent $here
@@ -10,7 +12,7 @@ $repo = Split-Path -Parent $here
 Push-Location $here
 try {
     # Cargo reports progress on stderr; let it through as plain output.
-    & $cargo build --release -p ns-app 2>&1 | ForEach-Object { "$_" }
+    & $cargo build --release -p ns-app -p ns-setup 2>&1 | ForEach-Object { "$_" }
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
     $ErrorActionPreference = 'Stop'
     $out = Join-Path $here 'dist\Northstar'
@@ -34,5 +36,21 @@ try {
     $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
     Set-Content -Encoding ascii -NoNewline -Path "$zip.sha256" -Value "$hash  Northstar-native-win-x64.zip"
     Write-Host "Release assets: $zip (+ .sha256)"
+    # The installer: the setup program, the package, then its length and tag
+    # (crates/ns-setup/src/payload.rs).
+    $setup = Join-Path $here 'dist\Northstar-Setup-x64.exe'
+    $program = [IO.File]::ReadAllBytes((Join-Path $here 'target\release\northstar-setup.exe'))
+    $package = [IO.File]::ReadAllBytes($zip)
+    $stream = [IO.File]::Create($setup)
+    try {
+        $stream.Write($program, 0, $program.Length)
+        $stream.Write($package, 0, $package.Length)
+        $len = [BitConverter]::GetBytes([UInt64]$package.Length)
+        $stream.Write($len, 0, 8)
+        $tag = [Text.Encoding]::ASCII.GetBytes('NSSETUP1')
+        $stream.Write($tag, 0, 8)
+    }
+    finally { $stream.Dispose() }
+    Write-Host "Installer: $setup"
 }
 finally { Pop-Location }

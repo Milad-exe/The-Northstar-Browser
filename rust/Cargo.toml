@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*"]
 # Plain `cargo build` / `cargo test` leave out the CEF spike: building CEF needs
 # CMake + Ninja and a ~600 MB download (see cef-dev.ps1).
-default-members = ["crates/ns-core", "crates/ns-theme", "crates/ns-store", "crates/ns-shield"]
+default-members = ["crates/ns-core", "crates/ns-theme", "crates/ns-store", "crates/ns-shield", "crates/ns-setup"]
 
 [workspace.package]
 version = "1.2.2"
