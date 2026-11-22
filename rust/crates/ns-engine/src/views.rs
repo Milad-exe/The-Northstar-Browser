@@ -89,6 +89,9 @@ thread_local! {
     /// asked to quit once they are all gone.
     static LIVE: Cell<usize> = const { Cell::new(0) };
     static QUIT_PENDING: Cell<bool> = const { Cell::new(false) };
+    /// When each view last took the keyboard focus (a sequence number).
+    static FOCUSED: RefCell<HashMap<ViewId, u64>> = RefCell::new(HashMap::new());
+    static FOCUS_SEQ: Cell<u64> = const { Cell::new(0) };
     /// The app icon last given to a window (page popups wear it too).
     static ICON: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
     /// DevTools-protocol message id → (view, the shell's request id, is eval).
@@ -727,6 +730,7 @@ pub fn destroy_view(id: ViewId) {
     log::debug!("engine: destroy view {}", id.0);
     crate::page::forget_view(id);
     crate::watchdog::reset(id);
+    FOCUSED.with(|f| f.borrow_mut().remove(&id));
     // A browser in a Views layout closes by leaving it: once the view is out
     // of the window and nothing holds it, CEF destroys the browser (no
     // DoClose). CloseBrowser would instead close whatever widget holds it —
@@ -785,6 +789,15 @@ pub(crate) fn visible_pages() -> Vec<ViewId> {
             })
             .map(|(id, _)| *id)
             .collect()
+    })
+}
+
+/// Of `views`, the one that last had the keyboard focus (the surface an
+/// Edit menu command is for); `None` when none of them has had it.
+pub fn last_focused(views: &[ViewId]) -> Option<ViewId> {
+    FOCUSED.with(|f| {
+        let f = f.borrow();
+        views.iter().filter_map(|v| f.get(v).map(|s| (*s, *v))).max().map(|(_, v)| v)
     })
 }
 
@@ -1634,6 +1647,22 @@ wrap_keyboard_handler! {
     }
 }
 
+wrap_focus_handler! {
+    struct Focus {
+        id: ViewId,
+    }
+
+    impl FocusHandler {
+        fn on_got_focus(&self, _browser: Option<&mut Browser>) {
+            let seq = FOCUS_SEQ.with(|s| {
+                s.set(s.get() + 1);
+                s.get()
+            });
+            FOCUSED.with(|f| f.borrow_mut().insert(self.id, seq));
+        }
+    }
+}
+
 wrap_drag_handler! {
     struct Drags {
         win: WinId,
@@ -1672,6 +1701,10 @@ wrap_client! {
 
         fn keyboard_handler(&self) -> Option<KeyboardHandler> {
             Some(Keys::new(self.id))
+        }
+
+        fn focus_handler(&self) -> Option<FocusHandler> {
+            Some(Focus::new(self.id))
         }
 
 

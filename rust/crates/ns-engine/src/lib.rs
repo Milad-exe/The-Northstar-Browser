@@ -57,7 +57,7 @@ pub use views::{
     activate_window, close_window, create_view, create_window, create_window_at, destroy_view, dev_tools, devtools_method, eval, eval_with_gesture,
     eval_with_result, find, focus, go_back, go_forward, is_fullscreen, is_maximized, is_minimized, load_url, maximize_toggle, minimize, move_view, native_handle,
     page_is_rounded, print, raise, set_corner_radius, raise_window, reload, scale_factor, set_bounds, set_clip, set_fullscreen, set_icon_png, set_muted, set_title, set_visible, set_window_bounds, set_zoom, start_download, stop,
-    stop_finding, view_bounds, view_url, window_bounds, window_origin, window_size, window_title, forget_private, forget_profile, private_sessions, ShowAs,
+    stop_finding, view_bounds, view_url, window_bounds, window_origin, window_size, window_title, forget_private, forget_profile, last_focused, private_sessions, ShowAs,
 };
 
 /// A browser window.

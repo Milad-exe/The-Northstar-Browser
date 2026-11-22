@@ -1,11 +1,12 @@
 //! Smoke steps for smaller behaviours: the default-browser offer, one
-//! prompt for camera and microphone together, a dropped container's folder.
+//! prompt for camera and microphone together, a dropped container's folder,
+//! the menu bar's Edit commands following the focus.
 
 use std::cell::RefCell;
 
 use serde_json::{json, Value};
 
-use super::{call, finish, schedule, Smoke};
+use super::{call, finish, probe, probe_value, schedule, Smoke};
 use crate::{
     app::{App, Target},
     event::UserEvent,
@@ -23,6 +24,8 @@ const STAND_IN: &str = "NORTHSTAR_DEFAULT_BROWSER";
 struct Run {
     /// The container dropped by the GC.
     jar: String,
+    /// The active tab's view, focused for the Edit menu check.
+    tab_view: Option<ns_engine::ViewId>,
 }
 
 thread_local! {
@@ -31,6 +34,14 @@ thread_local! {
 
 fn jar_dir(app: &App, id: &str) -> std::path::PathBuf {
     app.state.data_dir.join("engine").join(features::session::container_profile(id))
+}
+
+/// Pick `label` from the menu bar's Edit menu.
+fn pick_edit(app: &mut App, target: &Target, w: u32, label: &str) {
+    let ix = features::tools::menubar::menu(1, &[], "").iter().position(|i| i.label == label).unwrap_or(0);
+    call(app, target, w, "menubar:open", vec![json!(1), json!({"left": 40, "right": 80, "top": 0, "bottom": 30})]);
+    let c = Call { from: ViewKey::Overlay(w, "ctxmenu".into()), kind: Kind::Invoke, channel: "ctxmenu:pick".into(), args: vec![json!([ix])], trusted: true };
+    let _ = handlers::route(app, target, &c);
 }
 
 fn notices(app: &mut App, target: &Target, w: u32) -> Value {
@@ -98,6 +109,41 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let id = RUN.with(|r| r.borrow().jar.clone());
             let dir = jar_dir(app, &id);
             smoke.check("a dropped container's folder is deleted", !dir.exists(), dir.display());
+            // ── Menu bar Edit commands follow the focus ──────────────────────
+            // Text in the address bar, caret at its end, and the chrome focused.
+            probe(app, w, "omnibox-ready", "(() => { const s = document.getElementById('searchBar'); s.focus(); s.value = 'select me'; s.setSelectionRange(9, 9); return true; })()");
+            if let Some(win) = app.windows.get(&w) {
+                let _ = win.chrome.focus();
+            }
+            schedule(app, 504, 800);
+        }
+        504 => {
+            let chrome = app.windows.get(&w).map(|x| x.chrome.id());
+            let target_view = features::tools::menubar::edit_target(app, w);
+            smoke.check("the chrome is the Edit menu's target once it has the focus", target_view.is_some() && target_view == chrome, format!("{target_view:?} {chrome:?}"));
+            pick_edit(app, target, w, "Select All");
+            schedule(app, 505, 600);
+        }
+        505 => {
+            probe(app, w, "omnibox-selection", "(() => { const s = document.getElementById('searchBar'); return [s.selectionStart, s.selectionEnd, s.value.length]; })()");
+            schedule(app, 506, 600);
+        }
+        506 => {
+            let sel = probe_value(smoke, "omnibox-selection").cloned().unwrap_or_default();
+            smoke.check("Edit > Select All selects the address bar's text", sel[0] == json!(0) && sel[2].as_u64().unwrap_or(0) > 0 && sel[1] == sel[2], &sel);
+            probe(app, w, "omnibox-clear", "(() => { const s = document.getElementById('searchBar'); s.value = ''; s.blur(); return true; })()");
+            // Back in the page: the page is the target.
+            let tab = app.windows.get(&w).and_then(|x| x.active.and_then(|a| x.tabs.get(&a))).and_then(|t| t.view.as_ref()).map(|v| v.id());
+            if let Some(v) = app.windows.get(&w).and_then(|x| x.active.and_then(|a| x.tabs.get(&a))).and_then(|t| t.view.as_ref()) {
+                let _ = v.focus();
+            }
+            RUN.with(|r| r.borrow_mut().tab_view = tab);
+            schedule(app, 507, 800);
+        }
+        507 => {
+            let tab = RUN.with(|r| r.borrow().tab_view);
+            let target_view = features::tools::menubar::edit_target(app, w);
+            smoke.check("and the page once it has the focus again", tab.is_some() && target_view == tab, format!("{target_view:?} {tab:?}"));
             return finish(smoke);
         }
         _ => return Some(1),
