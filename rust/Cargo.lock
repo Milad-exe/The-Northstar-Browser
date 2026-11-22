@@ -1346,6 +1346,7 @@ dependencies = [
  "log",
  "png",
  "serde_json",
+ "url",
  "windows",
 ]
 

@@ -10,6 +10,7 @@ description = "The browser engine the Northstar shell runs on: CEF (Chromium) be
 cef = "156"
 serde_json.workspace = true
 log.workspace = true
+url.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dwm"] }

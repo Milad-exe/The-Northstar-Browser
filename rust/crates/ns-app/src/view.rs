@@ -15,7 +15,7 @@ use ns_engine::{self as ne, Placement, ViewId, WinId};
 use serde_json::Value;
 
 use crate::{
-    event::{Chord, UserEvent},
+    event::{Chord, OpenIn, UserEvent},
     ipc::{Call, Kind, Responder, ViewKey},
     window::Bounds,
 };
@@ -370,6 +370,15 @@ impl Window {
         ne::set_icon_png(self.id, png);
     }
 
+    pub fn set_title(&self, title: &str) {
+        ne::set_title(self.id, title);
+    }
+
+    pub fn title(&self) -> String {
+        ne::window_title(self.id)
+    }
+
+
     /// The client area's top-left on screen, in device pixels.
     pub fn inner_position(&self) -> Result<Position> {
         let (x, y) = ne::window_origin(self.id);
@@ -550,7 +559,19 @@ fn page_event(ev: ne::Event) -> Option<UserEvent> {
         }
         E::Fullscreen(v, on) => Some(UserEvent::Fullscreen(key_of(v)?, on)),
         E::Audio(v, on) => Some(UserEvent::Audio(key_of(v)?, on)),
-        E::NewWindow(v, url) => Some(UserEvent::NewWindow(key_of(v)?, url)),
+        E::NewWindow(v, url, open) => {
+            let open = match open {
+                ne::OpenAs::ForegroundTab => OpenIn::Foreground,
+                ne::OpenAs::BackgroundTab => OpenIn::Background,
+                ne::OpenAs::Window => OpenIn::Window,
+            };
+            Some(UserEvent::NewWindow(key_of(v)?, url, open))
+        }
+        E::LoadError { view, code, error, url } => {
+            let (w, i) = tab_of(Some(view))?;
+            Some(UserEvent::Feature("safety", "load-error".into(), json!({"w": w, "i": i, "code": code, "error": error, "url": url})))
+        }
+        E::Relaunch(args) => Some(UserEvent::Relaunch(args)),
         E::Crashed(v) => Some(UserEvent::ProcessFailed(key_of(v)?)),
         E::DownloadStart { view, id, url, suggested, mime: _, total } => {
             let (w, i) = tab_of(view).unwrap_or((0, 0));
@@ -586,7 +607,11 @@ fn page_event(ev: ne::Event) -> Option<UserEvent> {
             }
         }
         E::Permission { view, id, origin, kinds } => {
-            let (w, i) = tab_of(Some(view))?;
+            // Only a tab can show the prompt (a page popup cannot): refused.
+            let Some((w, i)) = tab_of(Some(view)) else {
+                ne::permission_answer(id, false);
+                return None;
+            };
             let kind = kinds.first().copied().unwrap_or("other");
             feature("perm-request", json!({"id": id, "w": w, "i": i, "uri": origin, "kind": kind, "kinds": kinds}))
         }

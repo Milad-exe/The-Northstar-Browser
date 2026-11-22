@@ -37,17 +37,19 @@ use crate::{
     view::Shell,
 };
 
-struct Args {
+pub struct Args {
     smoke: bool,
     data_dir: PathBuf,
-    urls: Vec<String>,
+    pub urls: Vec<String>,
 }
 
-fn args() -> Args {
+/// The command line (without the program): this launch's, or a second
+/// launch's handed over by the engine.
+pub fn parse_args(args: impl Iterator<Item = String>) -> Args {
     let mut smoke = false;
     let mut data_dir = None;
     let mut urls = Vec::new();
-    let mut it = std::env::args().skip(1);
+    let mut it = args;
     while let Some(a) = it.next() {
         match a.as_str() {
             "--smoke" => smoke = true,
@@ -64,6 +66,47 @@ fn args() -> Args {
         base.join("Northstar Native")
     });
     Args { smoke, data_dir, urls }
+}
+
+/// One browser process per data directory (Electron's single-instance
+/// lock): the first launch holds this file locked for its life.
+enum Instance {
+    First(Option<std::fs::File>),
+    /// Another process runs on this profile.
+    Second,
+}
+
+fn instance(data_dir: &std::path::Path) -> Instance {
+    let _ = std::fs::create_dir_all(data_dir);
+    let f = match std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(data_dir.join("instance.lock")) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("northstar: cannot open the profile lock: {e}");
+            return Instance::First(None);
+        }
+    };
+    match f.try_lock() {
+        Ok(()) => Instance::First(Some(f)),
+        Err(std::fs::TryLockError::WouldBlock) => Instance::Second,
+        Err(std::fs::TryLockError::Error(e)) => {
+            eprintln!("northstar: cannot lock the profile: {e}");
+            Instance::First(None)
+        }
+    }
+}
+
+/// A second launch's host: CEF hands the launch to the running instance
+/// and returns before any window. Should the engine start anyway (the other
+/// instance has just quit), it stops: this process opened no profile.
+struct Relay;
+
+impl ns_engine::Host for Relay {
+    fn handle(&mut self, ev: ns_engine::Event) {
+        if let ns_engine::Event::Ready = ev {
+            eprintln!("northstar: the running instance went away; launch again");
+            ns_engine::quit();
+        }
+    }
 }
 
 /// A one-second heartbeat (features' `on_tick`).
@@ -182,6 +225,11 @@ impl ns_engine::Host for Shellhost {
                     self.app.dismiss_popups(w, None);
                 }
             }
+            Shell::Focus(id, true) => {
+                if let Some(w) = self.window_of(id) {
+                    self.app.ext.links.last_focused = Some(w);
+                }
+            }
             Shell::CloseRequested(id) => {
                 // The OS closed it (Alt+F4, the taskbar); one the shell closed is gone already.
                 if let Some(w) = self.window_of(id) {
@@ -189,7 +237,7 @@ impl ns_engine::Host for Shellhost {
                 }
                 self.quit_if_empty();
             }
-            Shell::Focus(..) | Shell::Nothing => {}
+            Shell::Nothing => {}
         }
     }
 }
@@ -197,8 +245,20 @@ impl ns_engine::Host for Shellhost {
 fn main() {
     // The engine's helper processes (renderer, GPU, …) run this same binary.
     let helper = std::env::args().any(|a| a.starts_with("--type="));
-    let args = args();
+    let args = parse_args(std::env::args().skip(1));
     let data_dir = if args.smoke { std::env::temp_dir().join(format!("northstar-smoke-{}", std::process::id())) } else { args.data_dir.clone() };
+    let lock = if helper { None } else { Some(instance(&data_dir)) };
+    let lock = match lock {
+        Some(Instance::Second) => {
+            // Nothing of the profile is touched (the running instance owns
+            // it, its log included): the engine forwards this launch.
+            let assets: ns_engine::Assets = Arc::new(assets::serve);
+            let code = ns_engine::run(ns_engine::Config::new(data_dir, assets, String::new()), || Box::new(Relay));
+            std::process::exit(code);
+        }
+        Some(Instance::First(f)) => f,
+        None => None,
+    };
     if !helper {
         logging::init(&data_dir);
         // A panic inside an engine callback aborts the process; say why first.
@@ -242,8 +302,10 @@ fn main() {
         std::process::exit(code);
     }
     let code = EXIT.with(|e| e.get()).unwrap_or(code);
+    drop(lock);
     if smoke_run {
         let _ = std::fs::remove_dir_all(&data_dir);
     }
+
     std::process::exit(code);
 }

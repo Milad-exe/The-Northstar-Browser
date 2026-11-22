@@ -106,6 +106,33 @@ pub struct Tab {
     pub profile: Option<String>,
     /// Its view is on the browser's own profile (an internal page).
     pub ui: bool,
+    /// A private tab's own in-memory session.
+    pub session: Option<PrivateSession>,
+}
+
+/// A private tab's own in-memory session (features/private-session.js):
+/// its cookies, cache and storage reach no other tab, private or not, and
+/// are wiped when the tab closes. A tab moved to another window keeps it.
+pub struct PrivateSession(String);
+
+impl PrivateSession {
+    pub fn new() -> PrivateSession {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        PrivateSession(format!("tab-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)))
+    }
+
+    /// The engine's name for it (a private view's profile).
+    pub fn name(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Drop for PrivateSession {
+    fn drop(&mut self) {
+        // A tick later, once the tab's view has gone (as Electron's destroyTab).
+        let name = std::mem::take(&mut self.0);
+        ns_engine::post(move || ns_engine::forget_private(&name));
+    }
 }
 
 impl Tab {
@@ -133,6 +160,7 @@ impl Tab {
             container: None,
             profile: None,
             ui: false,
+            session: None,
         }
     }
 }
@@ -326,8 +354,21 @@ impl BrowserWindow {
         (url, title)
     }
 
+    /// The window is titled after its active tab (tabs.js updateWindowTitle).
+    pub fn sync_title(&self) {
+        if let Some(a) = self.active.filter(|a| self.tabs.contains_key(a)) {
+            let (_, title) = self.display(a);
+            if self.window.title() != title {
+                self.window.set_title(&title);
+            }
+        }
+    }
+
     pub fn send_tab_update(&self, idx: u32) {
         let Some(t) = self.tabs.get(&idx) else { return };
+        if self.active == Some(idx) {
+            self.sync_title();
+        }
         let (url, title) = self.display(idx);
         self.emit(
             "url-updated",
@@ -390,7 +431,9 @@ impl BrowserWindow {
         }
         let (url, _) = self.display(idx);
         self.emit("tab-switched", &[json!({"index": idx, "url": url, "totalTabs": self.tabs.len()})]);
+        self.sync_title();
         true
+
     }
 
     /// The tab to activate after `closing` goes: the most recently used tab

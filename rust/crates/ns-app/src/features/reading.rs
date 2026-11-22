@@ -498,7 +498,7 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
         },
         // A link that opens a new window from the preview becomes a real tab
         // (the shell makes it); the preview goes.
-        UserEvent::NewWindow(ViewKey::Overlay(w, n), _) if n == GLANCE => {
+        UserEvent::NewWindow(ViewKey::Overlay(w, n), ..) if n == GLANCE => {
             close_glance(app, *w);
         }
         // Leaving the reader page by any route (Back, a link) ends reader mode.

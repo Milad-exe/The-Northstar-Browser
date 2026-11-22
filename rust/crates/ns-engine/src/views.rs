@@ -9,7 +9,8 @@ use std::{
 use cef::*;
 use serde_json::{json, Value};
 
-use crate::{Event, Key, Placement, Rect, ViewId, ViewOpts, WinId};
+use crate::{Event, Key, OpenAs, Placement, Rect, ViewId, ViewOpts, WinId};
+
 
 struct WinRec {
     window: Window,
@@ -36,6 +37,8 @@ struct ViewRec {
     browser: Option<Browser>,
     bounds: Rect,
     visible: bool,
+    /// The bridge and preload its pages run (a page popup it opens runs them too).
+    script: String,
     _devtools: Option<Registration>,
     /// Commands given before the browser existed, run once it does.
     queued: Vec<Queued>,
@@ -80,6 +83,8 @@ thread_local! {
     /// asked to quit once they are all gone.
     static LIVE: Cell<usize> = const { Cell::new(0) };
     static QUIT_PENDING: Cell<bool> = const { Cell::new(false) };
+    /// The app icon last given to a window (page popups wear it too).
+    static ICON: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
     /// DevTools-protocol message id → (view, the shell's request id, is eval).
     static PENDING: RefCell<HashMap<(ViewId, i32), (u64, bool)>> = RefCell::new(HashMap::new());
 }
@@ -87,6 +92,7 @@ thread_local! {
 /// Stop the message loop once every browser has closed (CEF must not shut
 /// down under a closing browser).
 pub(crate) fn quit_when_closed() {
+    crate::webpopup::close_all();
     if LIVE.with(|l| l.get()) == 0 {
         cef::quit_message_loop();
     } else {
@@ -100,6 +106,14 @@ pub(crate) fn forget_all() {
     VIEWS.with(|v| v.borrow_mut().clear());
     WINDOWS.with(|w| w.borrow_mut().clear());
     CONTEXTS.with(|c| c.borrow_mut().clear());
+}
+
+pub(crate) fn next_view_id() -> ViewId {
+    ViewId(NEXT_VIEW.with(|n| n.replace(n.get() + 1)))
+}
+
+pub(crate) fn next_win_id() -> WinId {
+    WinId(NEXT_WIN.with(|n| n.replace(n.get() + 1)))
 }
 
 fn cef_rect(r: Rect) -> cef::Rect {
@@ -319,6 +333,7 @@ pub fn window_origin(win: WinId) -> (f64, f64) {
 
 /// The window's (and taskbar's) icon, from PNG bytes.
 pub fn set_icon_png(win: WinId, png: &[u8]) {
+    ICON.with(|i| *i.borrow_mut() = Some(png.to_vec()));
     let Some(mut img) = image_create() else { return };
     if img.add_png(1.0, Some(png)) == 0 {
         return;
@@ -333,10 +348,28 @@ pub fn set_title(win: WinId, title: &str) {
     with_window(win, |w| w.set_title(Some(&s(title))));
 }
 
+pub fn window_title(win: WinId) -> String {
+    with_window(win, |w| CefString::from(&w.title()).to_string()).unwrap_or_default()
+}
+
+/// Give `window` the app icon (a window the shell does not make).
+pub(crate) fn apply_icon(window: &Window) {
+    let Some(png) = ICON.with(|i| i.borrow().clone()) else { return };
+    let Some(mut img) = image_create() else { return };
+    if img.add_png(1.0, Some(&png)) != 0 {
+        window.set_window_icon(Some(&mut img.clone()));
+        window.set_window_app_icon(Some(&mut img));
+    }
+}
+
 /// Bring the window to the front and give it focus.
 pub fn activate_window(win: WinId) {
     with_window(win, |w| {
+        if w.is_minimized() != 0 {
+            w.restore();
+        }
         w.show();
+
         w.activate();
     });
 }
@@ -363,13 +396,26 @@ pub fn set_fullscreen(win: WinId, on: bool) {
 // ── Views ────────────────────────────────────────────────────────────────────
 
 wrap_browser_view_delegate! {
-    struct Alloy {}
+    pub(crate) struct Alloy {}
 
     impl ViewDelegate {}
 
     impl BrowserViewDelegate {
         fn browser_runtime_style(&self) -> RuntimeStyle {
             RuntimeStyle::ALLOY
+        }
+
+        /// A page popup is Alloy style too (a popup must match its opener).
+        /// DevTools keeps CEF's own window.
+        fn delegate_for_popup_browser_view(&self, _browser_view: Option<&mut BrowserView>, _settings: Option<&BrowserSettings>, _client: Option<&mut Client>, is_devtools: i32) -> Option<BrowserViewDelegate> {
+            (is_devtools == 0).then(Alloy::new)
+        }
+
+        fn on_popup_browser_view_created(&self, browser_view: Option<&mut BrowserView>, popup_browser_view: Option<&mut BrowserView>, is_devtools: i32) -> i32 {
+            match popup_browser_view {
+                Some(v) if is_devtools == 0 => crate::webpopup::created(browser_view, v) as i32,
+                _ => 0,
+            }
         }
     }
 }
@@ -409,9 +455,14 @@ wrap_request_context_handler! {
 /// The context for a profile: (its key, the context, whether it is ready).
 /// `None` = the global context, ready once the engine is.
 fn context_for(profile: Option<&str>, private: bool) -> Option<(String, RequestContext, bool)> {
-    // Private views share one in-memory context (an empty cache path) that
-    // goes when the browser quits.
-    let key = if private { "\u{0}private".to_string() } else { profile?.to_string() };
+    // Private views get an in-memory context (an empty cache path): one per
+    // private session name, or one shared by the rest. It goes when the
+    // browser quits, or when its session is forgotten.
+    let key = match (private, profile) {
+        (true, Some(p)) => private_key(p),
+        (true, None) => "\u{0}private".to_string(),
+        (false, p) => p?.to_string(),
+    };
     if let Some(c) = CONTEXTS.with(|c| c.borrow().get(&key).map(|x| (x.ctx.clone(), x.ready))) {
         return Some((key, c.0, c.1));
     }
@@ -435,6 +486,36 @@ fn context_for(profile: Option<&str>, private: bool) -> Option<(String, RequestC
     Some((key, ctx, early))
 }
 
+fn private_key(name: &str) -> String {
+    format!("\u{0}private:{name}")
+}
+
+/// A private session is over (its tab closed): drop its context and wipe
+/// its cookies now. Views still on it keep it until they close; nothing new
+/// can reach it.
+pub fn forget_private(name: &str) {
+    let Some(c) = CONTEXTS.with(|c| c.borrow_mut().remove(&private_key(name))) else { return };
+    if c.ready {
+        match c.ctx.cookie_manager(None) {
+            Some(m) => {
+                m.delete_cookies(None, None, None);
+            }
+            None => log::warn!("engine: no cookie manager to wipe private session {name}"),
+        }
+    }
+    log::debug!("engine: private session {name} forgotten");
+}
+
+/// How many named private sessions are alive.
+pub fn private_sessions() -> usize {
+    CONTEXTS.with(|c| c.borrow().keys().filter(|k| k.starts_with("\u{0}private:")).count())
+}
+
+/// The script a view's pages run (the opener's, for a page popup).
+pub(crate) fn script_of(id: ViewId) -> Option<String> {
+    VIEWS.with(|v| v.borrow().get(&id).map(|r| r.script.clone())).or_else(|| crate::webpopup::script_of(id))
+}
+
 /// Make a view in window `win`. On a profile not ready yet it is made once
 /// the profile is; commands given meanwhile wait for it.
 pub fn create_view(win: WinId, o: ViewOpts) -> Option<ViewId> {
@@ -444,7 +525,7 @@ pub fn create_view(win: WinId, o: ViewOpts) -> Option<ViewId> {
     if o.profile.is_some() && ctx.is_none() {
         log::error!("engine: no request context for profile {:?}", o.profile);
     }
-    let spec = Spec { url: o.url.clone(), background: o.background, script, ctx: ctx.as_ref().map(|c| c.1.clone()) };
+    let spec = Spec { url: o.url.clone(), background: o.background, script: script.clone(), ctx: ctx.as_ref().map(|c| c.1.clone()) };
     VIEWS.with(|v| {
         v.borrow_mut().insert(
             id,
@@ -460,6 +541,7 @@ pub fn create_view(win: WinId, o: ViewOpts) -> Option<ViewId> {
                 browser: None,
                 bounds: Rect::default(),
                 visible: o.visible,
+                script,
                 _devtools: None,
                 queued: Vec::new(),
             },
@@ -873,7 +955,13 @@ pub(crate) fn each_context(f: impl Fn(&RequestContext)) {
     }
 }
 
+/// The window a view is in.
+pub(crate) fn window_of(id: ViewId) -> Option<WinId> {
+    VIEWS.with(|v| v.borrow().get(&id).map(|r| r.win))
+}
+
 pub(crate) fn browser_of(id: ViewId) -> Option<Browser> {
+
     VIEWS.with(|v| v.borrow().get(&id).and_then(|r| r.browser.clone()))
 }
 
@@ -1106,12 +1194,21 @@ wrap_display_handler! {
 
     impl DisplayHandler {
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
+            // A page popup's title bar shows its origin, never the page's own title.
+            if crate::webpopup::is_popup(self.id) {
+                return;
+            }
             crate::emit(Event::Title(self.id, title.map(CefString::to_string).unwrap_or_default()));
         }
 
         fn on_address_change(&self, _browser: Option<&mut Browser>, frame: Option<&mut cef::Frame>, url: Option<&CefString>) {
             if frame.map(|f| f.is_main() != 0).unwrap_or(false) {
-                crate::emit(Event::Url(self.id, url.map(CefString::to_string).unwrap_or_default()));
+                let url = url.map(CefString::to_string).unwrap_or_default();
+                if crate::webpopup::is_popup(self.id) {
+                    crate::webpopup::retitle(self.id, &url);
+                    return;
+                }
+                crate::emit(Event::Url(self.id, url));
             }
         }
 
@@ -1156,6 +1253,16 @@ wrap_load_handler! {
                 crate::emit(Event::LoadEnd(self.id, CefString::from(&f.url()).to_string(), http_status_code));
             }
         }
+
+        fn on_load_error(&self, _browser: Option<&mut Browser>, frame: Option<&mut cef::Frame>, error_code: Errorcode, error_text: Option<&CefString>, failed_url: Option<&CefString>) {
+            if !frame.map(|f| f.is_main() != 0).unwrap_or(false) {
+                return;
+            }
+            let error = error_text.map(CefString::to_string).unwrap_or_default();
+            let error = error.strip_prefix("net::").unwrap_or(&error).to_string();
+            let url = failed_url.map(CefString::to_string).unwrap_or_default();
+            crate::emit(Event::LoadError { view: self.id, code: *error_code.as_ref() as i32, error, url });
+        }
     }
 }
 
@@ -1184,40 +1291,80 @@ wrap_life_span_handler! {
         fn on_before_popup(
             &self,
             _browser: Option<&mut Browser>,
-            _frame: Option<&mut cef::Frame>,
-            _popup_id: i32,
+            frame: Option<&mut cef::Frame>,
+            popup_id: i32,
             target_url: Option<&CefString>,
             _target_frame_name: Option<&CefString>,
-            _target_disposition: WindowOpenDisposition,
+            target_disposition: WindowOpenDisposition,
             _user_gesture: i32,
-            _popup_features: Option<&PopupFeatures>,
+            popup_features: Option<&PopupFeatures>,
             _window_info: Option<&mut WindowInfo>,
-            _client: Option<&mut Option<Client>>,
+            client: Option<&mut Option<Client>>,
             _settings: Option<&mut BrowserSettings>,
-            _extra_info: Option<&mut Option<DictionaryValue>>,
+            extra_info: Option<&mut Option<DictionaryValue>>,
             _no_javascript_access: Option<&mut i32>,
         ) -> i32 {
-            // The shell opens it as a tab; the engine never makes a popup window.
-            crate::emit(Event::NewWindow(self.id, target_url.map(CefString::to_string).unwrap_or_default()));
+            let url = target_url.map(CefString::to_string).unwrap_or_default();
+            if crate::webpopup::refused_scheme(&url) {
+                log::warn!("engine: refused a new window for a {} URL", url.split(':').next().unwrap_or(""));
+                return 1;
+            }
+            // A real popup (window.open with a popup's features) opens as one,
+            // keeping window.opener: sign-in and payment flows post their
+            // result back and close themselves. Never from the app's own pages.
+            let from_app = frame.map(|f| crate::is_internal(&CefString::from(&f.url()).to_string())).unwrap_or(true);
+            let popup = target_disposition == WindowOpenDisposition::NEW_POPUP || popup_features.is_some_and(|f| f.is_popup != 0);
+            if popup && !from_app {
+                let (id, win) = crate::webpopup::pending(self.id, popup_id, &url, popup_features);
+                if let Some(c) = client {
+                    *c = Some(Handlers::new(id, win));
+                }
+                if let Some(x) = extra_info {
+                    let mut d = dictionary_value_create();
+                    if let Some(d) = d.as_mut() {
+                        d.set_string(Some(&s("ns_script")), Some(&s(&script_of(self.id).unwrap_or_default())));
+                    }
+                    *x = d;
+                }
+                return 0;
+            }
+            // Anything else is the shell's: a tab, or a window. A page popup's
+            // links open from the tab that opened it.
+            crate::emit(Event::NewWindow(crate::webpopup::root_of(self.id), url, open_as(target_disposition)));
             1
         }
 
+        fn on_before_popup_aborted(&self, _browser: Option<&mut Browser>, popup_id: i32) {
+            crate::webpopup::aborted(self.id, popup_id);
+        }
+
         /// Never let CEF close a window or layer on a browser's behalf: the
-        /// shell tears views down itself (see destroy_view).
+        /// shell tears views down itself (see destroy_view). A page popup's
+        /// own window does close with it (window.close()).
         fn do_close(&self, _browser: Option<&mut Browser>) -> i32 {
-            1
+            !crate::webpopup::is_popup(self.id) as i32
         }
 
         fn on_before_close(&self, browser: Option<&mut Browser>) {
             if let Some(b) = browser {
                 crate::scheme::browser_views().lock().unwrap_or_else(|e| e.into_inner()).remove(&b.identifier());
             }
+            crate::webpopup::closed(self.id);
             LIVE.with(|l| l.set(l.get().saturating_sub(1)));
             crate::emit(Event::Closed(self.id));
             if QUIT_PENDING.with(|q| q.get()) && LIVE.with(|l| l.get()) == 0 {
                 crate::cef_app::post_fn(Box::new(cef::quit_message_loop));
             }
         }
+    }
+}
+
+/// Where a link the page opens goes, by the disposition Chromium gave it.
+pub(crate) fn open_as(d: WindowOpenDisposition) -> OpenAs {
+    match d {
+        WindowOpenDisposition::NEW_BACKGROUND_TAB => OpenAs::BackgroundTab,
+        WindowOpenDisposition::NEW_WINDOW => OpenAs::Window,
+        _ => OpenAs::ForegroundTab,
     }
 }
 
@@ -1270,7 +1417,7 @@ wrap_drag_handler! {
 }
 
 wrap_client! {
-    struct Handlers {
+    pub(crate) struct Handlers {
         id: ViewId,
         win: WinId,
     }

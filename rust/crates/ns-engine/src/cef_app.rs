@@ -114,6 +114,18 @@ wrap_browser_process_handler! {
             crate::watchdog::start();
             crate::emit(Event::Ready);
         }
+
+        /// A second launch on the same data directory: CEF's process
+        /// singleton hands its command line here and that launch exits.
+        fn on_already_running_app_relaunch(&self, command_line: Option<&mut CommandLine>, _current_directory: Option<&CefString>) -> i32 {
+            let mut argv = CefStringList::new();
+            if let Some(cl) = command_line {
+                cl.argv(Some(&mut argv));
+            }
+            let args: Vec<String> = argv.into_iter().skip(1).collect();
+            crate::emit(Event::Relaunch(args));
+            1
+        }
     }
 }
 
@@ -193,9 +205,16 @@ pub(crate) fn run(config: Config, make_host: impl FnOnce() -> Box<dyn Host>) -> 
         ..Default::default()
     };
     if initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), std::ptr::null_mut()) != 1 {
-        log::error!("engine: CEF failed to start");
+        // Another process runs on this data directory: it has been handed
+        // this launch (on_already_running_app_relaunch), so this one is done.
+        if get_exit_code() == Resultcode::NORMAL_EXIT_PROCESS_NOTIFIED.get_raw() {
+            log::info!("engine: handed this launch to the running instance");
+            return 0;
+        }
+        log::error!("engine: CEF failed to start ({})", get_exit_code());
         return 1;
     }
+
     crate::HOST.with(|h| *h.borrow_mut() = Some(make_host()));
     run_message_loop();
     crate::HOST.with(|h| *h.borrow_mut() = None);

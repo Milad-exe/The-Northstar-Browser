@@ -659,6 +659,22 @@ wrap_request_handler! {
             navigation_cancelled(self.id, &nav) as i32
         }
 
+        /// Ctrl+click, middle-click and Shift+click on a plain link come here
+        /// (target=_blank links go through on_before_popup): left alone, the
+        /// engine would load them in this page. They are the shell's to open.
+        fn on_open_urlfrom_tab(&self, _browser: Option<&mut Browser>, _frame: Option<&mut cef::Frame>, target_url: Option<&CefString>, target_disposition: WindowOpenDisposition, _user_gesture: i32) -> i32 {
+            let new = [WindowOpenDisposition::NEW_FOREGROUND_TAB, WindowOpenDisposition::NEW_BACKGROUND_TAB, WindowOpenDisposition::NEW_WINDOW];
+            if !new.contains(&target_disposition) {
+                return 0;
+            }
+            let url = target_url.map(CefString::to_string).unwrap_or_default();
+            if !crate::webpopup::refused_scheme(&url) {
+                crate::emit(Event::NewWindow(crate::webpopup::root_of(self.id), url, crate::views::open_as(target_disposition)));
+            }
+            1
+        }
+
+
         fn resource_request_handler(
             &self,
             _browser: Option<&mut Browser>,
