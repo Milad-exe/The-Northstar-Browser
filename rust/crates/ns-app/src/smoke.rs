@@ -12,6 +12,7 @@ use crate::{
     ipc::{Call, Kind, ViewKey},
 };
 
+mod corners;
 mod safety;
 
 pub struct Smoke {
@@ -61,13 +62,16 @@ fn probe(app: &App, w: u32, name: &str, expr: &str) {
     }
 }
 
-/// Save a composited screenshot when NORTHSTAR_SHOTS names a folder.
+/// Save a composited screenshot when NORTHSTAR_SHOTS names a folder (what
+/// is on screen over the window with NORTHSTAR_SHOTS_SCREEN=1).
 fn shot(app: &App, w: u32, name: &str) {
     let Ok(dir) = std::env::var("NORTHSTAR_SHOTS") else { return };
     let Some(win) = app.windows.get(&w) else { return };
     let hwnd = windows::Win32::Foundation::HWND(win.window.hwnd() as _);
     let path = std::path::Path::new(&dir).join(format!("{name}.png"));
-    match crate::capture::window_png(hwnd, &path) {
+    let on_screen = std::env::var("NORTHSTAR_SHOTS_SCREEN").is_ok_and(|v| v == "1");
+    let taken = if on_screen { crate::capture::screen_png(hwnd, &path) } else { crate::capture::window_png(hwnd, &path) };
+    match taken {
         Ok(()) => println!("  shot {}", path.display()),
         Err(e) => println!("  shot {name} failed: {e}"),
     }
@@ -882,6 +886,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         }
         n @ 60..=99 => return layout_step(app, target, smoke, w, n),
         n @ 100..=119 => return tools_step(app, target, smoke, w, n),
+        n @ corners::FIRST..=corners::LAST => return corners::step(app, target, smoke, w, n),
         n if n >= safety::FIRST => return safety::step(app, target, smoke, n),
         _ => return Some(1),
     }
