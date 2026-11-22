@@ -351,7 +351,7 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
         "essentials:list" => Ok(json!([])),
         "folders:list" => Ok(app.folders_payload(w)),
         "containers:listNamed" | "containers:profiles" | "side-panel-behavior-get" | "notices:pending" | "menubar:labels"
-        | "downloads-get" | "bookmarks-get" | "history-get" | "history-search" | "passwords-get-for-origin"
+        | "downloads-get" | "bookmarks-get" | "history-get" | "history-search"
         | "extensions-list" | "devtools-panels-list" => Ok(json!([])),
         "bookmarks-has" => Ok(json!(false)),
         "favicon-cached" | "favicon-fetch" | "favicon-remote" => Ok(json!("")),
@@ -375,7 +375,7 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
             }
             Ok(Value::Null)
         }
-        "link-preconnect" | "page:scroll" | "page-dirty" | "page-pip" | "passwords-offer" | "omnibox-preconnect"
+        "link-preconnect" | "page:scroll" | "page-dirty" | "page-pip" | "omnibox-preconnect"
         | "hovercard:show" | "hovercard:hide" | "suggestions-warm" | "tab-drag-track" | "menubar:state" | "notice-dismissed"
         | "folder-dropdown-close" | "overlay:leave-done" => Ok(Value::Null),
 

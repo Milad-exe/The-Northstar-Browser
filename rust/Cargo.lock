@@ -1307,6 +1307,7 @@ dependencies = [
  "raw-window-handle",
  "rfd",
  "rsa",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",

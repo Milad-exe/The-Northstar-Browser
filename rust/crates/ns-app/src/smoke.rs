@@ -12,6 +12,8 @@ use crate::{
     ipc::{Call, Kind, ViewKey},
 };
 
+mod safety;
+
 pub struct Smoke {
     pub failures: Vec<String>,
     pub passes: usize,
@@ -831,9 +833,9 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let gone = after.as_array().map(|a| !a.iter().any(|e| e["name"] == "Smoke Marker")).unwrap_or(false);
             smoke.check("removing an extension takes it off the list", gone, &after);
             smoke.check("a removed extension is not loaded on the next launch", !loads(app), "still in the engine's switches");
-            println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
-            return Some(if smoke.failures.is_empty() { 0 } else { 1 });
+            schedule(app, safety::FIRST, 300);
         }
+        n if n >= safety::FIRST => return safety::step(app, target, smoke, n),
         _ => return Some(1),
     }
     None

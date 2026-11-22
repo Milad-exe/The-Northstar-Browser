@@ -455,6 +455,7 @@ impl App {
             UserEvent::Source(ViewKey::Tab(w, i), url) => {
                 // Reader view keeps showing the page it was made from.
                 let shown = crate::features::reading::shown_url(self, w, i, &url)
+                    .or_else(|| crate::features::safety::shown_url(&url))
                     .or_else(|| token_for(&url))
                     .unwrap_or_else(|| if url == "about:blank" { "newtab".into() } else { url.clone() });
                 self.with_tab(
@@ -500,11 +501,6 @@ impl App {
                     _ => None,
                 };
                 self.create_tab(w, &url, TabOpts { active: true, opener, ..Default::default() });
-            }
-            UserEvent::ProcessFailed(ViewKey::Tab(w, i)) => {
-                if let Some(win) = self.windows.get(&w) {
-                    win.emit("tab-crashed", &[json!({"index": i})]);
-                }
             }
             UserEvent::Shortcut(from, chord) => {
                 if let Some(action) = shortcuts::action_for(&chord) {

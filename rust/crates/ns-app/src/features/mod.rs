@@ -15,6 +15,7 @@
 //! - `resize`  — the sidebar edge drag, driven from the real cursor
 //! - `extensions` — Chrome extensions in the web profiles (no toolbar host)
 //! - `reading` — glance previews, reader view, picture-in-picture
+//! - `safety`  — save-password, hung-page and certificate prompts, the crash page
 
 pub mod extensions;
 pub mod focus;
@@ -26,6 +27,7 @@ pub mod panels;
 pub mod peek;
 pub mod reading;
 pub mod resize;
+pub mod safety;
 pub mod session;
 pub mod update;
 
@@ -49,6 +51,7 @@ pub struct Ext {
     pub peek: peek::State,
     pub resize: resize::State,
     pub extensions: extensions::State,
+    pub safety: safety::State,
 }
 
 pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
@@ -60,6 +63,7 @@ pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
         .or_else(|| mini::route(app, target, call))
         .or_else(|| update::route(app, target, call))
         .or_else(|| nav::route(app, target, call))
+        .or_else(|| safety::route(app, target, call))
         .or_else(|| library::route(app, target, call))
         .or_else(|| panels::route(app, target, call))
         .or_else(|| looks::route(app, target, call))
@@ -80,6 +84,7 @@ pub fn on_event(app: &mut App, target: &Target, ev: &UserEvent) {
     peek::on_event(app, target, ev);
     resize::on_event(app, target, ev);
     extensions::on_event(app, target, ev);
+    safety::on_event(app, target, ev);
 }
 
 /// After the shell has handled any event or IPC call.
@@ -88,6 +93,7 @@ pub fn after_event(app: &mut App) {
     focus::after_event(app);
     mini::after_event(app);
     nav::after_event(app);
+    safety::after_event(app);
 }
 
 pub fn on_view_created(app: &mut App, key: &ViewKey) {
