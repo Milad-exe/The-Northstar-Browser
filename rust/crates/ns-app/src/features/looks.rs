@@ -11,6 +11,8 @@ pub mod corners;
 mod data;
 mod editor;
 mod prefs;
+
+pub use prefs::origin_of;
 mod theme;
 
 use crate::{

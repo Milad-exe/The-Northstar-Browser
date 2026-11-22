@@ -21,6 +21,10 @@ pub struct Owner {
     pub rows: Vec<Row>,
     /// Engine command ids by name.
     pub native: Vec<(String, i32, bool)>,
+    /// Where the menu was opened, in the page's CSS pixels, and the media
+    /// source under it (to find the element again).
+    pub point: (f64, f64),
+    pub src: String,
 }
 
 fn str_opt(v: &Value) -> Option<String> {
@@ -65,6 +69,8 @@ pub fn on_request(app: &mut App, d: &Value) {
         engine_name: engine.name,
         misspelled: str_opt(&d["misspelled"]),
         suggestions: d["suggestions"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
+        media_loop: d["mediaLoop"].as_bool().unwrap_or(false),
+        media_controls: d["mediaControls"].as_bool().unwrap_or(false),
     };
     let rows = menu_rows::build(&t, |n| native.iter().find(|(x, _, _)| x == n).map(|(_, _, e)| *e));
     if rows.is_empty() {
@@ -84,6 +90,10 @@ pub fn on_request(app: &mut App, d: &Value) {
         });
     let x = origin.0 + d["x"].as_f64().unwrap_or(0.0) / scale;
     let y = origin.1 + d["y"].as_f64().unwrap_or(0.0) / scale;
+    // The same point in the page's CSS pixels (it may be zoomed).
+    let zoom = win.zoom.get(&i).copied().unwrap_or(1.0);
+    let point = (d["x"].as_f64().unwrap_or(0.0) / scale / zoom, d["y"].as_f64().unwrap_or(0.0) / scale / zoom);
+    let src = t.src_url.clone().unwrap_or_default();
     let (cw, ch) = win.content_size();
     let seq = app.next_seq();
     let data = json!({"rows": menu_rows::to_json(&rows), "x": x.round(), "y": y.round(), "mnemonics": false, "seq": seq});
@@ -100,7 +110,7 @@ pub fn on_request(app: &mut App, d: &Value) {
     if let Some(o) = app.windows.get(&w).and_then(|x| x.overlays.get("ctxmenu")) {
         let _ = o.view.focus();
     }
-    app.ext.panels.menu.insert(w, Owner { id, tab: i, rows, native });
+    app.ext.panels.menu.insert(w, Owner { id, tab: i, rows, native, point, src });
 }
 
 struct Engine {
@@ -132,7 +142,7 @@ fn tab_view(app: &App, w: u32, tab: u32) -> Option<&crate::view::WebView> {
 fn run(app: &mut App, target: &Loop, w: u32, owner: Owner, act: Act) {
     let tab = owner.tab;
     if let Act::Native(name) = act {
-        if matches!(name, "saveLinkAs" | "saveImageAs" | "saveAs") {
+        if matches!(name, "saveLinkAs" | "saveImageAs" | "saveAs" | "saveMediaAs") {
             com::prompt_next(w, tab);
         }
         let cmd = owner.native.iter().find(|(n, _, _)| n == name).map(|(_, c, _)| *c);
@@ -189,6 +199,113 @@ fn run(app: &mut App, target: &Loop, w: u32, owner: Owner, act: Act) {
                 let u = ns_core::search::build_url(&engine, &q);
                 app.create_tab(w, &u, TabOpts { active: false, opener: Some(tab), ..Default::default() });
             }
+        }
+        Act::BookmarkLink(url) => {
+            // Into this window's space, where the star and the bar write.
+            let u = ns_core::url_security::sanitize_url(Some(&url));
+            let space = app.windows.get(&w).map(|x| x.workspace.clone()).unwrap_or_else(|| "1".into());
+            app.state.store.bookmarks_for(&space).add(&u, &u, None);
+            crate::features::library::broadcast_bookmarks(app);
+        }
+        Act::OpenBeside(url) => {
+            let u = ns_core::url_security::sanitize_url(Some(&url));
+            if let Some(n) = app.create_tab(w, &u, TabOpts { active: false, opener: Some(tab), ..Default::default() }) {
+                crate::features::layout::split::split_with_active(app, w, n, "left");
+            }
+        }
+        Act::MediaToggle(prop) => {
+            let Some(v) = tab_view(app, w, tab) else { return };
+            let at = json!({"x": owner.point.0, "y": owner.point.1, "src": owner.src, "prop": prop});
+            let js = format!("(() => {{ const a = {at}; {FIND_MEDIA} if (m) m[a.prop] = !m[a.prop]; }})()");
+            log_err(v.evaluate_script(&js), "media toggle");
+        }
+        Act::PictureInPicture => {
+            let Some(v) = tab_view(app, w, tab) else { return };
+            let at = json!({"src": owner.src});
+            let js = format!(
+                "(async () => {{ if (document.pictureInPictureElement) {{ await document.exitPictureInPicture(); return; }} const a = {at}; const vids = Array.from(document.querySelectorAll('video')); const v = vids.find(x => x.currentSrc === a.src || x.src === a.src) || vids.filter(x => !x.paused)[0] || vids[0]; if (v && v.requestPictureInPicture) await v.requestPictureInPicture(); }})().catch(() => {{}})"
+            );
+            crate::surface::eval_with_gesture(v, &js);
+        }
+        Act::CopyVideoFrame | Act::SaveVideoFrame => video_frame(app, w, tab, &owner, act == Act::SaveVideoFrame),
+    }
+}
+
+/// Finds the clicked media element `m` from `a` ({x, y, src}): by the point,
+/// else by its address.
+const FIND_MEDIA: &str = "const hit = document.elementFromPoint(a.x, a.y); let m = hit && hit.closest && hit.closest('video, audio'); if (!m) m = Array.from(document.querySelectorAll('video, audio')).find(x => x.currentSrc === a.src || x.src === a.src);";
+
+/// The clicked video's current frame as a PNG, copied or saved. Drawn
+/// through a canvas in the page; a cross-origin video taints that canvas, so
+/// then the frame is taken from the screen instead (what you see).
+fn video_frame(app: &mut App, w: u32, tab: u32, owner: &Owner, save: bool) {
+    let Some(v) = tab_view(app, w, tab) else { return };
+    let at = json!({"x": owner.point.0, "y": owner.point.1, "src": owner.src});
+    let js = format!(
+        "(() => {{ const a = {at}; {FIND_MEDIA} if (!m || m.tagName !== 'VIDEO') return null; const r = m.getBoundingClientRect(); const rect = {{ x: r.x, y: r.y, width: r.width, height: r.height }}; try {{ const c = document.createElement('canvas'); c.width = m.videoWidth; c.height = m.videoHeight; c.getContext('2d').drawImage(m, 0, 0); return JSON.stringify({{ data: c.toDataURL('image/png'), rect }}); }} catch (e) {{ return JSON.stringify({{ data: null, rect }}); }} }})()"
+    );
+    let proxy = app.proxy.clone();
+    let r = v.evaluate_script_with_callback(&js, move |res| {
+        // The page answers with JSON text.
+        let v: Value = serde_json::from_str::<Value>(&res).ok().and_then(|s| s.as_str().and_then(|s| serde_json::from_str(s).ok())).unwrap_or(Value::Null);
+        crate::app::post(&proxy, crate::event::UserEvent::Feature("panels", "video-frame".into(), json!({"w": w, "i": tab, "save": save, "res": v})));
+    });
+    log_err(r, "video frame");
+}
+
+/// The frame came back (panels `video-frame`): as data, or only where the
+/// video is, to take from the screen.
+pub fn on_frame(app: &mut App, d: &Value) {
+    let (w, i, save) = (d["w"].as_u64().unwrap_or(0) as u32, d["i"].as_u64().unwrap_or(0) as u32, d["save"].as_bool().unwrap_or(false));
+    let res = &d["res"];
+    if let Some(b64) = res["data"].as_str().and_then(|s| s.strip_prefix("data:image/png;base64,")).filter(|s| s.len() > 30) {
+        frame_ready(app, w, b64, save);
+        return;
+    }
+    if let Some(png) = d["png"].as_str() {
+        frame_ready(app, w, png, save);
+        return;
+    }
+    let r = &res["rect"];
+    let (Some(width), Some(height)) = (r["width"].as_f64().filter(|x| *x > 0.0), r["height"].as_f64().filter(|x| *x > 0.0)) else {
+        log::warn!("ctxmenu: no video frame to take");
+        return;
+    };
+    let Some(v) = tab_view(app, w, i) else { return };
+    let clip = json!({"x": r["x"].as_f64().unwrap_or(0.0), "y": r["y"].as_f64().unwrap_or(0.0), "width": width, "height": height, "scale": 1});
+    let proxy = app.proxy.clone();
+    v.cdp("Page.captureScreenshot", json!({"format": "png", "clip": clip}), move |out| match out.as_ref().and_then(|o| o["data"].as_str()) {
+        Some(png) => crate::app::post(&proxy, crate::event::UserEvent::Feature("panels", "video-frame".into(), json!({"w": w, "i": i, "save": save, "png": png}))),
+        None => log::warn!("ctxmenu: video frame capture failed"),
+    });
+}
+
+fn frame_ready(app: &mut App, w: u32, b64: &str, save: bool) {
+    use base64::Engine;
+    let png = match base64::engine::general_purpose::STANDARD.decode(b64) {
+        Ok(p) => p,
+        Err(e) => {
+            log::warn!("ctxmenu: video frame: {e}");
+            return;
+        }
+    };
+    if !save {
+        crate::os::clipboard_write_png(&png);
+        return;
+    }
+    // The smoke run cannot click a system dialog: it "chooses" a file in its own data folder.
+    let path = if app.smoke {
+        Some(app.state.data_dir.join("video-frame.png"))
+    } else {
+        let mut dlg = rfd::FileDialog::new().set_title("Save video frame as").set_file_name("video-frame.png").add_filter("PNG image", &["png"]);
+        if let Some(win) = app.windows.get(&w) {
+            dlg = dlg.set_parent(&win.window);
+        }
+        dlg.save_file()
+    };
+    if let Some(p) = path {
+        if let Err(e) = std::fs::write(&p, &png) {
+            log::warn!("ctxmenu: could not save the video frame to {}: {e}", p.display());
         }
     }
 }
@@ -255,7 +372,7 @@ fn history_menu(app: &mut App, w: u32, tab: u32, x: f64, y: f64) -> bool {
         let _ = o.view.focus();
     }
     // Not an engine menu: id 0 has nothing to release.
-    app.ext.panels.menu.insert(w, Owner { id: 0, tab, rows, native: Vec::new() });
+    app.ext.panels.menu.insert(w, Owner { id: 0, tab, rows, native: Vec::new(), point: (0.0, 0.0), src: String::new() });
     true
 }
 

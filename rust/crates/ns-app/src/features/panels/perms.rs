@@ -34,6 +34,10 @@ pub fn classify(kind: &str) -> Class {
         "notifications" => Class::Managed("notifications"),
         "clipboard-read" => Class::Once("read your clipboard contents", "clipboard"),
         "midi" => Class::Once("use your MIDI devices", "midi"),
+        // Asked every time; on Allow the engine shares the primary screen.
+        "screen" => Class::Once("share your screen", "screen"),
+        // Games and full-screen apps need these; neither reads anything.
+        "pointer-lock" | "keyboard-lock" => Class::Allow,
         // Media playback and multi-file downloads aren't capture gates.
         "autoplay" | "automatic-downloads" => Class::Allow,
         _ => Class::Deny,
@@ -360,6 +364,9 @@ mod tests {
         assert_eq!(classify("location"), Class::Managed("location"));
         assert_eq!(classify("clipboard-read"), Class::Once("read your clipboard contents", "clipboard"));
         assert_eq!(classify("autoplay"), Class::Allow);
+        assert_eq!(classify("screen"), Class::Once("share your screen", "screen"));
+        assert_eq!(classify("pointer-lock"), Class::Allow);
+        assert_eq!(classify("keyboard-lock"), Class::Allow);
         assert_eq!(classify("window-management"), Class::Deny);
         assert_eq!(classify("other"), Class::Deny);
         assert_eq!(label_for("notifications"), "send you notifications");

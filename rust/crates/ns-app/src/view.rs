@@ -43,6 +43,8 @@ struct Rec {
 thread_local! {
     static VIEWS: RefCell<HashMap<ViewId, Rec>> = RefCell::new(HashMap::new());
     static FOCUSED: RefCell<HashMap<WinId, bool>> = RefCell::new(HashMap::new());
+    /// Views loading a page now (Escape stops one; otherwise it is the page's).
+    static LOADING: RefCell<std::collections::HashSet<ViewId>> = RefCell::new(Default::default());
     static NEXT_REQ: Cell<u64> = const { Cell::new(1) };
     /// DevTools calls waiting for their result, by request id.
     static CDP: RefCell<HashMap<u64, Box<dyn FnOnce(Option<Value>)>>> = RefCell::new(HashMap::new());
@@ -70,6 +72,7 @@ impl std::fmt::Debug for WebView {
 impl Drop for WebView {
     fn drop(&mut self) {
         VIEWS.with(|v| v.borrow_mut().remove(&self.id));
+        LOADING.with(|l| l.borrow_mut().remove(&self.id));
         ne::destroy_view(self.id);
     }
 }
@@ -335,6 +338,21 @@ impl Window {
         Window { id }
     }
 
+    /// A window at `at` (its screen rectangle; `None` = centred), first shown as `show`.
+    pub fn new_at(w: f64, h: f64, title: &str, at: Option<Bounds>, show: ne::ShowAs) -> Window {
+        let id = ne::create_window_at(w, h, title, at.map(|b| b.rect()), show);
+        Window { id }
+    }
+
+    /// The whole window's rectangle on screen (layout pixels).
+    pub fn screen_bounds(&self) -> Option<Bounds> {
+        ne::window_bounds(self.id).map(|r| Bounds { x: r.x, y: r.y, w: r.w, h: r.h })
+    }
+
+    pub fn is_minimized(&self) -> bool {
+        ne::is_minimized(self.id)
+    }
+
     pub fn id(&self) -> WinId {
         self.id
     }
@@ -527,7 +545,8 @@ pub fn translate(ev: ne::Event) -> Shell {
             }
             let take = match mode {
                 Keys::None => false,
-                Keys::Shortcuts => crate::shortcuts::action_for(&c).is_some(),
+                // Escape is the page's, except while its page loads: then it stops the load.
+                Keys::Shortcuts => crate::shortcuts::action_for(&c).is_some() || (crate::shortcuts::is_stop(&c) && LOADING.with(|l| l.borrow().contains(&view))),
                 Keys::Glance => crate::shortcuts::action_for(&c).is_some() || crate::features::reading::is_glance_key(&c),
             };
             if take {
@@ -545,6 +564,14 @@ pub fn translate(ev: ne::Event) -> Shell {
         }
         E::Loading { view, loading, can_back, can_forward } => {
             let Some(key) = key_of(view) else { return Shell::Nothing };
+            LOADING.with(|l| {
+                let mut l = l.borrow_mut();
+                if loading && matches!(key, ViewKey::Tab(..)) {
+                    l.insert(view);
+                } else {
+                    l.remove(&view);
+                }
+            });
             let url = ne::view_url(view).unwrap_or_default();
             let ev = if loading { UserEvent::LoadStarted(key.clone(), url) } else { UserEvent::LoadFinished(key.clone(), url) };
             Shell::Events(vec![ev, UserEvent::History(key, can_back, can_forward)])
@@ -568,6 +595,7 @@ fn page_event(ev: ne::Event) -> Option<UserEvent> {
             Some(UserEvent::Favicon(key_of(v)?, url))
         }
         E::Fullscreen(v, on) => Some(UserEvent::Fullscreen(key_of(v)?, on)),
+        E::MediaAccess { view, video, audio } => Some(UserEvent::Capturing(key_of(view)?, video || audio)),
         E::Audio(v, on) => Some(UserEvent::Audio(key_of(v)?, on)),
         E::NewWindow(v, url, open) => {
             let open = match open {

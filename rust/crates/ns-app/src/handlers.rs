@@ -222,15 +222,7 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
         }
         "pinTab" => {
             let i = call.idx(0).ok_or("index")?;
-            with_win(app, w, |win| {
-                if let Some(t) = win.tabs.get_mut(&i) {
-                    t.pinned = !t.pinned;
-                    if t.pinned {
-                        t.home = Some(t.url.clone());
-                    }
-                }
-                win.emit("pin-tab", &[json!({"index": i})]);
-            })?;
+            with_win(app, w, |win| toggle_pin(win, i))?;
             Ok(json!(true))
         }
         "muteTab" => {
@@ -526,6 +518,27 @@ pub fn clamp_sidebar(w: f64) -> f64 {
     w.round().clamp(200.0, 480.0)
 }
 
+/// Pin or unpin tab `i`; a pin remembers the page it was pinned on.
+fn toggle_pin(win: &mut crate::window::BrowserWindow, i: u32) {
+    if let Some(t) = win.tabs.get_mut(&i) {
+        t.pinned = !t.pinned;
+        if t.pinned {
+            t.home = Some(t.url.clone());
+        }
+    }
+    win.emit("pin-tab", &[json!({"index": i})]);
+}
+
+/// Run `js` in window `w`'s chrome with the keyboard on it (Ctrl+E, Alt+F).
+fn in_chrome(app: &App, w: u32, js: &str) {
+    if let Some(win) = app.windows.get(&w) {
+        let _ = win.chrome.focus();
+        if let Err(e) = win.chrome.evaluate_script(js) {
+            log::warn!("chrome script: {e}");
+        }
+    }
+}
+
 fn tab_command(app: &mut App, w: u32, i: u32, cmd: &str) {
     // Back/forward run off the tab's own history tree (features/nav).
     if cmd == "goBack" || cmd == "goForward" {
@@ -678,6 +691,95 @@ fn run_action_inner(app: &mut App, target: &Target, w: u32, action: &str) {
             }
         }
         "split" => crate::features::layout::split::toggle(app, w),
+        "new-private-tab" => {
+            app.create_tab(w, "home", TabOpts { active: true, private: true, ..Default::default() });
+        }
+        // The current site in a fresh isolated container; a blank one when
+        // the tab is not a web page.
+        "isolated-instance" => {
+            let url = active.and_then(|a| app.windows.get(&w)?.tabs.get(&a)).map(|t| t.url.clone()).filter(|u| u.starts_with("http://") || u.starts_with("https://"));
+            let space = app.windows.get(&w).map(|x| x.workspace.clone()).unwrap_or_else(|| "1".into());
+            let c = app.state.store.containers.create_for_url(url.as_deref().unwrap_or(""), &space);
+            let profile = Some(crate::features::session::container_profile(&c.id));
+            app.create_tab(w, url.as_deref().unwrap_or("home"), TabOpts { active: true, opener: active, profile, container: Some(c.id), ..Default::default() });
+        }
+        "close-window" => app.close_window(w),
+        "minimize" => {
+            if let Some(win) = app.windows.get(&w) {
+                win.window.set_minimized(true);
+            }
+        }
+        "duplicate-tab" => {
+            let url = active.and_then(|a| app.windows.get(&w)?.tabs.get(&a)).map(|t| t.url.clone()).filter(|u| u != "newtab");
+            if let Some(url) = url {
+                app.create_tab(w, &url, TabOpts { active: true, after: active, ..Default::default() });
+            }
+        }
+        "pin-tab" => {
+            if let (Some(a), Some(win)) = (active, app.windows.get_mut(&w)) {
+                toggle_pin(win, a);
+            }
+        }
+        "space-prev" | "space-next" => {
+            let ids: Vec<String> = app.state.profiles().iter().filter_map(|p| p["id"].as_str().map(String::from)).collect();
+            let cur = app.windows.get(&w).map(|x| x.workspace.clone()).unwrap_or_default();
+            if ids.len() > 1 {
+                let i = ids.iter().position(|id| *id == cur).unwrap_or(0);
+                let n = ids.len();
+                let next = if action == "space-next" { (i + 1) % n } else { (i + n - 1) % n };
+                app.switch_workspace(w, &ids[next]);
+            }
+        }
+        "space-switcher" | "toggle-bookmark-bar" | "bookmark" => {
+            if let Some(win) = app.windows.get(&w) {
+                win.emit(
+                    match action {
+                        "space-switcher" => "open-space-switcher",
+                        "bookmark" => "bookmark-add-from-bar",
+                        a => a,
+                    },
+                    &[],
+                );
+            }
+        }
+        "clear-data" => {
+            app.create_tab(w, "settings/privacy", TabOpts { active: true, ..Default::default() });
+        }
+        "bookmarks" | "home" => {
+            app.create_tab(w, action, TabOpts { active: true, ..Default::default() });
+        }
+        // The address bar in search mode: a leading "?" makes the rest a search.
+        "search-mode" => in_chrome(
+            app,
+            w,
+            r#"try { const el = document.getElementById("searchBar"); if (el) { el.focus(); el.value = "?"; el.setSelectionRange(1, 1); el.dispatchEvent(new Event("input", { bubbles: true })); } } catch {}"#,
+        ),
+        "app-menu" => in_chrome(app, w, r#"document.getElementById("menu-btn")?.click()"#),
+        "find-next" => crate::features::panels::find_step(app, w, "next"),
+        "find-prev" => crate::features::panels::find_step(app, w, "previous"),
+        // The page's source, in a new tab beside it.
+        "view-source" => {
+            let url = active.and_then(|a| app.windows.get(&w)?.tabs.get(&a)).map(|t| t.url.clone()).filter(|u| u.starts_with("http://") || u.starts_with("https://"));
+            if let Some(url) = url {
+                app.create_tab(w, &format!("view-source:{url}"), TabOpts { active: true, opener: active, ..Default::default() });
+            }
+        }
+        "save-page" => {
+            if let Err(e) = crate::features::tools::save_page::save(app, w) {
+                log::warn!("save page: {e}");
+            }
+        }
+        "bookmark-all" => {
+            let space = app.windows.get(&w).map(|x| x.workspace.clone()).unwrap_or_else(|| "1".into());
+            crate::features::library::add_all_tabs(app, w, &space);
+        }
+        "chrome-devtools" => {
+            if let Some(win) = app.windows.get(&w) {
+                win.chrome.open_devtools();
+            }
+        }
+        // Handled where the key arrived (features/nav: F6).
+        "cycle-focus" => {}
         other => log::debug!("action not implemented yet: {other}"),
     }
 }

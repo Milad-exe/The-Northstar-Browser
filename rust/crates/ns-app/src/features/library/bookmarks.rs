@@ -156,7 +156,7 @@ pub fn child_urls(all: &[Value], id: &str) -> Vec<String> {
 }
 
 /// "Bookmark all tabs": a folder of the Space's web tabs (organize.js bookmarkAllTabs).
-fn add_all_tabs(app: &mut App, w: u32, space: &str) -> Value {
+pub fn add_all_tabs(app: &mut App, w: u32, space: &str) -> Value {
     let Some(win) = app.windows.get(&w) else { return Value::Null };
     let items: Vec<(String, String)> = win
         .tabs_in_workspace(space)

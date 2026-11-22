@@ -12,6 +12,7 @@ use crate::{
     ipc::{Call, Kind, ViewKey},
 };
 
+mod behaviour;
 mod corners;
 pub(crate) mod links;
 pub(crate) mod safety;
@@ -898,6 +899,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         n @ corners::FIRST..=corners::LAST => return corners::step(app, target, smoke, w, n),
         n @ visual::FIRST..=visual::LAST => return visual::step(app, target, smoke, n),
         n @ links::FIRST..=links::LAST => return links::step(app, target, smoke, n),
+        n @ behaviour::FIRST..=499 => return behaviour::step(app, target, smoke, n),
         n if n >= safety::FIRST => return safety::step(app, target, smoke, n),
         _ => return Some(1),
     }

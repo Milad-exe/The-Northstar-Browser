@@ -8,6 +8,14 @@ const fn c(ctrl: bool, shift: bool, alt: bool, vk: u32) -> Chord {
 }
 
 const VK_TAB: u32 = 0x09;
+const VK_ESCAPE: u32 = 0x1B;
+const VK_HOME: u32 = 0x24;
+const VK_UP: u32 = 0x26;
+const VK_DOWN: u32 = 0x28;
+const VK_DELETE: u32 = 0x2E;
+const VK_F3: u32 = 0x72;
+const VK_F4: u32 = 0x73;
+const VK_F6: u32 = 0x75;
 const VK_PRIOR: u32 = 0x21;
 const VK_NEXT: u32 = 0x22;
 const VK_LEFT: u32 = 0x25;
@@ -58,6 +66,37 @@ const TABLE: &[(Chord, &str)] = &[
     (c(false, true, true, b'R' as u32), "reader"),
     (c(true, false, true, b'P' as u32), "pip"),
     (c(true, true, false, b'F' as u32), "focus-mode"),
+    (c(true, false, true, b'T' as u32), "new-private-tab"),
+    (c(true, false, true, b'I' as u32), "isolated-instance"),
+    (c(true, true, false, b'P' as u32), "new-private-window"),
+    (c(true, false, false, VK_F4), "close-tab"),
+    (c(true, true, false, b'W' as u32), "close-window"),
+    (c(true, false, false, b'M' as u32), "minimize"),
+    (c(true, true, false, b'K' as u32), "duplicate-tab"),
+    (c(true, true, false, b'L' as u32), "pin-tab"),
+    (c(true, false, true, VK_UP), "space-prev"),
+    (c(true, false, true, VK_DOWN), "space-next"),
+    (c(true, true, false, b'M' as u32), "space-switcher"),
+    (c(true, true, false, VK_DELETE), "clear-data"),
+    (c(true, false, false, b'E' as u32), "search-mode"),
+    (c(false, false, false, VK_F6), "cycle-focus"),
+    (c(true, false, false, b'G' as u32), "find-next"),
+    (c(false, false, false, VK_F3), "find-next"),
+    (c(true, true, false, b'G' as u32), "find-prev"),
+    (c(false, true, false, VK_F3), "find-prev"),
+    (c(true, false, false, b'U' as u32), "view-source"),
+    (c(true, false, false, b'S' as u32), "save-page"),
+    (c(true, true, false, b'O' as u32), "bookmarks"),
+    (c(true, true, false, b'D' as u32), "bookmark-all"),
+    (c(true, true, false, b'B' as u32), "toggle-bookmark-bar"),
+    (c(true, true, false, b'J' as u32), "devtools"),
+    (c(false, false, true, VK_HOME), "home"),
+    // Alt+F and Alt+E open the app menu, as in other browsers (a bare Alt tap is the menu bar).
+    (c(false, false, true, b'F' as u32), "app-menu"),
+    (c(false, false, true, b'E' as u32), "app-menu"),
+    // The chrome's own DevTools, for working on the UI (debug builds only).
+    #[cfg(debug_assertions)]
+    (c(true, true, true, b'J' as u32), "chrome-devtools"),
 ];
 
 const SELECT: [&str; 9] = ["select-1", "select-2", "select-3", "select-4", "select-5", "select-6", "select-7", "select-8", "select-last"];
@@ -71,6 +110,12 @@ pub fn action_for(chord: &Chord) -> Option<&'static str> {
     TABLE.iter().find(|(c, _)| c == chord).map(|(_, a)| *a)
 }
 
+/// Escape with no modifier: it stops a page that is still loading (the
+/// view only claims it then; otherwise the page gets it).
+pub fn is_stop(chord: &Chord) -> bool {
+    *chord == c(false, false, false, VK_ESCAPE)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,5 +127,14 @@ mod tests {
         assert_eq!(action_for(&c(false, false, false, b'T' as u32)), None);
         assert_eq!(action_for(&c(true, false, true, b'R' as u32)), Some("reader"));
         assert_eq!(action_for(&c(false, true, true, b'R' as u32)), Some("reader"));
+        assert_eq!(action_for(&c(true, false, false, VK_F4)), Some("close-tab"));
+        assert_eq!(action_for(&c(false, true, false, VK_F3)), Some("find-prev"));
+        assert_eq!(action_for(&c(true, false, true, VK_DOWN)), Some("space-next"));
+        assert_eq!(action_for(&c(false, false, false, VK_ESCAPE)), None);
+        assert!(is_stop(&c(false, false, false, VK_ESCAPE)) && !is_stop(&c(false, true, false, VK_ESCAPE)));
+        // Every chord means one thing.
+        for (i, (a, _)) in TABLE.iter().enumerate() {
+            assert!(TABLE.iter().skip(i + 1).all(|(b, _)| a != b), "{a:?} bound twice");
+        }
     }
 }

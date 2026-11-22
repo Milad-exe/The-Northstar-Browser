@@ -128,15 +128,35 @@ struct Shellhost {
     app: App,
     smoke: smoke::Smoke,
     urls: Vec<String>,
+    /// The teardown has run (it runs once).
+    quitting: bool,
 }
 
 impl Shellhost {
     fn quit_if_empty(&mut self) {
-        if self.app.windows.is_empty() {
+        if self.app.windows.is_empty() && !self.quitting {
+            self.quitting = true;
             features::on_quit(&mut self.app);
             self.app.state.flush();
+            features::process::mark_saved();
             ns_engine::quit();
         }
+    }
+
+    /// A console signal: save the session as quitting does, then close
+    /// every window (features/process).
+    fn quit_all(&mut self) {
+        if self.quitting {
+            return;
+        }
+        self.quitting = true;
+        features::on_quit(&mut self.app);
+        // Closing the windows below must not save over the snapshot.
+        self.app.state.store.session.freeze();
+        self.app.state.flush();
+        features::process::mark_saved();
+        self.app.windows.clear();
+        ns_engine::quit();
     }
 
     fn window_of(&self, id: ns_engine::WinId) -> Option<u32> {
@@ -179,6 +199,8 @@ impl Shellhost {
                 features::on_event(app, &target, &ev);
                 app.on_page_event(&target, ev);
                 features::after_event(app);
+                // A shortcut closed the last window (Ctrl+Shift+W).
+                self.quit_if_empty();
             }
         }
     }
@@ -196,9 +218,16 @@ impl ns_engine::Host for Shellhost {
                 features::looks::corners::sample(&self.app, s);
                 return;
             }
+            if b.is::<features::process::QuitSignal>() {
+                self.quit_all();
+                return;
+            }
         }
         match view::translate(ev) {
             Shell::Ready => {
+                // After the engine is up: a handler added later runs first, and
+                // the engine adds its own while it starts.
+                features::process::install_quit_signals();
                 if let Some(w) = self.app.open_window(&Target, false) {
                     for u in std::mem::take(&mut self.urls) {
                         self.app.pending_url(w, &u);
@@ -223,6 +252,7 @@ impl ns_engine::Host for Shellhost {
                     win.emit("window-maximize-changed", &[serde_json::json!(m)]);
                     let _ = win.chrome.evaluate_script(&format!("document.documentElement.dataset.maximized = '{m}';"));
                 }
+                features::winstate::on_resized(&mut self.app, w);
             }
             Shell::Focus(id, false) => {
                 if let Some(w) = self.window_of(id) {
@@ -279,15 +309,27 @@ fn main() {
     if args.smoke && !helper {
         smoke::seed_profile(&data_dir);
     }
+    let shipped = !cfg!(debug_assertions);
+    if !helper {
+        let argv: Vec<String> = std::env::args().collect();
+        if features::process::refuses_debugging(&argv, shipped) {
+            log::warn!("refusing to start with a remote-debugging switch in a shipped build");
+            std::process::exit(1);
+        }
+        // Before any window exists.
+        features::process::set_app_user_model_id();
+    }
     config.switches = features::extensions::startup_switches(&data_dir);
+    let mut state = if helper { None } else { Some(State::open(data_dir.clone())) };
+    if let Some(s) = &mut state {
+        let gpu = s.get("hardwareAcceleration").as_bool() != Some(false);
+        features::process::set_launched_with_gpu(gpu);
+        features::process::startup_switches(&mut config.switches, gpu);
+    }
     // Extra engine switches for diagnosis, e.g. `disable-gpu,enable-logging`.
     if let Ok(extra) = std::env::var("NORTHSTAR_ENGINE_SWITCHES") {
-        for s in extra.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-            let (k, v) = s.split_once('=').map(|(k, v)| (k.to_string(), Some(v.to_string()))).unwrap_or((s.to_string(), None));
-            config.switches.push((k, v));
-        }
+        features::process::env_switches(&mut config.switches, &extra, shipped);
     }
-    let mut state = if helper { None } else { Some(State::open(data_dir.clone())) };
     if let Some(s) = &mut state {
         features::tools::spell::sync_dictionary_files(&data_dir.join("engine"), &s.get("spellcheck"));
         config.request_filter = Some(netfilter::filter(s.shield.clone()));
@@ -300,7 +342,7 @@ fn main() {
     let urls = args.urls;
     let code = ns_engine::run(config, move || {
         let state = state.expect("browser process state");
-        Box::new(Shellhost { app: App::new(state, smoke_run), smoke: smoke::Smoke::new(), urls })
+        Box::new(Shellhost { app: App::new(state, smoke_run), smoke: smoke::Smoke::new(), urls, quitting: false })
     });
     if helper {
         std::process::exit(code);

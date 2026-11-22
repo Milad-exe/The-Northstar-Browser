@@ -130,6 +130,9 @@ wrap_window_delegate! {
     struct Frame {
         id: WinId,
         size: (i32, i32),
+        // Where the window first appears (screen layout pixels), and how.
+        at: Option<cef::Rect>,
+        show: ShowAs,
     }
 
     impl ViewDelegate {
@@ -145,6 +148,18 @@ wrap_window_delegate! {
     impl PanelDelegate {}
 
     impl WindowDelegate {
+        fn initial_bounds(&self, _window: Option<&mut Window>) -> cef::Rect {
+            self.at.clone().unwrap_or_default()
+        }
+
+        fn initial_show_state(&self, _window: Option<&mut Window>) -> ShowState {
+            match self.show {
+                ShowAs::Normal => ShowState::NORMAL,
+                ShowAs::Maximized => ShowState::MAXIMIZED,
+                ShowAs::Fullscreen => ShowState::FULLSCREEN,
+            }
+        }
+
         fn on_window_created(&self, window: Option<&mut Window>) {
             let Some(window) = window else { return };
             // The page layer: an empty panel overlay, made first so every
@@ -237,10 +252,25 @@ wrap_panel_delegate! {
     impl PanelDelegate {}
 }
 
-/// A frameless window of `w`×`h` layout pixels.
+/// How a window first shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShowAs {
+    #[default]
+    Normal,
+    Maximized,
+    Fullscreen,
+}
+
+/// A frameless window of `w`×`h` layout pixels, centred on the primary display.
 pub fn create_window(w: f64, h: f64, title: &str) -> WinId {
+    create_window_at(w, h, title, None, ShowAs::Normal)
+}
+
+/// A frameless window at `at` (its screen rectangle in layout pixels; `None`
+/// centres a `w`×`h` one), first shown as `show`.
+pub fn create_window_at(w: f64, h: f64, title: &str, at: Option<Rect>, show: ShowAs) -> WinId {
     let id = WinId(NEXT_WIN.with(|n| n.replace(n.get() + 1)));
-    let mut d = Frame::new(id, (w as i32, h as i32));
+    let mut d = Frame::new(id, (w as i32, h as i32), at.map(cef_rect), show);
     if let Some(win) = window_create_top_level(Some(&mut d)) {
         win.set_title(Some(&s(title)));
     }
@@ -317,6 +347,18 @@ pub fn is_maximized(win: WinId) -> bool {
 
 pub fn is_fullscreen(win: WinId) -> bool {
     with_window(win, |w| w.is_fullscreen() != 0).unwrap_or(false)
+}
+
+pub fn is_minimized(win: WinId) -> bool {
+    with_window(win, |w| w.is_minimized() != 0).unwrap_or(false)
+}
+
+/// The whole window's rectangle on screen (layout pixels).
+pub fn window_bounds(win: WinId) -> Option<Rect> {
+    with_window(win, |w| {
+        let b = w.bounds();
+        Rect { x: b.x as f64, y: b.y as f64, w: b.width as f64, h: b.height as f64 }
+    })
 }
 
 /// Device pixels per layout pixel on the window's display.
@@ -456,6 +498,11 @@ wrap_request_context_handler! {
 
 /// The context for a profile: (its key, the context, whether it is ready).
 /// `None` = the global context, ready once the engine is.
+/// Named profile `name`'s context, made (on disk) if no view has used it yet.
+pub(crate) fn profile_context(name: &str) -> Option<RequestContext> {
+    context_for(Some(name), false).map(|(_, c, _)| c)
+}
+
 fn context_for(profile: Option<&str>, private: bool) -> Option<(String, RequestContext, bool)> {
     // Private views get an in-memory context (an empty cache path): one per
     // private session name, or one shared by the rest. It goes when the
@@ -1241,6 +1288,10 @@ wrap_display_handler! {
 
         fn on_fullscreen_mode_change(&self, _browser: Option<&mut Browser>, fullscreen: i32) {
             crate::emit(Event::Fullscreen(self.id, fullscreen != 0));
+        }
+
+        fn on_media_access_change(&self, _browser: Option<&mut Browser>, has_video_access: i32, has_audio_access: i32) {
+            crate::emit(Event::MediaAccess { view: self.id, video: has_video_access != 0, audio: has_audio_access != 0 });
         }
 
         fn on_console_message(&self, _browser: Option<&mut Browser>, level: LogSeverity, message: Option<&CefString>, source: Option<&CefString>, line: i32) -> i32 {

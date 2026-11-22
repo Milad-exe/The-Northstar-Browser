@@ -274,6 +274,8 @@ const COMMANDS: &[(&str, i32)] = &[
     ("saveImageAs", 9),
     ("saveAs", 10),
     ("inspectElement", 11),
+    // A video's or audio's file: the same download as an image's.
+    ("saveMediaAs", 9),
 ];
 
 /// Close context menu `id`, running command `cmd` (from its `native` list).
@@ -396,6 +398,10 @@ wrap_context_menu_handler! {
             if media == "image" && !src.is_empty() {
                 add("saveImageAs", true);
             }
+            let mflags = p.media_state_flags().as_ref().0 as u32;
+            if matches!(media, "video" | "audio") && !src.is_empty() && mflags & 16 != 0 {
+                add("saveMediaAs", true);
+            }
             if link.is_empty() && media.is_empty() && selection.is_empty() && !editable {
                 add("saveAs", true);
             }
@@ -413,6 +419,7 @@ wrap_context_menu_handler! {
                 "x": x, "y": y, "media": media, "link": opt(link.clone()), "linkText": Value::Null,
                 "src": opt(src.clone()), "selection": opt(selection), "editable": editable,
                 "page": page, "native": native,
+                "mediaLoop": mflags & 8 != 0, "mediaControls": mflags & 128 != 0,
                 "misspelled": opt(misspelled.clone()), "suggestions": suggestions,
             });
             MENUS.with(|m| m.borrow_mut().insert(id, Menu { browser: b.clone(), frame: frame.map(|f| f.clone()), x, y, link, src, page, misspelled }));

@@ -140,7 +140,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, w: u32, n: usize)
             let shown = app.windows.get(&w).map(|x| x.overlays.iter().filter(|(n, o)| o.visible && n.as_str() != crate::overlays::GLANCE && n.as_str() != crate::overlays::GLANCE_BACKDROP).count()).unwrap_or(0);
             let on_screen = app.windows.get(&w).map(|x| crate::capture::visible_popups(windows::Win32::Foundation::HWND(x.window.hwnd() as _)).len()).unwrap_or(0);
             smoke.check("no popup window is left on screen", on_screen == shown, format!("{on_screen} on screen, {shown} shown"));
-            return super::finish(smoke);
+            schedule(app, super::behaviour::FIRST, 300);
         }
         _ => return Some(1),
     }

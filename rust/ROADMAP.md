@@ -192,6 +192,21 @@ user benefit. Everything that Electron's main process did is Rust.
 - **Load errors** show `renderer/Error` with Electron's `url`, `code`, `desc` (the tab keeps the failed address); aborts and certificate errors (which have their own page) are skipped. A failed http(s) load, and startup after 2.5 s, run the captive-portal probe (ns-shield `captive`) off the loop; a portal opens its sign-in page once, with a notice, and is watched until the network is through. The smoke run never probes (no network).
 - **The window title** follows the active tab's title (Electron's `updateWindowTitle`).
 - **Glance expand reloads**: the preview's view is not adopted as the tab's own; expanding loads the URL into the tab (usually from cache) and scroll position is not carried over.
+- **Console signals quit cleanly on Windows only**: Ctrl+C, Ctrl+Break and the console closing save the session and quit (`features/process.rs`, as main.js's SIGINT/SIGTERM/SIGHUP); the handler is added once the engine is up, since the engine installs its own (which quit without saving) and the last one added runs first; macOS/Linux signals are not handled yet (E4). A shipped build has no console, so the OS closing its windows is the path there.
+- **Dormant containers leave their jar on disk**: the container GC (6 s after start) drops unnamed containers no tab uses whose jar holds no cookies, as removing a container in Settings does, but the jar's folder stays (Electron cleared its storage).
+- **Media permission requests ask for their first kind**: a page asking for camera and microphone in one request gets one doorhanger (for the microphone) whose answer covers both.
+- **Copy video frame / Copy image to the clipboard** is Windows-only for now (PNG plus a bitmap); other systems log that it is unsupported (E4).
+
+## Main-process behaviour (decisions)
+
+- **Window geometry** (`features/winstate.rs`): every move, resize, maximize and fullscreen writes `windowBounds` / `windowState` in Electron's shape; the first window of a run opens there (CEF `initial_bounds` / `initial_show_state`), moved to the primary display's corner when less than 50px of it is on any display. A page's own fullscreen is not saved, a minimized window keeps what was saved.
+- **Per-site zoom** (`features/zoom.rs`): `siteZoom` keeps Chromium levels per origin like Electron, written when zoom changes (never from private tabs), applied on every address change. The steps are Chrome's factors (`ZOOM_STEPS`), not Electron's ±0.5 levels.
+- **Shortcuts**: the table in `shortcuts.rs` now matches features/shortcuts.js (Ctrl+Shift+J opens the page's DevTools; Ctrl+Alt+Shift+J the chrome's, debug builds only). Escape is claimed only while the focused tab is loading, and stops it. Ctrl+U opens `view-source:` beside the page (the omnibox passes `view-source:http(s)…` through).
+- **Permissions**: pointer lock and keyboard lock are allowed; screen sharing asks every time and CEF shares the primary screen on Allow.
+- **Tab sleep** also skips tabs capturing camera/microphone/screen (CEF `OnMediaAccessChange`) and tabs with DevTools open. No renderer-process check: sleeping closes the tab's browser, which never takes another tab's page down (Electron crashed the process).
+- **Startup switches** (`features/process.rs`): `disable-blink-features=AutomationControlled`, `enable-quic`, `disable-features=FedCm,MediaRouter,…`; `disable-gpu` + `disable-gpu-compositing` when Settings › Performance turned acceleration off (read at startup; `gpu:launched-with` reports what the run started with). Feature lists merge rather than replace.
+- **Debugging channels**: a shipped (release) build exits on `--remote-debugging-port/-pipe/-address`, and ignores `NORTHSTAR_ENGINE_SWITCHES` entirely — anything able to set that variable could otherwise open the same channel. Debug builds honour both; no extra dev flag, since a flag a release honours is one malware can pass.
+- **App id**: `com.northstar.native` (release) / `com.northstar.native.dev` (debug), set before any window; the installer stamps the release id on its Start menu shortcut (`System.AppUserModel.ID`). Not Electron's `com.northstar.browser`, so the two builds installed side by side do not group together.
 
 ## Testing
 
@@ -202,11 +217,11 @@ user benefit. Everything that Electron's main process did is Rust.
   engine examples on CEF, copies the engine runtime next to them, runs
   `ns-app`'s and `ns-engine`'s unit tests, then the smoke run: a window driven
   through tabs, overlays, the shield, themes, reader, glance, media, history,
-  downloads, containers, extensions, updates and the safety prompts (password save, hung page, crash page, certificate interstitial on a local HTTPS server with a certificate made for the run) over the real IPC path (102
+  downloads, containers, extensions, updates, the safety prompts (password save, hung page, crash page, certificate interstitial on a local HTTPS server with a certificate made for the run) and the main-process behaviour (window geometry, site zoom, shortcuts, screen sharing, page-menu link and video rows, switches, app id, container GC) over the real IPC path (179
   checks), exiting non-zero on any failure, in a temporary profile with local
   stand-in sites. `NORTHSTAR_SHOTS=<dir>` also saves screenshots (window
   captures, which leave out the corner caps and draw popups square; add
   `NORTHSTAR_SHOTS_SCREEN=1` to capture what is on screen instead: the smoke
   window is lifted above other windows for each shot);
-  `NORTHSTAR_ENGINE_SWITCHES=a,b=c` adds engine switches for diagnosis.
+  `NORTHSTAR_ENGINE_SWITCHES=a,b=c` adds engine switches for diagnosis (debug builds only).
 - `powershell -File package.ps1` — portable release in `rust/dist/Northstar` (the exe, the engine runtime, `resources/`), plus the updater's release assets (`Northstar-native-win-x64.zip` + `.sha256`).

@@ -291,6 +291,28 @@ pub fn route(app: &mut App, _target: &Target, call: &Call) -> Option<Reply> {
 
 pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
     match ev {
+        // Escape while a page loads (view.rs claims it only then) stops it.
+        UserEvent::Shortcut(ViewKey::Tab(w, i), c) if crate::shortcuts::is_stop(c) => {
+            if let Some(v) = app.windows.get(w).and_then(|x| x.tabs.get(i)).and_then(|t| t.view.as_ref()) {
+                crate::surface::stop(v);
+            }
+        }
+        // F6 moves between the page and the chrome: from the page into the
+        // address bar, from the chrome back to the page.
+        UserEvent::Shortcut(from, c) if crate::shortcuts::action_for(c) == Some("cycle-focus") => {
+            let w = from.window();
+            let Some(win) = app.windows.get(&w) else { return };
+            let page = win.active.and_then(|a| win.tabs.get(&a)).and_then(|t| t.view.as_ref());
+            match (from, page) {
+                (ViewKey::Chrome(_), Some(p)) => {
+                    let _ = p.focus();
+                }
+                _ => {
+                    let _ = win.chrome.focus();
+                    win.emit("focus-address-bar", &[]);
+                }
+            }
+        }
         UserEvent::Feature("nav", kind, d) if kind == "native" => reconcile(app, d),
         // An internal page navigated to the web: load it in a view on the
         // tab's own profile (app.rs UI_PROFILE).
