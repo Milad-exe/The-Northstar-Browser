@@ -88,6 +88,10 @@ passes on Windows:
    page. A child window moves with its window for free, sits over the
    Views-drawn chrome and under the overlays' popup windows, and changes
    window with `SetParent` (tabs moving between windows keep their page).
+   Chromium's input window for the chrome (`Chrome_RenderWidgetHostHWND`, a
+   child covering the whole window) is kept at the bottom of the z-order
+   each time a page window is placed: above the page windows, it took real
+   clicks meant for the page (found by the real-input smoke steps).
    It closes the way CEF asks for a windowed browser: `CloseBrowser`, then
    the window destroyed from `DoClose`. A page popup from such a page is a
    native top-level window CEF makes (framed, sized and placed as the page

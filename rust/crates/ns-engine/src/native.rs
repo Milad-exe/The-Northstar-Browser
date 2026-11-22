@@ -21,7 +21,8 @@ use windows::Win32::{
     UI::{
         HiDpi::GetDpiForWindow,
         WindowsAndMessaging::{
-            DestroyWindow, GetClientRect, SetParent, SetWindowPos, ShowWindow, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+            DestroyWindow, GetClassNameW, GetClientRect, GetWindow, SetParent, SetWindowPos, ShowWindow, GW_CHILD, GW_HWNDNEXT, HWND_BOTTOM, HWND_TOP,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
             SW_HIDE, SW_SHOWNA, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
         },
     },
@@ -99,6 +100,33 @@ pub(crate) fn apply(child: usize, parent: usize, bounds: Rect, radius: f64, visi
             }
         }
         let _ = ShowWindow(h_child, if visible { SW_SHOWNA } else { SW_HIDE });
+    }
+    if visible {
+        lower_chrome_input(parent);
+    }
+}
+
+/// The chrome's own input window (Chromium's `Chrome_RenderWidgetHostHWND`,
+/// a child covering the whole browser window) sits above the page windows
+/// in the z-order, so a real click on a page landed on the chrome and the
+/// page never had the mouse or the keyboard. Kept at the bottom, it still
+/// takes the clicks everywhere outside the page card.
+fn lower_chrome_input(parent: usize) {
+    // SAFETY: walking and reordering the parent's own child windows.
+    unsafe {
+        let mut c = GetWindow(hwnd(parent), GW_CHILD).unwrap_or_default();
+        while !c.is_invalid() {
+            let next = GetWindow(c, GW_HWNDNEXT).unwrap_or_default();
+            let mut buf = [0u16; 64];
+            let n = GetClassNameW(c, &mut buf).max(0) as usize;
+            // Already the last one: nothing to do.
+            if !next.is_invalid() && String::from_utf16_lossy(&buf[..n]) == "Chrome_RenderWidgetHostHWND" {
+                if let Err(e) = SetWindowPos(c, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) {
+                    log::warn!("engine: lowering the chrome's input window: {e}");
+                }
+            }
+            c = next;
+        }
     }
 }
 
