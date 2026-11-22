@@ -1,0 +1,96 @@
+# Native build — to do
+
+What is left between the native (Rust/CEF) build and the Electron build, what
+it does worse, and what could be better than either. Sizes: **S** an hour or
+two, **M** a day or so, **L** several days or more. ROADMAP.md has the
+background for each item (search the item's name).
+
+State today (branch `rust-port`): 297 of the 298 IPC channels the reused
+preloads send are answered (the last, `ext:devtools.tabIdSync`, belongs to
+DevTools-panel extensions below); 220 smoke checks and the unit tests pass on Windows 11. macOS and
+Linux have never been built.
+
+---
+
+## 1. Still missing compared with Electron
+
+### Extensions
+- [ ] **Badges and titles an extension sets while running** (`chrome.action.setBadgeText`, `setTitle`, `setIcon`): the toolbar shows only the manifest's title and icon. **M**
+- [ ] **`chrome.action.onClicked`** for an action with no popup: the click does nothing (the engine has no way to send it). **M–L**
+- [ ] **Installs, removals and switches apply only after a restart** (a notice says so). Electron applied them live. **L** (needs a runtime extension API CEF does not offer)
+- [ ] **The store's own "Add" button** does nothing; installs go through Settings. **M**
+- [ ] **Side panels set at run time** (`chrome.sidePanel.setOptions/setPanelBehavior`): only the manifest's `default_path` is used. **M**
+- [ ] **DevTools-panel extensions** (`devtools-panel-open` answers "unavailable"; `ext:devtools.tabIdSync` is unhandled). **L**
+- [ ] **`chrome.identity.launchWebAuthFlow`** polyfill (ext-identity.js) has no native replacement — unverified. **M**
+
+### Pages and windows
+- [ ] **Page popups** (sign-in windows): shortcuts like Ctrl+W don't work in them, they close when the app quits (Electron kept running), and they don't appear in history or the tab UI. **M**
+- [ ] **Glance "expand" reloads the page** instead of adopting the preview, so scroll position is lost. **M**
+- [ ] **Ads inside iframes** are only blocked by the network filter: cosmetic hiding, the JS-surface alignment and private-tab hardening run in the main frame only. **M**
+- [ ] **Certificate errors in subresources** are just cancelled, and the warning page shows only in tabs (not in a glance). **S–M**
+- [ ] **Camera + microphone in one request** shows a single prompt (for the microphone) whose answer covers both. **S**
+- [ ] **Right-click on the title-bar drag area** likely shows the OS system menu instead of the chrome's menu — unverified. **S**
+- [ ] **Web notifications**: whether CEF shows them at all here is untested; there is no notification host. **M**
+
+### Settings, data, misc
+- [ ] **Default-browser prompt** (`notices:pending`): the installer now registers Northstar, so "Make default" can open Windows' default-apps page. **S**
+- [ ] **Link and omnibox preconnect** (`link-preconnect`, `omnibox-preconnect`) are stubs. **S–M**
+- [ ] **Save page as** writes one MHTML file, not Electron's HTML + folder. **M**
+- [ ] **Menu bar Edit commands** act on the active tab's focused frame only, not the chrome. **S**
+- [ ] **Clearing data by time range**: the cache always goes whole (Electron was the same); cookies and storage are cleared per site visited in the range. **—** (engine limit)
+- [ ] **Shield header removal** sets the header empty (CEF has no remove). **—** (engine limit)
+- [ ] **Dormant containers** leave their folder on disk after GC. **S**
+- [ ] **A removed spell-check word** stays until the next launch. **S**
+- [ ] **Widevine** (some streaming video): CEF's CDM path is not set up. **L**
+- [ ] **Safari import**: once the macOS build exists. **M**
+
+## 2. Works, but differently or worse
+
+- [ ] **Page-card corners are clipped, not anti-aliased**: Windows cuts the page window to a rounded pixel mask, so the curve's edge is stepped (menus and panels, which the OS rounds, are smooth). See §4 for a smooth fix. **—**
+- [ ] **Hung-page detection** is a 15 s watchdog ping; a page busy that long counts as hung even if you haven't typed into it (Chromium waits for unanswered input). **S**
+- [ ] **"Playing sound"** is reported by the page; media inside cross-origin iframes isn't seen. **M**
+- [ ] **Split view and drag furniture is opaque** (views can't be transparent): the divider is exactly the gap, and the drop sheet shows a snapshot of the panes. **—**
+- [ ] **The glance backdrop is a snapshot**, so a page animating behind it freezes while the glance is open. **—**
+- [ ] **Copy image / video frame to the clipboard** is Windows-only. **S** (per OS)
+- [ ] **Console Ctrl+C / close saves the session** on Windows only. **S** (per OS)
+- [ ] **Renderer processes are not sandboxed** (`no_sandbox`); Electron's tabs were. **M–L**
+
+## 3. Other operating systems (phase E4) — not started
+
+- [ ] Build on macOS and Linux at all (CEF helper app bundle on macOS). **L**
+- [ ] Password store key: DPAPI → macOS Keychain / Linux Secret Service. **M**
+- [ ] Browser-import locations per OS (and Safari on macOS). **M**
+- [ ] Real-cursor polls (compact-mode peek, sidebar and divider drags, tab drags between windows) — Win32 today. **M**
+- [ ] Rounded corners: menus/panels (macOS `NSWindow` layer radius; Linux needs a compositor) and the page card (macOS `NSView` child with `cornerRadius` — smooth; Linux X11 shape mask). **M**
+- [ ] Smoke-run window capture per OS. **S**
+- [ ] macOS: app menu, dock, keep running with no window, reopen on activate, `open-url`, Cmd shortcuts and trackpad swipe, camera/mic OS permission check, `use-mock-keychain`. **M–L**
+- [ ] Signals (SIGINT/SIGTERM/SIGHUP) save and quit. **S**
+
+## 4. Shipping (phase E5)
+
+- [ ] **Code-sign** the installer and the app (SmartScreen warns on an unsigned installer today). **S** once a certificate exists
+- [ ] **Installer progress window** (it asks, unpacks silently, then starts the browser). **S–M**
+- [ ] **The updater swapping CEF's runtime files** when a release moves to a new CEF version (today it swaps only the exe and `resources/`). **M**
+- [ ] **macOS `.app` / `.dmg`** and **Linux tree / AppImage**, plus the updater's assets per OS. **L**
+- [ ] `archive.json` from the CEF distribution is copied into the package; drop it. **S**
+
+## 5. Quality and testing
+
+- [ ] **Flaky smoke checks under load** (seen when several builds ran at once): reader view, "released drag keeps the width", crash-page checks, "popup sized to its page". Each passes alone; harden the waits. **M**
+- [ ] **Real-input tests**: drags (divider, sidebar, tabs between windows) and focus between chrome and pages are only tested through their IPC entry points. A real-cursor harness (Win32 `SendInput`) would cover them. **M**
+- [ ] **Focus between the chrome and native page windows** after the switch to child windows: check clicking back and forth, IME and Alt+Tab with real input. **S**
+- [ ] **This machine's GPU process crashes** at startup (Chromium falls back to software rendering); check on other hardware. **S**
+- [ ] **Dead code warnings** in ns-app (`emit_chromes`, `clear_browsing_data`, `since_for_range`, `BrowserWindow::id`, `key`, `successor`, `sheet_shown`, `LoadStarted`'s URL): remove or use. **S**
+- [ ] **Smoke screenshots of the chrome** can show a stale or blank chrome when the window was covered (Chromium stops painting occluded windows); the on-screen capture should wait for a fresh frame. **S**
+- [ ] Remove the leftover worktrees under `Ink-rust-wt/` once nothing more is merged from them. **S**
+
+## 6. Possible improvements (beyond the Electron build)
+
+- [ ] **Smooth (anti-aliased) page corners and see-through surfaces**: render pages off-screen (CEF shared-texture OSR) and composite them in the shell — also enables real transparency (glance backdrop over the live page, panel shadows, split furniture that overlaps pages). Large: input, IME, accessibility and drag-and-drop must be forwarded by hand. **L**
+- [ ] **Animated panels**: popups are real windows now, so they could fade/slide with DWM transitions instead of appearing instantly (overlays run with reduced motion today). **S–M**
+- [ ] **Installer**: optional desktop shortcut, a "launch now" checkbox, choose per-user vs all users. **S**
+- [ ] **Delta updates**: ship only changed files instead of the full ~186 MB package. **M**
+- [ ] **Startup time**: measure cold start and first paint; preload the new-tab page. **M**
+- [ ] **Memory**: tab sleep closes the browser; measure and tune the thresholds for this engine. **S–M**
+- [ ] **Extension popups as rounded, shadowed popup windows** like the other panels (they already are popup windows; check sizing past the window edge). **S**
+- [ ] **Accessibility pass** on the native windows (screen-reader names for popup windows and page windows). **M**
