@@ -522,9 +522,7 @@ fn context_for(profile: Option<&str>, private: bool) -> Option<(String, RequestC
     let settings = if private {
         RequestContextSettings::default()
     } else {
-        let root = crate::cef_app::shared().data_dir.join("engine");
-        let safe: String = key.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
-        RequestContextSettings { cache_path: s(&root.join(&safe).to_string_lossy()), persist_session_cookies: 1, ..Default::default() }
+        RequestContextSettings { cache_path: s(&profile_dir(&key).to_string_lossy()), persist_session_cookies: 1, ..Default::default() }
     };
     let mut handler = CtxReady::new(key.clone());
     let ctx = request_context_create_context(Some(&settings), Some(&mut handler))?;
@@ -537,6 +535,22 @@ fn context_for(profile: Option<&str>, private: bool) -> Option<(String, RequestC
     });
     CONTEXTS.with(|m| m.borrow_mut().insert(key.clone(), Ctx { ctx: ctx.clone(), ready: early, waiting: Vec::new() }));
     Some((key, ctx, early))
+}
+
+/// The folder named profile `name` keeps its data in.
+pub fn profile_dir(name: &str) -> std::path::PathBuf {
+    let safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    crate::cef_app::shared().data_dir.join("engine").join(safe)
+}
+
+/// Named profile `name` is going away: drop the shell's hold on its context
+/// so nothing new opens on it, and the engine can let go of its files once
+/// its last view closes. Returns its folder, for the caller to delete.
+pub fn forget_profile(name: &str) -> std::path::PathBuf {
+    if CONTEXTS.with(|c| c.borrow_mut().remove(name)).is_some() {
+        log::debug!("engine: profile {name} forgotten");
+    }
+    profile_dir(name)
 }
 
 fn private_key(name: &str) -> String {

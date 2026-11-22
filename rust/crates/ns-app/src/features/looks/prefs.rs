@@ -353,7 +353,7 @@ fn remove_container(app: &mut App, id: &str) -> bool {
     }
     let ok = match app.state.store.containers.remove(id) {
         Some(partition) => {
-            log::info!("looks: removed profile {id}; its jar ({partition}) is left on disk");
+            log::info!("looks: removed profile {id} ({partition}); its jar goes at the next start");
             true
         }
         None => false,

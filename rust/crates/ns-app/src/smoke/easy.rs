@@ -1,5 +1,7 @@
 //! Smoke steps for smaller behaviours: the default-browser offer, one
-//! prompt for camera and microphone together.
+//! prompt for camera and microphone together, a dropped container's folder.
+
+use std::cell::RefCell;
 
 use serde_json::{json, Value};
 
@@ -16,6 +18,20 @@ pub const FIRST: usize = 500;
 pub const LAST: usize = 529;
 
 const STAND_IN: &str = "NORTHSTAR_DEFAULT_BROWSER";
+
+#[derive(Default)]
+struct Run {
+    /// The container dropped by the GC.
+    jar: String,
+}
+
+thread_local! {
+    static RUN: RefCell<Run> = RefCell::new(Run::default());
+}
+
+fn jar_dir(app: &App, id: &str) -> std::path::PathBuf {
+    app.state.data_dir.join("engine").join(features::session::container_profile(id))
+}
 
 fn notices(app: &mut App, target: &Target, w: u32) -> Value {
     call(app, target, w, "notices:pending", vec![])
@@ -63,6 +79,25 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let perms = &mut app.state.store.site_permissions;
             let (cam, mic) = (perms.state(origin, "camera"), perms.state(origin, "microphone"));
             smoke.check("its remembered answer covers both", cam == "block" && mic == "block" && features::panels::permission_queue(app, w).is_empty(), format!("{cam} {mic}"));
+            // ── A dropped container's folder ─────────────────────────────────
+            // Its jar is opened (to count its cookies) before it is dropped.
+            let space = app.windows.get(&w).map(|x| x.workspace.clone()).unwrap_or_default();
+            let id = app.state.store.containers.create_for_url("https://dropped-jar.invalid/", &space).id;
+            RUN.with(|r| r.borrow_mut().jar = id);
+            features::process::gc_containers(app);
+            schedule(app, 502, 1500);
+        }
+        502 => {
+            let id = RUN.with(|r| r.borrow().jar.clone());
+            let dir = jar_dir(app, &id);
+            smoke.check("a dormant container is dropped once its jar was opened", app.state.store.containers.meta(&id).is_none() && dir.is_dir(), dir.display());
+            // The folder goes once the engine lets go of it (a few seconds).
+            schedule(app, 503, 9000);
+        }
+        503 => {
+            let id = RUN.with(|r| r.borrow().jar.clone());
+            let dir = jar_dir(app, &id);
+            smoke.check("a dropped container's folder is deleted", !dir.exists(), dir.display());
             return finish(smoke);
         }
         _ => return Some(1),
