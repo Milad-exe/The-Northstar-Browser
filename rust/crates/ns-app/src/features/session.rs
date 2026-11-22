@@ -75,6 +75,11 @@ pub struct State {
     dirty_pages: HashSet<(u32, u32)>,
     pip: HashSet<(u32, u32)>,
     last_audible: HashMap<(u32, u32), Instant>,
+    /// Reading positions pages reported (`page:scroll`): the address the
+    /// position belongs to, and scrollY. Saved with the session.
+    scroll: HashMap<(u32, u32), (String, u32)>,
+    /// Tabs whose next finished load scrolls back there (restored or woken).
+    scroll_restore: HashSet<(u32, u32)>,
     last_sleep_scan: Option<Instant>,
 }
 
@@ -129,6 +134,10 @@ pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
         return Some(r);
     }
     match ch {
+        "page:scroll" => {
+            note_scroll(app, call);
+            Some(Ok(Value::Null))
+        }
         // Switching and closing change which Essential tile is live, which the
         // chrome needs to hear at once: let the shell do it, then sync.
         "switchTab" | "removeTab" => Some(forward(app, target, call)),
@@ -156,6 +165,7 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
             // A fresh document has no edits yet (its preload re-arms the flag).
             app.ext.session.dirty_pages.remove(&(*w, *i));
         }
+        UserEvent::LoadFinished(ViewKey::Tab(w, i), _) => restore_scroll(app, *w, *i),
         UserEvent::Audio(ViewKey::Tab(w, i), _) => {
             app.ext.session.last_audible.insert((*w, *i), Instant::now());
         }
@@ -248,6 +258,8 @@ pub fn on_window_closing(app: &mut App, w: u32) {
     s.dirty_pages.retain(|(x, _)| *x != w);
     s.pip.retain(|(x, _)| *x != w);
     s.last_audible.retain(|(x, _), _| *x != w);
+    s.scroll.retain(|(x, _), _| *x != w);
+    s.scroll_restore.retain(|(x, _)| *x != w);
     if matches!(&s.menu, Some(m) if m.window == w) {
         s.menu = None;
     }
@@ -255,6 +267,49 @@ pub fn on_window_closing(app: &mut App, w: u32) {
 
 /// Bring derived state in line with the windows: closed-tab timestamps and
 /// the live Essential bindings each chrome shows.
+// ── Reading position ─────────────────────────────────────────────────────────
+
+/// A page's preload reported where it is scrolled to (throttled there; web
+/// pages only).
+fn note_scroll(app: &mut App, call: &Call) {
+    let ViewKey::Tab(w, i) = call.from else { return };
+    let Some(y) = call.arg(0).as_f64().filter(|y| y.is_finite()) else { return };
+    let Some(url) = app.windows.get(&w).and_then(|x| x.tabs.get(&i)).map(|t| t.url.clone()) else { return };
+    app.ext.session.scroll.insert((w, i), (url, y.max(0.0).round() as u32));
+    app.ext.session.dirty = true;
+}
+
+/// The position tab `i` was left at, if it is still on that page.
+pub(crate) fn scroll_of(app: &App, w: u32, i: u32) -> u32 {
+    let url = app.windows.get(&w).and_then(|x| x.tabs.get(&i)).map(|t| t.url.as_str());
+    match app.ext.session.scroll.get(&(w, i)) {
+        Some((u, y)) if Some(u.as_str()) == url => *y,
+        _ => 0,
+    }
+}
+
+/// Arm a tab to return to its saved position when its page next loads.
+pub(crate) fn arm_scroll(app: &mut App, w: u32, i: u32) {
+    if scroll_of(app, w, i) > 0 {
+        app.ext.session.scroll_restore.insert((w, i));
+    }
+}
+
+/// A restored or woken tab finished loading: once only, and a beat later so
+/// a page still laying out does not snap back to the top.
+fn restore_scroll(app: &mut App, w: u32, i: u32) {
+    if !app.ext.session.scroll_restore.remove(&(w, i)) {
+        return;
+    }
+    let y = scroll_of(app, w, i);
+    let Some(view) = app.windows.get(&w).and_then(|x| x.tabs.get(&i)).and_then(|t| t.view.as_ref()) else { return };
+    if y > 0 {
+        if let Err(e) = view.evaluate_script(&format!("setTimeout(function(){{window.scrollTo(0,{y});}},220);")) {
+            log::warn!("session: restore scroll: {e}");
+        }
+    }
+}
+
 fn sync(app: &mut App) {
     closed::sync_stamps(app);
     essentials::sync_live(app);
@@ -290,6 +345,7 @@ fn snapshot_of(app: &mut App, w: u32) -> WindowState {
                 home: t.home.clone(),
                 essential_home: homes.get(i).cloned(),
                 history: crate::features::nav::saved(app, w, *i),
+                scroll: scroll_of(app, w, *i),
                 container: t.container.clone(),
             })
         })
@@ -301,6 +357,11 @@ fn save_all(app: &mut App) {
     if app.state.store.session.is_frozen() {
         return;
     }
+    // Closed tabs' positions go with them.
+    let windows = &app.windows;
+    let live = |(w, i): &(u32, u32)| windows.get(w).is_some_and(|x| x.tabs.contains_key(i));
+    app.ext.session.scroll.retain(|k, _| live(k));
+    app.ext.session.scroll_restore.retain(|k| live(k));
     let ids: Vec<u32> = app
         .windows
         .iter()
@@ -340,6 +401,12 @@ fn restore_into(app: &mut App, w: u32, st: WindowState) {
         if let (Some(i), Some(h)) = (idx, &t.history) {
             let entries: Vec<(String, Option<String>)> = h.iter().map(|e| (e.url.clone(), e.title.clone())).collect();
             crate::features::nav::restore(app, w, i, &entries, t.history_index.unwrap_or(entries.len().saturating_sub(1)));
+        }
+        if let (Some(i), y) = (idx, t.scroll) {
+            if y > 0.0 && y.is_finite() {
+                app.ext.session.scroll.insert((w, i), (t.url.clone(), y.round() as u32));
+                app.ext.session.scroll_restore.insert((w, i));
+            }
         }
         if let (Some(i), Some(win)) = (idx, app.windows.get_mut(&w)) {
             if let Some(tab) = win.tabs.get_mut(&i) {

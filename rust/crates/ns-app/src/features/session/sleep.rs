@@ -44,6 +44,9 @@ pub fn unload(app: &mut App, w: u32, i: u32) -> bool {
     win.send_loading(i);
     // The row shows it is unloaded (dotted ring), like a slept tab.
     win.emit("tab-slept", &[json!({"index": i})]);
+    // Woken, it reloads; it lands where it was left (a background tab fires
+    // no scroll events, so the last reported position still holds).
+    super::arm_scroll(app, w, i);
     true
 }
 

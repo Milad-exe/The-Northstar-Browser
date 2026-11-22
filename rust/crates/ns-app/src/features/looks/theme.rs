@@ -16,6 +16,7 @@
 //! stylesheet swap per drag frame), and clearing removes exactly those.
 
 use std::{
+    cell::RefCell,
     collections::HashMap,
     sync::{Arc, Mutex},
 };
@@ -32,6 +33,38 @@ use crate::{
 };
 
 pub const STYLE_ID: &str = "ns-theme-css";
+
+thread_local! {
+    /// Window → the theme its views are being painted with, as the script
+    /// that applies it. A new view runs it before its page's own scripts
+    /// (`App::build_view`): the document script is registered over DevTools
+    /// only after the browser exists, too late for the first page it loads.
+    static FIRST: RefCell<HashMap<u32, (Painted, String)>> = RefCell::new(HashMap::new());
+}
+
+fn remember(w: u32, lk: &Look) {
+    let want = Painted { id: lk.id.clone(), css: lk.css.clone() };
+    FIRST.with(|f| {
+        let mut f = f.borrow_mut();
+        if f.get(&w).map(|(p, _)| p != &want).unwrap_or(true) {
+            let script = apply_script(&want.id, &want.css);
+            f.insert(w, (want, script));
+        }
+    });
+}
+
+/// The script a new view of window `w` runs first (empty before the
+/// window's theme is known).
+pub fn first_paint(w: u32) -> String {
+    FIRST.with(|f| f.borrow().get(&w).map(|(_, s)| s.clone()).unwrap_or_default())
+}
+
+/// Resolve a window's theme before its first view is made.
+pub fn prepare_window(app: &mut App, w: u32) {
+    let id = theme_for_window(app, w);
+    let lk = look(&id, &customs(app));
+    remember(w, &lk);
+}
 
 /// What one surface was last painted with.
 #[derive(Clone, Debug, PartialEq)]
@@ -53,7 +86,9 @@ pub struct Runtime {
     pub painted: HashMap<ViewKey, Painted>,
     pub doc: HashMap<ViewKey, (Painted, Arc<Mutex<DocSlot>>)>,
     pub mode: HashMap<ViewKey, Mode>,
-    pub bg: HashMap<ViewKey, String>,
+    /// The default background a view was given (`None`: the engine's own,
+    /// white — what a web page shows where it paints nothing).
+    pub bg: HashMap<ViewKey, Option<String>>,
     /// window → the space its surfaces were last resolved for.
     pub spaces: HashMap<u32, String>,
     /// Custom properties a live preview wrote (so a clear removes only them).
@@ -253,6 +288,7 @@ pub fn paint_view(app: &mut App, key: &ViewKey, force: bool) {
 }
 
 fn paint_with(app: &mut App, key: &ViewKey, lk: &Look, force: bool) {
+    remember(key.window(), lk);
     let kind = match key {
         ViewKey::Chrome(_) => Surface::Chrome,
         ViewKey::Overlay(..) => Surface::Overlay,
@@ -268,21 +304,28 @@ fn paint_with(app: &mut App, key: &ViewKey, lk: &Look, force: bool) {
         set_color_scheme(view, lk.mode);
         rt.mode.insert(key.clone(), lk.mode);
     }
-    // What a view paints before its document does — no white flash.
+    // What an app surface paints before its document does — no white
+    // flash. A web page keeps the engine's white, as in any browser: the
+    // theme's page colour would show through a page that sets no background
+    // of its own (dark text on the dark theme's ground).
+    let ui_tab = matches!(key, ViewKey::Tab(w, i) if app.windows.get(w).and_then(|x| x.tabs.get(i)).is_some_and(|t| t.ui));
     let bg = match kind {
         Surface::Chrome => Some(lk.shell.as_str()),
-        Surface::Tab { .. } => Some(lk.page.as_str()),
-        Surface::Overlay => None,
+        Surface::Tab { internal } if internal || ui_tab => Some(lk.page.as_str()),
+        Surface::Tab { .. } | Surface::Overlay => None,
     };
-    if let Some(bg) = bg {
-        if rt.bg.get(key).map(String::as_str) != Some(bg) {
-            if let Some(c) = hex_rgba(bg) {
+    if rt.bg.get(key).map(Option::as_deref) != Some(bg) {
+        let had = rt.bg.get(key).is_some_and(Option::is_some);
+        match bg.and_then(hex_rgba) {
+            Some(c) => {
                 if let Err(e) = view.set_background_color(c) {
                     log::warn!("looks: background {key:?}: {e}");
                 }
             }
-            rt.bg.insert(key.clone(), bg.to_string());
+            None if had => view.clear_background_color(),
+            None => {}
         }
+        rt.bg.insert(key.clone(), bg.map(str::to_string));
     }
     // Every view gets the document-created script; it is origin-guarded, so a
     // tab that later navigates to an app page comes up themed.
@@ -366,6 +409,7 @@ pub fn prune(app: &mut App) {
     rt.bg.retain(|k, _| live.contains(k));
     let windows: Vec<u32> = app.windows.keys().copied().collect();
     rt.spaces.retain(|w, _| windows.contains(w));
+    FIRST.with(|f| f.borrow_mut().retain(|w, _| windows.contains(w)));
 }
 
 /// Paint a seed's tokens inline on one window's app surfaces.

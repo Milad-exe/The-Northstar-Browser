@@ -141,7 +141,11 @@ impl App {
                 key,
                 url,
                 bounds,
-                preload: if matches!(key, ViewKey::Tab(..)) { bridge::tab_script(o.preload, o.private) } else { bridge::script(o.preload) },
+                // The window's theme goes first: the page comes up wearing it.
+                preload: {
+                    let own = if matches!(key, ViewKey::Tab(..)) { bridge::tab_script(o.preload, o.private) } else { bridge::script(o.preload) };
+                    format!("{}\n;\n{own}", crate::features::looks::first_paint(key.window()))
+                },
                 chrome: o.chrome,
                 page: o.page,
                 private: o.private,
@@ -161,6 +165,7 @@ impl App {
         let id = self.next_window;
         self.next_window += 1;
         let title = if private { "Northstar (Private)" } else { "Northstar" };
+        crate::features::looks::prepare_window(self, id);
         let window = Window::new(1280.0, 820.0, title);
         if let Some(png) = window_icon() {
             window.set_icon_png(&png);

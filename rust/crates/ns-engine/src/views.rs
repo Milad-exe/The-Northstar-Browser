@@ -497,6 +497,11 @@ fn build(id: ViewId) -> bool {
     let mut extra = dictionary_value_create();
     if let Some(d) = extra.as_mut() {
         d.set_string(Some(&s("ns_script")), Some(&s(&spec.script)));
+        if crate::is_internal(&spec.url) {
+            let key = crate::scheme::new_trust_key();
+            d.set_string(Some(&s("ns_trust")), Some(&s(&key)));
+            crate::scheme::trust_keys().lock().unwrap_or_else(|e| e.into_inner()).insert(id, key);
+        }
     }
     let mut ctx = spec.ctx;
     let mut delegate = Alloy::new();
@@ -598,6 +603,7 @@ pub fn destroy_view(id: ViewId) {
     if let Some(b) = &rec.browser {
         crate::scheme::browser_views().lock().unwrap_or_else(|e| e.into_inner()).remove(&b.identifier());
     }
+    crate::scheme::trust_keys().lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
     drop(rec);
 }
 
@@ -1228,6 +1234,7 @@ wrap_life_span_handler! {
             if let Some(b) = browser {
                 crate::scheme::browser_views().lock().unwrap_or_else(|e| e.into_inner()).remove(&b.identifier());
             }
+            crate::scheme::trust_keys().lock().unwrap_or_else(|e| e.into_inner()).remove(&self.id);
             LIVE.with(|l| l.set(l.get().saturating_sub(1)));
             crate::emit(Event::Closed(self.id));
             if QUIT_PENDING.with(|q| q.get()) && LIVE.with(|l| l.get()) == 0 {

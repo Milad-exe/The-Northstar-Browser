@@ -157,6 +157,16 @@ impl WebView {
         Ok(())
     }
 
+    /// Drop a background set with `set_background_color`: the engine's own
+    /// (white) shows again.
+    pub fn clear_background_color(&self) {
+        self.cdp("Emulation.setDefaultBackgroundColorOverride", serde_json::json!({}), |r| {
+            if r.is_none() {
+                log::warn!("view: default background was not cleared");
+            }
+        });
+    }
+
     /// Where the view was last placed (window layout pixels).
     pub fn bounds(&self) -> Result<ne::Rect> {
         ne::view_bounds(self.id).ok_or_else(|| "view is gone".into())
