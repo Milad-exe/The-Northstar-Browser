@@ -1004,7 +1004,6 @@ pub(crate) fn focus_chrome(root: usize) {
         }
     }
     crate::native::focus_window(root);
-    // Views must see its focus move for the chrome's page to take it.
     if let Some(v) = view {
         View::from(&v).request_focus();
     }

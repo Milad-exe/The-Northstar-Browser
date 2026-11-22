@@ -219,13 +219,14 @@ fn in_page(mut h: HWND) -> bool {
     false
 }
 
-/// A press somewhere in a browser window (from the UI thread's mouse hook).
-/// When a page window holds the keyboard and the press lands on the chrome
-/// (its input window, directly under the browser window), the keyboard
-/// goes back to the chrome once the press is handled: the Views focus
-/// still thinks the chrome has it — it never saw the page's native window
-/// take it — so it would not move it back by itself, and typing in the
-/// address bar went to the page.
+/// A press somewhere in a browser window (from the UI thread's mouse hook,
+/// before the press is delivered). When a page window holds the keyboard
+/// and the press lands on the chrome (its input window, directly under the
+/// browser window), the keyboard goes back to the chrome first: the Views
+/// focus still thinks the chrome has it — it never saw the page's native
+/// window take it — so it would not move it back by itself, and typing in
+/// the address bar went to the page. Done before the press so the press
+/// itself then focuses what it lands on (the address bar).
 pub(crate) fn pressed(target: usize) {
     use windows::Win32::UI::{
         Input::KeyboardAndMouse::GetFocus,
@@ -240,8 +241,7 @@ pub(crate) fn pressed(target: usize) {
     if parent != root || !in_page(focus) {
         return;
     }
-    let root = root.0 as usize;
-    crate::cef_app::post_fn(Box::new(move || crate::views::focus_chrome(root)));
+    crate::views::focus_chrome(root.0 as usize);
 }
 
 /// Give the keyboard to the browser window's own top-level window (the
