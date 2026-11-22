@@ -6,20 +6,71 @@
 #   rust/dist/Northstar-Setup-x64.exe  — the installer: ns-setup with that zip
 #   appended (per user, no administrator prompt; see crates/ns-setup)
 # The exe finds its UI in resources/ next to itself (see ns-app/src/assets.rs).
+#
+# Code signing (optional; skipped when nothing is configured):
+#   NORTHSTAR_SIGN_CERT        a .pfx file, with NORTHSTAR_SIGN_PASSWORD
+#   NORTHSTAR_SIGN_THUMBPRINT  or a certificate in the Windows certificate store
+#   NORTHSTAR_SIGN_TIMESTAMP   RFC 3161 timestamp server (default DigiCert's;
+#                              "none" signs without a timestamp)
+#   NORTHSTAR_SIGNTOOL         signtool.exe, when it is not on PATH or in the Windows SDK
+# northstar.exe is signed before it is zipped; the setup program is signed on
+# its own (it becomes uninstall.exe), then the whole installer is signed last.
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = Split-Path -Parent $here
 . (Join-Path $here 'cef-env.ps1')
+
+function Get-SignArgs {
+    if ($env:NORTHSTAR_SIGN_CERT) {
+        if (-not (Test-Path $env:NORTHSTAR_SIGN_CERT)) { throw "NORTHSTAR_SIGN_CERT: no such file: $env:NORTHSTAR_SIGN_CERT" }
+        $a = @('/f', $env:NORTHSTAR_SIGN_CERT)
+        if ($env:NORTHSTAR_SIGN_PASSWORD) { $a += @('/p', $env:NORTHSTAR_SIGN_PASSWORD) }
+    }
+    elseif ($env:NORTHSTAR_SIGN_THUMBPRINT) { $a = @('/sha1', $env:NORTHSTAR_SIGN_THUMBPRINT) }
+    else { return $null }
+    $ts = if ($env:NORTHSTAR_SIGN_TIMESTAMP) { $env:NORTHSTAR_SIGN_TIMESTAMP } else { 'http://timestamp.digicert.com' }
+    if ($ts -ne 'none') { $a += @('/tr', $ts, '/td', 'SHA256') }
+    return @('sign', '/fd', 'SHA256', '/d', 'Northstar') + $a
+}
+
+function Find-SignTool {
+    if ($env:NORTHSTAR_SIGNTOOL) { return $env:NORTHSTAR_SIGNTOOL }
+    $onPath = Get-Command signtool.exe -ErrorAction SilentlyContinue
+    if ($onPath) { return $onPath.Source }
+    $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1
+    if (-not $sdk) { throw 'Signing is configured but signtool.exe was not found: install the Windows SDK or set NORTHSTAR_SIGNTOOL.' }
+    return $sdk.FullName
+}
+
+$script:signArgs = Get-SignArgs
+if ($script:signArgs) { $script:signtool = Find-SignTool }
+
+function Invoke-Sign([string]$file) {
+    if (-not $script:signArgs) { return }
+    & $script:signtool @script:signArgs $file | ForEach-Object { "$_" }
+    if ($LASTEXITCODE -ne 0) { throw "signing $file failed" }
+}
+
+# The PE's security directory (Authenticode's certificate table): the byte
+# offset of its entry in the header, and the table's (file offset, size).
+function Get-SecurityDir([byte[]]$pe) {
+    $opt = [BitConverter]::ToInt32($pe, 0x3C) + 24
+    $entry = $opt + $(if ([BitConverter]::ToUInt16($pe, $opt) -eq 0x20B) { 144 } else { 128 })
+    return @($entry, [BitConverter]::ToUInt32($pe, $entry), [BitConverter]::ToUInt32($pe, $entry + 4))
+}
+
 Push-Location $here
 try {
     # Cargo reports progress on stderr; let it through as plain output.
     & $cargo build --release -p ns-app -p ns-setup 2>&1 | ForEach-Object { "$_" }
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
     $ErrorActionPreference = 'Stop'
+    if ($script:signArgs) { Write-Host "Signing with $script:signtool" } else { Write-Host 'Not signing (no NORTHSTAR_SIGN_CERT or NORTHSTAR_SIGN_THUMBPRINT).' }
     $out = Join-Path $here 'dist\Northstar'
     if (Test-Path $out) { Remove-Item -Recurse -Force $out }
     $res = Join-Path $out 'resources'
     New-Item -ItemType Directory -Force $res | Out-Null
     Copy-Item (Join-Path $here 'target\release\northstar.exe') $out
+    Invoke-Sign (Join-Path $out 'northstar.exe')
     $cef = Copy-CefRuntime $out
     # The engine's own third-party notices.
     Copy-Item (Join-Path $cef 'CREDITS.html') (Join-Path $out 'CEF_CREDITS.html')
@@ -36,21 +87,36 @@ try {
     $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
     Set-Content -Encoding ascii -NoNewline -Path "$zip.sha256" -Value "$hash  Northstar-native-win-x64.zip"
     Write-Host "Release assets: $zip (+ .sha256)"
-    # The installer: the setup program, the package, then its length and tag
-    # (crates/ns-setup/src/payload.rs).
+    # The installer (crates/ns-setup/src/payload.rs): the setup program, the
+    # package, then a footer — the setup program's own certificate table
+    # size, the package's length, and a tag. The setup program is signed
+    # first (it is kept as uninstall.exe); its header's pointer to that
+    # signature is cleared in the bundle, so the bundle signs as one file,
+    # and the installer puts the pointer back when it writes uninstall.exe.
+    $programFile = Join-Path $here 'dist\northstar-setup.exe'
+    Copy-Item (Join-Path $here 'target\release\northstar-setup.exe') $programFile -Force
+    Invoke-Sign $programFile
+    $program = [IO.File]::ReadAllBytes($programFile)
+    Remove-Item $programFile
+    $entry, $certAt, $certLen = Get-SecurityDir $program
+    if ($certLen -gt 0) {
+        if ($certAt + $certLen -ne $program.Length) { throw 'the setup program has data after its signature' }
+        [Array]::Clear($program, $entry, 8)
+    }
     $setup = Join-Path $here 'dist\Northstar-Setup-x64.exe'
-    $program = [IO.File]::ReadAllBytes((Join-Path $here 'target\release\northstar-setup.exe'))
     $package = [IO.File]::ReadAllBytes($zip)
     $stream = [IO.File]::Create($setup)
     try {
         $stream.Write($program, 0, $program.Length)
         $stream.Write($package, 0, $package.Length)
-        $len = [BitConverter]::GetBytes([UInt64]$package.Length)
-        $stream.Write($len, 0, 8)
-        $tag = [Text.Encoding]::ASCII.GetBytes('NSSETUP1')
+        foreach ($n in [UInt64]$certLen, [UInt64]$package.Length) { $stream.Write([BitConverter]::GetBytes($n), 0, 8) }
+        $tag = [Text.Encoding]::ASCII.GetBytes('NSSETUP2')
         $stream.Write($tag, 0, 8)
     }
     finally { $stream.Dispose() }
+    # Signed last: the signature's table goes after the footer, which the
+    # installer's reader skips.
+    Invoke-Sign $setup
     Write-Host "Installer: $setup"
 }
 finally { Pop-Location }

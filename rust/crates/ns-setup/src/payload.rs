@@ -1,6 +1,18 @@
 //! The package appended to the setup program, and unpacking it.
 //!
-//! Layout: `[setup program][package zip][zip length: u64 LE][MAGIC]`.
+//! Layout: `[setup program][package zip][footer][signature]`, the footer
+//! being the setup program's own certificate table size (u64 LE), the zip's
+//! length (u64 LE) and [`MAGIC`].
+//!
+//! Signing (package.ps1, optional): an Authenticode signature is a table at
+//! the end of the file that the PE header points at, and it covers every
+//! byte before it, so the package sits inside the signed bytes and the
+//! installer is signed last, its table after the footer (signtool pads to
+//! 8 bytes first). The setup program is signed on its own beforehand; its
+//! header's pointer to that inner table is cleared in the bundle (the
+//! pointer is not part of what a signature covers) and put back when the
+//! program is written out as `uninstall.exe`, which so keeps a valid
+//! signature of its own.
 
 use std::{
     fs,
@@ -8,35 +20,85 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const MAGIC: &[u8; 8] = b"NSSETUP1";
-const FOOTER: u64 = 16;
+pub const MAGIC: &[u8; 8] = b"NSSETUP2";
+const FOOTER: u64 = 24;
 
-/// Where the package sits in `exe`: (setup program length, package length).
-/// `None` when nothing is appended.
-pub fn locate(exe: &Path) -> std::io::Result<Option<(u64, u64)>> {
+/// Where the package sits in a setup program.
+#[derive(Debug, PartialEq)]
+pub struct Layout {
+    /// The setup program's length (the package starts here).
+    pub start: u64,
+    pub len: u64,
+    /// The setup program's own certificate table, at its end (0: unsigned).
+    pub inner_cert: u64,
+}
+
+/// The PE security directory entry (Authenticode's certificate table):
+/// where the entry sits in the header, and the table's (file offset, size).
+/// None when `head` is not a PE header.
+fn security_dir(head: &[u8]) -> Option<(usize, u32, u32)> {
+    let u16_at = |i: usize| head.get(i..i + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let u32_at = |i: usize| head.get(i..i + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    if head.get(..2)? != b"MZ" {
+        return None;
+    }
+    let pe = u32_at(0x3C)? as usize;
+    if head.get(pe..pe + 4)? != b"PE\0\0" {
+        return None;
+    }
+    let opt = pe + 24;
+    let entry = opt + if u16_at(opt)? == 0x20B { 144 } else { 128 };
+    Some((entry, u32_at(entry)?, u32_at(entry + 4)?))
+}
+
+/// The first 4 KB of `f`: enough for the PE header.
+fn read_head(f: &mut fs::File) -> std::io::Result<Vec<u8>> {
+    let mut head = Vec::with_capacity(4096);
+    f.seek(SeekFrom::Start(0))?;
+    Read::by_ref(f).take(4096).read_to_end(&mut head)?;
+    Ok(head)
+}
+
+/// Where the package sits in `exe`; `None` when nothing is appended.
+pub fn locate(exe: &Path) -> std::io::Result<Option<Layout>> {
     let mut f = fs::File::open(exe)?;
     let size = f.metadata()?.len();
-    if size < FOOTER {
+    // A signed installer: the footer ends where the signature's table starts.
+    let mut end = match security_dir(&read_head(&mut f)?) {
+        Some((_, at, len)) if at > 0 && at as u64 + len as u64 == size => at as u64,
+        _ => size,
+    };
+    if end < FOOTER {
         return Ok(None);
     }
-    f.seek(SeekFrom::Start(size - FOOTER))?;
-    let mut footer = [0u8; 16];
-    f.read_exact(&mut footer)?;
-    if &footer[8..] != MAGIC {
+    // Up to 7 bytes of padding before that table (the tag never ends in 0).
+    let tail_len = (FOOTER + 7).min(end);
+    let mut tail = vec![0u8; tail_len as usize];
+    f.seek(SeekFrom::Start(end - tail_len))?;
+    f.read_exact(&mut tail)?;
+    let pad = tail.iter().rev().take(7).take_while(|b| **b == 0).count();
+    if tail.len() < pad + FOOTER as usize {
         return Ok(None);
     }
-    let len = u64::from_le_bytes(footer[..8].try_into().unwrap());
-    if len + FOOTER > size {
+    end -= pad as u64;
+    let footer = &tail[tail.len() - pad - FOOTER as usize..tail.len() - pad];
+    if &footer[16..] != MAGIC {
         return Ok(None);
     }
-    Ok(Some((size - FOOTER - len, len)))
+    let inner_cert = u64::from_le_bytes(footer[..8].try_into().unwrap());
+    let len = u64::from_le_bytes(footer[8..16].try_into().unwrap());
+    if len + FOOTER > end {
+        return Ok(None);
+    }
+    let start = end - FOOTER - len;
+    Ok((inner_cert <= start).then_some(Layout { start, len, inner_cert }))
 }
 
 /// The appended package, read in place (it is ~190 MB; nothing is copied
 /// into memory).
 pub fn open(exe: &Path) -> Result<Part<fs::File>, String> {
-    let (start, len) = locate(exe).map_err(|e| e.to_string())?.ok_or("This setup program carries no package.")?;
-    Part::new(fs::File::open(exe).map_err(|e| e.to_string())?, start, len).map_err(|e| e.to_string())
+    let at = locate(exe).map_err(|e| e.to_string())?.ok_or("This setup program carries no package.")?;
+    Part::new(fs::File::open(exe).map_err(|e| e.to_string())?, at.start, at.len).map_err(|e| e.to_string())
 }
 
 /// A window onto `len` bytes of `inner` from `start`, read and seeked as a
@@ -80,18 +142,36 @@ impl<R: Seek> Seek for Part<R> {
     }
 }
 
-/// The setup program alone (what is kept as the uninstaller).
+/// The setup program alone (what is kept as the uninstaller), its header
+/// pointing at its own signature again, or at none.
 pub fn program(exe: &Path) -> Result<Vec<u8>, String> {
-    let all = fs::read(exe).map_err(|e| e.to_string())?;
-    let end = locate(exe).map_err(|e| e.to_string())?.map(|(s, _)| s as usize).unwrap_or(all.len());
-    Ok(all[..end].to_vec())
+    let Some(at) = locate(exe).map_err(|e| e.to_string())? else { return fs::read(exe).map_err(|e| e.to_string()) };
+    let f = fs::File::open(exe).map_err(|e| e.to_string())?;
+    let mut out = Vec::with_capacity(at.start as usize);
+    f.take(at.start).read_to_end(&mut out).map_err(|e| e.to_string())?;
+    if let Some((entry, _, _)) = security_dir(&out) {
+        let (table_at, table_len) = if at.inner_cert > 0 { ((at.start - at.inner_cert) as u32, at.inner_cert as u32) } else { (0, 0) };
+        out[entry..entry + 4].copy_from_slice(&table_at.to_le_bytes());
+        out[entry + 4..entry + 8].copy_from_slice(&table_len.to_le_bytes());
+    }
+    Ok(out)
 }
 
-/// `program` with `package` appended (what `package.ps1` builds).
+/// `program` with `package` appended, as package.ps1 builds it before the
+/// final signature.
+#[cfg(test)]
 pub fn bundle(program: &[u8], package: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(program.len() + package.len() + FOOTER as usize);
-    out.extend_from_slice(program);
+    let mut out = program.to_vec();
+    let inner_cert = match security_dir(program) {
+        Some((entry, at, len)) if len > 0 => {
+            assert_eq!(at as usize + len as usize, program.len(), "the signature ends the program");
+            out[entry..entry + 8].fill(0);
+            len as u64
+        }
+        _ => 0,
+    };
     out.extend_from_slice(package);
+    out.extend_from_slice(&inner_cert.to_le_bytes());
     out.extend_from_slice(&(package.len() as u64).to_le_bytes());
     out.extend_from_slice(MAGIC);
     out
@@ -213,6 +293,63 @@ mod tests {
         assert!(open(&exe).is_err());
         assert_eq!(program(&exe).unwrap(), b"PROGRAM");
         let _ = fs::remove_dir_all(&d);
+    }
+
+    /// A bare PE header (PE32+), `len` bytes long.
+    fn fake_pe(len: usize) -> Vec<u8> {
+        let mut b = vec![0u8; len];
+        b[..2].copy_from_slice(b"MZ");
+        b[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        b[0x80..0x84].copy_from_slice(b"PE\0\0");
+        b[0x98..0x9A].copy_from_slice(&0x20Bu16.to_le_bytes());
+        b
+    }
+
+    /// What signtool does: pad to 8 bytes, append a certificate table, and
+    /// point the header's security directory at it.
+    fn sign(mut file: Vec<u8>, table: u8) -> Vec<u8> {
+        while file.len() % 8 != 0 {
+            file.push(0);
+        }
+        let (entry, _, _) = security_dir(&file).unwrap();
+        let at = file.len() as u32;
+        file.extend_from_slice(&[table; 40]);
+        file[entry..entry + 4].copy_from_slice(&at.to_le_bytes());
+        file[entry + 4..entry + 8].copy_from_slice(&40u32.to_le_bytes());
+        file
+    }
+
+    #[test]
+    fn signed_installers_keep_their_package_and_the_uninstaller_its_signature() {
+        let d = tmp("signed");
+        let exe = d.join("setup.exe");
+        let program = sign(fake_pe(1000), 0xAA);
+        // Package lengths that leave the outer signature 0..7 bytes of padding.
+        for package in [&b"PACKAGE"[..], b"PACKAGE-OF-ANOTHER-LENGTH", b"PACKAGE8"] {
+            // Signed after bundling; and an unsigned bundle of a signed program.
+            for outer in [true, false] {
+                let mut file = bundle(&program, package);
+                if outer {
+                    file = sign(file, 0xBB);
+                }
+                fs::write(&exe, &file).unwrap();
+                let at = locate(&exe).unwrap().unwrap();
+                assert_eq!(at, Layout { start: program.len() as u64, len: package.len() as u64, inner_cert: 40 });
+                let mut got = Vec::new();
+                open(&exe).unwrap().read_to_end(&mut got).unwrap();
+                assert_eq!(got, package);
+                assert_eq!(program_of(&exe), program, "the uninstaller is the signed program, byte for byte");
+            }
+        }
+        // An unsigned program in a signed bundle comes out with no signature pointer.
+        let plain = fake_pe(1000);
+        fs::write(&exe, sign(bundle(&plain, b"PACKAGE"), 0xBB)).unwrap();
+        assert_eq!(program_of(&exe), plain);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    fn program_of(exe: &Path) -> Vec<u8> {
+        program(exe).unwrap()
     }
 
     #[test]
