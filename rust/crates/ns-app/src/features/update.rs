@@ -10,9 +10,11 @@
 //! offers Relaunch; if it is never pressed, the update goes in when the app
 //! quits, so the next launch is new either way.
 //!
-//! Installing swaps files in place: Windows lets a running program's file be
-//! renamed, so the current `northstar.exe` and `resources/` become `*.old`,
-//! the new ones move in, and the next start deletes the leftovers. Any
+//! Installing swaps files in place: Windows lets a running program's files
+//! (the exe, the engine's loaded DLLs and open paks) be renamed, so every
+//! file the package carries moves its namesake aside to `*.old` and takes
+//! its place — the engine's runtime too, so a release on a new engine
+//! version updates whole — and the next start deletes the leftovers. Any
 //! failure part-way puts the old files back.
 //!
 //! Only a packaged build (its UI in `resources/` beside the exe) installs; a
@@ -169,49 +171,81 @@ fn remove_any(p: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Swap the unpacked update in `staged` into `dir`. Everything replaced is
-/// kept as `*.old` (the running exe cannot be deleted, only renamed) until
-/// [`cleanup`] runs on the next start; a failure restores what was there.
+/// One step of [`apply`], kept so a failure can be undone: a file or folder
+/// put at this path, and whether what was there before now waits as `*.old`.
+struct Step {
+    target: PathBuf,
+    had_old: bool,
+}
+
+fn undo(steps: &[Step]) {
+    for s in steps.iter().rev() {
+        let r = remove_any(&s.target).and_then(|_| if s.had_old { fs::rename(old_name(&s.target), &s.target) } else { Ok(()) });
+        if let Err(e) = r {
+            log::error!("update: rolling back {}: {e}", s.target.display());
+        }
+    }
+}
+
+/// Move whatever is at `target` aside to `*.old` (an older leftover there
+/// goes first). `false` when nothing was there.
+fn move_aside(target: &Path) -> Result<bool, String> {
+    if fs::symlink_metadata(target).is_err() {
+        return Ok(false);
+    }
+    let old = old_name(target);
+    if fs::symlink_metadata(&old).is_ok() {
+        remove_any(&old).map_err(|e| format!("leftover {}: {e}", old.display()))?;
+    }
+    fs::rename(target, &old).map_err(|e| format!("move aside {}: {e}", target.display()))?;
+    Ok(true)
+}
+
+/// Swap the unpacked update in `staged` into `dir`, file by file: every file
+/// the package carries (the exe, the engine's DLLs, paks, `locales/…`,
+/// `resources/…`) replaces its namesake, which waits as `*.old` until
+/// [`cleanup`] runs on the next start. Files the package does not carry
+/// (the uninstaller, the staging folder) stay. A failure part-way restores
+/// what was there.
+///
+/// File by file because the running app holds files open: Windows lets a
+/// running exe, a loaded DLL and the engine's open paks be renamed, but not
+/// a folder with an open file inside (`locales/` while the engine runs).
 pub fn apply(staged: &Path, dir: &Path) -> Result<(), String> {
-    let entries: Vec<PathBuf> = fs::read_dir(staged).map_err(|e| e.to_string())?.flatten().map(|e| e.path()).collect();
-    let mut done: Vec<(PathBuf, bool)> = Vec::new(); // (target, had an old one)
-    let undo = |done: &[(PathBuf, bool)]| {
-        for (target, had_old) in done.iter().rev() {
-            let _ = remove_any(target);
-            if *had_old {
-                let _ = fs::rename(old_name(target), target);
-            }
-        }
-    };
-    for src in &entries {
+    let mut steps = Vec::new();
+    place(staged, dir, &mut steps).inspect_err(|_| undo(&steps))
+}
+
+fn place(from: &Path, into: &Path, steps: &mut Vec<Step>) -> Result<(), String> {
+    let mut entries: Vec<PathBuf> = fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))?.flatten().map(|e| e.path()).collect();
+    entries.sort();
+    for src in entries {
         let Some(name) = src.file_name() else { continue };
-        let target = dir.join(name);
-        let old = old_name(&target);
-        if old.exists() {
-            if let Err(e) = remove_any(&old) {
-                log::debug!("update: leftover {}: {e}", old.display());
+        let target = into.join(name);
+        if src.is_dir() {
+            if !target.is_dir() {
+                let had_old = move_aside(&target)?;
+                fs::create_dir(&target).map_err(|e| format!("create {}: {e}", target.display()))?;
+                steps.push(Step { target: target.clone(), had_old });
             }
+            place(&src, &target, steps)?;
+            continue;
         }
-        let had_old = target.exists();
-        if had_old {
-            if let Err(e) = fs::rename(&target, &old) {
-                undo(&done);
-                return Err(format!("move aside {}: {e}", target.display()));
-            }
-        }
-        if let Err(e) = fs::rename(src, &target) {
+        let had_old = move_aside(&target)?;
+        if let Err(e) = fs::rename(&src, &target) {
             if had_old {
-                let _ = fs::rename(&old, &target);
+                if let Err(e) = fs::rename(old_name(&target), &target) {
+                    log::error!("update: restoring {}: {e}", target.display());
+                }
             }
-            undo(&done);
             return Err(format!("move in {}: {e}", target.display()));
         }
-        done.push((target, had_old));
+        steps.push(Step { target, had_old });
     }
     Ok(())
 }
 
-/// Delete what an earlier install left behind (`*.old`, spent staging).
+/// Delete what an earlier install left behind (`*.old`, at any depth).
 pub fn cleanup(dir: &Path) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     for e in rd.flatten() {
@@ -220,6 +254,8 @@ pub fn cleanup(dir: &Path) {
             if let Err(err) = remove_any(&p) {
                 log::debug!("update: cleanup {}: {err}", p.display());
             }
+        } else if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            cleanup(&p);
         }
     }
 }
@@ -525,15 +561,17 @@ mod tests {
         fs::create_dir_all(dir.join("resources")).unwrap();
         fs::write(dir.join("northstar.exe"), b"old").unwrap();
         fs::write(dir.join("resources").join("ui.txt"), b"old ui").unwrap();
+        // An earlier updater swapped whole folders; its leftover goes too.
+        fs::create_dir_all(dir.join("resources.old")).unwrap();
         fs::create_dir_all(staged.join("resources")).unwrap();
         fs::write(staged.join("northstar.exe"), b"new").unwrap();
         fs::write(staged.join("resources").join("ui.txt"), b"new ui").unwrap();
         apply(&staged, &dir).unwrap();
         assert_eq!(fs::read(dir.join("northstar.exe")).unwrap(), b"new");
         assert_eq!(fs::read(dir.join("resources").join("ui.txt")).unwrap(), b"new ui");
-        assert!(dir.join("northstar.exe.old").exists() && dir.join("resources.old").exists());
+        assert!(dir.join("northstar.exe.old").exists() && dir.join("resources").join("ui.txt.old").exists());
         cleanup(&dir);
-        assert!(!dir.join("northstar.exe.old").exists() && !dir.join("resources.old").exists());
+        assert!(!dir.join("northstar.exe.old").exists() && !dir.join("resources").join("ui.txt.old").exists() && !dir.join("resources.old").exists());
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -544,20 +582,81 @@ mod tests {
         fs::create_dir_all(dir.join("resources")).unwrap();
         fs::write(dir.join("northstar.exe"), b"old").unwrap();
         fs::write(dir.join("resources").join("ui.txt"), b"old ui").unwrap();
-        // A leftover resources.old with a file held open can be neither
-        // cleared nor replaced, so moving resources aside fails.
-        fs::create_dir_all(dir.join("resources.old")).unwrap();
+        // A leftover ui.txt.old held open can be neither cleared nor
+        // replaced, so moving ui.txt aside fails — after the exe moved in.
         let _held = {
             use std::os::windows::fs::OpenOptionsExt;
-            fs::OpenOptions::new().write(true).create(true).share_mode(0).open(dir.join("resources.old").join("held.txt")).unwrap()
+            fs::OpenOptions::new().write(true).create(true).share_mode(0).open(dir.join("resources").join("ui.txt.old")).unwrap()
         };
         fs::create_dir_all(staged.join("resources")).unwrap();
+        fs::create_dir_all(staged.join("locales")).unwrap();
+        fs::write(staged.join("locales").join("en-US.pak"), b"new").unwrap();
         fs::write(staged.join("northstar.exe"), b"new").unwrap();
         fs::write(staged.join("resources").join("ui.txt"), b"new ui").unwrap();
         assert!(apply(&staged, &dir).is_err());
         assert_eq!(fs::read(dir.join("northstar.exe")).unwrap(), b"old", "the exe is put back");
         assert_eq!(fs::read(dir.join("resources").join("ui.txt")).unwrap(), b"old ui");
+        assert!(!dir.join("locales").exists(), "a folder the update made is taken away");
+        assert!(!dir.join("northstar.exe.old").exists());
         drop(_held);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// A release on a new engine version: the engine's runtime is swapped
+    /// too, while the running app holds it — a loaded DLL, and an open file
+    /// inside `locales/` (which keeps that folder itself from being renamed).
+    #[test]
+    fn apply_swaps_the_engine_runtime_while_it_is_in_use() {
+        use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt};
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn LoadLibraryW(name: *const u16) -> *mut std::ffi::c_void;
+            fn FreeLibrary(module: *mut std::ffi::c_void) -> i32;
+        }
+        let d = tmp("runtime");
+        let (dir, staged) = (d.join("app"), d.join("staged"));
+        fs::create_dir_all(dir.join("locales")).unwrap();
+        fs::create_dir_all(dir.join("resources")).unwrap();
+        fs::write(dir.join("northstar.exe"), b"old").unwrap();
+        fs::write(dir.join("uninstall.exe"), b"uninstaller").unwrap();
+        fs::write(dir.join("resources.pak"), b"old pak").unwrap();
+        fs::write(dir.join("locales").join("en-US.pak"), b"old locale").unwrap();
+        fs::write(dir.join("locales").join("xx.pak"), b"not in the package").unwrap();
+        // A real DLL, loaded from the install folder like libcef.dll.
+        let system = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap().join("System32").join("version.dll");
+        fs::copy(&system, dir.join("libcef.dll")).unwrap();
+        let wide: Vec<u16> = dir.join("libcef.dll").as_os_str().encode_wide().chain(Some(0)).collect();
+        let module = unsafe { LoadLibraryW(wide.as_ptr()) };
+        assert!(!module.is_null(), "the stand-in DLL loads");
+        // The engine opens its paks shareable (read, write, delete).
+        let open = fs::OpenOptions::new().read(true).share_mode(7).open(dir.join("locales").join("en-US.pak")).unwrap();
+        assert!(fs::rename(dir.join("locales"), dir.join("locales.moved")).is_err(), "a folder with an open file cannot be renamed");
+
+        fs::create_dir_all(staged.join("locales")).unwrap();
+        fs::create_dir_all(staged.join("resources").join("renderer")).unwrap();
+        fs::write(staged.join("northstar.exe"), b"new").unwrap();
+        fs::write(staged.join("libcef.dll"), b"new engine").unwrap();
+        fs::write(staged.join("resources.pak"), b"new pak").unwrap();
+        fs::write(staged.join("vk_swiftshader_icd.json"), b"{}").unwrap();
+        fs::write(staged.join("locales").join("en-US.pak"), b"new locale").unwrap();
+        fs::write(staged.join("resources").join("renderer").join("ui.txt"), b"ui").unwrap();
+        apply(&staged, &dir).unwrap();
+        for (file, want) in [
+            ("libcef.dll", &b"new engine"[..]),
+            ("resources.pak", b"new pak"),
+            ("vk_swiftshader_icd.json", b"{}"),
+            ("locales/en-US.pak", b"new locale"),
+            ("resources/renderer/ui.txt", b"ui"),
+            ("uninstall.exe", b"uninstaller"),
+            ("locales/xx.pak", b"not in the package"),
+        ] {
+            assert_eq!(fs::read(dir.join(file)).unwrap(), want, "{file}");
+        }
+        assert!(dir.join("libcef.dll.old").is_file() && dir.join("locales").join("en-US.pak.old").is_file());
+        drop(open);
+        unsafe { FreeLibrary(module) };
+        cleanup(&dir);
+        assert!(!dir.join("libcef.dll.old").exists() && !dir.join("locales").join("en-US.pak.old").exists());
         let _ = fs::remove_dir_all(&d);
     }
 }

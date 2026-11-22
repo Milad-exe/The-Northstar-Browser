@@ -90,7 +90,7 @@ fn serve_update_feed() -> String {
     let mut pkg = std::io::Cursor::new(Vec::new());
     {
         let mut z = zip::ZipWriter::new(&mut pkg);
-        for (name, data) in [("Northstar/northstar.exe", &b"new build"[..]), ("Northstar/resources/renderer/ui.txt", &b"ui"[..])] {
+        for (name, data) in [("Northstar/northstar.exe", &b"new build"[..]), ("Northstar/resources/renderer/ui.txt", &b"ui"[..]), ("Northstar/locales/en-US.pak", &b"new locale"[..])] {
             z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
             z.write_all(data).unwrap();
         }
@@ -534,7 +534,9 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             smoke.check("a newer build downloads, verifies and waits for relaunch", s["status"] == "ready" && s["latest"] == "99.0.0", &s);
             let fake = app.state.data_dir.join("fake-install");
             let staged = fake.join(".update").join("99.0.0");
-            let applied = crate::features::update::apply(&staged, &fake).is_ok() && std::fs::read(fake.join("northstar.exe")).ok().as_deref() == Some(&b"new build"[..]);
+            let applied = crate::features::update::apply(&staged, &fake).is_ok()
+                && std::fs::read(fake.join("northstar.exe")).ok().as_deref() == Some(&b"new build"[..])
+                && std::fs::read(fake.join("locales").join("en-US.pak")).ok().as_deref() == Some(&b"new locale"[..]);
             smoke.check("installing swaps the new build in", applied, staged.display());
             // Back/forward history: two pages in one tab, then Back.
             app.create_tab(w, &fixture(), TabOpts { active: true, ..Default::default() });
