@@ -26,6 +26,10 @@ struct ViewRec {
     spec: Option<Spec>,
     placement: Placement,
     overlay: Option<OverlayController>,
+    /// An overlay's browser sits in this panel, which shows only `clip`.
+    holder: Option<Panel>,
+    /// The part of an overlay that shows, in its own pixels (None = all).
+    clip: Option<Rect>,
     browser: Option<Browser>,
     bounds: Rect,
     visible: bool,
@@ -128,7 +132,7 @@ wrap_window_delegate! {
             let Some(window) = window else { return };
             // The page layer: an empty panel overlay, made first so every
             // later overlay is above it.
-            let mut pd = PageLayer::new();
+            let mut pd = PageLayer::new(self.id);
             let page = panel_create(Some(&mut pd)).and_then(|panel| {
                 window.add_overlay_view(Some(&mut View::from(&panel)), DockingMode::CUSTOM, 1).map(|c| (panel, c))
             });
@@ -184,8 +188,25 @@ wrap_window_delegate! {
     }
 }
 
+// A CEF panel lays its children out to fill it, after any bounds they were
+// given; these put them back once each layout is done.
+
 wrap_panel_delegate! {
-    struct PageLayer {}
+    struct PageLayer {
+        win: WinId,
+    }
+
+    impl ViewDelegate {
+        fn on_layout_changed(&self, _view: Option<&mut View>, _new_bounds: Option<&cef::Rect>) {
+            place_page_children(self.win);
+        }
+    }
+
+    impl PanelDelegate {}
+}
+
+wrap_panel_delegate! {
+    struct Holder {}
 
     impl ViewDelegate {}
 
@@ -407,6 +428,8 @@ pub fn create_view(win: WinId, o: ViewOpts) -> Option<ViewId> {
                 spec: Some(spec),
                 placement: o.placement,
                 overlay: None,
+                holder: None,
+                clip: None,
                 browser: None,
                 bounds: Rect::default(),
                 visible: o.visible,
@@ -476,7 +499,25 @@ fn build(id: ViewId) -> bool {
             }
             None
         }
-        Placement::Overlay => window.add_overlay_view(Some(&mut as_view), DockingMode::CUSTOM, 1),
+        Placement::Overlay => {
+            // Windowed browsers draw opaque, so an overlay shows only its card:
+            // the browser keeps its full size inside a panel that is cut to the
+            // card (set_clip), and everything outside it is the window beneath.
+            let mut hd = Holder::new();
+            match panel_create(Some(&mut hd)) {
+                Some(holder) => {
+                    holder.add_child_view(Some(&mut as_view));
+                    let c = window.add_overlay_view(Some(&mut View::from(&holder)), DockingMode::CUSTOM, 1);
+                    VIEWS.with(|v| {
+                        if let Some(r) = v.borrow_mut().get_mut(&id) {
+                            r.holder = Some(holder);
+                        }
+                    });
+                    c
+                }
+                None => window.add_overlay_view(Some(&mut as_view), DockingMode::CUSTOM, 1),
+            }
+        }
     };
     VIEWS.with(|v| {
         if let Some(r) = v.borrow_mut().get_mut(&id) {
@@ -531,22 +572,74 @@ fn relayout_page(win: WinId) {
         let (x, y) = (a.x.min(b.x), a.y.min(b.y));
         Rect { x, y, w: (a.x + a.w).max(b.x + b.w) - x, h: (a.y + a.h).max(b.y + b.h) - y }
     });
-    WINDOWS.with(|w| {
+    let layer = WINDOWS.with(|w| {
         let mut w = w.borrow_mut();
-        let Some(rec) = w.get_mut(&win) else { return };
-        let Some((_, c)) = &rec.page else { return };
+        let rec = w.get_mut(&win)?;
+        let (_, c) = rec.page.as_ref()?;
         match area {
             Some(a) => {
-                c.set_bounds(Some(&cef_rect(a)));
-                c.set_visible(1);
                 rec.page_rect = a;
-                for (v, b) in &views {
-                    View::from(v).set_bounds(Some(&cef_rect(Rect { x: b.x - a.x, y: b.y - a.y, ..*b })));
-                }
+                Some(c.clone())
             }
-            None => c.set_visible(0),
+            None => {
+                c.set_visible(0);
+                None
+            }
         }
     });
+    // No registry borrow while CEF lays the layer out (it calls back).
+    if let (Some(c), Some(a)) = (layer, area) {
+        c.set_bounds(Some(&cef_rect(a)));
+        // Showing an overlay lifts it over the others, so the layer is shown
+        // only when it was hidden — and then every shown panel is lifted
+        // back over it.
+        if c.is_visible() == 0 {
+            c.set_visible(1);
+            raise_overlays(win);
+        }
+        place_page_children(win);
+    }
+}
+
+/// Lift every shown overlay of `win` over the page layer (oldest first, so
+/// they keep their order among themselves).
+fn raise_overlays(win: WinId) {
+    let mut shown: Vec<(ViewId, OverlayController)> = VIEWS.with(|v| {
+        v.borrow().iter().filter(|(_, r)| r.win == win && r.placement == Placement::Overlay && r.visible).filter_map(|(id, r)| r.overlay.clone().map(|c| (*id, c))).collect()
+    });
+    shown.sort_by_key(|(id, _)| *id);
+    for (_, c) in shown {
+        c.set_visible(0);
+        c.set_visible(1);
+    }
+}
+
+/// Each shown page view at its place in the page layer.
+fn place_page_children(win: WinId) {
+    // Layout callbacks can come while a registry is being changed; skip then
+    // (the change places the views itself).
+    let Some(a) = WINDOWS.with(|w| w.try_borrow().ok().and_then(|w| w.get(&win).map(|r| r.page_rect))) else { return };
+    let Some(views) = VIEWS.with(|v| {
+        let v = v.try_borrow().ok()?;
+        let list: Vec<(BrowserView, Rect)> = v
+            .values()
+            .filter(|r| r.win == win && r.placement == Placement::Page && r.visible)
+            .filter_map(|r| r.view.clone().map(|v| (v, r.bounds)))
+            .collect();
+        Some(list)
+    }) else {
+        return;
+    };
+    for (v, b) in &views {
+        set_if_moved(&View::from(v), cef_rect(Rect { x: b.x - a.x, y: b.y - a.y, ..*b }));
+    }
+}
+
+fn set_if_moved(view: &View, want: cef::Rect) {
+    let now = view.bounds();
+    if (now.x, now.y, now.width, now.height) != (want.x, want.y, want.width, want.height) {
+        view.set_bounds(Some(&want));
+    }
 }
 
 /// Where a view was last placed (window layout pixels).
@@ -566,13 +659,84 @@ pub fn set_bounds(id: ViewId, b: Rect) {
     };
     match placement {
         Placement::Overlay => {
-            if let Some(c) = overlay {
-                c.set_bounds(Some(&cef_rect(b)));
+            if overlay.is_some() {
+                place_overlay(id);
             }
         }
         Placement::Page => relayout_page(win),
         Placement::Chrome => {}
     }
+}
+
+/// Show only `clip` of an overlay view (its own pixels; None = all of it).
+/// The page inside keeps the view's full size, so its layout does not move;
+/// presses outside the clip reach whatever is beneath.
+pub fn set_clip(id: ViewId, clip: Option<Rect>) {
+    let found = VIEWS.with(|v| {
+        let mut v = v.borrow_mut();
+        let Some(r) = v.get_mut(&id) else { return false };
+        r.clip = clip;
+        true
+    });
+    if found {
+        place_overlay(id);
+    }
+}
+
+/// The shown part of a view of size `b`, cut to `clip` (at least 1×1, so the
+/// page is never hidden from the compositor while it is measured).
+pub fn clip_rect(b: Rect, clip: Option<Rect>) -> Rect {
+    let Some(c) = clip else { return Rect { x: 0.0, y: 0.0, w: b.w, h: b.h } };
+    let x = c.x.max(0.0).min((b.w - 1.0).max(0.0)).round();
+    let y = c.y.max(0.0).min((b.h - 1.0).max(0.0)).round();
+    let w = (c.x + c.w).min(b.w).round() - x;
+    let h = (c.y + c.h).min(b.h).round() - y;
+    Rect { x, y, w: w.max(1.0), h: h.max(1.0) }
+}
+
+fn place_overlay(id: ViewId) {
+    let Some((b, clip, overlay, holder, view)) =
+        VIEWS.with(|v| v.borrow().get(&id).map(|r| (r.bounds, r.clip, r.overlay.clone(), r.holder.clone(), r.view.clone())))
+    else {
+        return;
+    };
+    let Some(c) = overlay else { return };
+    match (holder, view) {
+        (Some(_), Some(_)) => {
+            let shown = clip_rect(b, clip);
+            c.set_bounds(Some(&cef_rect(Rect { x: b.x + shown.x, y: b.y + shown.y, ..shown })));
+            place_in_holder(id);
+        }
+        _ => c.set_bounds(Some(&cef_rect(b))),
+    }
+}
+
+/// The browser at its full size inside its holder, offset so the clip shows.
+/// A panel lays its children out on its own schedule (it fills them by
+/// default), so the offset is a layout: a box whose negative insets give the
+/// one child the view's full size, shifted by the clip's corner.
+fn place_in_holder(id: ViewId) {
+    let Some((b, clip, Some(holder), Some(view))) = VIEWS.with(|v| v.borrow().get(&id).map(|r| (r.bounds, r.clip, r.holder.clone(), r.view.clone()))) else {
+        return;
+    };
+    let shown = cef_rect(clip_rect(b, clip));
+    let full = cef_rect(b);
+    let settings = BoxLayoutSettings {
+        horizontal: 0,
+        inside_border_insets: Insets {
+            top: -shown.y,
+            left: -shown.x,
+            bottom: -(full.height - shown.y - shown.height),
+            right: -(full.width - shown.x - shown.width),
+        },
+        main_axis_alignment: AxisAlignment::START,
+        cross_axis_alignment: AxisAlignment::STRETCH,
+        ..Default::default()
+    };
+    if let Some(layout) = holder.set_to_box_layout(Some(&settings)) {
+        layout.set_flex_for_view(Some(&mut View::from(&view)), 1);
+    }
+    holder.layout();
 }
 
 pub fn set_visible(id: ViewId, on: bool) {
@@ -1035,5 +1199,24 @@ wrap_client! {
         fn request_handler(&self) -> Option<RequestHandler> {
             Some(crate::page::Browsing::new(self.id))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clip_is_cut_to_the_view() {
+        let b = Rect { x: 100.0, y: 50.0, w: 400.0, h: 300.0 };
+        assert_eq!(clip_rect(b, None), Rect { x: 0.0, y: 0.0, w: 400.0, h: 300.0 });
+        let c = clip_rect(b, Some(Rect { x: 10.4, y: 20.0, w: 100.0, h: 50.0 }));
+        assert_eq!(c, Rect { x: 10.0, y: 20.0, w: 100.0, h: 50.0 });
+        // Past the edges: cut to the view.
+        let c = clip_rect(b, Some(Rect { x: 350.0, y: -20.0, w: 100.0, h: 100.0 }));
+        assert_eq!(c, Rect { x: 350.0, y: 0.0, w: 50.0, h: 80.0 });
+        // Nothing to show: one pixel, never zero.
+        let c = clip_rect(b, Some(Rect::default()));
+        assert_eq!((c.w, c.h), (1.0, 1.0));
     }
 }

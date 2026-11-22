@@ -3,13 +3,14 @@
 //!
 //! **Glance** is a floating preview of a page over the current tab: Alt+click
 //! a link, or `glance:open`. It is three views stacked over the page card —
-//! a dim backdrop (a press on it dismisses), the preview page itself (a web
+//! a dim backdrop (a press on it dismisses; views draw opaque, so it shows a
+//! dimmed snapshot of the tab rather than the live page), the preview page itself (a web
 //! page on the active tab's profile, never themed) and a header strip with
 //! "expand" and "close". Esc closes, Ctrl+Enter expands. Expanding loads the
 //! preview's current URL into the tab it was opened over, so Back returns to
-//! where the glance started. (Electron adopts the preview's view instead; a
-//! WebView2 view's id is fixed at creation, so here the page loads again,
-//! usually from cache.)
+//! where the glance started. (Electron adopts the preview's view instead;
+//! here a tab's view belongs to its tab, so the page loads again, usually
+//! from cache.)
 //!
 //! **Reader view** runs a readability probe on every web page load and lights
 //! the toolbar button for pages that look like articles. Toggling extracts
@@ -150,11 +151,13 @@ pub fn open_glance(app: &mut App, w: u32, url: &str) {
     for n in [GLANCE_BACKDROP, GLANCE, GLANCE_BAR] {
         if let Some(o) = win.overlays.get_mut(n) {
             o.visible = true;
-            let _ = o.view.set_visible(true);
+            // The backdrop waits for its snapshot of the page (below).
+            let _ = o.view.set_visible(n != GLANCE_BACKDROP);
         }
     }
     win.relayout();
     win.raise_overlays();
+    show_backdrop(win);
     if let Some(o) = win.overlays.get(GLANCE) {
         let _ = o.view.focus();
     }
@@ -164,17 +167,65 @@ pub fn open_glance(app: &mut App, w: u32, url: &str) {
     app.ext.reading.seen.insert(w, active);
 }
 
+thread_local! {
+    /// Bumped on every glance open and close, so a snapshot that arrives
+    /// after its glance has gone is dropped.
+    static GLANCE_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The engine draws views opaque, so the backdrop cannot let the page show
+/// through: it shows a snapshot of the tab, dimmed, and appears once that
+/// snapshot is in (or without it, if the capture fails).
+fn show_backdrop(win: &crate::window::BrowserWindow) {
+    let gen = GLANCE_GEN.with(|g| {
+        g.set(g.get() + 1);
+        g.get()
+    });
+    let Some(back) = win.overlays.get(GLANCE_BACKDROP) else { return };
+    let back_id = back.view.id();
+    let origin = back.view.bounds().map(|r| (r.x, r.y)).unwrap_or((0.0, 0.0));
+    let tab = win.active.and_then(|a| win.tabs.get(&a)).and_then(|t| t.view.as_ref());
+    let reveal = move |shot: Value| {
+        if GLANCE_GEN.with(|g| g.get()) != gen {
+            return;
+        }
+        ns_engine::eval(back_id, &format!("window.__glanceShot && window.__glanceShot({shot});"));
+        // Already stacked under the preview (raise_overlays); only shown now.
+        ns_engine::set_visible(back_id, true);
+    };
+    let Some(tab) = tab else {
+        reveal(Value::Null);
+        return;
+    };
+    let at = tab.bounds().ok().map(|r| (r.x - origin.0, r.y - origin.1, r.w, r.h));
+    tab.cdp("Page.captureScreenshot", json!({"format": "jpeg", "quality": 85}), move |r| {
+        let shot = match (r.as_ref().and_then(|v| v["data"].as_str()), at) {
+            (Some(data), Some((x, y, w, h))) => json!({"src": format!("data:image/jpeg;base64,{data}"), "x": x, "y": y, "w": w, "h": h}),
+            _ => {
+                log::warn!("glance: no snapshot of the page behind");
+                Value::Null
+            }
+        };
+        reveal(shot);
+    });
+}
+
 /// Tear the preview down and hide its furniture. Returns whether one was open.
 pub fn close_glance(app: &mut App, w: u32) -> bool {
     app.ext.reading.glance.remove(&w);
     let Some(win) = app.windows.get_mut(&w) else { return false };
     let Some(view) = win.overlays.remove(GLANCE) else { return false };
     drop(view);
+    GLANCE_GEN.with(|g| g.set(g.get() + 1));
     for n in [GLANCE_BAR, GLANCE_BACKDROP] {
         if let Some(o) = win.overlays.get_mut(n) {
             o.visible = false;
             let _ = o.view.set_visible(false);
         }
+    }
+    // The next glance must not flash this one's snapshot.
+    if let Some(o) = win.overlays.get(GLANCE_BACKDROP) {
+        let _ = o.view.evaluate_script("window.__glanceShot && window.__glanceShot(null);");
     }
     if let Some(v) = win.active.and_then(|a| win.tabs.get(&a)).and_then(|t| t.view.as_ref()) {
         let _ = v.focus();

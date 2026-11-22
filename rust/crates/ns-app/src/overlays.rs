@@ -1,6 +1,10 @@
 //! Overlay panels: each one its own view, stacked above the page views
-//! (features/overlay-registry.js + overlay-bounds.js). The engine draws them
-//! opaque (see ROADMAP, Engine: CEF), so a panel view should be its card.
+//! (features/overlay-registry.js + overlay-bounds.js). The engine draws views
+//! opaque (see ROADMAP, Engine: CEF), so each panel is cut to its card: the
+//! page keeps the view's full size and reports where its card is
+//! ([`card_selector`], bridge::card_script), and the engine shows only that
+//! box. A press outside it reaches the window beneath, and the panel's own
+//! blur handling dismisses it.
 
 use serde_json::{json, Value};
 
@@ -43,6 +47,20 @@ pub const REGISTRY: &[(&str, &str, &str)] = &[
     (GLANCE_BACKDROP, "__ns/glance-backdrop.html", "glance-bar-preload.js"),
     (GLANCE_BAR, "renderer/GlanceBar/index.html", "glance-bar-preload.js"),
 ];
+
+/// The element(s) an overlay page draws its card with. The engine draws a
+/// view opaque, so only the card's box is shown (bridge::card_script reports
+/// it, the engine cuts the view to it); everything around it is the window.
+pub fn card_selector(name: &str) -> &'static str {
+    match name {
+        "ctxmenu" => ".ctx-menu",
+        "suggestions" => "#list",
+        "find" => ".find-bar",
+        "folderdropdown" => "#container",
+        GLANCE_BAR => "#bar button",
+        _ => ".surface-card, #card, #panel",
+    }
+}
 
 /// The glance preview, its dim backdrop and its header strip.
 pub const GLANCE: &str = "glance";
@@ -183,6 +201,10 @@ impl App {
         let win = self.windows.get_mut(&w).unwrap();
         let scale = win.scale();
         if let Some(o) = win.overlays.get_mut(name) {
+            if name == "ctxmenu" {
+                let at = |k: &str| o.state.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+                o.view.set_clip(Some(Bounds { x: at("x"), y: at("y"), w: 1.0, h: 1.0 }));
+            }
             o.bounds = b;
             let _ = o.view.set_bounds(b.rect());
             if radius > 0 {

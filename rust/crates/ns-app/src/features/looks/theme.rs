@@ -409,7 +409,14 @@ pub fn broadcast(app: &App, channel: &str, args: &[Value]) {
 
 fn set_color_scheme(view: &WebView, mode: Mode) {
     let value = if mode.is_light() { "light" } else { "dark" };
-    view.cdp("Emulation.setEmulatedMedia", json!({"features": [{"name": "prefers-color-scheme", "value": value}]}), |r| {
+    let mut features = vec![json!({"name": "prefers-color-scheme", "value": value})];
+    // A panel is cut to its card, so its card must not slide or fade: a
+    // sliding card would show past its box for a frame, and a fade would fade
+    // from the opaque view colour. Reduced motion turns both off.
+    if view.is_panel() {
+        features.push(json!({"name": "prefers-reduced-motion", "value": "reduce"}));
+    }
+    view.cdp("Emulation.setEmulatedMedia", json!({"features": features}), |r| {
         if r.is_none() {
             log::warn!("looks: preferred colour scheme was not set");
         }

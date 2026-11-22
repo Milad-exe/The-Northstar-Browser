@@ -102,10 +102,16 @@ impl WebView {
         };
         // The browser's own surfaces share the default profile.
         let profile = b.profile.filter(|p| p != crate::app::UI_PROFILE);
+        let preload = match (placement, b.key) {
+            (Placement::Overlay, ViewKey::Overlay(_, name)) => format!("{}
+;
+{}", b.preload, crate::bridge::card_script(crate::overlays::card_selector(name))),
+            _ => b.preload,
+        };
         let opts = ne::ViewOpts {
             placement,
             url: b.url.to_string(),
-            preload: b.preload,
+            preload,
             profile,
             private: b.private,
             visible: b.visible,
@@ -219,6 +225,17 @@ impl WebView {
     }
 
     /// Lift this view above its siblings (a page-layer view over the tabs).
+    /// Show only `part` of this view (its own pixels); the page keeps its size.
+    pub fn set_clip(&self, part: Option<Bounds>) {
+        ne::set_clip(self.id, part.map(|b| b.rect()));
+    }
+
+    /// A browser surface drawn over the page (a panel, menu or prompt), not a
+    /// web page.
+    pub fn is_panel(&self) -> bool {
+        VIEWS.with(|v| v.borrow().get(&self.id).map(|r| matches!(&r.key, ViewKey::Overlay(_, n) if n != crate::overlays::GLANCE)).unwrap_or(false))
+    }
+
     pub fn raise(&self) {
         ne::raise(self.id);
     }
@@ -426,6 +443,15 @@ pub fn translate(ev: ne::Event) -> Shell {
                 ne::IpcKind::Sync => Kind::Sync,
             };
             log::trace!("view: ipc {kind:?} {channel} from {from:?} trusted={trusted}");
+            // An overlay's card moved (bridge::card_script): show only it.
+            if channel == "__ns:card" {
+                if kind != Kind::Send {
+                    ne::reply(token, Ok(Value::Null));
+                }
+                let n = |k: &str| args.first().and_then(|a| a.get(k)).and_then(Value::as_f64).unwrap_or(0.0);
+                ne::set_clip(view, Some(ne::Rect { x: n("x"), y: n("y"), w: n("w"), h: n("h") }));
+                return Shell::Nothing;
+            }
             // The page's own report of whether it is making sound (bridge.js).
             if channel == "__ns:audible" {
                 if kind != Kind::Send {

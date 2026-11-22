@@ -37,6 +37,52 @@ fn wrap(name: &str) -> String {
 /// The script a surface runs before its page: the shim, then its preload.
 /// (The engine moves and resizes frameless windows from the chrome's
 /// `-webkit-app-region` areas itself, so the chrome needs no frame script.)
+/// For an overlay view: report the box of its card (`selector`, every match
+/// that shows) whenever it may have moved, so the engine shows only that.
+/// Cards are square here — a view's corners cannot be see-through.
+pub fn card_script(selector: &str) -> String {
+    let sel = serde_json::to_string(selector).unwrap_or_else(|_| "\"body\"".into());
+    format!(
+        r#";(function () {{
+  const SEL = {sel};
+  const ipc = window.__nsBridge && window.__nsBridge.ipcRenderer;
+  if (!ipc) return;
+  let timer = 0;
+  function measure() {{
+    timer = 0;
+    let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+    for (const e of document.querySelectorAll(SEL)) {{
+      const cs = getComputedStyle(e);
+      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      const x = e.getBoundingClientRect();
+      if (x.width < 1 || x.height < 1) continue;
+      l = Math.min(l, x.left); t = Math.min(t, x.top); r = Math.max(r, x.right); b = Math.max(b, x.bottom);
+    }}
+    const box = r > l ? {{ x: Math.floor(l), y: Math.floor(t), w: Math.ceil(r) - Math.floor(l), h: Math.ceil(b) - Math.floor(t) }} : {{ x: 0, y: 0, w: 0, h: 0 }};
+    try {{ ipc.send('__ns:card', box); }} catch (e) {{ console.error('[card] ' + e); }}
+  }}
+  function soon() {{ if (!timer) timer = setTimeout(measure, 0); }}
+  function start() {{
+    // A constructed sheet: the pages' CSP blocks inline <style>, not CSSOM.
+    // The page's ground is the card colour, so a gap inside the box (between
+    // two menus, around a rounding pixel) reads as card, not as a hole.
+    try {{
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync('html{{background:var(--surface) !important}}' + SEL.split(',').map(s => s.trim() + '{{border-radius:0 !important}}').join(''));
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    }} catch (e) {{ console.error('[card] ' + e); }}
+    new MutationObserver(soon).observe(document.documentElement, {{ subtree: true, childList: true, attributes: true, characterData: true }});
+    if (typeof ResizeObserver === 'function') new ResizeObserver(soon).observe(document.documentElement);
+    for (const ev of ['resize', 'load', 'focus', 'pageshow']) window.addEventListener(ev, soon);
+    for (const ev of ['transitionend', 'animationend', 'scroll']) document.addEventListener(ev, soon, true);
+    soon();
+  }}
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {{ once: true }});
+  else start();
+}})();"#
+    )
+}
+
 pub fn script(preload: &str) -> String {
     format!("{SHIM}\n;\n{}", wrap(preload))
 }

@@ -3,14 +3,27 @@
 <head>
   <meta charset="UTF-8">
   <title>Glance</title>
-  <!-- The dim layer behind a glance. A press anywhere on it dismisses the
-       preview (window.glanceBar comes from glance-bar-preload.js). -->
+  <!-- The dim layer behind a glance. The engine draws views opaque, so the
+       page behind is shown as a snapshot (features/reading.rs sends it in),
+       dimmed. A press anywhere on it dismisses the preview
+       (window.glanceBar comes from glance-bar-preload.js). -->
   <style>
-    html, body { margin: 0; height: 100%; background: rgba(8, 10, 20, 0.5); }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0d14; }
+    #shot { position: absolute; display: none; user-select: none; -webkit-user-drag: none; }
+    #dim { position: fixed; inset: 0; background: rgba(8, 10, 20, 0.5); }
   </style>
 </head>
 <body>
+  <img id="shot" alt="">
+  <div id="dim"></div>
   <script>
+    // { src, x, y, w, h }: the snapshot and where it sat, in this page's px.
+    window.__glanceShot = (s) => {
+      const img = document.getElementById('shot');
+      if (!s || !s.src) { img.style.display = 'none'; img.removeAttribute('src'); return; }
+      img.src = s.src;
+      Object.assign(img.style, { left: s.x + 'px', top: s.y + 'px', width: s.w + 'px', height: s.h + 'px', display: 'block' });
+    };
     document.addEventListener('mousedown', () => { try { window.glanceBar.close(); } catch (e) { console.error(e); } }, true);
   </script>
 </body>

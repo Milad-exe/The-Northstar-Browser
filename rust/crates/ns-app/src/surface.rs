@@ -4,9 +4,10 @@ use crate::view::WebView;
 
 /// Round a view's corners (the page card, `--card-radius`).
 ///
-/// The engine's views are native child surfaces that cannot clip themselves
-/// to a CSS radius; until each OS gets its clip (a window region on Windows,
-/// a layer mask on macOS, a shape on X11), views stay square.
+/// The engine's views are opaque rectangles in one compositor tree, with no
+/// corner radius to set, so views stay square (panels square their cards to
+/// match: bridge::card_script). Rounding needs either off-screen rendering
+/// or a radius on the engine's view layers.
 pub fn round(_view: &WebView, _width: i32, _height: i32, _radius: i32, _scale: f64) {}
 
 /// Lift a view above its siblings (a page-layer view over the tabs).

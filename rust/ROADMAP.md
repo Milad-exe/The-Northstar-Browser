@@ -6,7 +6,7 @@ A Rust rebuild of the Northstar main process.
 > WebView: the shell runs on the Chromium Embedded Framework through
 > `ns-engine` (it ran on WebView2 through `wry` until E3). See
 > [Engine: CEF](#engine-cef) for the decision, what was proven, and what is
-> left (per-OS services, packaging, overlay transparency). Everything above
+> left (per-OS services, packaging, rounded corners). Everything above
 > the engine layer (the pure crates, `renderer/`, the preloads, the feature
 > logic) carried over.
 
@@ -50,14 +50,17 @@ passes on Windows:
    button opens the extension's `chrome-extension://…/popup.html` in a panel
    overlay (to prove in E2).
 2. **Windowed browsers cannot be transparent** (only off-screen rendering
-   can). Overlay panels are opaque rectangles: a card fills its view in the
-   theme's panel colour, and rounded corners need per-OS native clipping
-   (Windows region, macOS layer corner radius; none on Linux). Card-sized
-   panels (the app menu, context menus) look right; surfaces that relied on
-   a see-through view do not yet — the glance's dimmed backdrop, and any
-   panel drawn inside a larger click-catching view. Next: size every panel
-   view to its card (click-away comes from window focus and the chrome), and
-   clip corners per OS; off-screen rendering only if that falls short.
+   can): a transparent background paints opaque. So each panel is **cut to
+   its card**: the overlay's browser sits, at its full size, in a holder
+   panel that is only as big as the card (a box layout with negative insets
+   offsets it), so the page lays out exactly as it would full-window while
+   only the card shows and only the card takes presses. Each panel page
+   reports its card's box (`bridge::card_script`, selectors in
+   `overlays::card_selector`), and panels emulate reduced motion so a card
+   never slides past its box. A press outside a panel reaches the window
+   beneath; the panel's own blur handling dismisses it. The glance backdrop
+   shows a dimmed snapshot of the tab (`Page.captureScreenshot`). Corners
+   stay square — views have no radius (cards are squared to match).
 3. **Build and ship:** CEF is ~600 MB unpacked (downloaded once by the
    `cef-dll-sys` build script; `CEF_PATH` keeps it outside `target/`), its
    wrapper builds with CMake + Ninja, the runtime files sit next to the
@@ -116,7 +119,7 @@ user benefit. Everything that Electron's main process did is Rust.
 
 ## Known gaps (engine-bound)
 
-- **Overlay transparency and rounded corners** (Engine: CEF, constraint 2): the glance backdrop and full-window overlays draw opaque; page and panel corners are square.
+- **Square corners and no panel shadows** (Engine: CEF, constraint 2): views are opaque rectangles, so page and panel corners are square and the omnibox dropdown has no shadow. The glance backdrop is a snapshot, so a page that animates behind it holds still while the glance is open.
 - **Extensions apply on the next launch**: the engine loads them at startup, so an install, removal or switch takes effect after a restart (Settings should say so). Toolbar buttons and popups have no host yet (a panel overlay showing the extension's `popup.html` is the plan); the store page's own "Add" button does nothing.
 - **"Playing sound" comes from the page**: CEF's audio hook captures sound instead of playing it, so the bridge reports media elements and Web Audio contexts; media in cross-origin iframes is not seen yet.
 - **Clearing browsing data by time range** clears all cached data and cookies (the engine's calls take no range); history honours the range.
