@@ -354,7 +354,7 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
             }
             Ok(Value::Null)
         }
-        "link-preconnect" | "page:scroll" | "page-dirty" | "page-pip" | "omnibox-preconnect"
+        "link-preconnect" | "page-dirty" | "page-pip" | "omnibox-preconnect"
         | "hovercard:show" | "hovercard:hide"
         | "folder-dropdown-close" | "overlay:leave-done" => Ok(Value::Null),
 

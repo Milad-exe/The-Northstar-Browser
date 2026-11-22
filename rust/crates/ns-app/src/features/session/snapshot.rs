@@ -26,6 +26,8 @@ pub struct SnapTab {
     pub container: Option<String>,
     /// Back/forward entries (url, title) and the current one (features/nav).
     pub history: Option<(Vec<(String, Option<String>)>, usize)>,
+    /// The reading position (scrollY) the page last reported.
+    pub scroll: u32,
 }
 
 /// A blank page carries nothing worth restoring.
@@ -54,7 +56,8 @@ pub fn build(tabs: &[SnapTab], active: Option<u32>, persist_all: bool, workspace
             label: t.label.clone(),
             icon: t.icon.clone(),
             home: t.home.clone(),
-            scroll: 0.0,
+            // An Essential comes back at its home, not where its page was.
+            scroll: if t.essential_home.is_some() { 0.0 } else { t.scroll as f64 },
             // An Essential comes back at its home, so its history does not.
             history: t.history.as_ref().filter(|_| t.essential_home.is_none()).map(|(e, _)| {
                 e.iter().map(|(url, title)| ns_store::session::NavEntry { url: url.clone(), title: title.clone() }).collect()
@@ -122,6 +125,16 @@ mod tests {
     }
 
     #[test]
+    fn keeps_reading_position() {
+        let mut a = tab(1, "https://a.example/");
+        a.scroll = 640;
+        let s = build(&[a], None, true, "1", &[]);
+        assert_eq!(s.tabs[0].scroll, 640.0);
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(v["tabs"][0]["scroll"], 640.0);
+    }
+
+    #[test]
     fn never_private_or_blank() {
         let mut p = tab(1, "https://p.example/");
         p.private = true;
@@ -133,6 +146,7 @@ mod tests {
         let s = build(&[p, blank, ntp, ess], None, true, "2", &[]);
         assert_eq!(s.tabs.len(), 1);
         assert_eq!(s.tabs[0].url, "https://mail.example/", "an Essential comes back at its home");
+        assert_eq!(s.tabs[0].scroll, 0.0);
         assert_eq!(s.active_workspace.as_deref(), Some("2"));
         assert_eq!(s.profile.as_deref(), Some("2"));
     }
