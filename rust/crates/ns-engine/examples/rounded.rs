@@ -33,10 +33,13 @@ impl Host for Check {
                 match self.step {
                     1 => {
                         let (x, y) = ns_engine::window_origin(win);
-                        self.popup = ns_engine::create_popup(win, &page("%232c3e50", "a popup"), Rect { x: x + 200.0, y: y + 150.0, w: 360.0, h: 220.0 });
-                        println!("  popup made: {:?}", self.popup);
+                        println!("  before: window active {}", ns_engine::window_active(win));
+                        let act = std::env::var("ACTIVATE").is_ok();
+                        self.popup = ns_engine::create_popup(win, &page("%232c3e50", "a popup"), Rect { x: x + 200.0, y: y + 150.0, w: 360.0, h: 220.0 }, act);
+                        println!("  popup made: {:?} (activatable {act})", self.popup);
                     }
                     2 => {
+                        println!("  after: window active {}, popup active {}", ns_engine::window_active(win), self.popup.map(ns_engine::popup_active).unwrap_or(false));
                         #[cfg(windows)]
                         if let Some(h) = self.popup.and_then(ns_engine::popup_handle) {
                             os::round(h);

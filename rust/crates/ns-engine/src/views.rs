@@ -25,7 +25,10 @@ struct ViewRec {
     view: Option<BrowserView>,
     spec: Option<Spec>,
     placement: Placement,
-    overlay: Option<OverlayController>,
+    /// An overlay's own popup window (parented to its browser window).
+    popup: Option<Window>,
+    /// Whether that popup may take the keyboard (see ViewOpts::activatable).
+    activatable: bool,
     /// An overlay's browser sits in this panel, which shows only `clip`.
     holder: Option<Panel>,
     /// The part of an overlay that shows, in its own pixels (None = all).
@@ -145,10 +148,15 @@ wrap_window_delegate! {
                 let r = w.client_area_bounds_in_screen();
                 crate::emit(Event::WindowResized(self.id, r.width as f64, r.height as f64));
             }
+            place_overlays(self.id);
         }
 
         fn on_window_activation_changed(&self, _window: Option<&mut Window>, active: i32) {
-            crate::emit(Event::WindowFocus(self.id, active != 0));
+            if active != 0 {
+                crate::emit(Event::WindowFocus(self.id, true));
+            } else {
+                focus_left(self.id);
+            }
         }
 
         fn is_frameless(&self, _window: Option<&mut Window>) -> i32 {
@@ -445,7 +453,8 @@ pub fn create_view(win: WinId, o: ViewOpts) -> Option<ViewId> {
                 view: None,
                 spec: Some(spec),
                 placement: o.placement,
-                overlay: None,
+                popup: None,
+                activatable: o.activatable,
                 holder: None,
                 clip: None,
                 browser: None,
@@ -506,42 +515,42 @@ fn build(id: ViewId) -> bool {
     let Some((window, panel)) = WINDOWS.with(|w| w.borrow().get(&win).map(|r| (r.window.clone(), r.page.as_ref().map(|(p, _)| p.clone())))) else {
         return false;
     };
-    let overlay = match placement {
-        Placement::Chrome => {
-            window.add_child_view(Some(&mut as_view));
-            None
-        }
+    match placement {
+        Placement::Chrome => window.add_child_view(Some(&mut as_view)),
         Placement::Page => {
             if let Some(p) = panel {
                 p.add_child_view(Some(&mut as_view));
             }
-            None
         }
         Placement::Overlay => {
-            // Windowed browsers draw opaque, so an overlay shows only its card:
-            // the browser keeps its full size inside a panel that is cut to the
-            // card (set_clip), and everything outside it is the window beneath.
+            // An overlay is a popup window of its own (crate::popup): a real
+            // native window, so the OS rounds it and gives it a shadow, and it
+            // may reach past the browser window's edge. Windowed browsers draw
+            // opaque, so it shows only its card: the browser keeps its full
+            // size inside a panel cut to the card (set_clip).
             let mut hd = Holder::new();
-            match panel_create(Some(&mut hd)) {
-                Some(holder) => {
-                    holder.add_child_view(Some(&mut as_view));
-                    let c = window.add_overlay_view(Some(&mut View::from(&holder)), DockingMode::CUSTOM, 1);
-                    VIEWS.with(|v| {
-                        if let Some(r) = v.borrow_mut().get_mut(&id) {
-                            r.holder = Some(holder);
-                        }
-                    });
-                    c
+            let Some(holder) = panel_create(Some(&mut hd)) else {
+                log::error!("engine: no holder panel for an overlay");
+                return false;
+            };
+            holder.add_child_view(Some(&mut as_view));
+            VIEWS.with(|v| {
+                if let Some(r) = v.borrow_mut().get_mut(&id) {
+                    r.holder = Some(holder.clone());
                 }
-                None => window.add_overlay_view(Some(&mut as_view), DockingMode::CUSTOM, 1),
+            });
+            let activatable = VIEWS.with(|v| v.borrow().get(&id).map(|r| r.activatable).unwrap_or(true));
+            let popup = crate::popup::create(window.clone(), holder, activatable);
+            if popup.is_none() {
+                log::error!("engine: the overlay's popup window was not made");
             }
+            VIEWS.with(|v| {
+                if let Some(r) = v.borrow_mut().get_mut(&id) {
+                    r.popup = popup;
+                }
+            });
         }
-    };
-    VIEWS.with(|v| {
-        if let Some(r) = v.borrow_mut().get_mut(&id) {
-            r.overlay = overlay;
-        }
-    });
+    }
     set_bounds(id, bounds);
     set_visible(id, visible);
     true
@@ -557,8 +566,9 @@ pub fn destroy_view(id: ViewId) {
     // for a tab, the shared page layer with every other tab in it.
     match rec.placement {
         Placement::Overlay => {
-            if let Some(c) = &rec.overlay {
-                c.destroy();
+            if let Some(p) = &rec.popup {
+                crate::popup::forget(p);
+                p.close();
             }
         }
         Placement::Page => {
@@ -608,27 +618,12 @@ fn relayout_page(win: WinId) {
     // No registry borrow while CEF lays the layer out (it calls back).
     if let (Some(c), Some(a)) = (layer, area) {
         c.set_bounds(Some(&cef_rect(a)));
-        // Showing an overlay lifts it over the others, so the layer is shown
-        // only when it was hidden — and then every shown panel is lifted
-        // back over it.
+        // Showing an overlay view lifts it over its siblings: the layer is
+        // shown only when it was hidden.
         if c.is_visible() == 0 {
             c.set_visible(1);
-            raise_overlays(win);
         }
         place_page_children(win);
-    }
-}
-
-/// Lift every shown overlay of `win` over the page layer (oldest first, so
-/// they keep their order among themselves).
-fn raise_overlays(win: WinId) {
-    let mut shown: Vec<(ViewId, OverlayController)> = VIEWS.with(|v| {
-        v.borrow().iter().filter(|(_, r)| r.win == win && r.placement == Placement::Overlay && r.visible).filter_map(|(id, r)| r.overlay.clone().map(|c| (*id, c))).collect()
-    });
-    shown.sort_by_key(|(id, _)| *id);
-    for (_, c) in shown {
-        c.set_visible(0);
-        c.set_visible(1);
     }
 }
 
@@ -693,20 +688,16 @@ pub fn view_bounds(id: ViewId) -> Option<Rect> {
 
 /// Place a view (window layout pixels). The chrome always fills its window.
 pub fn set_bounds(id: ViewId, b: Rect) {
-    let Some((win, placement, overlay)) = VIEWS.with(|v| {
+    let Some((win, placement)) = VIEWS.with(|v| {
         let mut v = v.borrow_mut();
         let r = v.get_mut(&id)?;
         r.bounds = b;
-        Some((r.win, r.placement, r.overlay.clone()))
+        Some((r.win, r.placement))
     }) else {
         return;
     };
     match placement {
-        Placement::Overlay => {
-            if overlay.is_some() {
-                place_overlay(id);
-            }
-        }
+        Placement::Overlay => place_overlay(id),
         Placement::Page => relayout_page(win),
         Placement::Chrome => {}
     }
@@ -739,20 +730,47 @@ pub fn clip_rect(b: Rect, clip: Option<Rect>) -> Rect {
 }
 
 fn place_overlay(id: ViewId) {
-    let Some((b, clip, overlay, holder, view)) =
-        VIEWS.with(|v| v.borrow().get(&id).map(|r| (r.bounds, r.clip, r.overlay.clone(), r.holder.clone(), r.view.clone())))
-    else {
+    let Some((win, b, clip, Some(popup))) = VIEWS.with(|v| v.borrow().get(&id).map(|r| (r.win, r.bounds, r.clip, r.popup.clone()))) else {
         return;
     };
-    let Some(c) = overlay else { return };
-    match (holder, view) {
-        (Some(_), Some(_)) => {
-            let shown = clip_rect(b, clip);
-            c.set_bounds(Some(&cef_rect(Rect { x: b.x + shown.x, y: b.y + shown.y, ..shown })));
-            place_in_holder(id);
-        }
-        _ => c.set_bounds(Some(&cef_rect(b))),
+    let shown = clip_rect(b, clip);
+    let (ox, oy) = window_origin(win);
+    popup.set_bounds(Some(&cef_rect(Rect { x: ox + b.x + shown.x, y: oy + b.y + shown.y, ..shown })));
+    place_in_holder(id);
+}
+
+/// The browser window moved or resized: its popups follow.
+fn place_overlays(win: WinId) {
+    let ids: Vec<ViewId> = VIEWS.with(|v| v.borrow().iter().filter(|(_, r)| r.win == win && r.placement == Placement::Overlay).map(|(id, _)| *id).collect());
+    for id in ids {
+        place_overlay(id);
     }
+}
+
+/// Whether `win` or one of its popups has the keyboard.
+fn window_or_popup_active(win: WinId) -> bool {
+    let main = with_window(win, |w| w.is_active() != 0).unwrap_or(false);
+    main || VIEWS.with(|v| v.borrow().values().any(|r| r.win == win && r.popup.as_ref().is_some_and(|p| p.is_active() != 0)))
+}
+
+/// Focus moved off `win` or one of its popups. Only a move out of the
+/// window and all its popups is the window losing focus (a panel taking the
+/// keyboard is not); the check waits a moment for the new owner to settle.
+pub(crate) fn focus_left(win: WinId) {
+    crate::cef_app::post_fn_delayed(
+        Box::new(move || {
+            if !window_or_popup_active(win) {
+                crate::emit(Event::WindowFocus(win, false));
+            }
+        }),
+        30,
+    );
+}
+
+/// The browser window a popup belongs to.
+pub(crate) fn owner_of_popup(popup: &Window) -> Option<WinId> {
+    let id = popup.id();
+    VIEWS.with(|v| v.borrow().values().find(|r| r.popup.as_ref().is_some_and(|p| p.id() == id)).map(|r| r.win))
 }
 
 /// The browser at its full size inside its holder, offset so the clip shows.
@@ -784,18 +802,23 @@ fn place_in_holder(id: ViewId) {
 }
 
 pub fn set_visible(id: ViewId, on: bool) {
-    let Some((win, placement, overlay, view)) = VIEWS.with(|v| {
+    let Some((win, placement, popup, view)) = VIEWS.with(|v| {
         let mut v = v.borrow_mut();
         let r = v.get_mut(&id)?;
         r.visible = on;
-        Some((r.win, r.placement, r.overlay.clone(), r.view.clone()))
+        Some((r.win, r.placement, r.popup.clone(), r.view.clone()))
     }) else {
         return;
     };
     match placement {
         Placement::Overlay => {
-            if let Some(c) = overlay {
-                c.set_visible(on as i32);
+            if let Some(p) = popup {
+                if on {
+                    place_overlay(id);
+                    p.show();
+                } else {
+                    p.hide();
+                }
             }
         }
         Placement::Page => {
@@ -896,6 +919,9 @@ fn run_queued(b: &Browser, q: Queued) {
 }
 
 pub fn focus(id: ViewId) {
+    if let Some(p) = VIEWS.with(|v| v.borrow().get(&id).filter(|r| r.activatable).and_then(|r| r.popup.clone())) {
+        p.activate();
+    }
     run_or_queue(id, Queued::Focus);
 }
 

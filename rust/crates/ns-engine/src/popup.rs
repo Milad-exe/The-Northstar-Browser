@@ -11,6 +11,105 @@ use crate::{Rect, WinId};
 thread_local! {
     static POPUPS: RefCell<HashMap<u32, Window>> = RefCell::new(HashMap::new());
     static NEXT: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
+    /// Overlay hosts by their window id → the holder they show.
+    static HOSTS: RefCell<HashMap<i32, Window>> = RefCell::new(HashMap::new());
+}
+
+/// Round a popup's corners (the system also gives it its shadow and edge).
+#[cfg(windows)]
+fn round(window: &Window) {
+    use windows::Win32::{Foundation::HWND, Graphics::Dwm::*};
+    let hwnd = HWND(crate::views::handle_bits(window.window_handle()) as _);
+    let pref = DWMWCP_ROUND;
+    // SAFETY: a live window handle and a correctly sized attribute value.
+    if let Err(e) = unsafe { DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &pref as *const _ as _, std::mem::size_of_val(&pref) as u32) } {
+        log::debug!("engine: popup corners: {e}");
+    }
+}
+
+#[cfg(not(windows))]
+fn round(_window: &Window) {}
+
+// An overlay's window: frameless, parented to its browser window as a menu
+// (never clipped to it, no taskbar button), hidden until shown.
+wrap_window_delegate! {
+    struct Host {
+        parent: Window,
+        holder: Panel,
+        activatable: bool,
+    }
+
+    impl ViewDelegate {}
+
+    impl PanelDelegate {}
+
+    impl WindowDelegate {
+        fn on_window_created(&self, window: Option<&mut Window>) {
+            let Some(window) = window else { return };
+            window.add_child_view(Some(&mut View::from(&self.holder)));
+            round(window);
+            HOSTS.with(|h| h.borrow_mut().insert(window.id(), window.clone()));
+        }
+
+        fn on_window_destroyed(&self, window: Option<&mut Window>) {
+            if let Some(w) = window {
+                HOSTS.with(|h| h.borrow_mut().remove(&w.id()));
+            }
+        }
+
+        fn on_window_activation_changed(&self, window: Option<&mut Window>, active: i32) {
+            if active == 0 {
+                if let Some(win) = window.and_then(|w| crate::views::owner_of_popup(w)) {
+                    crate::views::focus_left(win);
+                }
+            }
+        }
+
+        fn parent_window(&self, _window: Option<&mut Window>, is_menu: Option<&mut i32>, can_activate: Option<&mut i32>) -> Option<Window> {
+            if let Some(m) = is_menu {
+                *m = 1;
+            }
+            if let Some(a) = can_activate {
+                *a = self.activatable as i32;
+            }
+            Some(self.parent.clone())
+        }
+
+        fn initial_show_state(&self, _window: Option<&mut Window>) -> ShowState {
+            ShowState::HIDDEN
+        }
+
+        fn is_frameless(&self, _window: Option<&mut Window>) -> i32 {
+            1
+        }
+
+        fn can_resize(&self, _window: Option<&mut Window>) -> i32 {
+            0
+        }
+
+        fn can_maximize(&self, _window: Option<&mut Window>) -> i32 {
+            0
+        }
+
+        fn can_minimize(&self, _window: Option<&mut Window>) -> i32 {
+            0
+        }
+
+        fn window_runtime_style(&self) -> RuntimeStyle {
+            RuntimeStyle::ALLOY
+        }
+    }
+}
+
+/// Make an overlay's popup window around `holder`, over `parent`.
+pub(crate) fn create(parent: Window, holder: Panel, activatable: bool) -> Option<Window> {
+    let mut d = Host::new(parent, holder, activatable);
+    window_create_top_level(Some(&mut d))
+}
+
+/// An overlay's window is closing.
+pub(crate) fn forget(window: &Window) {
+    HOSTS.with(|h| h.borrow_mut().remove(&window.id()));
 }
 
 wrap_window_delegate! {
@@ -19,6 +118,7 @@ wrap_window_delegate! {
         parent: Window,
         bounds: cef::Rect,
         url: String,
+        activatable: bool,
     }
 
     impl ViewDelegate {
@@ -46,7 +146,7 @@ wrap_window_delegate! {
                 *m = 1;
             }
             if let Some(a) = can_activate {
-                *a = 1;
+                *a = self.activatable as i32;
             }
             Some(self.parent.clone())
         }
@@ -90,11 +190,11 @@ wrap_browser_view_delegate! {
 }
 
 /// Open `url` in a popup window over `parent` at `screen` (screen DIPs).
-pub fn create_popup(parent: WinId, url: &str, screen: Rect) -> Option<u32> {
+pub fn create_popup(parent: WinId, url: &str, screen: Rect, activatable: bool) -> Option<u32> {
     let parent = crate::views::cef_window(parent)?;
     let id = NEXT.with(|n| n.replace(n.get() + 1));
     let bounds = cef::Rect { x: screen.x as i32, y: screen.y as i32, width: screen.w as i32, height: screen.h as i32 };
-    let mut d = PopupFrame::new(id, parent, bounds, url.to_string());
+    let mut d = PopupFrame::new(id, parent, bounds, url.to_string(), activatable);
     window_create_top_level(Some(&mut d))?;
     Some(id)
 }
@@ -108,4 +208,14 @@ pub fn close_popup(id: u32) {
     if let Some(w) = POPUPS.with(|p| p.borrow_mut().remove(&id)) {
         w.close();
     }
+}
+
+/// Whether the browser window has the keyboard (is the active window).
+pub fn window_active(win: crate::WinId) -> bool {
+    crate::views::cef_window(win).map(|w| w.is_active() != 0).unwrap_or(false)
+}
+
+/// Whether a popup is the active window.
+pub fn popup_active(id: u32) -> bool {
+    POPUPS.with(|p| p.borrow().get(&id).map(|w| w.is_active() != 0).unwrap_or(false))
 }

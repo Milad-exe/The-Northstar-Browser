@@ -103,9 +103,9 @@ impl WebView {
         // The browser's own surfaces share the default profile.
         let profile = b.profile.filter(|p| p != crate::app::UI_PROFILE);
         let preload = match (placement, b.key) {
-            (Placement::Overlay, ViewKey::Overlay(_, name)) if name != crate::features::extensions::POPUP => format!("{}
-;
-{}", b.preload, crate::bridge::card_script(crate::overlays::card_selector(name))),
+            (Placement::Overlay, ViewKey::Overlay(_, name)) if name != crate::features::extensions::POPUP => {
+                format!("{}\n;\n{}", b.preload, crate::bridge::card_script(crate::overlays::card_selector(name)))
+            }
             _ => b.preload,
         };
         let opts = ne::ViewOpts {
@@ -117,6 +117,7 @@ impl WebView {
             visible: b.visible,
             // Web pages (and an extension's popup) start white, as in Chrome.
             background: if b.page || matches!(b.key, ViewKey::Overlay(_, n) if n == crate::features::extensions::POPUP) { 0xffff_ffff } else { 0xff1b_1f2a },
+            activatable: !matches!(b.key, ViewKey::Overlay(_, n) if crate::overlays::never_takes_keyboard(n)),
         };
         let id = ne::create_view(win.id, opts).ok_or_else(|| "the engine could not make a view".to_string())?;
         let keys = if glance {

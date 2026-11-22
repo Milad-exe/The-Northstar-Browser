@@ -62,23 +62,25 @@ passes on Windows:
    shows a dimmed snapshot of the tab (`Page.captureScreenshot`). Corners
    stay square — views have no radius (cards are squared to match).
 
-   **Rounding (found, not yet adopted).** CEF's views API has no corner
-   radius, and a view is not a native window, so no OS clip applies to it.
-   A *popup window* is: a frameless CEF window whose delegate returns the
-   browser window as its parent with `is_menu` set is a real top-level
-   native window (how Chrome draws its own menus and bubbles). On Windows 11
-   `DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND` then gives it rounded
-   corners, a system drop shadow and a hairline edge — proven by
-   `cargo run -p ns-engine --example rounded` (`ns_engine::create_popup`).
-   macOS rounds an `NSWindow` through its content layer's corner radius
-   (with a clear window background) and draws the shadow itself; Linux needs
-   a compositing window manager (an ARGB window with a shaped/alpha edge).
-   Decision: panels, menus and extension popups move to popup windows
-   (rounded, shadowed, free to extend past the window edge like Chrome's).
-   The page card's own corners cannot be a popup (it sits inside the
-   window): four small click-through, per-pixel-alpha windows over its
-   corners, painted in the shell colour, round it (layered windows on
-   Windows, borderless transparent child windows on macOS).
+   **Rounding.** CEF's views API has no corner radius, and a view is not a
+   native window, so no OS clip applies to it. A *popup window* is: a
+   frameless CEF window whose delegate returns the browser window as its
+   parent with `is_menu` set is a real top-level native window (how Chrome
+   draws its own menus and bubbles). So every overlay is one
+   (`ns-engine/src/popup.rs`): on Windows 11
+   `DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND` gives it rounded corners,
+   the system shadow and a hairline edge, and it may reach past the browser
+   window's edge like Chrome's. Popups follow their window when it moves.
+   Those that take typing (menus, prompts, panels, extension popups) are
+   activatable and take the keyboard when focused — focus moving into one
+   is not the window losing focus; the omnibox dropdown, hover card, mini
+   player and glance buttons never take it (`overlays::never_takes_keyboard`).
+   `cargo run -p ns-engine --example rounded` shows the bare mechanism.
+   macOS (an `NSWindow` content layer's corner radius with a clear window
+   background) and Linux (a compositing window manager) are E4. The page
+   card's own corners cannot be a popup (it sits inside the window); four
+   small click-through, per-pixel-alpha windows over its corners painted in
+   the shell colour would round it — not done yet.
 3. **Build and ship:** CEF is ~600 MB unpacked (downloaded once by the
    `cef-dll-sys` build script; `CEF_PATH` keeps it outside `target/`), its
    wrapper builds with CMake + Ninja, the runtime files sit next to the
@@ -137,7 +139,7 @@ user benefit. Everything that Electron's main process did is Rust.
 
 ## Known gaps (engine-bound)
 
-- **Square corners and no panel shadows** (Engine: CEF, constraint 2): views are opaque rectangles, so page and panel corners are square and the omnibox dropdown has no shadow. The glance backdrop is a snapshot, so a page that animates behind it holds still while the glance is open.
+- **Page card corners are square**: panels and menus are rounded, shadowed popup windows (Engine: CEF, item 2), but the page card inside the window is a view; rounding it needs corner caps (not done). The omnibox dropdown has the system shadow instead of its own. The glance backdrop is a snapshot, so a page that animates behind it holds still while the glance is open.
 - **Extensions apply on the next launch**: the engine loads them at startup, so an install, removal or switch takes effect after a restart (Settings should say so). The toolbar is native (`features/extensions/toolbar.rs`, `assets/browser-action.js` standing in for electron-chrome-extensions' `<browser-action-list>`): action buttons, pinning, the puzzle panel, and popups — the extension's own page, with its APIs, on the active tab's profile, sized to its content and closed by a click away. Not yet: badges and titles an extension sets at run time (`chrome.action.setBadgeText`; the button shows its manifest title and icon), `chrome.action.onClicked` for actions without a popup (the engine has no way to send it), DevTools-panel extensions; the store page's own "Add" button does nothing (installs go through Settings).
 - **"Playing sound" comes from the page**: CEF's audio hook captures sound instead of playing it, so the bridge reports media elements and Web Audio contexts; media in cross-origin iframes is not seen yet.
 - **Clearing browsing data by time range**: the engine's clears take no range. The cache always goes whole; "all time" clears every cookie, the storage of every site in history and saved HTTP logins (as Electron did, which also ignored the range); a shorter range clears cookies and storage only for the sites visited in it. History honours the range.

@@ -1,5 +1,6 @@
 //! Window screenshots for the smoke run (`NORTHSTAR_SHOTS=<dir>`): the whole
-//! composited window — chrome, page and overlay views together — as PNG.
+//! composited window — chrome, page views, and the overlays' popup windows
+//! over it — as PNG. (Popups come out square: the OS rounds them on screen.)
 
 use std::path::Path;
 
@@ -10,7 +11,7 @@ use windows::Win32::{
         BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
     },
     Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS},
-    UI::WindowsAndMessaging::GetClientRect,
+    UI::WindowsAndMessaging::{EnumWindows, GetClientRect, GetWindow, GetWindowRect, IsWindowVisible, GW_OWNER},
 };
 
 /// PW_RENDERFULLCONTENT: include DirectComposition content (the webviews).
@@ -29,6 +30,7 @@ pub fn window_png(hwnd: HWND, out: &Path) -> Result<(), String> {
         let bmp = CreateCompatibleBitmap(screen, w, h);
         let old = SelectObject(mem, bmp.into());
         let ok = PrintWindow(hwnd, mem, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT | 1)).as_bool();
+        draw_popups(hwnd, mem);
         let mut info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -62,6 +64,46 @@ pub fn window_png(hwnd: HWND, out: &Path) -> Result<(), String> {
         wr.write_image_data(&buf).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// Paint the visible windows `owner` owns (the overlays' popups) into `dc`,
+/// at their place over its client area.
+unsafe fn draw_popups(owner: HWND, dc: windows::Win32::Graphics::Gdi::HDC) {
+    use windows::{
+        core::BOOL,
+        Win32::{
+            Foundation::{LPARAM, POINT},
+            Graphics::Gdi::{BitBlt, ClientToScreen, SRCCOPY},
+        },
+    };
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        let list = &mut *(l.0 as *mut (HWND, Vec<HWND>));
+        if GetWindow(h, GW_OWNER).ok() == Some(list.0) && IsWindowVisible(h).as_bool() {
+            list.1.push(h);
+        }
+        BOOL(1)
+    }
+    let mut list: (HWND, Vec<HWND>) = (owner, Vec::new());
+    let _ = EnumWindows(Some(each), LPARAM(&mut list as *mut _ as isize));
+    let mut origin = POINT::default();
+    let _ = ClientToScreen(owner, &mut origin);
+    // EnumWindows lists top first: paint bottom-up.
+    for popup in list.1.into_iter().rev() {
+        let mut r = RECT::default();
+        if GetWindowRect(popup, &mut r).is_err() {
+            continue;
+        }
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        let pdc = CreateCompatibleDC(Some(dc));
+        let bmp = CreateCompatibleBitmap(dc, w, h);
+        let old = SelectObject(pdc, bmp.into());
+        if PrintWindow(popup, pdc, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)).as_bool() {
+            let _ = BitBlt(dc, r.left - origin.x, r.top - origin.y, w, h, Some(pdc), 0, 0, SRCCOPY);
+        }
+        SelectObject(pdc, old);
+        let _ = DeleteObject(bmp.into());
+        let _ = DeleteDC(pdc);
+    }
 }
 
 /// A program's own icon as a PNG data URL (the import page shows each
@@ -141,3 +183,4 @@ pub fn exe_icon_data_url(exe: &Path) -> String {
         out
     }
 }
+

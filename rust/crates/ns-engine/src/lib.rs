@@ -31,7 +31,7 @@ mod popup;
 mod spell;
 mod views;
 
-pub use popup::{close_popup, create_popup, popup_handle};
+pub use popup::{close_popup, create_popup, popup_active, popup_handle, window_active};
 
 use std::{cell::RefCell, collections::VecDeque, path::PathBuf, sync::Arc};
 
@@ -89,11 +89,15 @@ pub struct ViewOpts {
     pub visible: bool,
     /// Background painted before the page (0xAARRGGBB).
     pub background: u32,
+    /// An overlay that may take the keyboard when focused (menus, prompts);
+    /// one that may not (a dropdown under a field, a hover card) never takes
+    /// it from the window.
+    pub activatable: bool,
 }
 
 impl Default for ViewOpts {
     fn default() -> Self {
-        ViewOpts { placement: Placement::Page, url: String::new(), preload: String::new(), profile: None, private: false, visible: true, background: 0xff15_1a24 }
+        ViewOpts { placement: Placement::Page, url: String::new(), preload: String::new(), profile: None, private: false, visible: true, background: 0xff15_1a24, activatable: true }
     }
 }
 

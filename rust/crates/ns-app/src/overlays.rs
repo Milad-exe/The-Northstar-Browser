@@ -3,8 +3,9 @@
 //! opaque (see ROADMAP, Engine: CEF), so each panel is cut to its card: the
 //! page keeps the view's full size and reports where its card is
 //! ([`card_selector`], bridge::card_script), and the engine shows only that
-//! box. A press outside it reaches the window beneath, and the panel's own
-//! blur handling dismisses it.
+//! box — in a popup window of its own, which the OS rounds and shadows. A
+//! press outside it reaches the window beneath, and the panel's own blur
+//! handling dismisses it.
 
 use serde_json::{json, Value};
 
@@ -71,6 +72,14 @@ pub fn card_selector(name: &str) -> &'static str {
         "sidepanel" => "#bar",
         _ => ".surface-card, #card, #panel",
     }
+}
+
+/// Overlays that never take the keyboard from the window: the omnibox
+/// dropdown (typing stays in the field), the hover card, the mini player
+/// and the glance's buttons. Every other overlay is a popup window that
+/// takes the keyboard when it is focused.
+pub fn never_takes_keyboard(name: &str) -> bool {
+    matches!(name, "suggestions" | "hovercard" | "miniplayer" | GLANCE_BAR)
 }
 
 /// The glance preview, its dim backdrop and its header strip.
