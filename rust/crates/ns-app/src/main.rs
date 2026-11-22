@@ -230,7 +230,7 @@ impl ns_engine::Host for Shellhost {
                     }
                 }
                 if self.app.smoke {
-                    smoke::schedule(&self.app, 0, 4000);
+                    smoke::schedule(&self.app, smoke::first_step(), 4000);
                 }
                 schedule_tick();
             }

@@ -7,7 +7,7 @@ use std::cell::RefCell;
 
 use serde_json::{json, Value};
 
-use super::{call, finish, probe_tab, probe_value, schedule, serve_page, Smoke};
+use super::{call, probe_tab, probe_value, schedule, serve_page, Smoke};
 use crate::{
     app::{App, TabOpts, Target},
     event::UserEvent,
@@ -284,7 +284,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let file = app.state.data_dir.join("video-frame.png");
             let head = std::fs::read(&file).ok().map(|b| b.starts_with(b"\x89PNG")).unwrap_or(false);
             smoke.check("\"Save video frame as…\" writes the frame as a PNG", head, file.display());
-            return finish(smoke);
+            schedule(app, super::real_input::FIRST, 300);
         }
         _ => return Some(1),
     }

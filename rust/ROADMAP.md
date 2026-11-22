@@ -243,4 +243,22 @@ user benefit. Everything that Electron's main process did is Rust.
   overlay opens", which was checked 2.5 s after opening, long enough for
   another program taking the focus to dismiss the menu (correctly); it is
   now checked as it opens.
+- `NORTHSTAR_SMOKE_REAL_INPUT=1` adds steps 530–544, driven by real OS input
+  (Win32 `SendInput`, so they move the user's own mouse and are off by
+  default): a click on a page's native child window gives it the keyboard,
+  a click into the omnibox and typing move it to the chrome and back, and
+  drags on the sidebar's edge and the split divider follow the pointer.
+  `NORTHSTAR_SMOKE_REAL_INPUT=only` runs just those steps (a few seconds
+  of the mouse instead of a whole run). Results are read from app state and
+  probes. Every input first checks that
+  the smoke window is in the foreground and under the pointer; otherwise the
+  gesture stops (button released) and the steps are skipped, not failed.
+  The cursor is put back afterwards. Alt+Tab and IME are not covered.
+  Known gap they show: a real click from a page into the omnibox focuses the
+  field in the chrome's DOM, but the OS keyboard focus stays in the page's
+  native window, so typing goes on landing in the page (the chrome is a
+  Views browser in the same top-level window, and `set_focus` on it does not
+  take the keyboard back). `SetFocus` on the top-level window moves the
+  keyboard off the page but did not focus the chrome's document; the fix is
+  open. The other real-input checks pass.
 - `powershell -File package.ps1` — portable release in `rust/dist/Northstar` (the exe, the engine runtime, `resources/`), plus the updater's release assets (`Northstar-native-win-x64.zip` + `.sha256`).

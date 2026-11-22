@@ -14,6 +14,7 @@ use crate::{
 
 mod behaviour;
 mod corners;
+mod real_input;
 pub(crate) mod links;
 pub(crate) mod safety;
 mod visual;
@@ -107,6 +108,16 @@ fn ready_to_run(app: &App, smoke: &mut Smoke, n: usize) -> bool {
     smoke.wait = Some(wait);
     schedule(app, n, POLL_MS);
     false
+}
+
+/// Where the run starts: the real-input steps alone with
+/// `NORTHSTAR_SMOKE_REAL_INPUT=only`, else at the beginning.
+pub fn first_step() -> usize {
+    if std::env::var("NORTHSTAR_SMOKE_REAL_INPUT").is_ok_and(|v| v == "only") {
+        real_input::FIRST
+    } else {
+        0
+    }
 }
 
 pub fn schedule(app: &App, step: usize, ms: u64) {
@@ -1013,6 +1024,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         n @ visual::FIRST..=visual::LAST => return visual::step(app, target, smoke, n),
         n @ links::FIRST..=links::LAST => return links::step(app, target, smoke, n),
         n @ behaviour::FIRST..=499 => return behaviour::step(app, target, smoke, n),
+        n @ real_input::FIRST..=real_input::LAST => return real_input::step(app, target, smoke, n),
         n if n >= safety::FIRST => return safety::step(app, target, smoke, n),
         _ => return Some(1),
     }
