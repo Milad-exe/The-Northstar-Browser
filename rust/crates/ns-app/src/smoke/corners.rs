@@ -135,6 +135,11 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, w: u32, n: usize)
             let shown = caps(app, w);
             smoke.check("back in the sidebar layout the caps return", shown.len() == 4, format!("{shown:?}"));
             call(app, target, w, "settings-set", vec![json!("theme"), json!("default")]);
+            // Every popup window on screen is an overlay the shell shows (the
+            // page-layer glance views are not popups).
+            let shown = app.windows.get(&w).map(|x| x.overlays.iter().filter(|(n, o)| o.visible && n.as_str() != crate::overlays::GLANCE && n.as_str() != crate::overlays::GLANCE_BACKDROP).count()).unwrap_or(0);
+            let on_screen = app.windows.get(&w).map(|x| crate::capture::visible_popups(windows::Win32::Foundation::HWND(x.window.hwnd() as _)).len()).unwrap_or(0);
+            smoke.check("no popup window is left on screen", on_screen == shown, format!("{on_screen} on screen, {shown} shown"));
             return super::finish(smoke);
         }
         _ => return Some(1),

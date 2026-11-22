@@ -570,6 +570,13 @@ pub fn destroy_view(id: ViewId) {
     match rec.placement {
         Placement::Overlay => {
             if let Some(p) = &rec.popup {
+                // Hidden first: a window closes only once its browsers have,
+                // and this one's browser goes by leaving the window (below),
+                // so the empty window must not stay on screen meanwhile.
+                p.hide();
+                if let Some(h) = &rec.holder {
+                    p.remove_child_view(Some(&mut View::from(h)));
+                }
                 crate::popup::forget(p);
                 p.close();
             }

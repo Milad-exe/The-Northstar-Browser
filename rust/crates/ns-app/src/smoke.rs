@@ -315,6 +315,8 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         4 => {
             shot(app, w, "3-app-menu");
             smoke.check("app menu overlay opens", app.overlay_visible(w, "menu"), "hidden");
+            let popups = app.windows.get(&w).map(|x| crate::capture::visible_popups(windows::Win32::Foundation::HWND(x.window.hwnd() as _)).len()).unwrap_or(0);
+            smoke.check("the menu is a popup window of its own", popups >= 1, popups);
             let loaded = app.windows.get(&w).and_then(|x| x.overlays.get("menu")).map(|o| o.loaded).unwrap_or(false);
             smoke.check("app menu page loaded", loaded, "not loaded");
             call(app, target, w, "window-click", vec![json!({"x": 10, "y": 300})]);

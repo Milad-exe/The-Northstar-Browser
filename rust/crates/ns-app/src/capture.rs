@@ -130,20 +130,12 @@ fn save_png(buf: &[u8], w: u32, h: u32, out: &Path) -> Result<(), String> {
     wr.write_image_data(buf).map_err(|e| e.to_string())
 }
 
-/// Paint the visible windows `owner` owns (the overlays' popups) into `dc`,
-/// at their place over its client area.
-unsafe fn draw_popups(owner: HWND, dc: windows::Win32::Graphics::Gdi::HDC) {
-    use windows::{
-        core::BOOL,
-        Win32::{
-            Foundation::{LPARAM, POINT},
-            Graphics::Gdi::{BitBlt, ClientToScreen, SRCCOPY},
-        },
-    };
+/// The overlays' popup windows `owner` shows now, top first (not the page
+/// card's corner caps: those are click-through).
+pub fn visible_popups(owner: HWND) -> Vec<HWND> {
+    use windows::{core::BOOL, Win32::Foundation::LPARAM};
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
         let list = &mut *(l.0 as *mut (HWND, Vec<HWND>));
-        // Click-through windows are the page card's corner caps, not
-        // popups: PrintWindow cannot draw their per-pixel alpha.
         let caps = (GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT.0) != 0;
         if GetWindow(h, GW_OWNER).ok() == Some(list.0) && IsWindowVisible(h).as_bool() && !caps {
             list.1.push(h);
@@ -151,11 +143,24 @@ unsafe fn draw_popups(owner: HWND, dc: windows::Win32::Graphics::Gdi::HDC) {
         BOOL(1)
     }
     let mut list: (HWND, Vec<HWND>) = (owner, Vec::new());
-    let _ = EnumWindows(Some(each), LPARAM(&mut list as *mut _ as isize));
+    // SAFETY: the callback only reads window state and pushes to `list`,
+    // which outlives the enumeration.
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut list as *mut _ as isize)) };
+    list.1
+}
+
+/// Paint the visible windows `owner` owns (the overlays' popups) into `dc`,
+/// at their place over its client area. (PrintWindow cannot draw the corner
+/// caps' per-pixel alpha, so they are left out.)
+unsafe fn draw_popups(owner: HWND, dc: windows::Win32::Graphics::Gdi::HDC) {
+    use windows::Win32::{
+        Foundation::POINT,
+        Graphics::Gdi::{BitBlt, ClientToScreen, SRCCOPY},
+    };
     let mut origin = POINT::default();
     let _ = ClientToScreen(owner, &mut origin);
-    // EnumWindows lists top first: paint bottom-up.
-    for popup in list.1.into_iter().rev() {
+    // Listed top first: paint bottom-up.
+    for popup in visible_popups(owner).into_iter().rev() {
         let mut r = RECT::default();
         if GetWindowRect(popup, &mut r).is_err() {
             continue;
@@ -250,4 +255,5 @@ pub fn exe_icon_data_url(exe: &Path) -> String {
         out
     }
 }
+
 
