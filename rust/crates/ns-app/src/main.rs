@@ -252,6 +252,7 @@ impl ns_engine::Host for Shellhost {
             }
             Shell::Focus(id, false) => {
                 if let Some(w) = self.window_of(id) {
+                    self.smoke.blurs += 1;
                     self.app.dismiss_popups(w, None);
                 }
             }

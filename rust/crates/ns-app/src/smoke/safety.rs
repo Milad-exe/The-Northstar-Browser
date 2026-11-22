@@ -7,7 +7,7 @@ use std::cell::RefCell;
 
 use serde_json::{json, Value};
 
-use super::{call, probe, probe_tab, probe_value, schedule, serve_page, shot, Smoke};
+use super::{call, probe, probe_tab, probe_value, schedule, serve_page, shot, wait_for, Smoke};
 use crate::{
     app::{App, TabOpts, Target},
     handlers,
@@ -124,7 +124,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let t = RUN.with(|r| r.borrow().tab);
             // Busy for 21 s, then it recovers by itself.
             eval_tab(app, w, t, "setTimeout(() => spin(21000), 0)");
-            schedule(app, 205, HANG_REPORT_MS);
+            wait_for(app, smoke, 205, HANG_REPORT_MS + 10_000, move |app, _| app.overlay_visible(w, "hangprompt"));
         }
         205 => {
             shot(app, w, "14-hang-prompt");
@@ -133,7 +133,8 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             call_overlay_send(app, target, w, "hang:wait");
             smoke.check("Wait closes the prompt", !app.overlay_visible(w, "hangprompt"), "still visible");
             smoke.check("and answers the engine (keep waiting)", crate::features::safety::hang_held(app, w) == Some(false), "still held");
-            schedule(app, 206, 6000);
+            // The page spins until 21 s after it started.
+            wait_for(app, smoke, 206, 20_000, move |app, _| crate::features::safety::hang_held(app, w).is_none() && !app.overlay_visible(w, "hangprompt"));
         }
         206 => {
             let t = RUN.with(|r| r.borrow().tab);
@@ -146,13 +147,15 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         207 => {
             let alive = probe_value(smoke, "hang-alive").cloned().unwrap_or_default();
             smoke.check("and the page answers again", alive == json!("Smoke busy page"), &alive);
-            schedule(app, 208, HANG_REPORT_MS);
+            wait_for(app, smoke, 208, HANG_REPORT_MS + 10_000, move |app, _| app.overlay_visible(w, "hangprompt"));
         }
         208 => {
             smoke.check("a page hung again raises the prompt again", app.overlay_visible(w, "hangprompt"), "no prompt");
             call_overlay_send(app, target, w, "hang:stop");
             smoke.check("Stop page closes the prompt", !app.overlay_visible(w, "hangprompt"), "still visible");
-            schedule(app, 209, 3000);
+            // The renderer is killed, the engine reports it, the crash page loads.
+            let t = RUN.with(|r| r.borrow().tab);
+            wait_for(app, smoke, 209, 15_000, move |app, _| live(app, w, t).contains("/renderer/Crashed/"));
         }
         209 => {
             let t = RUN.with(|r| r.borrow().tab);
@@ -161,7 +164,6 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             smoke.check("which says the page was stopped", query(&url, "killed") == "1", &url);
             let page = shown(app, w, t);
             smoke.check("the tab keeps the stopped page's address", page.starts_with("http://127.0.0.1:") && page.ends_with("/page.html"), &page);
-            probe(app, w, "crashed-row", &format!("!!document.querySelector('[data-index=\"{t}\"].crashed, [data-tab-index=\"{t}\"].crashed')"));
             shot(app, w, "15-crashed-page");
             // ── Certificate errors ───────────────────────────────────────────
             let (tls, der) = serve_tls(TLS_PAGE);
@@ -172,7 +174,17 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
                 r.tls = tls;
                 r.der = der;
             });
-            schedule(app, 210, 3000);
+            // The crashed row is asked about until it is marked (the chrome
+            // hears of the crash over IPC), and the new tab's warning loads.
+            let row = format!("!!document.querySelector('[data-index=\"{t}\"].crashed, [data-tab-index=\"{t}\"].crashed')");
+            smoke.probes.retain(|(p, _)| p != "crashed-row");
+            wait_for(app, smoke, 210, 15_000, move |app, s| {
+                let marked = probe_value(s, "crashed-row") == Some(&json!(true));
+                if !marked {
+                    probe(app, w, "crashed-row", &row);
+                }
+                marked && live(app, w, c).contains("/renderer/CertWarning/")
+            });
         }
         210 => {
             let crashed = probe_value(smoke, "crashed-row").cloned().unwrap_or_default();
@@ -187,7 +199,9 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             smoke.check("the tab keeps the site's address", shown(app, w, t) == tls, shown(app, w, t));
             let host = query(&url, "host");
             tab_call(app, target, w, t, Kind::Send, "cert:proceed", vec![json!(host), json!(fp), json!(tls)], true);
-            schedule(app, 211, 3000);
+            wait_for(app, smoke, 211, 15_000, move |app, _| {
+                live(app, w, t) == tls && app.windows.get(&w).and_then(|x| x.tabs.get(&t)).is_some_and(|x| x.title == "Smoke TLS page")
+            });
         }
         211 => {
             let (t, tls) = RUN.with(|r| (r.borrow().tab, r.borrow().tls.clone()));

@@ -220,6 +220,18 @@ user benefit. Everything that Electron's main process did is Rust.
   stand-in sites. `NORTHSTAR_SHOTS=<dir>` also saves screenshots (window
   captures, which draw popups square; add
   `NORTHSTAR_SHOTS_SCREEN=1` to capture what is on screen instead: the smoke
-  window is lifted above other windows for each shot);
+  window is lifted above other windows for each shot));
   `NORTHSTAR_ENGINE_SWITCHES=a,b=c` adds engine switches for diagnosis (debug builds only).
+- Smoke steps wait for what they check, not for a fixed time: `wait_for`
+  holds the next step until a condition holds (looked at every 100 ms, up to
+  a generous deadline, after which the step's checks report what never
+  came), `probe_until` re-asks a page or chrome probe until its answer
+  arrives, `page_ready` is "this tab has loaded the page titled X". Fixed
+  sleeps remain only where a step must let time pass (the hang watchdog's
+  interval, a theme change made while a page is in the background). The
+  flakes seen with several builds running at once were all a fixed sleep
+  outrun by a slow load, IPC round trip or tick thread — plus "context menu
+  overlay opens", which was checked 2.5 s after opening, long enough for
+  another program taking the focus to dismiss the menu (correctly); it is
+  now checked as it opens.
 - `powershell -File package.ps1` — portable release in `rust/dist/Northstar` (the exe, the engine runtime, `resources/`), plus the updater's release assets (`Northstar-native-win-x64.zip` + `.sha256`).

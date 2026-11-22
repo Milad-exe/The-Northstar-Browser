@@ -1,7 +1,7 @@
 ﻿//! `northstar --smoke`: boot a real window, drive tabs and overlays through the
 //! same paths the chrome uses, check what the chrome drew, exit 0/1.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -29,11 +29,24 @@ pub struct Smoke {
     /// A plain web page on a local server (Essentials, containers and
     /// downloads act on web pages, not the app's own).
     pub web_page: Option<String>,
+    /// How often a window lost the focus (which rightly closes menus and
+    /// the glance: another program taking it, on a busy machine).
+    pub blurs: usize,
+    blurs_at: usize,
+    /// The step held until its condition holds (`wait_for`).
+    wait: Option<Wait>,
+}
+
+/// A step that runs once `ready` holds, or at `until` regardless.
+struct Wait {
+    step: usize,
+    until: Instant,
+    ready: Box<dyn Fn(&App, &Smoke) -> bool>,
 }
 
 impl Smoke {
     pub fn new() -> Smoke {
-        Smoke { failures: Vec::new(), passes: 0, probes: Vec::new(), blocked_before: 0, media_from: None, media_tab: None, popup_tab: None, web_page: None }
+        Smoke { failures: Vec::new(), passes: 0, probes: Vec::new(), blocked_before: 0, media_from: None, media_tab: None, popup_tab: None, web_page: None, blurs: 0, blurs_at: 0, wait: None }
     }
     fn check(&mut self, name: &str, ok: bool, detail: impl std::fmt::Display) {
         if ok {
@@ -44,6 +57,52 @@ impl Smoke {
             self.failures.push(name.to_string());
         }
     }
+}
+
+/// How often a held step looks at its condition again.
+const POLL_MS: u64 = 100;
+
+/// Run step `n` once `ready` holds (looked at every 100 ms), or after
+/// `max_ms` regardless — its checks then say what never arrived. Fixed
+/// sleeps flake when the machine is busy; this waits for the thing itself.
+fn wait_for(app: &App, smoke: &mut Smoke, n: usize, max_ms: u64, ready: impl Fn(&App, &Smoke) -> bool + 'static) {
+    smoke.wait = Some(Wait { step: n, until: Instant::now() + Duration::from_millis(max_ms), ready: Box::new(ready) });
+    schedule(app, n, POLL_MS);
+}
+
+/// Ask a probe (`ask`) until its answer passes `ok`, then run step `n`.
+/// An earlier answer under the same name does not count.
+fn probe_until(app: &App, smoke: &mut Smoke, n: usize, max_ms: u64, name: &'static str, ask: impl Fn(&App) + 'static, ok: impl Fn(&Value) -> bool + 'static) {
+    smoke.probes.retain(|(p, _)| p != name);
+    ask(app);
+    wait_for(app, smoke, n, max_ms, move |app, s| {
+        let done = probe_value(s, name).is_some_and(&ok);
+        if !done {
+            ask(app);
+        }
+        done
+    });
+}
+
+/// Tab `i` has finished loading the page titled `title`.
+fn page_ready(app: &App, w: u32, i: u32, title: &str) -> bool {
+    app.windows.get(&w).and_then(|x| x.tabs.get(&i)).is_some_and(|t| !t.loading && t.title == title)
+}
+
+/// Hold step `n` while its `wait_for` condition is unmet and time is left;
+/// true when the step should run now.
+fn ready_to_run(app: &App, smoke: &mut Smoke, n: usize) -> bool {
+    let Some(wait) = smoke.wait.take_if(|wt| wt.step == n) else { return true };
+    if (wait.ready)(app, smoke) {
+        return true;
+    }
+    if Instant::now() >= wait.until {
+        println!("  wait for step {n} ran out of time");
+        return true;
+    }
+    smoke.wait = Some(wait);
+    schedule(app, n, POLL_MS);
+    false
 }
 
 pub fn schedule(app: &App, step: usize, ms: u64) {
@@ -264,6 +323,9 @@ fn call(app: &mut App, target: &Target, w: u32, channel: &str, args: Vec<Value>)
 /// Returns Some(exit code) when finished.
 pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Option<i32> {
     let w = *app.windows.keys().next()?;
+    if !ready_to_run(app, smoke, n) {
+        return None;
+    }
     match n {
         0 => {
             println!("smoke: chrome booted");
@@ -330,10 +392,12 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             smoke.check("Ctrl+Tab moves to another tab", before != after, format!("{before:?}"));
             app.create_tab(w, "settings/about", TabOpts { active: true, ..Default::default() });
             call(app, target, w, "ctxmenu:open", vec![json!({"kind": "menu", "x": 120, "y": 200, "rows": [{"label": "Rename"}, {"label": "Duplicate"}, {"sep": true}, {"label": "Close"}]})]);
-            schedule(app, 5, 2500);
+            // Checked as it opens: anything that takes focus from the window
+            // later (another program, under load) rightly dismisses it.
+            smoke.check("context menu overlay opens", app.overlay_visible(w, "ctxmenu"), "hidden");
+            wait_for(app, smoke, 5, 10_000, move |app, _| app.windows.get(&w).and_then(|x| x.overlays.get("ctxmenu")).is_some_and(|o| o.loaded));
         }
         5 => {
-            smoke.check("context menu overlay opens", app.overlay_visible(w, "ctxmenu"), "hidden");
             shot(app, w, "4-context-menu-over-settings");
             call(app, target, w, "ctxmenu:dismiss", vec![]);
             smoke.check("context menu closes on dismiss", !app.overlay_visible(w, "ctxmenu"), "still visible");
@@ -366,14 +430,17 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let t = probe_value(smoke, "theme").cloned().unwrap_or_default();
             smoke.check("theme switch repaints the chrome", t == json!("fog"), t);
             // Reader view on a local article (no network needed).
-            app.create_tab(w, &fixture(), TabOpts { active: true, ..Default::default() });
-            schedule(app, 9, 2500);
+            let a = app.create_tab(w, &fixture(), TabOpts { active: true, ..Default::default() })?;
+            wait_for(app, smoke, 9, 15_000, move |app, _| reading_probe(app, w, a));
         }
         9 => {
             let a = app.windows.get(&w).and_then(|x| x.active)?;
             smoke.check("an article page offers reader view", reading_probe(app, w, a), "not readerable");
             call(app, target, w, "reader-toggle", vec![json!(a)]);
-            schedule(app, 10, 2500);
+            wait_for(app, smoke, 10, 15_000, move |app, _| {
+                let t = app.windows.get(&w).and_then(|x| x.tabs.get(&a));
+                t.is_some_and(|t| t.title == "Field Notes on Quiet Software" && t.view.as_ref().and_then(|v| v.url().ok()).is_some_and(|u| u.contains("/renderer/Reader/")))
+            });
         }
         10 => {
             let a = app.windows.get(&w).and_then(|x| x.active)?;
@@ -382,8 +449,8 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             smoke.check("reader view loads in the tab", live.contains("/renderer/Reader/"), &live);
             smoke.check("the tab keeps the article's URL", t.url == fixture(), &t.url);
             smoke.check("the tab takes the article's title", t.title == "Field Notes on Quiet Software", format!("{:?}", t.title));
-            probe_tab(app, w, a, "reader-paras", "document.querySelectorAll('#rd-article p').length");
-            schedule(app, 11, 700);
+            let ask = move |app: &App| probe_tab(app, w, a, "reader-paras", "document.querySelectorAll('#rd-article p').length");
+            probe_until(app, smoke, 11, 10_000, "reader-paras", ask, |v| v.as_u64().is_some_and(|n| n >= 5));
         }
         11 => {
             shot(app, w, "6-reader-view");
@@ -391,7 +458,9 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             smoke.check("reader view shows the article text", n >= 5, n);
             let a = app.windows.get(&w).and_then(|x| x.active)?;
             call(app, target, w, "reader-toggle", vec![json!(a)]);
-            schedule(app, 12, 2000);
+            wait_for(app, smoke, 12, 15_000, move |app, _| {
+                app.windows.get(&w).and_then(|x| x.tabs.get(&a)).and_then(|t| t.view.as_ref()).and_then(|v| v.url().ok()).is_some_and(|u| u == fixture())
+            });
         }
         12 => {
             let a = app.windows.get(&w).and_then(|x| x.active)?;
@@ -400,16 +469,24 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             // Glance: preview the article over a fresh new-tab page.
             app.create_tab(w, "home", TabOpts { active: true, ..Default::default() });
             call(app, target, w, "glance:open", vec![json!(fixture())]);
-            schedule(app, 13, 2000);
+            smoke.blurs_at = smoke.blurs;
+            wait_for(app, smoke, 13, 10_000, move |app, _| app.windows.get(&w).and_then(|x| x.overlays.get("glance")).is_some_and(|o| o.loaded));
         }
         13 => {
             shot(app, w, "7-glance");
             let shown = |n: &str| app.overlay_visible(w, n);
+            let all = shown("glance") && shown("glance-backdrop") && shown("glance-bar");
+            // Losing the window's focus closes a glance, as it should.
+            let blurred = smoke.blurs > smoke.blurs_at;
             smoke.check(
                 "glance opens with backdrop and header, and stays open",
-                shown("glance") && shown("glance-backdrop") && shown("glance-bar"),
+                all || blurred,
                 format!("{} {} {}", shown("glance"), shown("glance-backdrop"), shown("glance-bar")),
             );
+            if !all {
+                println!("  the window lost the focus: the glance is opened again");
+                call(app, target, w, "glance:open", vec![json!(fixture())]);
+            }
             let from_bar = Call { from: ViewKey::Overlay(w, "glance-bar".into()), kind: Kind::Send, channel: "glance:bar-promote".into(), args: vec![], trusted: true };
             handlers::route(app, target, &from_bar).ok();
             let a = app.windows.get(&w).and_then(|x| x.active)?;
@@ -733,7 +810,8 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             // saving the width and bringing the page back.
             call(app, target, w, "sidebar:resize-start", vec![]);
             smoke.check("a sidebar drag starts from the chrome", crate::features::resize::is_dragging(app, w), "not dragging");
-            schedule(app, 42, 400);
+            // Its ticks come from a thread: late ones on a busy machine.
+            wait_for(app, smoke, 42, 10_000, move |app, _| !crate::features::resize::is_dragging(app, w));
         }
         42 => {
             let saved = app.state.get("sidebarWidth");
@@ -868,16 +946,15 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let anchor = json!({"x": 1100, "y": 10, "width": 28, "height": 28});
             let opened = call(app, target, w, "crx-msg-remote", vec![json!("_self"), json!("browserAction.activate"), json!({"extensionId": id, "anchorRect": anchor})]);
             smoke.check("clicking an action opens its popup", opened == json!(true), &opened);
-            schedule(app, 52, 2500);
+            // The popup takes its page's size once that page has laid out.
+            wait_for(app, smoke, 52, 15_000, move |app, s| popup_fitted(app, w) && probe_value(s, "ext-notice").is_some());
         }
         52 => {
             let notice = probe_value(smoke, "ext-notice").cloned().unwrap_or_default();
             smoke.check("an extension change says it applies at the next start", notice.as_str().is_some_and(|s| s.contains("next time")), &notice);
             let popup = app.windows.get(&w).and_then(|x| x.overlays.get(crate::features::extensions::POPUP)).map(|o| (o.bounds.w, o.bounds.h, o.view.url().unwrap_or_default()));
             shot(app, w, "13-extension-popup");
-            // The seed popup's body is 220×90 plus the page's margins.
-            let fitted = popup.as_ref().is_some_and(|(pw, ph, u)| u.starts_with("chrome-extension://") && (220.0..300.0).contains(pw) && (90.0..200.0).contains(ph));
-            smoke.check("the popup is sized to its page", fitted, format!("{popup:?}"));
+            smoke.check("the popup is sized to its page", popup_fitted(app, w), format!("{popup:?}"));
             call(app, target, w, "extensions-close-action-popup", vec![]);
             let gone = app.windows.get(&w).is_some_and(|x| !x.overlays.contains_key(crate::features::extensions::POPUP));
             smoke.check("the popup closes", gone, "still open");
@@ -904,6 +981,15 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         _ => return Some(1),
     }
     None
+}
+
+/// The extension popup is open at its page's size (the seed popup's body
+/// is 220×90 plus the page's margins).
+fn popup_fitted(app: &App, w: u32) -> bool {
+    let popup = app.windows.get(&w).and_then(|x| x.overlays.get(crate::features::extensions::POPUP));
+    popup.is_some_and(|o| {
+        o.view.url().is_ok_and(|u| u.starts_with("chrome-extension://")) && (220.0..300.0).contains(&o.bounds.w) && (90.0..200.0).contains(&o.bounds.h)
+    })
 }
 
 fn finish(smoke: &Smoke) -> Option<i32> {
