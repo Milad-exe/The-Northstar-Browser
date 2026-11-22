@@ -50,7 +50,7 @@ use std::{cell::RefCell, collections::VecDeque, path::PathBuf, sync::Arc};
 
 pub use page::{
     add_navigation_filter, cert_error_name, certificate_answer, clear_auth_credentials, context_command, context_spelling, download_continue, download_op, edit_command,
-    permission_answer, Certificate, DownloadState, NavFilter, Navigation, NetDecision, NetRequest, RequestFilter, Resource,
+    permission_answer, set_site_permission, Certificate, DownloadState, NavFilter, Navigation, NetDecision, NetRequest, RequestFilter, Resource,
 };
 pub use info::{count_cookies, has_devtools, work_areas};
 pub use spell::{add_dictionary_word, set_spellcheck, spellcheck_languages};

@@ -2,7 +2,7 @@
 //! remember only when asked to (features/permission-prompt.js) — shown as the
 //! doorhanger under the address-bar lock (features/permission-ui.js).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::{json, Value};
 
@@ -82,6 +82,12 @@ pub struct Perms {
     pub overrides: HashMap<String, String>,
     /// Doorhanger answers without "Remember": (window, tab) → [(origin, name, allowed)].
     pub temp: HashMap<(u32, u32), Vec<(String, String, bool)>>,
+    /// Answers the store does not hold (for one page, or a denial on the way
+    /// out) that the engine still remembers: (origin, name, private). Taken
+    /// back once no page holds them (see `release`).
+    pub loose: HashSet<(String, String, bool)>,
+    /// The engine has the stored decisions and follows their changes.
+    pub synced: bool,
 }
 
 fn chip(app: &App, w: u32, payload: Value) {
@@ -135,6 +141,8 @@ pub fn set_decision(app: &mut App, origin: &str, name: &str, value: &str, privat
         } else {
             app.ext.panels.perms.overrides.remove(&k);
         }
+        // What private pages were told before is the engine's to forget.
+        ns_engine::set_site_permission(origin, name, None, true);
     } else {
         app.state.store.site_permissions.set(origin, name, value);
     }
@@ -235,8 +243,58 @@ pub fn present(app: &mut App, w: u32, id: u64, at: &Value) {
     }
 }
 
+/// The engine was told an answer the store does not hold.
+fn note_loose(app: &mut App, item: &Item) {
+    if !item.once {
+        app.ext.panels.perms.loose.insert((item.origin.clone(), item.name.clone(), !item.persist));
+    }
+}
+
+/// Take back from the engine the loose answers no page holds any more (all
+/// of them when `all`), so the site asks again; a stored decision stands.
+fn release(app: &mut App, all: bool) {
+    let p = &app.ext.panels.perms;
+    let held = |o: &str, n: &str| p.temp.values().flatten().any(|(to, tn, _)| to == o && tn == n);
+    let free: Vec<(String, String, bool)> = p.loose.iter().filter(|(o, n, _)| all || !held(o, n)).cloned().collect();
+    for k in free {
+        app.ext.panels.perms.loose.remove(&k);
+        let (origin, name, private) = k;
+        if private || app.state.store.site_permissions.state(&origin, &name) == "ask" {
+            ns_engine::set_site_permission(&origin, &name, None, private);
+        }
+    }
+}
+
+/// Once: the engine gets every stored decision, then follows each change
+/// (Settings, site info, a remembered doorhanger answer).
+fn sync_engine(app: &mut App) {
+    if app.ext.panels.perms.synced {
+        return;
+    }
+    app.ext.panels.perms.synced = true;
+    let sp = &mut app.state.store.site_permissions;
+    for (origin, name, value) in sp.decisions() {
+        ns_engine::set_site_permission(&origin, &name, Some(value == "allow"), false);
+    }
+    sp.on_change(|origin, name, value| {
+        let (origin, name) = (origin.to_string(), name.to_string());
+        let allow = match value {
+            "allow" => Some(true),
+            "block" => Some(false),
+            _ => None,
+        };
+        ns_engine::post(move || ns_engine::set_site_permission(&origin, &name, allow, false));
+    });
+}
+
+/// The app is quitting: nothing loose outlives it.
+pub fn on_quit(app: &mut App) {
+    release(app, true);
+}
+
 fn settle_parked(app: &mut App, w: u32, tab: u32) {
     if let Some(item) = app.ext.panels.perms.parked.remove(&(w, tab)) {
+        note_loose(app, &item);
         com::permission_finish(item.id, false);
         chip(app, w, json!({"tab": item.tab, "state": "clear"}));
     }
@@ -267,6 +325,7 @@ pub fn decide(app: &mut App, w: u32, id: u64, allowed: bool, remember: bool, dis
         clear_temp_origin(app, &item.origin);
     } else if !dismissed {
         app.ext.panels.perms.temp.entry((w, item.tab)).or_default().push((item.origin.clone(), item.name.clone(), allowed));
+        note_loose(app, &item);
     }
     chip(
         app,
@@ -290,6 +349,7 @@ pub fn on_navigate(app: &mut App, key: &ViewKey) {
 }
 
 pub fn tick(app: &mut App) {
+    sync_engine(app);
     // Click-away hid the doorhanger (popup dismissal): park what it showed.
     let showing: Vec<(u32, u64)> = app.ext.panels.perms.showing.iter().filter(|(_, s)| s.1).map(|(w, s)| (*w, s.0)).collect();
     for (w, id) in showing {
@@ -309,6 +369,7 @@ pub fn tick(app: &mut App) {
         .collect();
     for (w, t) in gone {
         if let Some(item) = app.ext.panels.perms.parked.remove(&(w, t)) {
+            note_loose(app, &item);
             com::permission_finish(item.id, false);
         }
         app.ext.panels.perms.temp.remove(&(w, t));
@@ -316,10 +377,12 @@ pub fn tick(app: &mut App) {
     let dead: Vec<u32> = app.ext.panels.perms.queue.keys().filter(|w| !app.windows.contains_key(w)).copied().collect();
     for w in dead {
         for item in app.ext.panels.perms.queue.remove(&w).unwrap_or_default() {
+            note_loose(app, &item);
             com::permission_finish(item.id, false);
         }
         app.ext.panels.perms.showing.remove(&w);
     }
+    release(app, false);
     // Private overrides die with the last private window.
     if !app.ext.panels.perms.overrides.is_empty() && !app.windows.values().any(super::downloads::sees_private) {
         app.ext.panels.perms.overrides.clear();

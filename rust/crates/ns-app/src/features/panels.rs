@@ -139,6 +139,7 @@ pub fn on_tick(app: &mut App, _target: &Target) {
 
 /// The app is quitting: flush anything pending.
 pub fn on_quit(app: &mut App) {
+    perms::on_quit(app);
     if app.ext.panels.downloads.has_active() {
         log::info!("panels: quitting with downloads in progress");
     }

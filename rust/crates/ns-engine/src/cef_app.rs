@@ -152,6 +152,7 @@ wrap_browser_process_handler! {
             crate::scheme::register_on(request_context_get_global_context());
             if let Some(g) = request_context_get_global_context() {
                 crate::spell::apply(&g);
+                crate::page::apply_site_permissions(&g);
             }
             crate::watchdog::start();
             crate::emit(Event::Ready);

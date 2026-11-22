@@ -480,6 +480,9 @@ wrap_request_context_handler! {
         fn on_request_context_initialized(&self, ctx: Option<&mut RequestContext>) {
             if let Some(c) = ctx {
                 crate::spell::apply(c);
+                if !self.key.starts_with('\u{0}') {
+                    crate::page::apply_site_permissions(c);
+                }
             }
             let waiting = CONTEXTS.with(|c| {
                 let mut c = c.borrow_mut();
@@ -1122,9 +1125,14 @@ pub fn raise(id: ViewId) {
 
 /// Run `f` on every profile's (and the private) request context.
 pub(crate) fn each_context(f: impl Fn(&RequestContext)) {
-    let all: Vec<RequestContext> = CONTEXTS.with(|c| c.borrow().values().map(|x| x.ctx.clone()).collect());
-    for c in &all {
-        f(c);
+    each_context_private(|c, _| f(c));
+}
+
+/// …told whether it is a private one.
+pub(crate) fn each_context_private(f: impl Fn(&RequestContext, bool)) {
+    let all: Vec<(RequestContext, bool)> = CONTEXTS.with(|c| c.borrow().iter().map(|(k, x)| (x.ctx.clone(), k.starts_with('\u{0}'))).collect());
+    for (c, private) in &all {
+        f(c, *private);
     }
 }
 

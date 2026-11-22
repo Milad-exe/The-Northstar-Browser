@@ -1,6 +1,7 @@
 //! Smoke steps for page behaviour: an expanded glance keeps its page; a page
 //! popup takes its browser keys and its visits reach history; the page
-//! scripts run in a cross-origin iframe, which gets no bridge.
+//! scripts run in a cross-origin iframe, which gets no bridge; web
+//! notifications show and follow the stored site decision.
 
 use std::cell::RefCell;
 
@@ -9,7 +10,7 @@ use serde_json::{json, Value};
 use super::{call, finish, probe_tab, probe_value, schedule, Smoke};
 use crate::{
     app::{App, TabOpts, Target},
-    handlers,
+    features, handlers,
     ipc::{Call, Kind, ViewKey},
 };
 
@@ -26,6 +27,8 @@ const FRAMES: &str = "<!doctype html><meta http-equiv=\"Content-Security-Policy\
 /// The framed ad: reports what the page scripts did in it, and what its
 /// IPC may reach.
 const AD: &str = "<!doctype html><title>Smoke ad frame</title><div class=\"adsbygoogle\" id=\"ad\">ad</div><script>const ask = (ch) => fetch('nsipc://ipc/invoke', { method: 'POST', body: JSON.stringify({ channel: ch, args: [location.hostname] }), headers: { 'Content-Type': 'text/plain' } }).then((r) => r.text()).catch((e) => 'failed ' + e); addEventListener('load', () => setTimeout(async () => { parent.postMessage({ hidden: getComputedStyle(document.getElementById('ad')).display, style: !!document.getElementById('__northstar-adblock'), bridge: typeof window.__nsBridge, spoof: !!Object.getOwnPropertyDescriptor(navigator, 'userAgentData'), hardened: !!window.__inkPrivH, cosmetic: await ask('cosmetic-filter-state'), other: await ask('ipc-guard:is-internal') }, '*'); }, 800));</script>";
+/// Asks to notify, then shows one; reports what happened.
+const NOTIFY: &str = "<!doctype html><title>Smoke notify</title><script>window.__notify = { log: [] }; const L = (m) => window.__notify.log.push(m); window.notify = async () => { L('before ' + Notification.permission); try { L('asked ' + await Notification.requestPermission()); } catch (e) { L('ask failed ' + e); } try { const n = new Notification('Smoke', { body: 'hello' }); n.onshow = () => L('shown'); n.onerror = (e) => L('error'); n.onclose = () => L('closed'); } catch (e) { L('new failed ' + e); } };</script>";
 /// Counts its own loads (a reload is the second) and tells its opener.
 const STAY: &str = "<!doctype html><title>Popup visit title</title><p>Stays open.</p><script>const n = +(sessionStorage.n || 0) + 1; sessionStorage.n = n; window.opener && window.opener.postMessage('load ' + n, '*');</script>";
 
@@ -80,6 +83,21 @@ fn popup_key(app: &App, w: u32, i: u32, ctrl: bool, shift: bool, key: u8) -> boo
     ns_engine::page_popup_key(id, ns_engine::Key { ctrl, shift, alt: false, vk: key as u32 })
 }
 
+/// The notification test page asks to notify, then shows one.
+fn notify(app: &App, w: u32) {
+    let t = RUN.with(|r| r.borrow().tab);
+    if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&t)).and_then(|t| t.view.as_ref()) {
+        v.eval_with_gesture("notify()");
+    }
+}
+
+fn reload(app: &App, w: u32) {
+    let t = RUN.with(|r| r.borrow().tab);
+    if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&t)).and_then(|t| t.view.as_ref()) {
+        let _ = v.reload();
+    }
+}
+
 fn glance_view(app: &App, w: u32) -> Option<&crate::view::WebView> {
     app.windows.get(&w)?.overlays.get(crate::overlays::GLANCE).map(|o| &o.view)
 }
@@ -89,7 +107,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
     match n {
         // ── Glance expand adopts the preview ─────────────────────────────────
         560 => {
-            static ROUTES: &[(&str, &str)] = &[("/tall.html", TALL), ("/opener.html", OPENER), ("/stay.html", STAY), ("/frames.html", FRAMES), ("/ad.html", AD)];
+            static ROUTES: &[(&str, &str)] = &[("/tall.html", TALL), ("/opener.html", OPENER), ("/stay.html", STAY), ("/frames.html", FRAMES), ("/ad.html", AD), ("/notify.html", NOTIFY)];
             let base = serve(ROUTES);
             let t = app.create_tab(w, &format!("{base}/tall.html?from"), TabOpts { active: true, ..Default::default() })?;
             RUN.with(|r| {
@@ -213,9 +231,81 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         572 => {
             let r = probe_value(smoke, "private-frames").cloned().unwrap_or(Value::Null);
             smoke.check("a private tab's iframe gets the fingerprint hardening", r["hardened"] == json!(true), &r);
+            let base = RUN.with(|r| r.borrow().base.clone());
+            app.state.store.site_permissions.set(&base, "notifications", "allow");
+            let t = app.create_tab(w, &format!("{base}/notify.html"), TabOpts { active: true, ..Default::default() })?;
+            RUN.with(|r| r.borrow_mut().tab = t);
+            schedule(app, 573, 2500);
+        }
+        573 => {
+            notify(app, w);
+            schedule(app, 574, 2500);
+        }
+        574 => {
+            let t = RUN.with(|r| r.borrow().tab);
+            probe_tab(app, w, t, "notify", "window.__notify.log");
+            schedule(app, 575, 500);
+        }
+        575 => {
+            let log = probe_value(smoke, "notify").cloned().unwrap_or(Value::Null);
+            smoke.check("a stored Allow lets a site show a notification", log == json!(["before granted", "asked granted", "shown"]), &log);
+            let base = RUN.with(|r| r.borrow().base.clone());
+            app.state.store.site_permissions.set(&base, "notifications", "block");
+            reload(app, w);
+            schedule(app, 576, 2500);
+        }
+        576 => {
+            notify(app, w);
+            schedule(app, 577, 2500);
+        }
+        577 => {
+            let t = RUN.with(|r| r.borrow().tab);
+            probe_tab(app, w, t, "notify-blocked", "window.__notify.log");
+            schedule(app, 578, 500);
+        }
+        578 => {
+            let log = probe_value(smoke, "notify-blocked").cloned().unwrap_or(Value::Null);
+            let shown = log.as_array().is_some_and(|a| a.iter().any(|x| x == "shown"));
+            smoke.check("a stored Block holds after an earlier Allow", log.get(0) == Some(&json!("before denied")) && !shown, &log);
+            let base = RUN.with(|r| r.borrow().base.clone());
+            app.state.store.site_permissions.set(&base, "notifications", "ask");
+            reload(app, w);
+            schedule(app, 579, 2500);
+        }
+        579 => {
+            notify(app, w);
+            schedule(app, 580, 1500);
+        }
+        580 => {
+            let id = features::panels::pending_permission(app, w);
+            smoke.check("an undecided site asks", id != 0, "no doorhanger");
+            let c = Call { from: ViewKey::Overlay(w, "permission".into()), kind: Kind::Invoke, channel: "permission-decide".into(), args: vec![json!({"id": id, "allowed": true, "remember": false})], trusted: true };
+            let _ = handlers::route(app, target, &c);
+            schedule(app, 581, 1500);
+        }
+        581 => {
+            let t = RUN.with(|r| r.borrow().tab);
+            probe_tab(app, w, t, "notify-once", "window.__notify.log");
+            schedule(app, 582, 500);
+        }
+        582 => {
+            let log = probe_value(smoke, "notify-once").cloned().unwrap_or(Value::Null);
+            smoke.check("Allow without Remember lets the page notify", log == json!(["before default", "asked granted", "shown"]), &log);
+            reload(app, w);
+            schedule(app, 583, 2500);
+        }
+        583 => {
+            let t = RUN.with(|r| r.borrow().tab);
+            probe_tab(app, w, t, "notify-after", "Notification.permission");
+            schedule(app, 584, 500);
+        }
+        584 => {
+            let p = probe_value(smoke, "notify-after").cloned().unwrap_or(Value::Null);
+            smoke.check("and the next page asks again", p == json!("default"), &p);
             return finish(smoke);
         }
         _ => return Some(1),
     }
     None
 }
+
