@@ -25,6 +25,7 @@
 //! Every function here must be called on that thread.
 
 mod cef_app;
+mod info;
 mod page;
 mod scheme;
 mod popup;
@@ -40,13 +41,14 @@ pub use page::{
     add_navigation_filter, cert_error_name, certificate_answer, clear_auth_credentials, context_command, context_spelling, download_continue, download_op, edit_command,
     permission_answer, Certificate, DownloadState, NavFilter, Navigation, NetDecision, NetRequest, RequestFilter, Resource,
 };
+pub use info::{count_cookies, has_devtools, work_areas};
 pub use spell::{add_dictionary_word, set_spellcheck, spellcheck_languages};
 pub use watchdog::{unresponsive_answer, HANG_AFTER};
 pub use views::{
-    activate_window, close_window, create_view, create_window, destroy_view, dev_tools, devtools_method, eval, eval_with_gesture,
-    eval_with_result, find, focus, go_back, go_forward, is_fullscreen, is_maximized, load_url, maximize_toggle, minimize, move_view, native_handle,
+    activate_window, close_window, create_view, create_window, create_window_at, destroy_view, dev_tools, devtools_method, eval, eval_with_gesture,
+    eval_with_result, find, focus, go_back, go_forward, is_fullscreen, is_maximized, is_minimized, load_url, maximize_toggle, minimize, move_view, native_handle,
     print, raise, raise_window, reload, scale_factor, set_bounds, set_clip, set_fullscreen, set_icon_png, set_muted, set_title, set_visible, set_window_bounds, set_zoom, start_download, stop,
-    stop_finding, view_bounds, view_url, window_origin, window_size,
+    stop_finding, view_bounds, view_url, window_bounds, window_origin, window_size, ShowAs,
 };
 
 /// A browser window.
@@ -135,6 +137,9 @@ pub enum Event {
     LoadEnd(ViewId, String, i32),
     Favicon(ViewId, Vec<String>),
     Fullscreen(ViewId, bool),
+    /// The page started or stopped using the camera or screen (`video`) or
+    /// the microphone (`audio`).
+    MediaAccess { view: ViewId, video: bool, audio: bool },
     /// (Not sent by the engine — CEF's audio hook captures sound instead of
     /// playing it; pages report it themselves.)
     Audio(ViewId, bool),
