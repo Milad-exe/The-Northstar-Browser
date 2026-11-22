@@ -312,29 +312,6 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
             }
             Ok(Value::Null)
         }
-        "tab:split" => {
-            let i = call.idx(0).ok_or("index")?;
-            let other = app.windows.get(&w).and_then(|win| {
-                let ws = win.tabs.get(&i)?.workspace.clone();
-                win.tabs.iter().filter(|(k, t)| **k != i && t.workspace == ws).max_by_key(|(_, t)| t.last_active).map(|(k, _)| *k)
-            });
-            let other = match other {
-                Some(o) => o,
-                None => app.create_tab(w, "home", TabOpts::default()).ok_or("tab")?,
-            };
-            with_win(app, w, |win| {
-                win.split = Some((i, other));
-                win.show_tab(i);
-                win.emit("split-changed", &[json!([i, other])]);
-            })
-        }
-        "tab:closeSplit" => with_win(app, w, |win| {
-            win.split = None;
-            if let Some(a) = win.active {
-                win.show_tab(a);
-            }
-            win.emit("split-changed", &[Value::Null]);
-        }),
         "tab:unload" | "tab:unloadWorkspace" => Ok(Value::Null),
 
         // ── Spaces, folders, essentials ──────────────────────────────────────
@@ -350,7 +327,7 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
         }
         "essentials:list" => Ok(json!([])),
         "folders:list" => Ok(app.folders_payload(w)),
-        "containers:listNamed" | "containers:profiles" | "side-panel-behavior-get" | "notices:pending" | "menubar:labels"
+        "containers:listNamed" | "containers:profiles" | "notices:pending" | "menubar:labels"
         | "downloads-get" | "bookmarks-get" | "history-get" | "history-search" | "passwords-get-for-origin"
         | "extensions-list" | "devtools-panels-list" => Ok(json!([])),
         "bookmarks-has" => Ok(json!(false)),
@@ -376,7 +353,7 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
             Ok(Value::Null)
         }
         "link-preconnect" | "page:scroll" | "page-dirty" | "page-pip" | "passwords-offer" | "omnibox-preconnect"
-        | "hovercard:show" | "hovercard:hide" | "suggestions-warm" | "tab-drag-track" | "menubar:state" | "notice-dismissed"
+        | "hovercard:show" | "hovercard:hide" | "suggestions-warm" | "menubar:state" | "notice-dismissed"
         | "folder-dropdown-close" | "overlay:leave-done" => Ok(Value::Null),
 
         // ── App menu overlay ─────────────────────────────────────────────────
@@ -698,12 +675,7 @@ fn run_action_inner(app: &mut App, target: &Target, w: u32, action: &str) {
                 let _ = v.print();
             }
         }
-        "split" => {
-            if let Some(a) = active {
-                let call = Call { from: ViewKey::Chrome(w), kind: Kind::Invoke, channel: "tab:split".into(), args: vec![json!(a)], trusted: true };
-                let _ = route(app, target, &call);
-            }
-        }
+        "split" => crate::features::layout::split::toggle(app, w),
         other => log::debug!("action not implemented yet: {other}"),
     }
 }

@@ -46,8 +46,19 @@ pub struct Layout {
     /// docked layout for now, without touching the `compact` setting.
     pub peek: bool,
     pub chrome_extra_h: f64,
+    /// The side panel's width while it is open (0 = closed); the page gives
+    /// up [`side_panel_width`] of it.
     pub side_panel_w: f64,
     pub html_fullscreen: bool,
+}
+
+/// How wide an open side panel is in a window `content_w` wide: never more
+/// than 40% of it, so a narrow window keeps a page (side-panel.js widthFor).
+pub fn side_panel_width(open_w: f64, content_w: f64) -> f64 {
+    if open_w <= 0.0 {
+        return 0.0;
+    }
+    open_w.min((content_w * 0.4).floor()).max(220.0)
 }
 
 /// Port of Tabs.getTabBounds (features/tabs.js).
@@ -55,15 +66,16 @@ pub fn page_bounds(l: &Layout, content_w: f64, content_h: f64) -> Bounds {
     if l.html_fullscreen {
         return Bounds { x: 0.0, y: 0.0, w: content_w, h: content_h };
     }
+    let side_panel = side_panel_width(l.side_panel_w, content_w);
     if !l.top_strip {
         let y = UTILITY_BAR_H + SHELL_PAD + SHELL_TOP + l.chrome_extra_h;
         let left = if l.compact && !l.peek { SHELL_PAD } else { l.sidebar_width };
-        let w = (content_w - left - SHELL_PAD - l.side_panel_w).max(0.0);
+        let w = (content_w - left - SHELL_PAD - side_panel).max(0.0);
         let h = (content_h - y - SHELL_PAD).max(0.0);
         return Bounds { x: left, y, w: w.floor(), h: h.floor() };
     }
     let y = TAB_BAR_H + UTILITY_BAR_H + SHELL_TOP + l.chrome_extra_h;
-    Bounds { x: 0.0, y, w: (content_w - l.side_panel_w).max(0.0).floor(), h: (content_h - y).max(0.0).floor() }
+    Bounds { x: 0.0, y, w: (content_w - side_panel).max(0.0).floor(), h: (content_h - y).max(0.0).floor() }
 }
 
 pub struct Tab {
@@ -159,7 +171,10 @@ pub struct BrowserWindow {
     pub layout: Layout,
     pub overlays: HashMap<String, Overlay>,
     pub closed: Vec<ClosedTab>,
+    /// The split pair: (first, second) — left/right, or top/bottom.
     pub split: Option<(u32, u32)>,
+    /// The split's orientation and the first pane's share (features/layout).
+    pub split_geom: crate::features::layout::split::Geom,
     pub folders: Vec<Value>,
     /// Children opened from the active tab since it was shown (Chrome's opener rule).
     pub related_anchor: Option<u32>,
@@ -227,10 +242,9 @@ impl BrowserWindow {
         };
         match self.split {
             Some((a, c)) if self.active == Some(a) || self.active == Some(c) => {
-                let gap = 6.0;
-                let half = ((b.w - gap) / 2.0).floor();
-                place(a, Bounds { w: half, ..b });
-                place(c, Bounds { x: b.x + half + gap, w: b.w - half - gap, ..b });
+                let (first, second) = self.split_geom.halves(b);
+                place(a, first);
+                place(c, second);
             }
             _ => {
                 if let Some(a) = self.active {
@@ -238,6 +252,7 @@ impl BrowserWindow {
                 }
             }
         }
+        crate::features::layout::place(self, b);
         self.place_glance(b, radius);
         if let Some(o) = self.overlays.get(crate::features::mini::NAME).filter(|o| o.visible) {
             let m = crate::features::mini::bar_bounds(w, h);
@@ -390,7 +405,21 @@ impl BrowserWindow {
     }
 
     pub fn remove_tab(&mut self, idx: u32) -> bool {
-        let Some(tab) = self.tabs.remove(&idx) else { return false };
+        let Some(tab) = self.take_tab(idx) else { return false };
+        if !tab.private && !tab.url.is_empty() && tab.url != "newtab" {
+            self.closed.push(ClosedTab { url: tab.url.clone(), title: tab.title.clone(), workspace: tab.workspace.clone() });
+            if self.closed.len() > 20 {
+                self.closed.remove(0);
+            }
+        }
+        drop(tab);
+        true
+    }
+
+    /// Take a tab out of the window (closing it, or moving it to another
+    /// window): the chrome drops its row and the next tab is shown.
+    pub fn take_tab(&mut self, idx: u32) -> Option<Tab> {
+        let tab = self.tabs.remove(&idx)?;
         let was_active = self.active == Some(idx);
         let next = if was_active { self.successor_from(&tab) } else { None };
         self.order.retain(|i| *i != idx);
@@ -399,13 +428,7 @@ impl BrowserWindow {
             self.split = None;
             self.emit("split-changed", &[Value::Null]);
         }
-        if !tab.private && !tab.url.is_empty() && tab.url != "newtab" {
-            self.closed.push(ClosedTab { url: tab.url.clone(), title: tab.title.clone(), workspace: tab.workspace.clone() });
-            if self.closed.len() > 20 {
-                self.closed.remove(0);
-            }
-        }
-        drop(tab);
+        self.zoom.remove(&idx);
         self.emit("tab-removed", &[json!({"index": idx, "totalTabs": self.tabs.len()})]);
         if was_active {
             self.active = None;
@@ -415,8 +438,11 @@ impl BrowserWindow {
                 }
                 None => self.emit("tab-switched", &[json!({"index": -1})]),
             }
+        } else {
+            // The other pane may have closed: the one left takes the card.
+            self.relayout();
         }
-        true
+        Some(tab)
     }
 
     fn successor_from(&self, closing: &Tab) -> Option<u32> {
@@ -460,6 +486,15 @@ mod tests {
         l.top_strip = true;
         let b = page_bounds(&l, 1000.0, 700.0);
         assert_eq!((b.x, b.y, b.w, b.h), (0.0, 90.0, 1000.0, 610.0));
+    }
+    #[test]
+    fn side_panel_is_capped_at_two_fifths() {
+        let mut l = layout();
+        l.side_panel_w = 340.0;
+        assert_eq!(page_bounds(&l, 1280.0, 800.0).w, 1016.0 - 340.0);
+        assert_eq!(side_panel_width(340.0, 700.0), 280.0);
+        assert_eq!(side_panel_width(340.0, 400.0), 220.0);
+        assert_eq!(side_panel_width(0.0, 1280.0), 0.0);
     }
     #[test]
     fn fullscreen_fills() {

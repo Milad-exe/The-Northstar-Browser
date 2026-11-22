@@ -115,7 +115,7 @@ user benefit. Everything that Electron's main process did is Rust.
 | M4 | Overlays & pages: app menu, context menus (chrome + page), downloads, find, site info, permissions, hover card, page actions; NTP / History / Bookmarks / Settings | done (`features/panels`, `features/looks`) |
 | M5 | Theming: derivation, per-space themes, CSS on every surface, theme panel, colour scheme | done (`features/looks`) |
 | M6 | Privacy: request filtering, HTTPS upgrade, param stripping, privacy headers, private windows | done (`netfilter.rs` + ns-shield) |
-| M7 | Extras: split view (basic), zoom, mute, DevTools, packaging; glance, reader view, picture-in-picture; focus mode + short-form blocker; mini media player; import from Chromium-family browsers and Firefox; self-update; compact mode's edge peek | done (`features/reading`, `features/focus`, `features/mini`, `features/update`, `features/peek`, `ns-store::browser_import`) |
+| M7 | Extras: split view (divider drag, pane moves, drop-to-split), tabs moving between windows, extension side panels, zoom, mute, DevTools, packaging; glance, reader view, picture-in-picture; focus mode + short-form blocker; mini media player; import from Chromium-family browsers and Firefox; self-update; compact mode's edge peek | done (`features/layout`, `features/reading`, `features/focus`, `features/mini`, `features/update`, `features/peek`, `ns-store::browser_import`) |
 
 ## Known gaps (engine-bound)
 
@@ -129,6 +129,9 @@ user benefit. Everything that Electron's main process did is Rust.
 - **This machine's GPU process** crashes at startup and Chromium falls back to software rendering; nothing to fix in the shell, but worth checking on other machines.
 - **Safari import**: macOS-only in the Electron build; offered once the macOS build runs.
 - **Spellcheck languages**: stored, not yet passed to the engine.
+- **Tabs moving between windows keep their live page**: the engine moves the tab's browser into the other window (`move_view`), so its page, scroll, form state and history carry over, as does its history tree. Internal pages, tabs not loaded yet, and a tab arriving in a space on another profile are rebuilt at their URL with their history tree instead. (The Electron build reloaded every moved tab.) The drag is followed from the real cursor (Windows-only for now, like the sidebar drag; E4).
+- **Split and drop-sheet furniture is opaque**: the divider is exactly the gap between the panes (Electron's 14px grip would cover both pages' edges), each pane handle shows its pill and reposition pad as a small card, and the drop sheet shows a snapshot of the panes beneath it while a tab is dragged.
+- **Side panels come from the manifest**: the engine has no `chrome.sidePanel` API, so the panel shows the extension's `side_panel.default_path`, and an extension with a side panel and no action popup opens it on a toolbar click; paths or behaviour set at run time are not seen.
 - **Glance expand reloads**: the preview's view is not adopted as the tab's own; expanding loads the URL into the tab (usually from cache) and scroll position is not carried over.
 
 ## Testing
