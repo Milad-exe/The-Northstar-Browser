@@ -119,8 +119,11 @@ pub fn route(app: &mut App, call: &Call, w: u32) -> Option<Reply> {
 
 /// Put idle tabs to sleep. Every check fails safe: anything unknown means
 /// "don't". Never: the active tab, a pinned or private one, one playing or
-/// recently audible, one with edits or in picture-in-picture, a non-web page,
-/// or a site allowed to send notifications.
+/// recently audible, one with edits or in picture-in-picture, one capturing
+/// the camera, microphone or screen, one with DevTools open, a non-web page,
+/// or a site allowed to send notifications. (Tabs sharing a renderer process
+/// need no check here: sleeping closes the tab's browser, it does not end the
+/// process as Electron's crash-to-discard did.)
 pub fn scan(app: &mut App) {
     let now = Instant::now();
     match app.ext.session.last_sleep_scan {
@@ -151,7 +154,10 @@ pub fn scan(app: &mut App) {
                 && now.duration_since(t.last_active) >= idle
                 && app.ext.session.last_audible.get(&key).map(|a| now.duration_since(*a) >= Duration::from_secs(60)).unwrap_or(true)
                 && !app.ext.session.dirty_pages.contains(&key)
-                && !app.ext.session.pip.contains(&key);
+                && !app.ext.session.pip.contains(&key)
+                && !app.ext.session.capturing.contains(&key)
+                // Someone is inspecting it.
+                && !t.view.as_ref().map(|v| ns_engine::has_devtools(v.id())).unwrap_or(true);
             if eligible {
                 due.push((*w, *i, t.url.clone()));
             }

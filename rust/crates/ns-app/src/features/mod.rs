@@ -18,6 +18,9 @@
 //! - `layout`  — split view, tabs moving between windows, the side panel
 //! - `tools`   — cosmetic ad hiding, Save page as, spell check, the Alt menu bar, clearing site data
 //! - `safety`  — save-password, hung-page and certificate prompts, the crash page
+//! - `zoom`    — per-site zoom, remembered and put back on navigation
+//! - `winstate` — window size, position and maximized state across runs
+//! - `process` — startup switches, GPU setting, app id, quit on a signal, container GC
 
 pub mod extensions;
 pub mod focus;
@@ -28,12 +31,15 @@ pub mod nav;
 pub mod looks;
 pub mod panels;
 pub mod peek;
+pub mod process;
 pub mod reading;
 pub mod resize;
 pub mod safety;
 pub mod session;
 pub mod tools;
 pub mod update;
+pub mod winstate;
+pub mod zoom;
 
 use crate::{
     app::{App, Target},
@@ -58,6 +64,7 @@ pub struct Ext {
     pub layout: layout::State,
     pub tools: tools::State,
     pub safety: safety::State,
+    pub process: process::State,
 }
 
 pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
@@ -96,6 +103,8 @@ pub fn on_event(app: &mut App, target: &Target, ev: &UserEvent) {
     layout::on_event(app, target, ev);
     tools::on_event(app, target, ev);
     safety::on_event(app, target, ev);
+    zoom::on_event(app, target, ev);
+    process::on_event(app, target, ev);
 }
 
 /// After the shell has handled any event or IPC call.
@@ -138,6 +147,7 @@ pub fn on_tick(app: &mut App, target: &Target) {
     update::on_tick(app, target);
     reading::on_tick(app, target);
     tools::on_tick(app, target);
+    process::on_tick(app, target);
 }
 
 pub fn on_quit(app: &mut App) {

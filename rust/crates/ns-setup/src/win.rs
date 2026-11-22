@@ -26,6 +26,8 @@ use windows::{
     },
 };
 
+use windows::Win32::{Storage::EnhancedStorage::PKEY_AppUserModel_ID, System::Com::StructuredStorage::PROPVARIANT, UI::Shell::PropertiesSystem::IPropertyStore};
+
 use crate::{payload, Opts};
 
 const APP: &str = "Northstar";
@@ -34,6 +36,10 @@ const UNINSTALLER: &str = "uninstall.exe";
 /// The browser's registered names (Windows' default-apps list, URL and file
 /// handlers).
 const PROG_ID: &str = "NorthstarHTML";
+/// The taskbar identity the shortcut carries, so Windows groups the running
+/// browser under it. Must equal ns-app features/process.rs `APP_USER_MODEL_ID`
+/// (shipped build).
+pub const APP_USER_MODEL_ID: &str = "com.northstar.native";
 const CLIENT: &str = r"Software\Clients\StartMenuInternet\Northstar";
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Northstar";
 const FILE_TYPES: &[&str] = &[".htm", ".html", ".shtml", ".xht", ".xhtml"];
@@ -227,6 +233,9 @@ fn make_shortcut(at: &Path, exe: &Path) -> Result<(), String> {
         }
         link.SetDescription(&HSTRING::from(APP)).map_err(|e| e.to_string())?;
         link.SetIconLocation(&HSTRING::from(exe.as_os_str()), 0).map_err(|e| e.to_string())?;
+        let props: IPropertyStore = link.cast().map_err(|e| e.to_string())?;
+        props.SetValue(&PKEY_AppUserModel_ID, &PROPVARIANT::from(APP_USER_MODEL_ID)).map_err(|e| e.to_string())?;
+        props.Commit().map_err(|e| e.to_string())?;
         let file: IPersistFile = link.cast().map_err(|e| e.to_string())?;
         file.Save(&HSTRING::from(at.as_os_str()), true).map_err(|e| e.to_string())?;
     }
@@ -366,6 +375,19 @@ mod tests {
         r.is_ok().then(|| String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]))
     }
 
+    /// The taskbar identity stamped on a shortcut.
+    fn shortcut_app_id(lnk: &Path) -> String {
+        // SAFETY: COM on this thread; the objects live for this call.
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+            let file: IPersistFile = link.cast().unwrap();
+            file.Load(&HSTRING::from(lnk.as_os_str()), windows::Win32::System::Com::STGM_READ).unwrap();
+            let props: IPropertyStore = link.cast().unwrap();
+            props.GetValue(&PKEY_AppUserModel_ID).unwrap().to_string()
+        }
+    }
+
     /// The whole round trip into a temporary folder, with the registry under
     /// a throwaway key of its own (removed at the end).
     #[test]
@@ -392,6 +414,7 @@ mod tests {
         assert!(dir.join(EXE).is_file() && dir.join("resources").join("renderer").join("ui.txt").is_file());
         assert_eq!(fs::read(dir.join(UNINSTALLER)).unwrap(), b"PROGRAM");
         assert!(base.join("Start").join("Northstar.lnk").is_file());
+        assert_eq!(shortcut_app_id(&base.join("Start").join("Northstar.lnk")), APP_USER_MODEL_ID);
         assert_eq!(read_value(&root, UNINSTALL_KEY, "DisplayName").as_deref(), Some(APP));
         assert_eq!(read_value(&root, &format!(r"{CLIENT}\Capabilities\URLAssociations"), "https").as_deref(), Some(PROG_ID));
         assert!(read_value(&root, &format!(r"Software\Classes\{PROG_ID}\shell\open\command"), "").unwrap().ends_with("\"%1\""));

@@ -25,7 +25,7 @@ pub fn file_name(url: &str) -> String {
     format!("{}.mhtml", if host.is_empty() { "page" } else { host })
 }
 
-fn save(app: &mut App, w: u32) -> Reply {
+pub fn save(app: &mut App, w: u32) -> Reply {
     app.hide_overlay(w, "menu");
     let Some(win) = app.windows.get(&w) else { return Ok(json!(false)) };
     let Some(tab) = win.active.and_then(|a| win.tabs.get(&a)) else { return Ok(json!(false)) };

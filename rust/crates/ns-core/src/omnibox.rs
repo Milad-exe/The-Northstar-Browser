@@ -103,6 +103,10 @@ pub fn to_navigable_url(text: &str, engines: &[Engine], default_id: &str) -> Str
     if ["file:", "about:", "data:", "blob:"].iter().any(|p| web::starts_with_ci(t, p)) {
         return t.into();
     }
+    // A web page's source (Ctrl+U opens one).
+    if web::starts_with_ci(t, "view-source:") && ["http://", "https://"].iter().any(|p| web::starts_with_ci(&t[12..], p)) {
+        return t.into();
+    }
     if t.contains('.') && !t.chars().any(char::is_whitespace) {
         return format!("https://{t}");
     }
@@ -709,6 +713,7 @@ mod tests {
         assert_eq!(nav("example.com/x"), "https://example.com/x");
         assert_eq!(nav("northstar://home"), "northstar://home");
         assert_eq!(nav("file:///tmp/x"), "file:///tmp/x");
+        assert_eq!(nav("view-source:https://a.com/"), "view-source:https://a.com/");
         assert_eq!(nav("hello world"), "https://www.google.com/search?q=hello%20world");
         assert_eq!(nav("   "), "");
         assert_eq!(nav("?example.com"), "https://www.google.com/search?q=example.com");

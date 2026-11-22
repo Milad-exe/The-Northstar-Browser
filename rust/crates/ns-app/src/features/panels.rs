@@ -12,6 +12,8 @@ mod popups;
 mod siteinfo;
 mod util;
 
+pub use find::step as find_step;
+
 use std::collections::HashMap;
 
 use crate::{
@@ -66,6 +68,7 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
             "dl-start" | "dl-progress" | "dl-state" => downloads::on_feature(app, kind, d),
             "find-result" | "find-js" => find::on_feature(app, kind, d),
             "site-cookies" => siteinfo::on_cookies(app, d),
+            "video-frame" => ctx::on_frame(app, d),
             "perm-request" => perms::on_request(app, d),
             "perm-anchor" => {
                 let w = d["w"].as_u64().unwrap_or(0) as u32;
@@ -110,6 +113,16 @@ pub fn on_view_created(app: &mut App, key: &ViewKey) {
 
 /// A window's chrome finished loading (before its first tab is made).
 pub fn on_window_ready(_app: &mut App, _target: &Target, _w: u32) {}
+
+/// The permission request the doorhanger in window `w` shows (0 = none).
+pub fn pending_permission(app: &App, w: u32) -> u64 {
+    app.ext.panels.perms.showing.get(&w).map(|s| s.0).unwrap_or(0)
+}
+
+/// The rows of the page menu open in window `w` (the smoke run picks by label).
+pub fn menu_labels(app: &App, w: u32) -> Vec<String> {
+    app.ext.panels.menu.get(&w).map(|o| o.rows.iter().map(|r| r.label.clone()).collect()).unwrap_or_default()
+}
 
 /// Roughly once a second, on the UI thread.
 pub fn on_tick(app: &mut App, _target: &Target) {

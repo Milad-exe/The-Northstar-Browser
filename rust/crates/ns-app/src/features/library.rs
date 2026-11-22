@@ -11,6 +11,8 @@ mod favicons;
 mod history;
 mod menu;
 
+pub use bookmarks::add_all_tabs;
+
 use std::{
     collections::{HashMap, HashSet},
     sync::{atomic::AtomicBool, Arc},
@@ -123,7 +125,7 @@ fn emit_chromes(app: &App, channel: &str, args: &[Value]) {
 }
 
 /// `bookmarks-changed` to every surface of every window (broadcastBookmarksChanged).
-fn broadcast_bookmarks(app: &App) {
+pub fn broadcast_bookmarks(app: &App) {
     for win in app.windows.values() {
         win.emit_all("bookmarks-changed", &[]);
     }

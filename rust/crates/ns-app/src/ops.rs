@@ -99,5 +99,7 @@ impl App {
                 log::warn!("zoom: {e}");
             }
         }
+        // The next visit opens at this size (features/zoom).
+        crate::features::zoom::remember(self, w, a);
     }
 }

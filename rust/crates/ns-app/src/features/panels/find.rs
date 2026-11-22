@@ -145,6 +145,14 @@ fn search(app: &mut App, w: u32, what: &str, term: Option<String>) {
     }
 }
 
+/// Find next (`next`) or previous (`previous`) from the keyboard: the bar's own
+/// step while it is open with a term; nothing otherwise (Ctrl+G, F3).
+pub fn step(app: &mut App, w: u32, what: &str) {
+    if app.ext.panels.find.get(&w).map(|f| !f.term.is_empty()).unwrap_or(false) {
+        search(app, w, what, None);
+    }
+}
+
 pub fn on_feature(app: &mut App, kind: &str, d: &Value) {
     let w = d["w"].as_u64().unwrap_or(0) as u32;
     match kind {

@@ -24,6 +24,8 @@ pub enum UserEvent {
     NewWindow(ViewKey, String),
     Audio(ViewKey, bool),
     Fullscreen(ViewKey, bool),
+    /// The page is (or stops) capturing the camera, microphone or screen.
+    Capturing(ViewKey, bool),
     Shortcut(ViewKey, Chord),
     ProcessFailed(ViewKey),
     /// Posted by a feature area from a background thread: (area, kind, data).

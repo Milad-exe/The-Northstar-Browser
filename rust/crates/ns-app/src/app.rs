@@ -161,7 +161,7 @@ impl App {
         let id = self.next_window;
         self.next_window += 1;
         let title = if private { "Northstar (Private)" } else { "Northstar" };
-        let window = Window::new(1280.0, 820.0, title);
+        let window = crate::features::winstate::new_window(self, title);
         if let Some(png) = window_icon() {
             window.set_icon_png(&png);
         }

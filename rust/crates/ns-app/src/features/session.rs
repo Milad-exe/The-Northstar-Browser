@@ -74,6 +74,8 @@ pub struct State {
     /// Pages with unsent user edits / in picture-in-picture (never slept).
     dirty_pages: HashSet<(u32, u32)>,
     pip: HashSet<(u32, u32)>,
+    /// Pages using the camera, microphone or screen now (never slept).
+    capturing: HashSet<(u32, u32)>,
     last_audible: HashMap<(u32, u32), Instant>,
     last_sleep_scan: Option<Instant>,
 }
@@ -147,10 +149,22 @@ pub(crate) fn forward(app: &mut App, target: &Target, call: &Call) -> Reply {
 }
 
 /// Every non-IPC event, just before the shell handles it.
+/// Whether tab `i` is using the camera, microphone or screen (never slept).
+pub fn is_capturing(app: &App, w: u32, i: u32) -> bool {
+    app.ext.session.capturing.contains(&(w, i))
+}
+
 pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
     match ev {
         UserEvent::Source(ViewKey::Tab(..), _) | UserEvent::Title(ViewKey::Tab(..), _) | UserEvent::NewWindow(..) => {
             app.ext.session.dirty = true;
+        }
+        UserEvent::Capturing(ViewKey::Tab(w, i), on) => {
+            if *on {
+                app.ext.session.capturing.insert((*w, *i));
+            } else {
+                app.ext.session.capturing.remove(&(*w, *i));
+            }
         }
         UserEvent::LoadStarted(ViewKey::Tab(w, i), _) => {
             // A fresh document has no edits yet (its preload re-arms the flag).
@@ -247,6 +261,7 @@ pub fn on_window_closing(app: &mut App, w: u32) {
     s.closed_stamps.remove(&w);
     s.dirty_pages.retain(|(x, _)| *x != w);
     s.pip.retain(|(x, _)| *x != w);
+    s.capturing.retain(|(x, _)| *x != w);
     s.last_audible.retain(|(x, _), _| *x != w);
     if matches!(&s.menu, Some(m) if m.window == w) {
         s.menu = None;

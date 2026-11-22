@@ -79,3 +79,101 @@ pub fn show_in_folder(path: &Path) {
         log::warn!("os: show in folder: {e}");
     }
 }
+
+/// A PNG as a 32-bit `.bmp` file (bottom-up BGRA), the form the Windows
+/// clipboard's bitmap formats take. `None` when it does not decode.
+pub fn bmp_from_png(png: &[u8]) -> Option<Vec<u8>> {
+    let mut d = png::Decoder::new(std::io::Cursor::new(png));
+    d.set_transformations(png::Transformations::normalize_to_color8());
+    let mut r = d.read_info().ok()?;
+    let mut buf = vec![0; r.output_buffer_size()];
+    let info = r.next_frame(&mut buf).ok()?;
+    let (w, h) = (info.width as usize, info.height as usize);
+    let px = match info.color_type {
+        png::ColorType::Rgba => 4,
+        png::ColorType::Rgb => 3,
+        _ => return None,
+    };
+    let size = w * h * 4;
+    let mut out = Vec::with_capacity(54 + size);
+    // BITMAPFILEHEADER, then BITMAPINFOHEADER.
+    out.extend_from_slice(b"BM");
+    out.extend_from_slice(&((54 + size) as u32).to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&54u32.to_le_bytes());
+    out.extend_from_slice(&40u32.to_le_bytes());
+    out.extend_from_slice(&(w as i32).to_le_bytes());
+    out.extend_from_slice(&(h as i32).to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&32u16.to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&(size as u32).to_le_bytes());
+    out.extend_from_slice(&[0; 16]);
+    for row in (0..h).rev() {
+        for p in buf[row * info.line_size..].chunks(px).take(w) {
+            out.extend_from_slice(&[p[2], p[1], p[0], if px == 4 { p[3] } else { 255 }]);
+        }
+    }
+    Some(out)
+}
+
+/// Put an image on the clipboard: as PNG (what browsers and editors paste)
+/// and as a bitmap (for everything else).
+#[cfg(windows)]
+pub fn clipboard_write_png(png: &[u8]) -> bool {
+    use clipboard_win::{options::NoClear, raw};
+    let Some(bmp) = bmp_from_png(png) else {
+        log::warn!("os: clipboard: the image does not decode");
+        return false;
+    };
+    let _open = match clipboard_win::Clipboard::new_attempts(10) {
+        Ok(c) => c,
+        Err(e) => {
+            log::warn!("os: clipboard: {e}");
+            return false;
+        }
+    };
+    let r = raw::empty().and_then(|_| raw::set_bitmap_with(&bmp, NoClear));
+    if let Err(e) = r {
+        log::warn!("os: clipboard image: {e}");
+        return false;
+    }
+    match raw::register_format("PNG") {
+        Some(f) => {
+            if let Err(e) = raw::set_without_clear(f.get(), png) {
+                log::warn!("os: clipboard PNG: {e}");
+            }
+        }
+        None => log::warn!("os: clipboard: no PNG format"),
+    }
+    true
+}
+
+#[cfg(not(windows))]
+pub fn clipboard_write_png(_png: &[u8]) -> bool {
+    log::warn!("os: copying an image is not supported on this system yet");
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn png_becomes_a_bottom_up_bitmap() {
+        let mut png = Vec::new();
+        {
+            let mut e = png::Encoder::new(&mut png, 2, 2);
+            e.set_color(png::ColorType::Rgba);
+            e.set_depth(png::BitDepth::Eight);
+            let mut w = e.write_header().unwrap();
+            // Top row red, bottom row blue.
+            w.write_image_data(&[255, 0, 0, 255, 255, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 255]).unwrap();
+        }
+        let bmp = super::bmp_from_png(&png).unwrap();
+        assert_eq!(&bmp[..2], b"BM");
+        assert_eq!(bmp.len(), 54 + 16);
+        // First stored row is the bottom one (blue, as BGRA).
+        assert_eq!(&bmp[54..58], &[255, 0, 0, 255]);
+        assert_eq!(&bmp[62..66], &[0, 0, 255, 255]);
+        assert!(super::bmp_from_png(b"not a png").is_none());
+    }
+}

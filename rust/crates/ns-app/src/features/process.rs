@@ -1,0 +1,295 @@
+//! The process around the browser (main.js): the engine switches it starts
+//! with, the graphics-acceleration setting, refusing a debugging channel in a
+//! shipped build, the Windows taskbar identity, a clean quit on a console
+//! signal, and dropping dormant containers once the session is back.
+
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
+
+use serde_json::{json, Value};
+
+use crate::{
+    app::{post, App, Target},
+    event::UserEvent,
+};
+
+pub type Switches = Vec<(String, Option<String>)>;
+
+/// The taskbar / Start menu identity (`SetCurrentProcessExplicitAppUserModelID`).
+/// The installer stamps the same id on its shortcut (ns-setup `APP_USER_MODEL_ID`;
+/// keep the two equal) so Windows groups the window under it. A source build
+/// gets its own, so it never groups under (and borrows the icon of) the
+/// installed one. Not Electron's `com.northstar.browser`: both builds can be
+/// installed side by side, on different profiles.
+pub const APP_USER_MODEL_ID: &str = if cfg!(debug_assertions) { "com.northstar.native.dev" } else { "com.northstar.native" };
+
+/// Switches that hand the browser to whoever connects.
+const DEBUGGING: &[&str] = &["remote-debugging-port", "remote-debugging-pipe", "remote-debugging-address"];
+
+/// A switch named on the command line as `--name` or `--name=value`.
+fn has_switch(args: &[String], name: &str) -> bool {
+    args.iter().any(|a| a.strip_prefix("--").map(|s| s == name || s.starts_with(&format!("{name}="))).unwrap_or(false))
+}
+
+/// A shipped build never runs with a debugging channel open: relaunching it
+/// with `--remote-debugging-port` would hand every tab — Settings and its
+/// password bridge included — to whoever connects (main.js). Source builds
+/// (the smoke run, diagnosis) may.
+pub fn refuses_debugging(args: &[String], shipped: bool) -> bool {
+    shipped && DEBUGGING.iter().any(|s| has_switch(args, s))
+}
+
+/// Add a switch; the feature lists are merged, not replaced (the engine
+/// keeps only the last value of a switch).
+pub fn push_switch(list: &mut Switches, key: &str, value: Option<&str>) {
+    const LISTS: &[&str] = &["disable-features", "enable-features", "disable-blink-features", "enable-blink-features"];
+    if let (true, Some(v)) = (LISTS.contains(&key), value) {
+        if let Some((_, Some(old))) = list.iter_mut().find(|(k, _)| k == key) {
+            for f in v.split(',').map(str::trim).filter(|f| !f.is_empty()) {
+                if !old.split(',').any(|o| o == f) {
+                    old.push(',');
+                    old.push_str(f);
+                }
+            }
+            return;
+        }
+    }
+    list.retain(|(k, _)| k != key);
+    list.push((key.to_string(), value.map(String::from)));
+}
+
+/// The switches main.js sets (where they mean something on this engine),
+/// and graphics acceleration off when the user turned it off (gpu-pref.js;
+/// read at startup, so a change takes effect on the next launch).
+pub fn startup_switches(list: &mut Switches, hardware_acceleration: bool) {
+    // `navigator.webdriver` stays false: sites that refuse automated
+    // browsers must not mistake this one for one.
+    push_switch(list, "disable-blink-features", Some("AutomationControlled"));
+    // HTTP/3; Chromium falls back to TCP where UDP is blocked.
+    push_switch(list, "enable-quic", None);
+    // FedCM has no account chooser here, so "Sign in with …" would hang
+    // instead of falling back to its popup; Media Router probes the LAN for
+    // cast devices this browser cannot use.
+    push_switch(list, "disable-features", Some("FedCm,MediaRouter,DialMediaRouteProvider,CastMediaRouteProvider,GlobalMediaControlsCastStartStop"));
+    if !hardware_acceleration {
+        push_switch(list, "disable-gpu", None);
+        push_switch(list, "disable-gpu-compositing", None);
+        log::info!("gpu: graphics acceleration is off (Settings › Performance)");
+    }
+}
+
+static LAUNCHED_WITH_GPU: AtomicBool = AtomicBool::new(true);
+
+/// What this run started with (Settings says a change needs a relaunch).
+pub fn set_launched_with_gpu(on: bool) {
+    LAUNCHED_WITH_GPU.store(on, Ordering::SeqCst);
+}
+
+pub fn launched_with_gpu() -> bool {
+    LAUNCHED_WITH_GPU.load(Ordering::SeqCst)
+}
+
+/// `NORTHSTAR_ENGINE_SWITCHES` (`disable-gpu,enable-logging=stderr`): extra
+/// switches for diagnosis, honoured in source builds only. A shipped build
+/// ignores the variable — anything able to set it could otherwise open the
+/// same debugging channel the command line is refused.
+pub fn env_switches(list: &mut Switches, value: &str, shipped: bool) {
+    if shipped {
+        log::warn!("NORTHSTAR_ENGINE_SWITCHES is ignored in a shipped build");
+        return;
+    }
+    for s in value.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let (k, v) = s.split_once('=').map(|(k, v)| (k, Some(v))).unwrap_or((s, None));
+        push_switch(list, k, v);
+    }
+}
+
+/// Before any window: tie the process to the installed shortcut.
+pub fn set_app_user_model_id() {
+    #[cfg(windows)]
+    {
+        use windows::{core::HSTRING, Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID};
+        // SAFETY: a plain call with an owned string.
+        if let Err(e) = unsafe { SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(APP_USER_MODEL_ID)) } {
+            log::warn!("process: could not set the app id: {e}");
+        }
+    }
+}
+
+/// The id the process runs under (None when unset or not on Windows).
+pub fn app_user_model_id() -> Option<String> {
+    #[cfg(windows)]
+    {
+        // SAFETY: the returned string is the caller's to free.
+        unsafe {
+            let p = windows::Win32::UI::Shell::GetCurrentProcessExplicitAppUserModelID().ok()?;
+            let s = p.to_string().ok();
+            windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as _));
+            s
+        }
+    }
+    #[cfg(not(windows))]
+    None
+}
+
+// ── Quit on a signal ─────────────────────────────────────────────────────────
+
+/// Posted to the loop when the console asks the process to end (Ctrl+C,
+/// Ctrl+Break, the console window closing): quit as the last window closing
+/// would, so the session is saved.
+pub struct QuitSignal;
+
+static SIGNALLED: AtomicBool = AtomicBool::new(false);
+static SAVED: AtomicBool = AtomicBool::new(false);
+
+/// The loop has saved everything (main.rs, on the way out).
+pub fn mark_saved() {
+    SAVED.store(true, Ordering::SeqCst);
+}
+
+/// Whether a console event is one this handles: Ctrl+C, Ctrl+Break, close,
+/// log-off and shutdown (codes 0, 1, 2, 5, 6) — and whether the process ends
+/// as soon as the handler returns (then it waits for the save).
+pub fn console_event(kind: u32) -> Option<bool> {
+    match kind {
+        0 | 1 => Some(false),
+        2 | 5 | 6 => Some(true),
+        _ => None,
+    }
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn on_console(kind: u32) -> windows::core::BOOL {
+    let Some(ends) = console_event(kind) else { return false.into() };
+    // A second signal mid-quit must not start the teardown again.
+    if !SIGNALLED.swap(true, Ordering::SeqCst) {
+        log::info!("process: console event {kind}: quitting");
+        ns_engine::wake(Box::new(QuitSignal));
+    }
+    if ends {
+        // Windows ends the process when this returns (or after ~5 s).
+        let until = Instant::now() + Duration::from_millis(4500);
+        while !SAVED.load(Ordering::SeqCst) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    true.into()
+}
+
+/// Route console signals through a normal quit (main.js's SIGINT/SIGTERM/SIGHUP).
+pub fn install_quit_signals() {
+    #[cfg(windows)]
+    {
+        // SAFETY: the handler is a plain function that only posts to the loop.
+        if let Err(e) = unsafe { windows::Win32::System::Console::SetConsoleCtrlHandler(Some(on_console), true) } {
+            log::warn!("process: no console signal handler: {e}");
+        }
+    }
+}
+
+// ── Dormant containers ───────────────────────────────────────────────────────
+
+/// How long after start the containers are collected (once tabs are back).
+const GC_AFTER: Duration = Duration::from_secs(6);
+
+#[derive(Default)]
+pub struct State {
+    started: Option<Instant>,
+    gc_done: bool,
+}
+
+/// Drop auto-minted containers no tab uses whose jar holds no cookies — a
+/// login keeps one (containers.gc). The cookie counts come back later.
+pub fn gc_containers(app: &mut App) {
+    let active: Vec<String> = app.windows.values().flat_map(|w| w.tabs.values().filter_map(|t| t.container.clone())).collect();
+    for id in app.state.store.containers.gc_candidates(&active) {
+        let proxy = app.proxy.clone();
+        let profile = crate::features::session::container_profile(&id);
+        ns_engine::count_cookies(&profile, move |n| {
+            post(&proxy, UserEvent::Feature("process", "gc-count".into(), json!({"id": id, "cookies": n})));
+        });
+    }
+}
+
+fn on_gc_count(app: &mut App, d: &Value) {
+    let id = d["id"].as_str().unwrap_or("");
+    // Unknown (unreadable jar) means keep it.
+    if d["cookies"].as_u64() != Some(0) {
+        return;
+    }
+    let in_use = app.windows.values().any(|w| w.tabs.values().any(|t| t.container.as_deref() == Some(id)));
+    if in_use {
+        return;
+    }
+    if let Some(partition) = app.state.store.containers.remove(id) {
+        log::info!("process: dropped dormant container {id} ({partition})");
+    }
+}
+
+pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
+    if let UserEvent::Feature("process", kind, d) = ev {
+        match kind.as_str() {
+            "gc-count" => on_gc_count(app, d),
+            other => log::debug!("process: unknown event {other}"),
+        }
+    }
+}
+
+pub fn on_tick(app: &mut App, _target: &Target) {
+    let s = &mut app.ext.process;
+    let started = *s.started.get_or_insert_with(Instant::now);
+    if !s.gc_done && started.elapsed() >= GC_AFTER {
+        s.gc_done = true;
+        gc_containers(app);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn debugging_is_refused_only_when_shipped() {
+        let a = args(&["--remote-debugging-port=9222"]);
+        assert!(refuses_debugging(&a, true));
+        assert!(!refuses_debugging(&a, false));
+        assert!(refuses_debugging(&args(&["https://x/", "--remote-debugging-pipe"]), true));
+        assert!(!refuses_debugging(&args(&["--remote-debugging-portal"]), true));
+        assert!(!refuses_debugging(&args(&["--smoke"]), true));
+    }
+
+    #[test]
+    fn feature_lists_merge() {
+        let mut l = Switches::new();
+        startup_switches(&mut l, true);
+        env_switches(&mut l, "disable-features=Foo,FedCm, enable-logging=stderr", false);
+        let df = l.iter().find(|(k, _)| k == "disable-features").and_then(|(_, v)| v.clone()).unwrap();
+        assert!(df.starts_with("FedCm,MediaRouter") && df.ends_with(",Foo") && df.matches("FedCm").count() == 1, "{df}");
+        assert!(l.iter().any(|(k, v)| k == "enable-logging" && v.as_deref() == Some("stderr")));
+        assert!(!l.iter().any(|(k, _)| k == "disable-gpu"));
+        // A shipped build ignores the variable.
+        let before = l.clone();
+        env_switches(&mut l, "remote-debugging-port=9222", true);
+        assert_eq!(l, before);
+    }
+
+    #[test]
+    fn acceleration_off_disables_the_gpu() {
+        let mut l = Switches::new();
+        startup_switches(&mut l, false);
+        assert!(l.iter().any(|(k, _)| k == "disable-gpu") && l.iter().any(|(k, _)| k == "disable-gpu-compositing"));
+    }
+
+    #[test]
+    fn console_events() {
+        assert_eq!(console_event(0), Some(false));
+        assert_eq!(console_event(2), Some(true));
+        assert_eq!(console_event(3), None);
+    }
+}

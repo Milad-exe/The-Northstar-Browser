@@ -23,6 +23,9 @@ pub struct Target {
     /// The misspelled word under the pointer and the checker's suggestions.
     pub misspelled: Option<String>,
     pub suggestions: Vec<String>,
+    /// A video or audio element's loop and controls state.
+    pub media_loop: bool,
+    pub media_controls: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -44,6 +47,15 @@ pub enum Act {
     Respell(String),
     /// Add the misspelled word to the dictionary.
     AddToDictionary(String),
+    /// Bookmark this link in the window's space.
+    BookmarkLink(String),
+    /// Open this link in a split beside the page.
+    OpenBeside(String),
+    /// Flip the clicked media element's `loop` or `controls`.
+    MediaToggle(&'static str),
+    PictureInPicture,
+    CopyVideoFrame,
+    SaveVideoFrame,
     /// A row that only informs (always disabled).
     Inert,
 }
@@ -79,6 +91,10 @@ impl Row {
     }
     fn accel(mut self, a: &'static str) -> Row {
         self.accel = Some(a);
+        self
+    }
+    fn checked(mut self, on: bool) -> Row {
+        self.checked = on;
         self
     }
     fn enabled(mut self, on: bool) -> Row {
@@ -126,6 +142,7 @@ pub fn build(t: &Target, native: impl Fn(&str) -> Option<bool>) -> Vec<Row> {
     if let Some(link) = t.link_url.as_deref().filter(|l| !l.is_empty()) {
         rows.push(Row::new("Open link in new tab", Act::NewTab(link.into())));
         rows.push(Row::new("Glance at link", Act::Glance(link.into())));
+        rows.push(Row::new("Open link beside this page", Act::OpenBeside(link.into())));
         rows.push(Row::new("Open link in new window", Act::NewWindow(link.into(), false)));
         rows.push(Row::new("Open link in new private window", Act::NewWindow(link.into(), true)));
         rows.push(Row::new("Copy link address", Act::CopyText(link.into())));
@@ -137,6 +154,7 @@ pub fn build(t: &Target, native: impl Fn(&str) -> Option<bool>) -> Vec<Row> {
         if native("saveLinkAs").is_some() {
             rows.push(Row::new("Save link as…", Act::Native("saveLinkAs")));
         }
+        rows.push(Row::new("Bookmark link", Act::BookmarkLink(link.into())));
     }
 
     // Image
@@ -155,8 +173,22 @@ pub fn build(t: &Target, native: impl Fn(&str) -> Option<bool>) -> Vec<Row> {
     // Video / audio
     if let (Some(src), "video" | "audio") = (t.src_url.as_deref().filter(|s| !s.is_empty()), t.media.as_str()) {
         rows.sep();
-        let label = if t.media == "video" { "video" } else { "audio" };
+        let video = t.media == "video";
+        let label = if video { "video" } else { "audio" };
+        if video {
+            rows.push(Row::new("Picture in picture", Act::PictureInPicture));
+        }
+        rows.push(Row::new("Loop", Act::MediaToggle("loop")).checked(t.media_loop));
+        rows.push(Row::new("Show controls", Act::MediaToggle("controls")).checked(t.media_controls));
+        rows.sep();
+        if video {
+            rows.push(Row::new("Copy video frame", Act::CopyVideoFrame));
+            rows.push(Row::new("Save video frame as…", Act::SaveVideoFrame));
+        }
         rows.push(Row::new(format!("Open {label} in new tab"), Act::NewTab(src.into())));
+        if native("saveMediaAs").is_some() {
+            rows.push(Row::new(format!("Save {label} as…"), Act::Native("saveMediaAs")));
+        }
         rows.push(Row::new(format!("Copy {label} address"), Act::CopyText(src.into())));
     }
 
@@ -278,10 +310,23 @@ mod tests {
         };
         let rows = build(&t, |_| None);
         let l = labels(&rows);
-        assert_eq!(&l[..7], ["Open link in new tab", "Glance at link", "Open link in new window", "Open link in new private window", "Copy link address", "Copy link text", "Copy clean link"]);
-        assert_eq!(rows[5].act, Some(Act::CopyText("X".into())));
-        assert_eq!(rows[6].act, Some(Act::CopyText("https://e.com/x?id=2".into())));
+        assert_eq!(&l[..9], ["Open link in new tab", "Glance at link", "Open link beside this page", "Open link in new window", "Open link in new private window", "Copy link address", "Copy link text", "Copy clean link", "Bookmark link"]);
+        assert_eq!(rows[6].act, Some(Act::CopyText("X".into())));
+        assert_eq!(rows[7].act, Some(Act::CopyText("https://e.com/x?id=2".into())));
+        assert_eq!(rows[8].act, Some(Act::BookmarkLink("https://e.com/x?utm_source=a&id=2".into())));
         assert!(!l.iter().any(|s| s.starts_with("Search")));
+    }
+
+    #[test]
+    fn media_rows() {
+        let t = Target { page_url: "https://e.com/".into(), src_url: Some("https://e.com/v.mp4".into()), media: "video".into(), media_loop: true, ..Default::default() };
+        let rows = build(&t, |n| (n == "saveMediaAs").then_some(true));
+        let l = labels(&rows);
+        assert_eq!(&l[..8], ["Picture in picture", "Loop", "Show controls", "-", "Copy video frame", "Save video frame as…", "Open video in new tab", "Save video as…"]);
+        assert!(rows[1].checked && !rows[2].checked);
+        let audio = Target { media: "audio".into(), ..t };
+        let l = labels(&build(&audio, |_| None));
+        assert_eq!(&l[..5], ["Loop", "Show controls", "-", "Open audio in new tab", "Copy audio address"]);
     }
 
     #[test]
