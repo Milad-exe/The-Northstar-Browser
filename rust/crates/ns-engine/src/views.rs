@@ -801,6 +801,28 @@ pub fn last_focused(views: &[ViewId]) -> Option<ViewId> {
     })
 }
 
+/// Which of `pages` window `h` belongs to (the page's own window or one
+/// inside it).
+#[cfg(windows)]
+pub(crate) fn page_at_hwnd(pages: &[ViewId], h: usize) -> Option<ViewId> {
+    use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::IsChild};
+    pages.iter().copied().find(|v| {
+        // SAFETY: IsChild only reads; either window may be gone (then false).
+        browser_of(*v).and_then(|b| crate::native::browser_hwnd(&b)).is_some_and(|top| top == h || unsafe { IsChild(HWND(top as _), HWND(h as _)) }.as_bool())
+    })
+}
+
+/// Click at (`x`, `y`) of `view`'s page as the user would (input the hang
+/// watch waits on). False when the view has no page.
+pub fn click(view: ViewId, x: i32, y: i32) -> bool {
+    let Some(h) = browser_of(view).and_then(|b| b.host()) else { return false };
+    let e = MouseEvent { x, y, modifiers: 0 };
+    h.send_mouse_click_event(Some(&e), MouseButtonType::LEFT, 0, 1);
+    h.send_mouse_click_event(Some(&e), MouseButtonType::LEFT, 1, 1);
+    crate::watchdog::input(view);
+    true
+}
+
 /// The page layer covers the visible page views; each sits inside it.
 fn relayout_page(win: WinId) {
     let views: Vec<(BrowserView, Rect)> = VIEWS.with(|v| {
@@ -1642,7 +1664,12 @@ wrap_keyboard_handler! {
             }
             let m = e.modifiers;
             let key = Key { ctrl: m & 4 != 0, shift: m & 2 != 0, alt: m & 8 != 0, vk: e.windows_key_code as u32 };
-            crate::deliver_key_now(Event::Key(self.id, key)) as i32
+            let used = crate::deliver_key_now(Event::Key(self.id, key));
+            // A key the page gets is input it must answer (the hang watch).
+            if !used {
+                crate::watchdog::input(self.id);
+            }
+            used as i32
         }
     }
 }
