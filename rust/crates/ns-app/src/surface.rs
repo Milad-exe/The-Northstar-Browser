@@ -2,12 +2,11 @@
 
 use crate::view::WebView;
 
-/// Round a view's corners (the page card, `--card-radius`).
+/// Round an overlay view's corners.
 ///
-/// The engine's views are opaque rectangles in one compositor tree, with no
-/// corner radius to set, so views stay square (panels square their cards to
-/// match: bridge::card_script). Rounding needs either off-screen rendering
-/// or a radius on the engine's view layers.
+/// The engine's views are opaque rectangles with no corner radius to set.
+/// Overlays are popup windows the OS rounds (ns-engine popup.rs); the page
+/// card is rounded from outside by corner caps (features/looks/corners).
 pub fn round(_view: &WebView, _width: i32, _height: i32, _radius: i32, _scale: f64) {}
 
 /// Lift a view above its siblings (a page-layer view over the tabs).

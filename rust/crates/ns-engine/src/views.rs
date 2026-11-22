@@ -149,6 +149,7 @@ wrap_window_delegate! {
                 crate::emit(Event::WindowResized(self.id, r.width as f64, r.height as f64));
             }
             place_overlays(self.id);
+            crate::corners::follow(self.id);
         }
 
         fn on_window_activation_changed(&self, _window: Option<&mut Window>, active: i32) {
@@ -191,6 +192,7 @@ wrap_window_delegate! {
 
         fn on_window_destroyed(&self, _window: Option<&mut Window>) {
             WINDOWS.with(|w| w.borrow_mut().remove(&self.id));
+            crate::corners::forget(self.id);
             crate::emit(Event::WindowCloseRequested(self.id));
         }
     }
@@ -786,6 +788,12 @@ pub(crate) fn focus_left(win: WinId) {
     );
 }
 
+/// Which browser window `window` is.
+pub(crate) fn win_of(window: &Window) -> Option<WinId> {
+    let id = window.id();
+    WINDOWS.with(|w| w.borrow().iter().find(|(_, r)| r.window.id() == id).map(|(k, _)| *k))
+}
+
 /// The browser window a popup belongs to.
 pub(crate) fn owner_of_popup(popup: &Window) -> Option<WinId> {
     let id = popup.id();
@@ -835,6 +843,7 @@ pub fn set_visible(id: ViewId, on: bool) {
                 if on {
                     place_overlay(id);
                     p.show();
+                    crate::corners::restack(win);
                 } else {
                     p.hide();
                 }

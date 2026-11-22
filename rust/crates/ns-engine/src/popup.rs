@@ -139,6 +139,9 @@ wrap_window_delegate! {
             }
             POPUPS.with(|p| p.borrow_mut().insert(self.id, window.clone()));
             window.show();
+            if let Some(win) = crate::views::win_of(&self.parent) {
+                crate::corners::restack(win);
+            }
         }
 
         fn parent_window(&self, _window: Option<&mut Window>, is_menu: Option<&mut i32>, can_activate: Option<&mut i32>) -> Option<Window> {

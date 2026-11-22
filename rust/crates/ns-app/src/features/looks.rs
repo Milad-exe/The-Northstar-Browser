@@ -5,7 +5,9 @@
 //! - `editor` — user themes, the theme popup, a space's own theme
 //! - `prefs`  — engines, language, zoom, passwords, profiles, About
 //! - `data`   — bookmark / password / history import and export
+//! - `corners` — the page card's rounded corners, in the chrome's colour
 
+pub mod corners;
 mod data;
 mod editor;
 mod prefs;

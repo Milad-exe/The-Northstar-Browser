@@ -25,6 +25,7 @@
 //! Every function here must be called on that thread.
 
 mod cef_app;
+mod corners;
 mod page;
 mod scheme;
 mod popup;
@@ -32,6 +33,7 @@ mod spell;
 mod views;
 mod watchdog;
 
+pub use corners::{page_corners_shown, set_page_corners, CardCorners};
 pub use popup::{close_popup, create_popup, popup_active, popup_handle, window_active};
 
 use std::{cell::RefCell, collections::VecDeque, path::PathBuf, sync::Arc};
