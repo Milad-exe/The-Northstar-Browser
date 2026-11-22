@@ -4,7 +4,7 @@
 
 use std::{
     fs,
-    io::{Read, Seek, SeekFrom},
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
 
@@ -32,14 +32,52 @@ pub fn locate(exe: &Path) -> std::io::Result<Option<(u64, u64)>> {
     Ok(Some((size - FOOTER - len, len)))
 }
 
-/// Read the appended package.
-pub fn read(exe: &Path) -> Result<Vec<u8>, String> {
+/// The appended package, read in place (it is ~190 MB; nothing is copied
+/// into memory).
+pub fn open(exe: &Path) -> Result<Part<fs::File>, String> {
     let (start, len) = locate(exe).map_err(|e| e.to_string())?.ok_or("This setup program carries no package.")?;
-    let mut f = fs::File::open(exe).map_err(|e| e.to_string())?;
-    f.seek(SeekFrom::Start(start)).map_err(|e| e.to_string())?;
-    let mut buf = vec![0u8; len as usize];
-    f.read_exact(&mut buf).map_err(|e| e.to_string())?;
-    Ok(buf)
+    Part::new(fs::File::open(exe).map_err(|e| e.to_string())?, start, len).map_err(|e| e.to_string())
+}
+
+/// A window onto `len` bytes of `inner` from `start`, read and seeked as a
+/// file of its own.
+pub struct Part<R> {
+    inner: R,
+    start: u64,
+    len: u64,
+    pos: u64,
+}
+
+impl<R: Seek> Part<R> {
+    pub fn new(mut inner: R, start: u64, len: u64) -> std::io::Result<Self> {
+        inner.seek(SeekFrom::Start(start))?;
+        Ok(Part { inner, start, len, pos: 0 })
+    }
+}
+
+impl<R: Read> Read for Part<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let room = (self.len - self.pos).min(buf.len() as u64) as usize;
+        let n = self.inner.read(&mut buf[..room])?;
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl<R: Seek> Seek for Part<R> {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        let pos = match to {
+            SeekFrom::Start(n) => n as i128,
+            SeekFrom::End(n) => self.len as i128 + n as i128,
+            SeekFrom::Current(n) => self.pos as i128 + n as i128,
+        };
+        if pos < 0 {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "seek before the package"));
+        }
+        self.pos = (pos as u64).min(self.len);
+        self.inner.seek(SeekFrom::Start(self.start + self.pos))?;
+        Ok(self.pos)
+    }
 }
 
 /// The setup program alone (what is kept as the uninstaller).
@@ -59,15 +97,38 @@ pub fn bundle(program: &[u8], package: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Unpack `zip` into `into` (created). A single top folder shared by every
-/// entry (`Northstar/…`) is dropped. Entries that would land outside are
-/// refused.
-pub fn unpack(zip: &[u8], into: &Path) -> Result<(), String> {
-    let mut z = zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(|e| format!("The package is damaged: {e}"))?;
+/// Counts what passes through, for the progress bar.
+struct Counted<'a, W> {
+    inner: W,
+    done: &'a mut u64,
+    total: u64,
+    progress: &'a mut dyn FnMut(u64, u64),
+}
+
+impl<W: Write> Write for Counted<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let n = self.inner.write(buf)?;
+        *self.done += n as u64;
+        (self.progress)(*self.done, self.total);
+        Ok(n)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// Unpack the package `zip` into `into` (created), calling `progress` with
+/// (bytes written, bytes in all) as it goes. A single top folder shared by
+/// every entry (`Northstar/…`) is dropped. Entries that would land outside
+/// are refused.
+pub fn unpack(zip: impl Read + Seek, into: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<(), String> {
+    let mut z = zip::ZipArchive::new(zip).map_err(|e| format!("The package is damaged: {e}"))?;
     let names: Vec<PathBuf> = (0..z.len()).filter_map(|i| z.by_index(i).ok().and_then(|f| f.enclosed_name())).collect();
+    let total: u64 = (0..z.len()).filter_map(|i| z.by_index(i).ok().map(|f| f.size())).sum();
     let top = names.first().and_then(|p| p.components().next()).map(|c| c.as_os_str().to_owned());
     let strip = top.filter(|t| names.iter().all(|p| p.components().count() > 1 && p.components().next().map(|c| c.as_os_str() == t.as_os_str()).unwrap_or(false)));
     fs::create_dir_all(into).map_err(|e| e.to_string())?;
+    let mut done = 0u64;
     for i in 0..z.len() {
         let mut f = z.by_index(i).map_err(|e| e.to_string())?;
         let Some(name) = f.enclosed_name() else { return Err(format!("Unsafe path in the package: {}", f.name())) };
@@ -86,8 +147,9 @@ pub fn unpack(zip: &[u8], into: &Path) -> Result<(), String> {
         if let Some(p) = out.parent() {
             fs::create_dir_all(p).map_err(|e| e.to_string())?;
         }
-        let mut w = fs::File::create(&out).map_err(|e| format!("{}: {e}", out.display()))?;
-        std::io::copy(&mut f, &mut w).map_err(|e| format!("{}: {e}", out.display()))?;
+        let file = fs::File::create(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+        let mut w = Counted { inner: std::io::BufWriter::with_capacity(1 << 20, file), done: &mut done, total, progress: &mut *progress };
+        std::io::copy(&mut f, &mut w).and_then(|_| w.flush()).map_err(|e| format!("{}: {e}", out.display()))?;
     }
     Ok(())
 }
@@ -118,8 +180,6 @@ pub fn swap_in(staged: &Path, dir: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
-
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("ns-setup-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
@@ -145,10 +205,12 @@ mod tests {
         let d = tmp("bundle");
         let exe = d.join("setup.exe");
         fs::write(&exe, bundle(b"PROGRAM", b"PACKAGE")).unwrap();
-        assert_eq!(read(&exe).unwrap(), b"PACKAGE");
+        let mut got = Vec::new();
+        open(&exe).unwrap().read_to_end(&mut got).unwrap();
+        assert_eq!(got, b"PACKAGE");
         assert_eq!(program(&exe).unwrap(), b"PROGRAM");
         fs::write(&exe, b"PROGRAM").unwrap();
-        assert!(read(&exe).is_err());
+        assert!(open(&exe).is_err());
         assert_eq!(program(&exe).unwrap(), b"PROGRAM");
         let _ = fs::remove_dir_all(&d);
     }
@@ -157,12 +219,14 @@ mod tests {
     fn unpack_drops_the_shared_top_folder() {
         let d = tmp("unpack");
         let z = zip_of(&[("Northstar/northstar.exe", b"exe"), ("Northstar/resources/renderer/a.txt", b"ui")]);
-        unpack(&z, &d.join("a")).unwrap();
+        let mut seen = (0, 0);
+        unpack(std::io::Cursor::new(&z), &d.join("a"), &mut |done, total| seen = (done, total)).unwrap();
+        assert_eq!(seen, (5, 5), "progress counts every byte written");
         assert_eq!(fs::read(d.join("a").join("northstar.exe")).unwrap(), b"exe");
         assert!(d.join("a").join("resources").join("renderer").join("a.txt").is_file());
         // A flat package (what Compress-Archive writes) unpacks as it is.
         let z = zip_of(&[("northstar.exe", b"exe"), ("resources/renderer/a.txt", b"ui")]);
-        unpack(&z, &d.join("b")).unwrap();
+        unpack(std::io::Cursor::new(&z), &d.join("b"), &mut |_, _| {}).unwrap();
         assert!(d.join("b").join("northstar.exe").is_file() && d.join("b").join("resources").is_dir());
         let _ = fs::remove_dir_all(&d);
     }
