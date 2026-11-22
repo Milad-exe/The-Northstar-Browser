@@ -848,6 +848,9 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let gone = after.as_array().map(|a| !a.iter().any(|e| e["name"] == "Smoke Marker")).unwrap_or(false);
             smoke.check("removing an extension takes it off the list", gone, &after);
             smoke.check("a removed extension is not loaded on the next launch", !loads(app), "still in the engine's switches");
+            if let Some(win) = app.windows.get(&w) {
+                let _ = win.chrome.evaluate_script("setTimeout(() => window.__nsBridge.ipcRenderer.send('__ns:smoke', 'ext-notice', document.getElementById('notice-bar')?.classList.contains('hidden') ? '' : (document.getElementById('notice-text')?.textContent || '')), 300);");
+            }
             // The toolbar: the seeded extension's action, and its popup.
             let state = call(app, target, w, "crx-msg-remote", vec![json!("_self"), json!("browserAction.getState")]);
             let seed = state["actions"].as_array().and_then(|a| a.iter().find(|x| x["title"] == "Seed")).cloned().unwrap_or_default();
@@ -859,6 +862,8 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             schedule(app, 52, 2500);
         }
         52 => {
+            let notice = probe_value(smoke, "ext-notice").cloned().unwrap_or_default();
+            smoke.check("an extension change says it applies at the next start", notice.as_str().is_some_and(|s| s.contains("next time")), &notice);
             let popup = app.windows.get(&w).and_then(|x| x.overlays.get(crate::features::extensions::POPUP)).map(|o| (o.bounds.w, o.bounds.h, o.view.url().unwrap_or_default()));
             shot(app, w, "13-extension-popup");
             // The seed popup's body is 220×90 plus the page's margins.

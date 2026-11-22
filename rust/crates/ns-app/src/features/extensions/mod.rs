@@ -263,6 +263,9 @@ fn changed(app: &mut App) {
     sync(app, true);
     for win in app.windows.values() {
         win.emit_all("extensions-changed", &[]);
+        // The engine loads extensions at startup (see the module doc): say
+        // so where the change was made.
+        win.emit("notice", &[json!({"text": "Extension changes take effect the next time Northstar starts."})]);
     }
     toolbar::changed(app);
 }
