@@ -27,14 +27,16 @@
 mod cef_app;
 mod page;
 mod scheme;
+mod spell;
 mod views;
 
 use std::{cell::RefCell, collections::VecDeque, path::PathBuf, sync::Arc};
 
 pub use page::{
-    add_navigation_filter, context_command, download_continue, download_op, permission_answer, DownloadState, NavFilter,
+    add_navigation_filter, clear_auth_credentials, context_command, context_spelling, edit_command, download_continue, download_op, permission_answer, DownloadState, NavFilter,
     Navigation, NetDecision, NetRequest, RequestFilter, Resource,
 };
+pub use spell::{add_dictionary_word, set_spellcheck, spellcheck_languages};
 pub use views::{
     activate_window, close_window, create_view, create_window, destroy_view, dev_tools, devtools_method, eval, eval_with_gesture,
     eval_with_result, find, focus, go_back, go_forward, is_fullscreen, is_maximized, load_url, maximize_toggle, minimize, native_handle,
@@ -132,6 +134,8 @@ pub enum Event {
     /// A key before the page sees it. Answer with [`set_key_handled`] while
     /// handling this event to stop the page from getting it.
     Key(ViewId, Key),
+    /// The Alt key was released in a view (an Alt tap opens the menu bar).
+    AltReleased(ViewId),
     /// An IPC request; answer with [`reply`] using its `token` (except Send).
     Ipc { view: ViewId, kind: IpcKind, channel: String, args: Vec<serde_json::Value>, trusted: bool, token: u64 },
     /// The result of [`eval_with_result`] / [`devtools_method`].

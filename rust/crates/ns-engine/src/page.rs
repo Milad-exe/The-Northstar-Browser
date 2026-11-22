@@ -258,6 +258,7 @@ struct Menu {
     link: String,
     src: String,
     page: String,
+    misspelled: String,
 }
 
 /// The commands a context menu can run, as (name, command id).
@@ -314,6 +315,44 @@ pub fn context_command(id: u64, cmd: Option<i32>) {
     }
 }
 
+/// Forget HTTP authentication (Basic/Digest) in every profile, as clearing
+/// cookies does in Electron (`session.clearAuthCache`).
+pub fn clear_auth_credentials() {
+    if let Some(g) = request_context_get_global_context() {
+        g.clear_http_auth_credentials(None);
+    }
+    crate::views::each_context(|c| c.clear_http_auth_credentials(None));
+}
+
+/// Run an edit command (`undo`, `redo`, `cut`, `copy`, `paste`, `selectAll`)
+/// in `view`'s focused frame, as the Edit menu does. False when there is none.
+pub fn edit_command(view: ViewId, name: &str) -> bool {
+    let Some(b) = crate::views::browser_of(view) else { return false };
+    let Some(f) = b.focused_frame().or_else(|| b.main_frame()) else { return false };
+    match name {
+        "undo" => f.undo(),
+        "redo" => f.redo(),
+        "cut" => f.cut(),
+        "copy" => f.copy(),
+        "paste" => f.paste(),
+        "selectAll" => f.select_all(),
+        _ => return false,
+    }
+    true
+}
+
+/// Close context menu `id` with a spelling fix: replace the misspelled word
+/// with `word`, or (`None`) add the misspelled word to the dictionary.
+pub fn context_spelling(id: u64, word: Option<&str>) {
+    let Some(m) = MENUS.with(|x| x.borrow_mut().remove(&id)) else { return };
+    let Some(h) = m.browser.host() else { return };
+    match word {
+        Some(w) => h.replace_misspelling(Some(&s(w))),
+        None if !m.misspelled.is_empty() => h.add_word_to_dictionary(Some(&s(&m.misspelled))),
+        None => {}
+    }
+}
+
 wrap_context_menu_handler! {
     pub(crate) struct Menus {}
 
@@ -361,14 +400,22 @@ wrap_context_menu_handler! {
                 add("saveAs", true);
             }
             add("inspectElement", true);
+            let misspelled = us(&p.misspelled_word());
+            let mut list = CefStringList::new();
+            let suggestions: Vec<String> = if misspelled.is_empty() || p.dictionary_suggestions(Some(&mut list)) == 0 {
+                Vec::new()
+            } else {
+                list.into_iter().map(|x| x.to_string()).collect()
+            };
             let (x, y) = (p.xcoord(), p.ycoord());
             let id = next_id();
             let info = json!({
                 "x": x, "y": y, "media": media, "link": opt(link.clone()), "linkText": Value::Null,
                 "src": opt(src.clone()), "selection": opt(selection), "editable": editable,
                 "page": page, "native": native,
+                "misspelled": opt(misspelled.clone()), "suggestions": suggestions,
             });
-            MENUS.with(|m| m.borrow_mut().insert(id, Menu { browser: b.clone(), frame: frame.map(|f| f.clone()), x, y, link, src, page }));
+            MENUS.with(|m| m.borrow_mut().insert(id, Menu { browser: b.clone(), frame: frame.map(|f| f.clone()), x, y, link, src, page, misspelled }));
             crate::emit(Event::ContextMenu { view, id, info });
         }
     }
