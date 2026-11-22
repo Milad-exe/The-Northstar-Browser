@@ -223,8 +223,9 @@ fn main() {
             config.switches.push((k, v));
         }
     }
-    let state = if helper { None } else { Some(State::open(data_dir.clone())) };
-    if let Some(s) = &state {
+    let mut state = if helper { None } else { Some(State::open(data_dir.clone())) };
+    if let Some(s) = &mut state {
+        features::tools::spell::sync_dictionary_files(&data_dir.join("engine"), &s.get("spellcheck"));
         config.request_filter = Some(netfilter::filter(s.shield.clone()));
         let ua = s.shield.user_agent();
         if !ua.is_empty() {

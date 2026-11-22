@@ -20,6 +20,9 @@ pub struct Target {
     pub can_back: bool,
     pub can_forward: bool,
     pub engine_name: String,
+    /// The misspelled word under the pointer and the checker's suggestions.
+    pub misspelled: Option<String>,
+    pub suggestions: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +40,12 @@ pub enum Act {
     Search(String),
     /// Jump to this entry of the tab's history (the Back/Forward list).
     HistoryIndex(usize),
+    /// Replace the misspelled word with this suggestion.
+    Respell(String),
+    /// Add the misspelled word to the dictionary.
+    AddToDictionary(String),
+    /// A row that only informs (always disabled).
+    Inert,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -98,6 +107,17 @@ impl Rows {
 /// here and whether it is enabled (`None` = not offered).
 pub fn build(t: &Target, native: impl Fn(&str) -> Option<bool>) -> Vec<Row> {
     let mut rows = Rows(Vec::new());
+    // Spelling suggestions come first over a misspelled word.
+    if let Some(word) = t.misspelled.as_deref().filter(|w| !w.is_empty()) {
+        if t.suggestions.is_empty() {
+            rows.push(Row::new("No spelling suggestions", Act::Inert).enabled(false));
+        }
+        for s in t.suggestions.iter().take(5) {
+            rows.push(Row::new(s.clone(), Act::Respell(s.clone())));
+        }
+        rows.sep();
+        rows.push(Row::new("Add to dictionary", Act::AddToDictionary(word.to_string())));
+    }
     let edit = |label: &str, name: &'static str, accel: &'static str| -> Row {
         Row::new(label, Act::Native(name)).accel(accel).enabled(native(name).unwrap_or(false))
     };
@@ -289,6 +309,26 @@ mod tests {
         assert!(rows[0].disabled && rows[3].disabled && !rows[5].disabled && !rows[7].disabled);
         assert_eq!(to_json(&rows)[2], json!({"sep": true}));
         assert_eq!(to_json(&rows)[5], json!({"label": "Paste", "accelerator": "CmdOrCtrl+V"}));
+    }
+
+    #[test]
+    fn spelling_rows_lead() {
+        let t = Target {
+            page_url: "https://e.com/".into(),
+            editable: true,
+            misspelled: Some("helo".into()),
+            suggestions: vec!["hello".into(), "help".into()],
+            ..Default::default()
+        };
+        let rows = build(&t, |_| Some(true));
+        assert_eq!(&labels(&rows)[..5], ["hello", "help", "-", "Add to dictionary", "-"]);
+        assert_eq!(rows[0].act, Some(Act::Respell("hello".into())));
+        assert_eq!(rows[3].act, Some(Act::AddToDictionary("helo".into())));
+
+        let t = Target { misspelled: Some("zzq".into()), ..Default::default() };
+        let rows = build(&t, |_| None);
+        assert_eq!(rows[0].label, "No spelling suggestions");
+        assert!(rows[0].disabled);
     }
 
     #[test]

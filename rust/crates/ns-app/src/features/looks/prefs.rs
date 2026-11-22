@@ -1,4 +1,4 @@
-//! The Settings page's own channels: search engines, language, spell check,
+//! The Settings page's own channels: search engines, language,
 //! per-site zoom, saved passwords, sign-in profiles (containers), About and
 //! diagnostics, and the settings whose change has a side effect here.
 
@@ -35,44 +35,7 @@ pub fn route(app: &mut App, call: &Call) -> Option<Reply> {
             Ok(json!(app.state.i18n.current_locale()))
         }
 
-        // ── Spell check (WebView2 uses the operating system's checker) ───────
-        "spellcheck:state" => Ok(spell_state(app)),
-        "spellcheck:set" => {
-            let mut cur = spell_config(app);
-            if let Some(p) = call.arg(0).as_object() {
-                if let Some(e) = p.get("enabled") {
-                    cur["enabled"] = json!(ns_store::settings::truthy(e));
-                }
-                if let Some(l) = p.get("languages").and_then(Value::as_array) {
-                    let mut langs: Vec<String> = Vec::new();
-                    for s in l.iter().filter_map(Value::as_str) {
-                        if !langs.iter().any(|x| x == s) {
-                            langs.push(s.to_string());
-                        }
-                    }
-                    cur["languages"] = json!(langs);
-                }
-            }
-            app.state.set("spellcheck", cur);
-            Ok(spell_state(app))
-        }
-        "spellcheck:words" => Ok(json!(spell_words(app))),
-        "spellcheck:add-word" | "spellcheck:remove-word" => {
-            let word = call.str(0).trim().to_string();
-            if word.is_empty() || word.contains(char::is_whitespace) {
-                return Some(Ok(json!(false)));
-            }
-            let mut words = spell_words(app);
-            words.retain(|x| x != &word);
-            if call.channel == "spellcheck:add-word" {
-                words.push(word);
-                words.sort_by_key(|a| a.to_lowercase());
-            }
-            let mut cur = spell_config(app);
-            cur["words"] = json!(words);
-            app.state.set("spellcheck", cur);
-            Ok(json!(true))
-        }
+        // Spell check: features/tools/spell.rs.
 
         // ── Per-site zoom ────────────────────────────────────────────────────
         "zoom:list" => Ok(zoom_rows(&app.state.get("siteZoom"))),
@@ -314,34 +277,6 @@ fn import_run(app: &mut App, w: u32, id: &str, types: &Value) -> Value {
     result
 }
 
-// ── Spell check ──────────────────────────────────────────────────────────────
-
-fn spell_config(app: &mut App) -> Value {
-    let v = app.state.get("spellcheck");
-    let mut m = v.as_object().cloned().unwrap_or_default();
-    m.entry("enabled").or_insert(json!(true));
-    m.entry("languages").or_insert(json!([]));
-    Value::Object(m)
-}
-
-fn spell_words(app: &mut App) -> Vec<String> {
-    spell_config(app)["words"].as_array().map(|a| a.iter().filter_map(|w| w.as_str().map(String::from)).collect()).unwrap_or_default()
-}
-
-fn spell_state(app: &mut App) -> Value {
-    let c = spell_config(app);
-    let langs = c["languages"].as_array().cloned().unwrap_or_default();
-    // The system checker follows the OS language list, like macOS in the
-    // original: there is no list to choose from here.
-    json!({
-        "enabled": c["enabled"].as_bool() != Some(false),
-        "automatic": langs.is_empty(),
-        "languages": langs,
-        "available": [],
-        "systemLanguages": true,
-    })
-}
-
 // ── Zoom ─────────────────────────────────────────────────────────────────────
 
 /// `scheme://host[:port]` of a web URL, or None.
@@ -529,46 +464,20 @@ fn clear_browsing_data(app: &mut App, payload: &Value) -> Value {
     let types = &payload["types"];
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
     let since = range_ms(range).map(|s| now - s).unwrap_or(0);
-    if types["history"].as_bool() == Some(true) {
-        for id in space_ids(app) {
-            app.state.store.history_for(&id).clear_since(since);
-        }
-    }
     let cache = types["cache"].as_bool() == Some(true);
     let cookies = types["cookies"].as_bool() == Some(true);
-    if cache || cookies {
-        if since != 0 {
-            // The engine clears caches and cookies whole, not by time.
-            log::info!("looks: clearing {range} of cache/cookies clears all of them");
-        }
-        // One view per profile: the chrome (default profile) and the first
-        // live tab of each space.
-        let mut seen = std::collections::HashSet::new();
-        for win in app.windows.values() {
-            let mut views = vec![("".to_string(), &win.chrome)];
-            for t in win.tabs.values() {
-                if let Some(v) = &t.view {
-                    views.push((format!("{}:{}", t.workspace, t.private), v));
-                }
-            }
-            for (k, v) in views {
-                if !seen.insert(k) {
-                    continue;
-                }
-                let done = |r: Option<Value>| {
-                    if r.is_none() {
-                        log::warn!("looks: clear browsing data failed");
-                    }
-                };
-                if cache {
-                    v.cdp("Network.clearBrowserCache", json!({}), done);
-                }
-                if cookies {
-                    v.cdp("Network.clearBrowserCookies", json!({}), done);
-                }
-            }
+    // The sites visited in the range, read before their history goes.
+    let spaces = space_ids(app);
+    let sites = if cookies { crate::features::tools::clear::visited_origins(app, &spaces, since) } else { Vec::new() };
+    if types["history"].as_bool() == Some(true) {
+        for id in &spaces {
+            app.state.store.history_for(id).clear_since(since);
         }
     }
+    if types["downloads"].as_bool() == Some(true) {
+        crate::features::tools::clear::downloads(app);
+    }
+    crate::features::tools::clear::engine_data(app, cache, cookies, since == 0, &sites);
     theme::broadcast(app, "browsing-data-cleared", &[]);
     json!({"ok": true})
 }

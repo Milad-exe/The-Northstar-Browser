@@ -3,7 +3,7 @@
 //!
 //! - `theme`  — resolving a surface's theme and painting it (theme-runtime.js)
 //! - `editor` — user themes, the theme popup, a space's own theme
-//! - `prefs`  — engines, language, spell check, zoom, passwords, profiles, About
+//! - `prefs`  — engines, language, zoom, passwords, profiles, About
 //! - `data`   — bookmark / password / history import and export
 
 mod data;

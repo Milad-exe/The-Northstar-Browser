@@ -50,6 +50,8 @@ impl State {
         i18n.set_language(&lang, &system_locale());
         let engines = SearchEngines::from_stored(&store.settings.get("customEngines"));
         let shield = Shield::new(shield_config(&mut store, &data_dir));
+        // The per-site shield, as saved (site-info's "protections off").
+        shield.set_sites_off(store.site_permissions.sites_off());
         let n = shield.load_lists();
         log::info!("shield: {n} filter lists loaded");
         let shield = Arc::new(shield);
