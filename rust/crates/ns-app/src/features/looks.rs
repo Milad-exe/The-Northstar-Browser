@@ -84,6 +84,23 @@ fn import_prompt(app: &mut App, d: &serde_json::Value) {
     app.state.set("importPrompted", serde_json::json!(true));
 }
 
+/// The script that gives a new view of window `w` its theme before its
+/// page's own scripts run.
+pub fn first_paint(w: u32) -> String {
+    theme::first_paint(w)
+}
+
+/// A window is about to be made: resolve the theme its first views wear.
+pub fn prepare_window(app: &mut App, w: u32) {
+    theme::prepare_window(app, w);
+}
+
+/// The background a view shows where its document paints nothing, when the
+/// theme set one (`None`: the engine's own white).
+pub fn view_background(app: &App, key: &ViewKey) -> Option<String> {
+    app.ext.looks.rt.bg.get(key).cloned().flatten()
+}
+
 /// Roughly once a second, on the UI thread.
 pub fn on_tick(app: &mut App, _target: &Target) {
     theme::sync_spaces(app);
