@@ -17,12 +17,14 @@
 //! - `reading` — glance previews, reader view, picture-in-picture
 //! - `layout`  — split view, tabs moving between windows, the side panel
 //! - `tools`   — cosmetic ad hiding, Save page as, spell check, the Alt menu bar, clearing site data
-//! - `safety`  — save-password, hung-page and certificate prompts, the crash page
+//! - `safety`  — save-password, hung-page and certificate prompts, the crash and load-error pages
+//! - `links`   — a second launch handing over its URLs, the captive-portal check
 
 pub mod extensions;
 pub mod focus;
 pub mod layout;
 pub mod library;
+pub mod links;
 pub mod mini;
 pub mod nav;
 pub mod looks;
@@ -58,6 +60,7 @@ pub struct Ext {
     pub layout: layout::State,
     pub tools: tools::State,
     pub safety: safety::State,
+    pub links: links::State,
 }
 
 pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
@@ -96,6 +99,7 @@ pub fn on_event(app: &mut App, target: &Target, ev: &UserEvent) {
     layout::on_event(app, target, ev);
     tools::on_event(app, target, ev);
     safety::on_event(app, target, ev);
+    links::on_event(app, target, ev);
 }
 
 /// After the shell has handled any event or IPC call.
@@ -127,6 +131,8 @@ pub fn on_window_ready(app: &mut App, target: &Target, w: u32) {
     library::on_window_ready(app, target, w);
     panels::on_window_ready(app, target, w);
     tools::on_window_ready(app, target, w);
+    links::on_window_ready(app, w);
+
 }
 
 pub fn on_tick(app: &mut App, target: &Target) {

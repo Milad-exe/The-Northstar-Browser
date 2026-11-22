@@ -13,7 +13,8 @@ use crate::{
 };
 
 mod corners;
-mod safety;
+pub(crate) mod links;
+pub(crate) mod safety;
 mod visual;
 
 pub struct Smoke {
@@ -896,6 +897,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         n @ 100..=119 => return tools_step(app, target, smoke, w, n),
         n @ corners::FIRST..=corners::LAST => return corners::step(app, target, smoke, w, n),
         n @ visual::FIRST..=visual::LAST => return visual::step(app, target, smoke, n),
+        n @ links::FIRST..=links::LAST => return links::step(app, target, smoke, n),
         n if n >= safety::FIRST => return safety::step(app, target, smoke, n),
         _ => return Some(1),
     }

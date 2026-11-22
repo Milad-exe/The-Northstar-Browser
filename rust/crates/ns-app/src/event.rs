@@ -12,8 +12,18 @@ pub struct Chord {
     pub vk: u32,
 }
 
+/// Where a link a page opens goes (Chrome's rules: a plain target=_blank
+/// in front, Ctrl/middle-click behind, Shift+click a new window).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenIn {
+    Foreground,
+    Background,
+    Window,
+}
+
 #[derive(Debug)]
 pub enum UserEvent {
+
     Ipc(Call, Option<Responder>),
     Title(ViewKey, String),
     LoadStarted(ViewKey, String),
@@ -21,7 +31,10 @@ pub enum UserEvent {
     Source(ViewKey, String),
     History(ViewKey, bool, bool),
     Favicon(ViewKey, String),
-    NewWindow(ViewKey, String),
+    /// A page opened a link in a new tab or window, the way its modifiers asked.
+    NewWindow(ViewKey, String, OpenIn),
+    /// The app was launched again (the second launch's arguments).
+    Relaunch(Vec<String>),
     Audio(ViewKey, bool),
     Fullscreen(ViewKey, bool),
     Shortcut(ViewKey, Chord),

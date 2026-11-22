@@ -10,13 +10,14 @@ use serde_json::{json, Value};
 
 use crate::{
     assets, bridge,
-    event::UserEvent,
+    event::{OpenIn, UserEvent},
     ipc::{self, ViewKey},
     shortcuts,
     state::State,
     surface,
     view::{Build, WebView, Window},
-    window::{Bounds, BrowserWindow, Layout, Tab},
+    window::{Bounds, BrowserWindow, Layout, PrivateSession, Tab},
+
 };
 
 /// Posts events to the shell's loop from any thread (they arrive as
@@ -262,12 +263,15 @@ impl App {
         };
         let bounds = win.page_bounds();
         let key = ViewKey::Tab(w, idx);
+        let session = private.then(PrivateSession::new);
         // A lazy tab (session restore) has no view until it is first shown.
         let view = if o.lazy && !o.active {
             None
         } else {
             let profile = if assets::is_internal(&url) {
                 Some(UI_PROFILE.to_string())
+            } else if let Some(s) = &session {
+                Some(s.name().to_string())
             } else {
                 o.profile.clone().or_else(|| self.space_profile.as_ref().and_then(|f| f(&ws)))
             };
@@ -296,6 +300,7 @@ impl App {
         tab.opener = o.opener;
         tab.container = o.container.clone();
         tab.profile = o.profile.clone();
+        tab.session = session;
         tab.ui = tab.view.is_some() && assets::is_internal(&url);
         tab.folder = o.folder.clone();
         tab.loading = !url.is_empty() && tab.view.is_some();
@@ -399,7 +404,7 @@ impl App {
         let visible = win.active == Some(idx);
         let bounds = win.page_bounds();
         let ws = win.tabs.get(&idx).map(|t| t.workspace.clone()).unwrap_or_default();
-        let own = win.tabs.get(&idx).and_then(|t| t.profile.clone());
+        let own = win.tabs.get(&idx).and_then(|t| t.session.as_ref().map(|s| s.name().to_string()).or_else(|| t.profile.clone()));
         let ui = assets::is_internal(url);
         let profile = if ui { Some(UI_PROFILE.to_string()) } else { own.or_else(|| self.space_profile.as_ref().and_then(|f| f(&ws))) };
         let built = Self::build_view(
@@ -498,7 +503,7 @@ impl App {
                     win.relayout();
                 }
             }
-            UserEvent::NewWindow(from, url) => {
+            UserEvent::NewWindow(from, url, open) => {
                 let w = from.window();
                 // A link opened from a glance lands after the tab it hovers over.
                 let opener = match &from {
@@ -506,7 +511,16 @@ impl App {
                     ViewKey::Overlay(_, n) if n == crate::overlays::GLANCE => self.windows.get(&w).and_then(|x| x.active),
                     _ => None,
                 };
-                self.create_tab(w, &url, TabOpts { active: true, opener, ..Default::default() });
+                // It stays private, and in the opener's container (listeners.js).
+                let src = self.windows.get(&w).and_then(|x| opener.and_then(|i| x.tabs.get(&i)).map(|t| (x.private || t.private, t.container.clone(), t.profile.clone())));
+                let (private, container, profile) = src.unwrap_or((self.windows.get(&w).map(|x| x.private).unwrap_or(false), None, None));
+                if open == OpenIn::Window {
+                    if let Some(nw) = self.open_window(target, private) {
+                        self.pending_url(nw, &url);
+                    }
+                } else {
+                    self.create_tab(w, &url, TabOpts { active: open == OpenIn::Foreground, opener, private, container, profile, ..Default::default() });
+                }
             }
             UserEvent::Shortcut(from, chord) => {
                 if let Some(action) = shortcuts::action_for(&chord) {

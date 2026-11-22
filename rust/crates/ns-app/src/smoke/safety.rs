@@ -203,8 +203,9 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         212 => {
             let row = probe_value(smoke, "cert-row").cloned().unwrap_or_default();
             smoke.check("the chrome shows the site's tab", row.as_str().is_some_and(|r| r.contains("Smoke TLS page")), &row);
-            schedule(app, super::visual::FIRST, 100);
+            schedule(app, super::links::FIRST, 300);
         }
+
         _ => return Some(1),
     }
     None

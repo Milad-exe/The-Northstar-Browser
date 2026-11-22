@@ -18,9 +18,14 @@
 //!   accepts that host and that certificate (by fingerprint) for the session
 //!   only — a different bad certificate on the same host asks again.
 //!   Exceptions made in private tabs apply to private tabs only.
+//! - **Load errors** (features/tabs/listeners.js did-fail-load): a main-frame
+//!   load that fails (other than an abort or a certificate error, which has
+//!   its own page) shows the Error page with Electron's `url`, `code` and
+//!   `desc`, and a failed http(s) load runs the captive-portal check
+//!   (`features::links`).
 //!
-//! The interstitials (Crashed, CertWarning) keep showing the address of the
-//! page they stand in for ([`shown_url`]).
+//! The interstitials (Crashed, CertWarning, Error) keep showing the address
+//! of the page they stand in for ([`shown_url`]).
 
 use std::collections::{HashMap, HashSet};
 
@@ -42,6 +47,9 @@ const HANG_W: f64 = 360.0;
 const HANG_H: f64 = 140.0;
 const CRASHED_PAGE: &str = "renderer/Crashed/index.html";
 const CERT_PAGE: &str = "renderer/CertWarning/index.html";
+const ERROR_PAGE: &str = "renderer/Error/index.html";
+/// net::ERR_ABORTED: the load was stopped or replaced, not failed.
+const ERR_ABORTED: i64 = -3;
 
 /// A login waiting on the save prompt (per window).
 struct Offer {
@@ -155,7 +163,7 @@ pub fn shown_url(url: &str) -> Option<String> {
     }
     let u = url::Url::parse(url).ok()?;
     let path = u.path().trim_start_matches('/');
-    if path != CRASHED_PAGE && path != CERT_PAGE {
+    if path != CRASHED_PAGE && path != CERT_PAGE && path != ERROR_PAGE {
         return None;
     }
     u.query_pairs().find(|(k, _)| k == "url").map(|(_, v)| v.into_owned()).filter(|v| !v.is_empty())
@@ -308,6 +316,29 @@ fn on_crash(app: &mut App, w: u32, i: u32) {
     show_interstitial(app, w, i, page, &shown);
 }
 
+// ── Load errors ──────────────────────────────────────────────────────────────
+
+fn on_load_error(app: &mut App, d: &Value) {
+    let (w, i) = (d["w"].as_u64().unwrap_or(0) as u32, d["i"].as_u64().unwrap_or(0) as u32);
+    let code = d["code"].as_i64().unwrap_or(0);
+    let url = d["url"].as_str().unwrap_or("").to_string();
+    // A certificate error (-200…-299) already shows its own page.
+    if code == ERR_ABORTED || (-299..=-200).contains(&code) || assets::is_internal(&url) {
+        return;
+    }
+    if !app.windows.get(&w).map(|x| x.tabs.contains_key(&i)).unwrap_or(false) {
+        return;
+    }
+    let error = d["error"].as_str().unwrap_or("").to_string();
+    log::info!("tabs: {error} ({code}) loading {}", host_of(&url));
+    let page = page_url(ERROR_PAGE, &[("url", url.clone()), ("code", code.to_string()), ("desc", error)]);
+    show_interstitial(app, w, i, page, &url);
+    // A captive portal may have intercepted it.
+    if url.starts_with("http") {
+        crate::features::links::captive_check(app, 0);
+    }
+}
+
 // ── Certificates ─────────────────────────────────────────────────────────────
 
 fn on_cert_error(app: &mut App, d: &Value) {
@@ -425,6 +456,7 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
                 }
             }
             "cert-error" => on_cert_error(app, d),
+            "load-error" => on_load_error(app, d),
             _ => {}
         },
         UserEvent::ProcessFailed(ViewKey::Tab(w, i)) => on_crash(app, *w, *i),
@@ -496,6 +528,9 @@ mod tests {
     fn interstitials_show_the_page_they_stand_in_for() {
         let crash = page_url(CRASHED_PAGE, &[("url", "https://a.test/p?q=1&r=2".into()), ("reason", "crashed".into())]);
         assert_eq!(shown_url(&crash).as_deref(), Some("https://a.test/p?q=1&r=2"));
+        let failed = page_url(ERROR_PAGE, &[("url", "http://127.0.0.1:9/".into()), ("code", "-102".into()), ("desc", "ERR_CONNECTION_REFUSED".into())]);
+        assert_eq!(shown_url(&failed).as_deref(), Some("http://127.0.0.1:9/"));
+
         let cert = page_url(CERT_PAGE, &[("url", "https://b.test/".into())]);
         assert_eq!(shown_url(&cert).as_deref(), Some("https://b.test/"));
         assert_eq!(shown_url(&page_url(CRASHED_PAGE, &[("url", String::new())])), None);

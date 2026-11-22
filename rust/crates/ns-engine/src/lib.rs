@@ -17,7 +17,12 @@
 //! - **The bridge and the view's preload** are run by the renderer in every
 //!   main frame before page scripts (`on_context_created`).
 //! - **Profiles**: each named profile is its own on-disk request context;
-//!   `None` is the default one; private views get an in-memory context.
+//!   `None` is the default one; private views get an in-memory context
+//!   (one per private session name — see [`ViewOpts::profile`]).
+//! - **Page popups** (`window.open` with a popup's features) open in a small
+//!   framed window of their own (`webpopup.rs`) on the opener's context, so
+//!   `window.opener`, `postMessage` and `window.close()` work; every other
+//!   new window is [`Event::NewWindow`] for the shell.
 //!
 //! Threading: CEF calls back on its UI thread. Callbacks queue events and a
 //! posted task hands them to the [`Host`] one at a time, so the shell is
@@ -32,9 +37,11 @@ mod popup;
 mod spell;
 mod views;
 mod watchdog;
+mod webpopup;
 
 pub use corners::{page_corners_shown, set_page_corners, CardCorners};
 pub use popup::{close_popup, create_popup, popup_active, popup_handle, window_active};
+pub use webpopup::page_popups;
 
 use std::{cell::RefCell, collections::VecDeque, path::PathBuf, sync::Arc};
 
@@ -48,7 +55,7 @@ pub use views::{
     activate_window, close_window, create_view, create_window, destroy_view, dev_tools, devtools_method, eval, eval_with_gesture,
     eval_with_result, find, focus, go_back, go_forward, is_fullscreen, is_maximized, load_url, maximize_toggle, minimize, move_view, native_handle,
     print, raise, raise_window, reload, scale_factor, set_bounds, set_clip, set_fullscreen, set_icon_png, set_muted, set_title, set_visible, set_window_bounds, set_zoom, start_download, stop,
-    stop_finding, view_bounds, view_url, window_origin, window_size,
+    stop_finding, view_bounds, view_url, window_origin, window_size, window_title, forget_private, private_sessions,
 };
 
 /// A browser window.
@@ -87,6 +94,8 @@ pub struct ViewOpts {
     /// Preload source run in the page before its own scripts (after the bridge).
     pub preload: String,
     /// Named profile (its own cookies and storage); `None` = the default.
+    /// For a private view it names the in-memory session instead (each name
+    /// its own, until [`forget_private`]; `None` = one shared session).
     pub profile: Option<String>,
     /// In-memory profile that leaves nothing behind.
     pub private: bool,
@@ -123,6 +132,17 @@ pub struct Key {
     pub vk: u32,
 }
 
+/// Where the page asked a new window to open (the link's modifiers).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenAs {
+    /// A plain `target=_blank` / `window.open` (or Ctrl+Shift+click).
+    ForegroundTab,
+    /// Ctrl+click or middle-click.
+    BackgroundTab,
+    /// Shift+click.
+    Window,
+}
+
 /// What the engine tells the shell.
 pub enum Event {
     /// CEF is up; windows can be made.
@@ -140,8 +160,16 @@ pub enum Event {
     /// (Not sent by the engine — CEF's audio hook captures sound instead of
     /// playing it; pages report it themselves.)
     Audio(ViewId, bool),
-    /// The page asked for a new window / tab.
-    NewWindow(ViewId, String),
+    /// The page asked for a new window / tab. (Popups with a popup's
+    /// features open in the engine's own popup window instead; a link
+    /// opened from one comes from its opener.)
+    NewWindow(ViewId, String, OpenAs),
+    /// A main-frame load failed (`code` is Chromium's net error, e.g. -105;
+    /// `error` its name, e.g. `ERR_NAME_NOT_RESOLVED`).
+    LoadError { view: ViewId, code: i32, error: String, url: String },
+    /// The app was launched again with the same data directory: the second
+    /// launch's command line (without the program), handed to this one.
+    Relaunch(Vec<String>),
     /// A key before the page sees it. Answer with [`set_key_handled`] while
     /// handling this event to stop the page from getting it.
     Key(ViewId, Key),
