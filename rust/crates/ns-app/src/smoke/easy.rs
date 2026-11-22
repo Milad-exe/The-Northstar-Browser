@@ -6,7 +6,7 @@ use std::cell::RefCell;
 
 use serde_json::{json, Value};
 
-use super::{call, finish, probe, probe_value, schedule, Smoke};
+use super::{call, probe, probe_value, schedule, Smoke};
 use crate::{
     app::{App, Target},
     event::UserEvent,
@@ -144,7 +144,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let tab = RUN.with(|r| r.borrow().tab_view);
             let target_view = features::tools::menubar::edit_target(app, w);
             smoke.check("and the page once it has the focus again", tab.is_some() && target_view == tab, format!("{target_view:?} {tab:?}"));
-            return finish(smoke);
+            schedule(app, super::pages::FIRST, 300);
         }
         _ => return Some(1),
     }

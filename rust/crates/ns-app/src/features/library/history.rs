@@ -73,6 +73,25 @@ pub fn titled(app: &mut App, w: u32, i: u32, title: &str) {
     app.state.store.history_for(&space).update_title(&url, title, None);
 }
 
+/// A page popup committed an address or named its page: recorded as the
+/// tab that opened it would be (never from a private tab).
+pub fn popup_visit(app: &mut App, d: &Value) {
+    let (w, i) = (d["w"].as_u64().unwrap_or(0) as u32, d["i"].as_u64().unwrap_or(0) as u32);
+    let Some(space) = recording_space(app, w, i) else { return };
+    let url = d["url"].as_str().unwrap_or("");
+    if !is_recordable(url) {
+        return;
+    }
+    let history = app.state.store.history_for(&space);
+    match d["title"].as_str() {
+        Some(t) if !t.trim().is_empty() => {
+            history.update_title(url, t, None);
+        }
+        Some(_) => {}
+        None => history.add(url, "", None, None),
+    }
+}
+
 /// The tab's Space, or `None` when nothing may be recorded for it.
 fn recording_space(app: &App, w: u32, i: u32) -> Option<String> {
     let win = app.windows.get(&w)?;

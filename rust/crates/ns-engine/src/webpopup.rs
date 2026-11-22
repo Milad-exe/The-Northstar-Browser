@@ -9,13 +9,19 @@
 //! page: it shows the page's origin and follows navigation, and the page's
 //! own title is ignored (a popup must not be able to call itself
 //! "Sign in — <bank>" from elsewhere). The shell never sees a popup; a link
-//! it opens comes from the tab that opened it ([`root_of`]).
+//! it opens comes from the tab that opened it ([`root_of`]), and its visits
+//! are reported for history in that tab's name ([`Event::PopupVisit`]).
+//!
+//! Browser keys that make sense without chrome work in it ([`action`]):
+//! close, reload, back/forward, print. On Windows its system menu (Alt+Space
+//! or a right-click on the title bar) has "Copy address". Popups close when
+//! the browser quits: they belong to their opener's page, which goes too.
 
 use std::{cell::RefCell, collections::HashMap};
 
 use cef::*;
 
-use crate::{ViewId, WinId};
+use crate::{Event, Key, ViewId, WinId};
 
 /// Electron's default window size, for a popup that names none.
 const DEFAULT_SIZE: (i32, i32) = (800, 600);
@@ -32,12 +38,16 @@ struct Pending {
 struct Open {
     /// The view (a tab) at the root of its chain of openers.
     root: ViewId,
-    script: String,
+    /// Its opener's scripts: (main frame, every frame).
+    script: (String, String),
     window: Option<Window>,
     /// A popup from a page in a native child window is itself a native
     /// top-level window (Windows; see crate::native): its handle.
     hwnd: Option<usize>,
     title: String,
+    /// The page's address now (the title bar shows its origin).
+    url: String,
+    browser: Option<Browser>,
 }
 
 thread_local! {
@@ -67,7 +77,7 @@ pub(crate) fn root_of(id: ViewId) -> ViewId {
     OPEN.with(|o| o.borrow().get(&id).map(|p| p.root)).unwrap_or(id)
 }
 
-pub(crate) fn script_of(id: ViewId) -> Option<String> {
+pub(crate) fn script_of(id: ViewId) -> Option<(String, String)> {
     OPEN.with(|o| o.borrow().get(&id).map(|p| p.script.clone()))
 }
 
@@ -78,7 +88,7 @@ pub(crate) fn pending(opener: ViewId, popup_id: i32, url: &str, features: Option
     let f = features.cloned().unwrap_or_default();
     let size = (if f.width_set != 0 { f.width.max(100) } else { DEFAULT_SIZE.0 }, if f.height_set != 0 { f.height.max(100) } else { DEFAULT_SIZE.1 });
     let at = (f.x_set != 0 && f.y_set != 0).then_some((f.x, f.y));
-    let open = Open { root: root_of(opener), script: crate::views::script_of(opener).unwrap_or_default(), window: None, hwnd: None, title: title_for(url) };
+    let open = Open { root: root_of(opener), script: crate::views::script_of(opener).unwrap_or_default(), window: None, hwnd: None, title: title_for(url), url: url.to_string(), browser: None };
     OPEN.with(|o| o.borrow_mut().insert(id, open));
     PENDING.with(|p| p.borrow_mut().push(Pending { opener, popup_id, id, size, at }));
     log::debug!("engine: page popup {} from view {} ({url})", id.0, opener.0);
@@ -189,6 +199,82 @@ pub(crate) fn native_created(id: ViewId, b: &Browser) {
     if let Some(t) = title {
         set_native_title(top.0 as usize, &t);
     }
+    sysmenu::add(top.0 as usize, id);
+}
+
+/// "Copy address" in a native popup's system menu: the window has no
+/// address bar to copy from. CEF owns the window, so its procedure is
+/// wrapped to catch the one command.
+#[cfg(windows)]
+mod sysmenu {
+    use std::{cell::RefCell, collections::HashMap};
+
+    use windows::{
+        core::w,
+        Win32::{
+            Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+            UI::WindowsAndMessaging::{AppendMenuW, CallWindowProcW, DefWindowProcW, GetSystemMenu, SetWindowLongPtrW, GWLP_WNDPROC, MF_SEPARATOR, MF_STRING, WM_NCDESTROY, WM_SYSCOMMAND, WNDPROC},
+        },
+    };
+
+    use crate::{Event, ViewId};
+
+    /// A system command id: below 0xF000 and a multiple of 16.
+    const COPY: usize = 0x4E50;
+
+    thread_local! {
+        /// Popup window → (its own procedure, its view).
+        static WRAPPED: RefCell<HashMap<usize, (isize, ViewId)>> = RefCell::new(HashMap::new());
+    }
+
+    pub(super) fn add(h: usize, id: ViewId) {
+        let hwnd = HWND(h as _);
+        // SAFETY: a live top-level window of this thread; its procedure is
+        // restored when it is destroyed.
+        unsafe {
+            let menu = GetSystemMenu(hwnd, false);
+            if menu.is_invalid() {
+                log::warn!("engine: page popup {} has no system menu", id.0);
+                return;
+            }
+            if let Err(e) = AppendMenuW(menu, MF_SEPARATOR, 0, None).and_then(|_| AppendMenuW(menu, MF_STRING, COPY, w!("Copy address"))) {
+                log::warn!("engine: page popup menu: {e}");
+                return;
+            }
+            let old = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, proc as usize as isize);
+            WRAPPED.with(|m| m.borrow_mut().insert(h, (old, id)));
+        }
+    }
+
+    unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        let Some((old, id)) = WRAPPED.with(|m| m.borrow().get(&(h.0 as usize)).copied()) else {
+            // SAFETY: the default procedure, for a window no longer wrapped.
+            return unsafe { DefWindowProcW(h, msg, wp, lp) };
+        };
+        if msg == WM_SYSCOMMAND && wp.0 & 0xFFF0 == COPY {
+            match super::url_of(id) {
+                Some(url) => crate::emit(Event::CopyText(url)),
+                None => log::warn!("engine: page popup {} has no address to copy", id.0),
+            }
+            return LRESULT(0);
+        }
+        if msg == WM_NCDESTROY {
+            WRAPPED.with(|m| m.borrow_mut().remove(&(h.0 as usize)));
+            // SAFETY: putting back the procedure this window had.
+            unsafe { SetWindowLongPtrW(h, GWLP_WNDPROC, old) };
+        }
+        // SAFETY: `old` is the window's own procedure, read from it in `add`.
+        unsafe {
+            let old: WNDPROC = std::mem::transmute::<isize, WNDPROC>(old);
+            CallWindowProcW(old, h, msg, wp, lp)
+        }
+    }
+}
+
+/// The address popup `id` shows.
+#[cfg(windows)]
+fn url_of(id: ViewId) -> Option<String> {
+    OPEN.with(|o| o.borrow().get(&id).map(|p| p.url.clone()))
 }
 
 #[cfg(windows)]
@@ -206,14 +292,16 @@ pub(crate) fn closed(id: ViewId) {
 /// Its page navigated: the title bar follows.
 pub(crate) fn retitle(id: ViewId, url: &str) {
     let title = title_for(url);
-    let Some((window, hwnd)) = OPEN.with(|o| {
+    let Some((window, hwnd, root)) = OPEN.with(|o| {
         let mut o = o.borrow_mut();
         let p = o.get_mut(&id)?;
         p.title = title.clone();
-        Some((p.window.clone(), p.hwnd))
+        p.url = url.to_string();
+        Some((p.window.clone(), p.hwnd, p.root))
     }) else {
         return;
     };
+    crate::emit(Event::PopupVisit { opener: root, url: url.to_string(), title: None });
     if let Some(w) = window {
         w.set_title(Some(&CefString::from(title.as_str())));
     }
@@ -223,6 +311,85 @@ pub(crate) fn retitle(id: ViewId, url: &str) {
     }
     #[cfg(not(windows))]
     let _ = hwnd;
+}
+
+/// Its page named itself: the title bar ignores it, history learns it.
+pub(crate) fn titled(id: ViewId, title: &str) {
+    let Some((root, url)) = OPEN.with(|o| o.borrow().get(&id).map(|p| (p.root, p.url.clone()))) else { return };
+    crate::emit(Event::PopupVisit { opener: root, url, title: Some(title.to_string()) });
+}
+
+/// Its browser exists (either kind of popup).
+pub(crate) fn browser_created(id: ViewId, b: &Browser) {
+    OPEN.with(|o| {
+        if let Some(p) = o.borrow_mut().get_mut(&id) {
+            p.browser = Some(b.clone());
+        }
+    });
+}
+
+/// What a browser key does in a page popup: what makes sense in a window
+/// with no tabs and no toolbar (the shell's table, shortcuts.rs, has the rest).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    Close,
+    Reload,
+    HardReload,
+    Back,
+    Forward,
+    Print,
+}
+
+fn action(k: &Key) -> Option<Action> {
+    const VK_LEFT: u32 = 0x25;
+    const VK_RIGHT: u32 = 0x27;
+    const VK_F4: u32 = 0x73;
+    const VK_F5: u32 = 0x74;
+    const W: u32 = b'W' as u32;
+    const R: u32 = b'R' as u32;
+    const P: u32 = b'P' as u32;
+    Some(match (k.ctrl, k.shift, k.alt, k.vk) {
+        (true, _, false, W) | (true, false, false, VK_F4) => Action::Close,
+        (true, false, false, R) | (false, false, false, VK_F5) => Action::Reload,
+        (true, true, false, R) | (true, false, false, VK_F5) | (false, true, false, VK_F5) => Action::HardReload,
+        (false, false, true, VK_LEFT) => Action::Back,
+        (false, false, true, VK_RIGHT) => Action::Forward,
+        (true, false, false, P) => Action::Print,
+        _ => return None,
+    })
+}
+
+/// A key in popup `id` before its page sees it: true when it was a browser
+/// key (and was done).
+pub(crate) fn key(id: ViewId, k: &Key) -> bool {
+    let Some(a) = action(k) else { return false };
+    let Some((b, window)) = OPEN.with(|o| o.borrow().get(&id).and_then(|p| Some((p.browser.clone()?, p.window.clone())))) else { return false };
+    log::debug!("engine: page popup {} key {a:?}", id.0);
+    match a {
+        // Through the page's unload handlers, as its close box does.
+        Action::Close => match (window, b.host()) {
+            (Some(w), _) => w.close(),
+            (None, Some(h)) => h.close_browser(0),
+            (None, None) => log::warn!("engine: page popup {} has no host to close", id.0),
+        },
+        Action::Reload => b.reload(),
+        Action::HardReload => b.reload_ignore_cache(),
+        Action::Back => b.go_back(),
+        Action::Forward => b.go_forward(),
+        Action::Print => match b.host() {
+            Some(h) => h.print(),
+            None => log::warn!("engine: page popup {} has no host to print", id.0),
+        },
+    }
+    true
+}
+
+/// A key for the popup opened from `opener` (the smoke run's stand-in for
+/// typing into it), handled as [`key`] would. False when there is no such
+/// popup or the key is not one of a popup's browser keys.
+pub fn page_popup_key(opener: ViewId, k: Key) -> bool {
+    let id = OPEN.with(|o| o.borrow().iter().find(|(_, p)| p.root == opener && p.browser.is_some()).map(|(id, _)| *id));
+    id.is_some_and(|id| key(id, &k))
 }
 
 /// Close every page popup (the browser is quitting).
@@ -338,5 +505,23 @@ mod tests {
         assert!(super::refused_scheme(" DATA:text/html,x"));
         assert!(!super::refused_scheme("https://example.com/data:x"));
         assert!(!super::refused_scheme(""));
+    }
+
+    #[test]
+    fn popup_keys() {
+        use super::{action, Action};
+        let k = |ctrl, shift, alt, vk: u32| crate::Key { ctrl, shift, alt, vk };
+        assert_eq!(action(&k(true, false, false, b'W' as u32)), Some(Action::Close));
+        assert_eq!(action(&k(true, true, false, b'W' as u32)), Some(Action::Close));
+        assert_eq!(action(&k(true, false, false, 0x73)), Some(Action::Close));
+        assert_eq!(action(&k(true, false, false, b'R' as u32)), Some(Action::Reload));
+        assert_eq!(action(&k(false, false, false, 0x74)), Some(Action::Reload));
+        assert_eq!(action(&k(true, true, false, b'R' as u32)), Some(Action::HardReload));
+        assert_eq!(action(&k(false, false, true, 0x25)), Some(Action::Back));
+        assert_eq!(action(&k(true, false, false, b'P' as u32)), Some(Action::Print));
+        // Tab and window keys mean nothing in a popup; the page keeps them.
+        assert_eq!(action(&k(true, false, false, b'T' as u32)), None);
+        assert_eq!(action(&k(true, false, false, b'L' as u32)), None);
+        assert_eq!(action(&k(false, false, false, b'W' as u32)), None);
     }
 }

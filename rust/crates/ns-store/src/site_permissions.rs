@@ -139,6 +139,20 @@ impl SitePermissions {
         }
     }
 
+    /// Every stored decision: (origin, name, 'allow' | 'block').
+    pub fn decisions(&mut self) -> Vec<(String, String, String)> {
+        self.load();
+        let mut out = Vec::new();
+        for (origin, m) in &self.perms {
+            for (name, v) in m.as_object().into_iter().flatten() {
+                if let Some(v) = v.as_str().filter(|v| *v == "allow" || *v == "block") {
+                    out.push((origin.clone(), name.clone(), v.to_string()));
+                }
+            }
+        }
+        out
+    }
+
     pub fn list(&mut self, origin: &str) -> Vec<PermissionRow> {
         MANAGED
             .iter()
@@ -203,6 +217,7 @@ mod tests {
         assert_eq!(l[1].state, "allow");
         let mut p2 = SitePermissions::new(d.path(), c.clone());
         assert_eq!(p2.state("https://a", "camera"), "allow");
+        assert_eq!(p2.decisions(), vec![("https://a".to_string(), "camera".to_string(), "allow".to_string())]);
         p.set("https://a", "camera", "ask");
         assert!(p.perms.is_empty(), "empty origin entries are dropped");
         assert_eq!(seen.lock().unwrap().len(), 2);

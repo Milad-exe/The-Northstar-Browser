@@ -72,6 +72,7 @@ pub fn on_event(app: &mut App, target: &Target, ev: &UserEvent) {
             "favicon" => favicons::fetched(app, data),
             "drag-poll" => dropdown::drag_poll(app, data),
             "drag-timeout" => dropdown::drag_timeout(app),
+            "popup-visit" => history::popup_visit(app, data),
             other => log::debug!("library: unknown feature event {other}"),
         },
         _ => {}

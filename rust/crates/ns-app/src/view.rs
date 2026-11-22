@@ -52,6 +52,10 @@ thread_local! {
     static DL_SEEN: RefCell<HashMap<u32, (Instant, ne::DownloadState)>> = RefCell::new(HashMap::new());
 }
 
+/// The only channels a subframe may use: its page scripts asking whether
+/// cosmetic hiding stays on for its host (bridge::frame_script).
+const FRAME_CHANNELS: &[&str] = &["cosmetic-filter-state"];
+
 pub fn key_of(id: ViewId) -> Option<ViewKey> {
     VIEWS.with(|v| v.borrow().get(&id).map(|r| r.key.clone()))
 }
@@ -83,6 +87,8 @@ pub struct Build<'a> {
     pub url: &'a str,
     pub bounds: Bounds,
     pub preload: String,
+    /// Run in every frame of its pages (ns_engine::ViewOpts::frame_script).
+    pub frame_script: String,
     pub chrome: bool,
     pub page: bool,
     pub private: bool,
@@ -115,6 +121,7 @@ impl WebView {
             placement,
             url: b.url.to_string(),
             preload,
+            frame_script: b.frame_script,
             profile,
             private: b.private,
             visible: b.visible,
@@ -300,6 +307,17 @@ impl WebView {
             }
         });
         true
+    }
+
+    /// Give this page view another key in its window (a glance adopted as
+    /// its tab's page): its events and keys are that tab's from now on.
+    pub fn rekey(&self, key: &ViewKey) {
+        VIEWS.with(|v| {
+            if let Some(r) = v.borrow_mut().get_mut(&self.id) {
+                r.key = key.clone();
+                r.keys = Keys::Shortcuts;
+            }
+        });
     }
 
     pub fn find(&self, text: &str, forward: bool, next: bool) {
@@ -503,10 +521,13 @@ pub fn translate(ev: ne::Event) -> Shell {
             }
             Shell::Nothing
         }
-        E::Ipc { view, kind, channel, args, trusted, token } => {
-            let Some(from) = key_of(view) else {
+        E::Ipc { view, kind, channel, args, trusted, main_frame, token } => {
+            let Some(from) = key_of(view).filter(|_| main_frame || FRAME_CHANNELS.contains(&channel.as_str())) else {
+                if !main_frame {
+                    log::debug!("view: refused {channel} from a subframe");
+                }
                 if kind != ne::IpcKind::Send {
-                    ne::reply(token, Err("unknown sender".into()));
+                    ne::reply(token, Err(if main_frame { "unknown sender" } else { "not from a frame" }.into()));
                 }
                 return Shell::Nothing;
             };
@@ -609,6 +630,17 @@ fn page_event(ev: ne::Event) -> Option<UserEvent> {
             Some(UserEvent::Feature("safety", "load-error".into(), json!({"w": w, "i": i, "code": code, "error": error, "url": url})))
         }
         E::Relaunch(args) => Some(UserEvent::Relaunch(args)),
+        // A page popup's visit counts for the tab that opened it.
+        E::PopupVisit { opener, url, title } => {
+            let (w, i) = tab_of(Some(opener))?;
+            Some(UserEvent::Feature("library", "popup-visit".into(), json!({"w": w, "i": i, "url": url, "title": title})))
+        }
+        E::CopyText(text) => {
+            if !crate::os::clipboard_write(&text) {
+                log::warn!("view: the address was not copied");
+            }
+            None
+        }
         E::Crashed(v) => Some(UserEvent::ProcessFailed(key_of(v)?)),
         E::DownloadStart { view, id, url, suggested, mime: _, total } => {
             let (w, i) = tab_of(view).unwrap_or((0, 0));

@@ -143,9 +143,12 @@ impl App {
                 url,
                 bounds,
                 // The window's theme goes first: the page comes up wearing it.
-                preload: {
-                    let own = if matches!(key, ViewKey::Tab(..)) { bridge::tab_script(o.preload, o.private) } else { bridge::script(o.preload) };
-                    format!("{}\n;\n{own}", crate::features::looks::first_paint(key.window()))
+                preload: format!("{}\n;\n{}", crate::features::looks::first_paint(key.window()), bridge::script(o.preload)),
+                // Tabs and the glance show web pages: every frame runs the page scripts.
+                frame_script: if matches!(key, ViewKey::Tab(..)) || matches!(key, ViewKey::Overlay(_, n) if n == crate::overlays::GLANCE) {
+                    bridge::frame_script(o.private)
+                } else {
+                    String::new()
                 },
                 chrome: o.chrome,
                 page: o.page,

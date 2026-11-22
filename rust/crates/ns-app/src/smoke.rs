@@ -15,6 +15,7 @@ use crate::{
 mod behaviour;
 mod corners;
 mod easy;
+mod pages;
 pub(crate) mod links;
 pub(crate) mod safety;
 mod visual;
@@ -904,6 +905,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         n @ links::FIRST..=links::LAST => return links::step(app, target, smoke, n),
         n @ behaviour::FIRST..=499 => return behaviour::step(app, target, smoke, n),
         n @ easy::FIRST..=easy::LAST => return easy::step(app, target, smoke, n),
+        n @ pages::FIRST..=pages::LAST => return pages::step(app, target, smoke, n),
         n if n >= safety::FIRST => return safety::step(app, target, smoke, n),
         _ => return Some(1),
     }

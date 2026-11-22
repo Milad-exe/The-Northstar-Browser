@@ -44,6 +44,9 @@ struct Nav {
     /// engine can name a page before its history report arrives): (page in
     /// tree form, title), applied once the tree stands on that page.
     title: Option<(String, String)>,
+    /// The tab adopted another view's page (an expanded glance): the next
+    /// native report brings that page's own history into the tree.
+    adopt: bool,
 }
 
 #[derive(Default)]
@@ -69,7 +72,7 @@ pub fn state(app: &App, w: u32, i: u32) -> Option<(bool, bool)> {
 pub fn restore(app: &mut App, w: u32, i: u32, entries: &[(String, Option<String>)], index: usize) {
     let list: Vec<RestoreEntry> = entries.iter().map(|(u, t)| RestoreEntry { url: u.clone(), title: t.clone() }).collect();
     if let Some(tree) = TabHistory::restore(&list, index as i64) {
-        app.ext.nav.tabs.insert((w, i), Nav { tree, native: None, pending: false, title: None });
+        app.ext.nav.tabs.insert((w, i), Nav { tree, native: None, pending: false, title: None, adopt: false });
         send_state(app, w, i);
     }
 }
@@ -104,7 +107,7 @@ pub fn go(app: &mut App, w: u32, i: u32, dir: i32) -> bool {
     // A tab never reported on yet starts its tree at what it shows.
     if !app.ext.nav.tabs.contains_key(&(w, i)) {
         let Some(url) = app.windows.get(&w).and_then(|x| x.tabs.get(&i)).map(|t| t.url.clone()) else { return false };
-        app.ext.nav.tabs.insert((w, i), Nav { tree: TabHistory::new(&url), native: None, pending: false, title: None });
+        app.ext.nav.tabs.insert((w, i), Nav { tree: TabHistory::new(&url), native: None, pending: false, title: None, adopt: false });
     }
     let nav = app.ext.nav.tabs.get_mut(&(w, i)).unwrap();
     let target = if dir < 0 { nav.tree.go_back() } else { nav.tree.go_forward() };
@@ -221,9 +224,19 @@ fn reconcile(app: &mut App, d: &Value) {
         urls: d["urls"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default(),
         idx: d["idx"].as_u64().unwrap_or(0) as usize,
     };
-    let nav = app.ext.nav.tabs.entry((w, i)).or_insert_with(|| Nav { tree: TabHistory::new(&shown), native: None, pending: false, title: None });
+    let nav = app.ext.nav.tabs.entry((w, i)).or_insert_with(|| Nav { tree: TabHistory::new(&shown), native: None, pending: false, title: None, adopt: false });
     let step = classify(nav.native.as_ref(), &now);
-    if nav.pending {
+    if nav.adopt {
+        // An adopted page: its own steps follow the tab's, up to where it stands.
+        nav.adopt = false;
+        nav.pending = false;
+        for u in &now.urls[..=now.idx.min(now.urls.len() - 1)] {
+            let f = tree_form(u);
+            if f != NEWTAB {
+                nav.tree.add_entry(&f, false);
+            }
+        }
+    } else if nav.pending {
         // Our own step or load; a redirect on the way is the same entry.
         nav.pending = false;
         if nav.tree.current_url() != shown && shown != NEWTAB {
@@ -261,6 +274,16 @@ fn reconcile(app: &mut App, d: &Value) {
     send_state(app, w, i);
 }
 
+/// Tab `i` took over another view's page (reading::promote_glance); `prev`
+/// is the address it showed before. That page's history joins the tree once
+/// the engine reports it.
+pub fn adopt(app: &mut App, w: u32, i: u32, prev: &str) {
+    let nav = app.ext.nav.tabs.entry((w, i)).or_insert_with(|| Nav { tree: TabHistory::new(prev), native: None, pending: false, title: None, adopt: false });
+    nav.native = None;
+    nav.adopt = true;
+    query_native(app, w, i);
+}
+
 /// Middle-click Back/Forward: that entry in a new background tab right after
 /// this one, carrying a copy of this tab's history standing on it.
 fn open_in_new_tab(app: &mut App, w: u32, i: u32, which: &str) {
@@ -269,7 +292,7 @@ fn open_in_new_tab(app: &mut App, w: u32, i: u32, which: &str) {
     let target = if which == "back" { tree.go_back() } else { tree.go_forward() };
     let Some(target) = target.filter(|t| t != NEWTAB) else { return };
     if let Some(n) = app.create_tab(w, &target, TabOpts { opener: Some(i), ..Default::default() }) {
-        app.ext.nav.tabs.insert((w, n), Nav { tree, native: None, pending: true, title: None });
+        app.ext.nav.tabs.insert((w, n), Nav { tree, native: None, pending: true, title: None, adopt: false });
         send_state(app, w, n);
     }
 }
