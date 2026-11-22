@@ -95,18 +95,18 @@ passes on Windows:
 | E2 | CEF backend | **done** — Views windows (frameless, native drag regions, minimum size, icon), the chrome / page-layer / overlay placements, `northstar://` (display-isolated) pages, IPC on its own `nsipc://` scheme with parked replies (cancel-safe), trust by the requesting frame's URL, bridge + preload injection, per-profile and private request contexts (views wait for a new profile's context to initialize), commands and DevTools calls queued until a view's browser exists, downloads, permission prompts, context menus (our overlay; edit commands run on the frame), find, the request filter (`on_before_resource_load` → ns-shield), navigation filters, crash events, certificate errors (held for the shell), a hung-page watchdog, a cross-thread wake for the shell, extensions loaded at startup with every other one switched off. Views close by leaving the hierarchy (never `CloseBrowser`, which closes the containing widget — for a tab, the shared page layer); quitting waits for every browser to close. `cargo run -p ns-engine --example layers` checks the view layers under churn |
 | E3 | Shell port | **done** — `ns-app` runs on `ns-engine`; wry, tao and WebView2 are gone. `view.rs` is the boundary (the `WebView` / `Window` handles the shell holds, and the translation of engine events into the shell's own events); feature areas are unchanged above it. The smoke run passes on CEF (102 checks); `cef-dev.ps1 -Test -Smoke` builds, unit-tests and runs it |
 | E4 | OS services | everything still Windows-only gets a per-OS path: the store key (DPAPI → macOS Keychain / Secret Service), browser-import locations, the real-cursor polls (peek, sidebar drag), window capture for the smoke run |
-| E5 | Packaging | per-OS bundles (`bundle-cef-app`: Windows exe + runtime, macOS `.app` with helpers, Linux tree), signed where the OS needs it; the updater's release assets per OS |
+| E5 | Packaging | Windows **done**: `package.ps1` builds the portable folder, the updater's zip (+ SHA-256) and `Northstar-Setup-x64.exe` (`crates/ns-setup`: the zip appended to a small setup program; per-user install into `%LOCALAPPDATA%\Programs\Northstar` with no administrator prompt, a Start menu shortcut, an Apps & features entry with `uninstall.exe`, and the browser's registration — ProgID, `StartMenuInternet` capabilities and `RegisteredApplications` — so Windows offers it as a default browser; `--silent`; the uninstaller keeps the profile unless asked). Not yet: code signing (SmartScreen warns on an unsigned installer), a progress window (setup asks, unpacks silently, then starts the browser), macOS `.app`/`.dmg` with helpers, Linux tree/AppImage, and the updater swapping CEF's runtime files |
 
 ## What is rebuilt, what is reused
 
 | Layer | Electron build | Native build |
 |---|---|---|
-| Process/windowing | `main.js`, `features/window-manager.js` | `ns-app` (tao event loop, one native window per browser window) |
-| Page/overlay views | `WebContentsView` | wry child webviews (one HWND each), z-ordered by the host |
+| Process/windowing | `main.js`, `features/window-manager.js` | `ns-app` on `ns-engine` (CEF's message loop; one frameless Views window per browser window) |
+| Page/overlay views | `WebContentsView` | CEF browser views: the chrome, tabs in the window's page layer, and overlays as rounded popup windows |
 | Main-process logic (`features/`, `ipc/`) | JavaScript | Rust crates below |
 | IPC | `ipcMain` / `ipcRenderer` | `nsipc` custom protocol: async `fetch` for send/invoke, synchronous XHR for `sendSync`, `evaluate_script` for host→page events |
 | Preloads (`preload/*.js`) | Electron preload | **Reused unmodified**, run inside a wrapper that supplies a shim `require('electron')` (`ns-app/assets/bridge.js`) |
-| Chrome UI + overlays (`renderer/`) | HTML/CSS/JS over `file://` | **Reused**, served from `http://northstar.localhost/` by a custom protocol |
+| Chrome UI + overlays (`renderer/`) | HTML/CSS/JS over `file://` | **Reused**, served from `northstar://app/` by the engine's scheme handler |
 
 The chrome UI is web content in both builds; rewriting 25k lines of working,
 themed HTML/CSS into a native toolkit would discard the product's look for no
@@ -122,6 +122,7 @@ user benefit. Everything that Electron's main process did is Rust.
 | `ns-shield` | Privacy: ad/tracker blocking (Brave `adblock` engine), HTTPS upgrade, tracking-parameter stripping | — |
 | `ns-engine` | The engine: CEF behind a small interface — windows, views and their placements, page commands, IPC, downloads, permissions, menus, find, request and navigation filters, DevTools calls, and an event stream | `cef` |
 | `ns-app` | The `northstar` binary: windows, tab/overlay views, IPC router, shortcuts, feature areas — on `ns-engine` | all of the above |
+| `ns-setup` | The Windows installer (`northstar-setup.exe`): unpacks the appended package, shortcut, uninstall entry, browser registration | `zip`, `windows` |
 | `ns-cef-spike` | The CEF spike: Views window, overlays, `northstar://` scheme, bridge injection, IPC round trips | `cef` |
 
 ## Milestones
