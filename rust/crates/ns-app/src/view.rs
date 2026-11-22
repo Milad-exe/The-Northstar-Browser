@@ -302,6 +302,17 @@ impl WebView {
         true
     }
 
+    /// Give this page view another key in its window (a glance adopted as
+    /// its tab's page): its events and keys are that tab's from now on.
+    pub fn rekey(&self, key: &ViewKey) {
+        VIEWS.with(|v| {
+            if let Some(r) = v.borrow_mut().get_mut(&self.id) {
+                r.key = key.clone();
+                r.keys = Keys::Shortcuts;
+            }
+        });
+    }
+
     pub fn find(&self, text: &str, forward: bool, next: bool) {
         ne::find(self.id, text, forward, next);
     }

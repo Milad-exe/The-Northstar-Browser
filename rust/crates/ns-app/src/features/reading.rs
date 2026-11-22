@@ -6,11 +6,10 @@
 //! a dim backdrop (a press on it dismisses; views draw opaque, so it shows a
 //! dimmed snapshot of the tab rather than the live page), the preview page itself (a web
 //! page on the active tab's profile, never themed) and a header strip with
-//! "expand" and "close". Esc closes, Ctrl+Enter expands. Expanding loads the
-//! preview's current URL into the tab it was opened over, so Back returns to
-//! where the glance started. (Electron adopts the preview's view instead;
-//! here a tab's view belongs to its tab, so the page loads again, usually
-//! from cache.)
+//! "expand" and "close". Esc closes, Ctrl+Enter expands. Expanding adopts
+//! the preview as the tab's own page, as Electron did: its view becomes the
+//! tab's (the page, scroll and form state survive) and its history joins the
+//! tab's, so Back returns to where the glance started.
 //!
 //! **Reader view** runs a readability probe on every web page load and lights
 //! the toolbar button for pages that look like articles. Toggling extracts
@@ -52,6 +51,9 @@ struct Reader {
 pub struct State {
     /// Window → the URL its open glance was started with.
     glance: HashMap<u32, String>,
+    /// Window → its glance page's last title and favicon, for the tab that
+    /// adopts it (the page reports them once, while still a glance).
+    meta: HashMap<u32, (Option<String>, Option<String>)>,
     /// (window, tab) → the tab is showing reader view.
     reader: HashMap<(u32, u32), Reader>,
     /// (window, tab) → the last load looked like an article.
@@ -117,10 +119,11 @@ pub fn open_glance(app: &mut App, w: u32, url: &str) {
     close_glance(app, w);
     let Some(win) = app.windows.get(&w) else { return };
     // Same profile and privacy as the tab it floats over.
+    // A private tab's own session, so the page can become the tab's.
     let (private, ws, own) = win
         .active
         .and_then(|a| win.tabs.get(&a))
-        .map(|t| (t.private, t.workspace.clone(), t.profile.clone()))
+        .map(|t| (t.private, t.workspace.clone(), t.session.as_ref().map(|s| s.name().to_string()).or_else(|| t.profile.clone())))
         .unwrap_or((win.private, win.workspace.clone(), None));
     let profile = own.or_else(|| app.space_profile.as_ref().and_then(|f| f(&ws)));
     let key = ViewKey::Overlay(w, GLANCE.into());
@@ -212,10 +215,15 @@ fn show_backdrop(win: &crate::window::BrowserWindow) {
 
 /// Tear the preview down and hide its furniture. Returns whether one was open.
 pub fn close_glance(app: &mut App, w: u32) -> bool {
+    take_glance(app, w).is_some()
+}
+
+/// Take the preview's view out of the window and hide its furniture.
+fn take_glance(app: &mut App, w: u32) -> Option<crate::view::WebView> {
     app.ext.reading.glance.remove(&w);
-    let Some(win) = app.windows.get_mut(&w) else { return false };
-    let Some(view) = win.overlays.remove(GLANCE) else { return false };
-    drop(view);
+    app.ext.reading.meta.remove(&w);
+    let win = app.windows.get_mut(&w)?;
+    let view = win.overlays.remove(GLANCE)?.view;
     GLANCE_GEN.with(|g| g.set(g.get() + 1));
     for n in [GLANCE_BAR, GLANCE_BACKDROP] {
         if let Some(o) = win.overlays.get_mut(n) {
@@ -230,11 +238,12 @@ pub fn close_glance(app: &mut App, w: u32) -> bool {
     if let Some(v) = win.active.and_then(|a| win.tabs.get(&a)).and_then(|t| t.view.as_ref()) {
         let _ = v.focus();
     }
-    true
+    Some(view)
 }
 
 /// Expand: the previewed page takes over the tab it was opened over — at
-/// whatever URL it ended up on (it may have redirected).
+/// whatever URL it ended up on (it may have redirected). A web page is
+/// adopted as it stands; anything else (an error) loads in the tab.
 pub fn promote_glance(app: &mut App, w: u32) {
     let live = app
         .windows
@@ -242,19 +251,48 @@ pub fn promote_glance(app: &mut App, w: u32) {
         .and_then(|x| x.overlays.get(GLANCE))
         .and_then(|o| o.view.url().ok())
         .filter(|u| is_web(u));
-    let url = live.or_else(|| app.ext.reading.glance.get(&w).cloned());
-    close_glance(app, w);
+    let url = live.clone().or_else(|| app.ext.reading.glance.get(&w).cloned());
+    let meta = app.ext.reading.meta.get(&w).cloned().unwrap_or_default();
+    let view = take_glance(app, w);
     let Some(url) = url else { return };
-    match app.windows.get(&w).and_then(|x| x.active) {
-        Some(a) => {
+    match (app.windows.get(&w).and_then(|x| x.active), view.filter(|_| live.is_some())) {
+        (Some(a), Some(view)) => adopt(app, w, a, view, &url, meta),
+        (Some(a), None) => {
             app.load_in_tab(w, a, &url);
             if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&a)).and_then(|t| t.view.as_ref()) {
                 let _ = v.focus();
             }
         }
-        None => {
+        (None, _) => {
             app.create_tab(w, &url, TabOpts { active: true, ..Default::default() });
         }
+    }
+}
+
+/// Make the glance's view tab `a`'s own: re-keyed, placed where the tab's
+/// page was (that page goes), its history added to the tab's.
+fn adopt(app: &mut App, w: u32, a: u32, view: crate::view::WebView, url: &str, (title, favicon): (Option<String>, Option<String>)) {
+    let key = ViewKey::Tab(w, a);
+    view.rekey(&key);
+    let Some(win) = app.windows.get_mut(&w) else { return };
+    let Some(tab) = win.tabs.get_mut(&a) else { return };
+    let prev = std::mem::replace(&mut tab.url, url.to_string());
+    let old = tab.view.replace(view);
+    tab.title = title.unwrap_or_default();
+    tab.favicon = favicon;
+    tab.preload = bridge::preload_for_page(url);
+    tab.ui = false;
+    tab.loading = false;
+    drop(old);
+    win.relayout();
+    win.raise_overlays();
+    win.send_tab_update(a);
+    win.send_loading(a);
+    win.sync_title();
+    crate::features::on_view_created(app, &key);
+    crate::features::nav::adopt(app, w, a, &prev);
+    if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&a)).and_then(|t| t.view.as_ref()) {
+        let _ = v.focus();
     }
 }
 
@@ -474,6 +512,12 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
             }
             other => log::debug!("reading: unknown event {other}"),
         },
+        UserEvent::Title(ViewKey::Overlay(w, n), t) if n == GLANCE => {
+            app.ext.reading.meta.entry(*w).or_default().0 = Some(t.clone());
+        }
+        UserEvent::Favicon(ViewKey::Overlay(w, n), f) if n == GLANCE => {
+            app.ext.reading.meta.entry(*w).or_default().1 = Some(f.clone());
+        }
         UserEvent::Shortcut(ViewKey::Overlay(w, n), c) if n == GLANCE => {
             if c.vk == VK_ESCAPE {
                 close_glance(app, *w);
@@ -551,6 +595,7 @@ pub fn after_event(app: &mut App) {
     if s.seen.len() > app.windows.len() {
         s.seen.retain(|w, _| app.windows.contains_key(w));
         s.glance.retain(|w, _| app.windows.contains_key(w));
+        s.meta.retain(|w, _| app.windows.contains_key(w));
         s.reader.retain(|(w, _), _| app.windows.contains_key(w));
         s.readerable.retain(|(w, _), _| app.windows.contains_key(w));
     }
