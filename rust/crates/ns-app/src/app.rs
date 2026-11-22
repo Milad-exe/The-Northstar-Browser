@@ -200,7 +200,6 @@ impl App {
         self.windows.insert(
             id,
             BrowserWindow {
-                id,
                 window,
                 chrome,
                 chrome_ready: false,
@@ -458,7 +457,7 @@ impl App {
         match ev {
             UserEvent::Title(ViewKey::Tab(w, i), title) => self.with_tab(w, i, |t| t.title = title, |win| win.send_tab_update(i)),
             UserEvent::Title(..) => {}
-            UserEvent::LoadStarted(ViewKey::Tab(w, i), _) => self.with_tab(w, i, |t| t.loading = true, |win| win.send_loading(i)),
+            UserEvent::LoadStarted(ViewKey::Tab(w, i)) => self.with_tab(w, i, |t| t.loading = true, |win| win.send_loading(i)),
             UserEvent::LoadFinished(ViewKey::Tab(w, i), _) => self.with_tab(w, i, |t| t.loading = false, |win| win.send_loading(i)),
             UserEvent::LoadFinished(ViewKey::Chrome(w), _) => self.chrome_ready(target, w),
             UserEvent::LoadFinished(ViewKey::Overlay(w, n), _) => self.overlay_loaded(w, &n),

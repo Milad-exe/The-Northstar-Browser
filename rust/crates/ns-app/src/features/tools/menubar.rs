@@ -307,6 +307,16 @@ fn call(app: &mut App, target: &Target, w: u32, channel: &str, args: Vec<Value>,
     }
 }
 
+/// The surface an Edit command acts on: whichever of the window's chrome
+/// and tabs last had the focus (the omnibox included), as Electron's menu
+/// roles did; else the active tab.
+pub fn edit_target(app: &App, w: u32) -> Option<ns_engine::ViewId> {
+    let win = app.windows.get(&w)?;
+    let mut views = vec![win.chrome.id()];
+    views.extend(win.tabs.values().filter_map(|t| t.view.as_ref().map(|v| v.id())));
+    ns_engine::last_focused(&views).or_else(|| win.active.and_then(|a| win.tabs.get(&a)).and_then(|t| t.view.as_ref()).map(|v| v.id()))
+}
+
 fn run(app: &mut App, target: &Target, w: u32, act: Act) {
     match act {
         Act::Action(a) => handlers::run_action(app, target, w, a),
@@ -314,7 +324,7 @@ fn run(app: &mut App, target: &Target, w: u32, act: Act) {
             app.create_tab(w, token, TabOpts { active: true, ..Default::default() });
         }
         Act::Edit(name) => {
-            let view = app.windows.get(&w).and_then(|x| x.active.and_then(|a| x.tabs.get(&a))).and_then(|t| t.view.as_ref()).map(|v| v.id());
+            let view = edit_target(app, w);
             if !view.map(|v| ns_engine::edit_command(v, name)).unwrap_or(false) {
                 log::debug!("menu bar: nothing to {name}");
             }

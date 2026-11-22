@@ -36,7 +36,41 @@ pub fn clipboard_write(text: &str) -> bool {
     false
 }
 
-/// Open a file or folder with its default handler.
+/// A string value under HKEY_CURRENT_USER, `None` when missing.
+#[cfg(windows)]
+fn hkcu_string(key: &str, name: &str) -> Option<String> {
+    use windows::{
+        core::HSTRING,
+        Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ},
+    };
+    let mut buf = vec![0u16; 512];
+    let mut len = (buf.len() * 2) as u32;
+    // SAFETY: the buffer outlives the call and its size is passed in bytes.
+    let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as _), Some(&mut len)) };
+    r.is_ok().then(|| String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]))
+}
+
+/// The ProgId Windows opens https links with (the user's choice in Default
+/// Apps), `None` when none was chosen.
+pub fn https_handler() -> Option<String> {
+    #[cfg(windows)]
+    return hkcu_string(r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice", "ProgId");
+    #[cfg(not(windows))]
+    None
+}
+
+/// Whether the installer listed `app` among Windows' registered browsers.
+pub fn registered_browser(app: &str) -> bool {
+    #[cfg(windows)]
+    return hkcu_string(r"Software\RegisteredApplications", app).is_some();
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        false
+    }
+}
+
+/// Open a file, folder or URI (`ms-settings:…`) with its default handler.
 pub fn open_path(path: &Path) -> bool {
     #[cfg(windows)]
     {

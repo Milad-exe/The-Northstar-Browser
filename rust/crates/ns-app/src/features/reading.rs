@@ -508,7 +508,7 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
                 send_state(app, *w, *i);
             }
         }
-        UserEvent::LoadStarted(ViewKey::Tab(w, i), _) => {
+        UserEvent::LoadStarted(ViewKey::Tab(w, i)) => {
             app.ext.reading.readerable.remove(&(*w, *i));
         }
         UserEvent::LoadFinished(ViewKey::Tab(w, i), url) => {

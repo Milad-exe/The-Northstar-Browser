@@ -89,6 +89,9 @@ thread_local! {
     /// asked to quit once they are all gone.
     static LIVE: Cell<usize> = const { Cell::new(0) };
     static QUIT_PENDING: Cell<bool> = const { Cell::new(false) };
+    /// When each view last took the keyboard focus (a sequence number).
+    static FOCUSED: RefCell<HashMap<ViewId, u64>> = RefCell::new(HashMap::new());
+    static FOCUS_SEQ: Cell<u64> = const { Cell::new(0) };
     /// The app icon last given to a window (page popups wear it too).
     static ICON: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
     /// DevTools-protocol message id → (view, the shell's request id, is eval).
@@ -522,9 +525,7 @@ fn context_for(profile: Option<&str>, private: bool) -> Option<(String, RequestC
     let settings = if private {
         RequestContextSettings::default()
     } else {
-        let root = crate::cef_app::shared().data_dir.join("engine");
-        let safe: String = key.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
-        RequestContextSettings { cache_path: s(&root.join(&safe).to_string_lossy()), persist_session_cookies: 1, ..Default::default() }
+        RequestContextSettings { cache_path: s(&profile_dir(&key).to_string_lossy()), persist_session_cookies: 1, ..Default::default() }
     };
     let mut handler = CtxReady::new(key.clone());
     let ctx = request_context_create_context(Some(&settings), Some(&mut handler))?;
@@ -537,6 +538,22 @@ fn context_for(profile: Option<&str>, private: bool) -> Option<(String, RequestC
     });
     CONTEXTS.with(|m| m.borrow_mut().insert(key.clone(), Ctx { ctx: ctx.clone(), ready: early, waiting: Vec::new() }));
     Some((key, ctx, early))
+}
+
+/// The folder named profile `name` keeps its data in.
+pub fn profile_dir(name: &str) -> std::path::PathBuf {
+    let safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    crate::cef_app::shared().data_dir.join("engine").join(safe)
+}
+
+/// Named profile `name` is going away: drop the shell's hold on its context
+/// so nothing new opens on it, and the engine can let go of its files once
+/// its last view closes. Returns its folder, for the caller to delete.
+pub fn forget_profile(name: &str) -> std::path::PathBuf {
+    if CONTEXTS.with(|c| c.borrow_mut().remove(name)).is_some() {
+        log::debug!("engine: profile {name} forgotten");
+    }
+    profile_dir(name)
 }
 
 fn private_key(name: &str) -> String {
@@ -713,6 +730,7 @@ pub fn destroy_view(id: ViewId) {
     log::debug!("engine: destroy view {}", id.0);
     crate::page::forget_view(id);
     crate::watchdog::reset(id);
+    FOCUSED.with(|f| f.borrow_mut().remove(&id));
     // A browser in a Views layout closes by leaving it: once the view is out
     // of the window and nothing holds it, CEF destroys the browser (no
     // DoClose). CloseBrowser would instead close whatever widget holds it —
@@ -772,6 +790,37 @@ pub(crate) fn visible_pages() -> Vec<ViewId> {
             .map(|(id, _)| *id)
             .collect()
     })
+}
+
+/// Of `views`, the one that last had the keyboard focus (the surface an
+/// Edit menu command is for); `None` when none of them has had it.
+pub fn last_focused(views: &[ViewId]) -> Option<ViewId> {
+    FOCUSED.with(|f| {
+        let f = f.borrow();
+        views.iter().filter_map(|v| f.get(v).map(|s| (*s, *v))).max().map(|(_, v)| v)
+    })
+}
+
+/// Which of `pages` window `h` belongs to (the page's own window or one
+/// inside it).
+#[cfg(windows)]
+pub(crate) fn page_at_hwnd(pages: &[ViewId], h: usize) -> Option<ViewId> {
+    use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::IsChild};
+    pages.iter().copied().find(|v| {
+        // SAFETY: IsChild only reads; either window may be gone (then false).
+        browser_of(*v).and_then(|b| crate::native::browser_hwnd(&b)).is_some_and(|top| top == h || unsafe { IsChild(HWND(top as _), HWND(h as _)) }.as_bool())
+    })
+}
+
+/// Click at (`x`, `y`) of `view`'s page as the user would (input the hang
+/// watch waits on). False when the view has no page.
+pub fn click(view: ViewId, x: i32, y: i32) -> bool {
+    let Some(h) = browser_of(view).and_then(|b| b.host()) else { return false };
+    let e = MouseEvent { x, y, modifiers: 0 };
+    h.send_mouse_click_event(Some(&e), MouseButtonType::LEFT, 0, 1);
+    h.send_mouse_click_event(Some(&e), MouseButtonType::LEFT, 1, 1);
+    crate::watchdog::input(view);
+    true
 }
 
 /// The page layer covers the visible page views; each sits inside it.
@@ -1615,7 +1664,28 @@ wrap_keyboard_handler! {
             }
             let m = e.modifiers;
             let key = Key { ctrl: m & 4 != 0, shift: m & 2 != 0, alt: m & 8 != 0, vk: e.windows_key_code as u32 };
-            crate::deliver_key_now(Event::Key(self.id, key)) as i32
+            let used = crate::deliver_key_now(Event::Key(self.id, key));
+            // A key the page gets is input it must answer (the hang watch).
+            if !used {
+                crate::watchdog::input(self.id);
+            }
+            used as i32
+        }
+    }
+}
+
+wrap_focus_handler! {
+    struct Focus {
+        id: ViewId,
+    }
+
+    impl FocusHandler {
+        fn on_got_focus(&self, _browser: Option<&mut Browser>) {
+            let seq = FOCUS_SEQ.with(|s| {
+                s.set(s.get() + 1);
+                s.get()
+            });
+            FOCUSED.with(|f| f.borrow_mut().insert(self.id, seq));
         }
     }
 }
@@ -1658,6 +1728,10 @@ wrap_client! {
 
         fn keyboard_handler(&self) -> Option<KeyboardHandler> {
             Some(Keys::new(self.id))
+        }
+
+        fn focus_handler(&self) -> Option<FocusHandler> {
+            Some(Focus::new(self.id))
         }
 
 

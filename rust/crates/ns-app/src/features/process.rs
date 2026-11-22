@@ -225,6 +225,39 @@ fn on_gc_count(app: &mut App, d: &Value) {
     }
     if let Some(partition) = app.state.store.containers.remove(id) {
         log::info!("process: dropped dormant container {id} ({partition})");
+        // Its jar goes too (Electron cleared the partition's storage). The
+        // engine may still hold its files for a moment after the count; what
+        // stays locked goes at the next start (`sweep_container_jars`).
+        let dir = ns_engine::forget_profile(&crate::features::session::container_profile(id));
+        std::thread::spawn(move || {
+            for _ in 0..5 {
+                std::thread::sleep(JAR_RETRY);
+                if !dir.exists() || std::fs::remove_dir_all(&dir).is_ok() {
+                    return;
+                }
+            }
+            log::info!("process: {} is in use; it goes at the next start", dir.display());
+        });
+    }
+}
+
+/// Between tries at deleting a dropped container's folder.
+const JAR_RETRY: Duration = Duration::from_secs(2);
+
+/// Before the engine starts: delete container jars (`engine/ns-c-*`) whose
+/// container is gone — dropped while its files were still held, or removed
+/// from Settings.
+pub fn sweep_container_jars(engine: &std::path::Path, live: &[String]) {
+    let Ok(dir) = std::fs::read_dir(engine) else { return };
+    for e in dir.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if !name.starts_with("ns-c-") || live.contains(&name) || !e.path().is_dir() {
+            continue;
+        }
+        match std::fs::remove_dir_all(e.path()) {
+            Ok(()) => log::info!("process: removed the jar of a dropped container ({name})"),
+            Err(err) => log::warn!("process: could not remove {name}: {err}"),
+        }
     }
 }
 
@@ -262,6 +295,18 @@ mod tests {
         assert!(refuses_debugging(&args(&["https://x/", "--remote-debugging-pipe"]), true));
         assert!(!refuses_debugging(&args(&["--remote-debugging-portal"]), true));
         assert!(!refuses_debugging(&args(&["--smoke"]), true));
+    }
+
+    #[test]
+    fn sweep_removes_only_dropped_container_jars() {
+        let root = std::env::temp_dir().join(format!("ns-sweep-{}", std::process::id()));
+        for d in ["ns-c-1", "ns-c-2", "ns-s-3", "Default"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        sweep_container_jars(&root, &["ns-c-1".to_string()]);
+        let left: Vec<bool> = ["ns-c-1", "ns-c-2", "ns-s-3", "Default"].iter().map(|d| root.join(d).exists()).collect();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(left, [true, false, true, true]);
     }
 
     #[test]

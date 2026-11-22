@@ -328,6 +328,8 @@ fn main() {
     }
     if let Some(s) = &mut state {
         features::tools::spell::sync_dictionary_files(&data_dir.join("engine"), &s.get("spellcheck"));
+        let live: Vec<String> = s.store.containers.list().iter().map(|c| features::session::container_profile(&c.id)).collect();
+        features::process::sweep_container_jars(&data_dir.join("engine"), &live);
         config.request_filter = Some(netfilter::filter(s.shield.clone()));
         let ua = s.shield.user_agent();
         if !ua.is_empty() {

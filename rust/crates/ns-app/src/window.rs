@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 use crate::{
     assets,
-    ipc::{emit_script, ViewKey},
+    ipc::emit_script,
     surface,
     view::{WebView, Window},
 };
@@ -183,7 +183,6 @@ pub struct ClosedTab {
 }
 
 pub struct BrowserWindow {
-    pub id: u32,
     pub window: Window,
     pub chrome: WebView,
     pub chrome_ready: bool,
@@ -210,10 +209,6 @@ pub struct BrowserWindow {
 }
 
 impl BrowserWindow {
-    pub fn key(&self) -> ViewKey {
-        ViewKey::Chrome(self.id)
-    }
-
     pub fn emit(&self, channel: &str, args: &[Value]) {
         if let Err(e) = self.chrome.evaluate_script(&emit_script(channel, args)) {
             log::warn!("emit {channel}: {e}");
@@ -439,15 +434,6 @@ impl BrowserWindow {
 
     /// The tab to activate after `closing` goes: the most recently used tab
     /// of the same space.
-    pub fn successor(&self, closing: u32) -> Option<u32> {
-        let ws = self.tabs.get(&closing).map(|t| t.workspace.clone()).unwrap_or_else(|| self.workspace.clone());
-        self.tabs
-            .iter()
-            .filter(|(i, t)| **i != closing && t.workspace == ws)
-            .max_by_key(|(_, t)| t.last_active)
-            .map(|(i, _)| *i)
-    }
-
     pub fn remove_tab(&mut self, idx: u32) -> bool {
         let Some(tab) = self.take_tab(idx) else { return false };
         if !tab.private && !tab.url.is_empty() && tab.url != "newtab" {

@@ -321,7 +321,7 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
         }
         "essentials:list" => Ok(json!([])),
         "folders:list" => Ok(app.folders_payload(w)),
-        "containers:listNamed" | "containers:profiles" | "notices:pending"
+        "containers:listNamed" | "containers:profiles"
         | "downloads-get" | "bookmarks-get" | "history-get" | "history-search"
         | "extensions-list" | "devtools-panels-list" => Ok(json!([])),
         "bookmarks-has" => Ok(json!(false)),

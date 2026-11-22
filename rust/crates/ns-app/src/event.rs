@@ -26,7 +26,7 @@ pub enum UserEvent {
 
     Ipc(Call, Option<Responder>),
     Title(ViewKey, String),
-    LoadStarted(ViewKey, String),
+    LoadStarted(ViewKey),
     LoadFinished(ViewKey, String),
     Source(ViewKey, String),
     History(ViewKey, bool, bool),

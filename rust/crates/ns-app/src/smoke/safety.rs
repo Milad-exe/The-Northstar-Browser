@@ -47,6 +47,12 @@ fn overlay_call(app: &mut App, target: &Target, w: u32, name: &str, channel: &st
     handlers::route(app, target, &c).unwrap_or(Value::Null)
 }
 
+/// Click the middle of tab `i`'s page (input a hung page leaves unanswered).
+fn click_tab(app: &App, w: u32, i: u32) -> bool {
+    let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&i)).and_then(|t| t.view.as_ref()) else { return false };
+    ns_engine::click(v.id(), 200, 200)
+}
+
 fn eval_tab(app: &App, w: u32, i: u32, js: &str) {
     if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&i)).and_then(|t| t.view.as_ref()) {
         if let Err(e) = v.evaluate_script(js) {
@@ -122,8 +128,16 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         }
         203 => {
             let t = RUN.with(|r| r.borrow().tab);
-            // Busy for 21 s, then it recovers by itself.
-            eval_tab(app, w, t, "setTimeout(() => spin(21000), 0)");
+            // Busy for 38 s, then it recovers by itself.
+            eval_tab(app, w, t, "setTimeout(() => spin(38000), 0)");
+            schedule(app, 204, HANG_REPORT_MS);
+        }
+        204 => {
+            // Busy past the hang delay, but nobody has sent it input.
+            smoke.check("a busy page nobody types into or clicks is not reported", !app.overlay_visible(w, "hangprompt"), "prompt shown");
+            let t = RUN.with(|r| r.borrow().tab);
+            let clicked = click_tab(app, w, t);
+            smoke.check("a click reaches the busy page", clicked, "no page");
             schedule(app, 205, HANG_REPORT_MS);
         }
         205 => {
@@ -141,9 +155,12 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             probe_tab(app, w, t, "hang-alive", "document.title");
             // Busy for a minute: this time the user stops it.
             eval_tab(app, w, t, "setTimeout(() => spin(60000), 300)");
-            schedule(app, 207, 200);
+            schedule(app, 207, 1000);
         }
         207 => {
+            // Input the busy page leaves unanswered.
+            let t = RUN.with(|r| r.borrow().tab);
+            click_tab(app, w, t);
             let alive = probe_value(smoke, "hang-alive").cloned().unwrap_or_default();
             smoke.check("and the page answers again", alive == json!("Smoke busy page"), &alive);
             schedule(app, 208, HANG_REPORT_MS);

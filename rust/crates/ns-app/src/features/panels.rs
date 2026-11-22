@@ -96,7 +96,7 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
         UserEvent::Shortcut(from, chord) if crate::shortcuts::action_for(chord) == Some("find") => {
             find::open(app, from.window());
         }
-        UserEvent::LoadStarted(key @ ViewKey::Tab(..), _) => perms::on_navigate(app, key),
+        UserEvent::LoadStarted(key @ ViewKey::Tab(..)) => perms::on_navigate(app, key),
         UserEvent::LoadFinished(ViewKey::Overlay(w, name), _) if name == "siteinfo" => siteinfo::on_loaded(app, *w),
         _ => {}
     }
@@ -122,6 +122,11 @@ pub fn pending_permission(app: &App, w: u32) -> u64 {
 /// The rows of the page menu open in window `w` (the smoke run picks by label).
 pub fn menu_labels(app: &App, w: u32) -> Vec<String> {
     app.ext.panels.menu.get(&w).map(|o| o.rows.iter().map(|r| r.label.clone()).collect()).unwrap_or_default()
+}
+
+/// The permission requests waiting in window `w`: (id, what the prompt asks).
+pub fn permission_queue(app: &App, w: u32) -> Vec<(u64, String)> {
+    app.ext.panels.perms.queue.get(&w).map(|q| q.iter().map(|x| (x.id, x.action.clone())).collect()).unwrap_or_default()
 }
 
 /// Roughly once a second, on the UI thread.

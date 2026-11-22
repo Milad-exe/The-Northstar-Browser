@@ -98,8 +98,8 @@ pub fn route(app: &mut App, call: &Call) -> Option<Reply> {
             "chrome": format!("Chromium {}", ns_engine::chromium_version()),
             "platform": format!("win32 {}", if cfg!(target_arch = "x86_64") { "x64" } else { std::env::consts::ARCH }),
         })),
-        "app:default-browser-status" => Ok(json!({"isDefault": false, "canPrompt": false, "supported": false})),
-        "app:make-default-browser" => Ok(json!({"ok": false, "openedSettings": false})),
+        "app:default-browser-status" => Ok(super::default_browser::status()),
+        "app:make-default-browser" => Ok(super::default_browser::make_default()),
         "app:key-protection" => Ok(json!(app.state.store.crypto().protection().as_str())),
         "app:log-tail" => Ok(json!(log_tail(app))),
         "app:open-log" => {
@@ -353,7 +353,7 @@ fn remove_container(app: &mut App, id: &str) -> bool {
     }
     let ok = match app.state.store.containers.remove(id) {
         Some(partition) => {
-            log::info!("looks: removed profile {id}; its jar ({partition}) is left on disk");
+            log::info!("looks: removed profile {id} ({partition}); its jar goes at the next start");
             true
         }
         None => false,
