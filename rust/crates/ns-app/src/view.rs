@@ -274,6 +274,20 @@ impl WebView {
         ne::add_navigation_filter(self.id, Box::new(f));
     }
 
+    /// Move this page view into `win` (browser and all) and give it the key
+    /// it has there. False when the engine cannot move it.
+    pub fn move_to(&self, win: &Window, key: &ViewKey) -> bool {
+        if !ne::move_view(self.id, win.id) {
+            return false;
+        }
+        VIEWS.with(|v| {
+            if let Some(r) = v.borrow_mut().get_mut(&self.id) {
+                r.key = key.clone();
+            }
+        });
+        true
+    }
+
     pub fn find(&self, text: &str, forward: bool, next: bool) {
         ne::find(self.id, text, forward, next);
     }
@@ -360,6 +374,26 @@ impl Window {
         let (x, y) = ne::window_origin(self.id);
         let s = self.scale_factor();
         Ok(Position { x: (x * s).round() as i32, y: (y * s).round() as i32 })
+    }
+
+    /// The client area's top-left on screen, in layout pixels.
+    pub fn origin(&self) -> (f64, f64) {
+        ne::window_origin(self.id)
+    }
+
+    /// Move and size the window (its screen rectangle, layout pixels).
+    pub fn set_screen_bounds(&self, x: f64, y: f64, w: f64, h: f64) {
+        ne::set_window_bounds(self.id, ne::Rect { x, y, w, h });
+    }
+
+    /// Lift it over other windows without focusing it.
+    pub fn raise(&self) {
+        ne::raise_window(self.id);
+    }
+
+    /// Bring it to the front and focus it.
+    pub fn activate(&self) {
+        ne::activate_window(self.id);
     }
 
     /// The native handle (HWND on Windows), for OS work the engine does not do.

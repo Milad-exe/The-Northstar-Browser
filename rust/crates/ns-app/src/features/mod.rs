@@ -15,9 +15,11 @@
 //! - `resize`  — the sidebar edge drag, driven from the real cursor
 //! - `extensions` — Chrome extensions in the web profiles (no toolbar host)
 //! - `reading` — glance previews, reader view, picture-in-picture
+//! - `layout`  — split view, tabs moving between windows, the side panel
 
 pub mod extensions;
 pub mod focus;
+pub mod layout;
 pub mod library;
 pub mod mini;
 pub mod nav;
@@ -49,11 +51,13 @@ pub struct Ext {
     pub peek: peek::State,
     pub resize: resize::State,
     pub extensions: extensions::State,
+    pub layout: layout::State,
 }
 
 pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
     // Focus and mini go first: they observe `settings-set` without answering it.
-    peek::route(app, target, call)
+    layout::route(app, target, call)
+        .or_else(|| peek::route(app, target, call))
         .or_else(|| resize::route(app, target, call))
         .or_else(|| extensions::route(app, target, call))
         .or_else(|| focus::route(app, target, call))
@@ -80,6 +84,7 @@ pub fn on_event(app: &mut App, target: &Target, ev: &UserEvent) {
     peek::on_event(app, target, ev);
     resize::on_event(app, target, ev);
     extensions::on_event(app, target, ev);
+    layout::on_event(app, target, ev);
 }
 
 /// After the shell has handled any event or IPC call.
@@ -89,6 +94,7 @@ pub fn after_event(app: &mut App) {
     mini::after_event(app);
     nav::after_event(app);
     extensions::after_event(app);
+    layout::after_event(app);
 }
 
 pub fn on_view_created(app: &mut App, key: &ViewKey) {
@@ -102,6 +108,8 @@ pub fn on_view_created(app: &mut App, key: &ViewKey) {
 }
 
 pub fn on_window_ready(app: &mut App, target: &Target, w: u32) {
+    // First: a tab detached into this window is its first tab.
+    layout::on_window_ready(app, w);
     session::on_window_ready(app, target, w);
     looks::on_window_ready(app, target, w);
     library::on_window_ready(app, target, w);

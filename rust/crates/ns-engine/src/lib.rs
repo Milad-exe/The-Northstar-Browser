@@ -40,8 +40,8 @@ pub use page::{
 };
 pub use views::{
     activate_window, close_window, create_view, create_window, destroy_view, dev_tools, devtools_method, eval, eval_with_gesture,
-    eval_with_result, find, focus, go_back, go_forward, is_fullscreen, is_maximized, load_url, maximize_toggle, minimize, native_handle,
-    print, raise, reload, scale_factor, set_bounds, set_clip, set_fullscreen, set_icon_png, set_muted, set_title, set_visible, set_zoom, start_download, stop,
+    eval_with_result, find, focus, go_back, go_forward, is_fullscreen, is_maximized, load_url, maximize_toggle, minimize, move_view, native_handle,
+    print, raise, raise_window, reload, scale_factor, set_bounds, set_clip, set_fullscreen, set_icon_png, set_muted, set_title, set_visible, set_window_bounds, set_zoom, start_download, stop,
     stop_finding, view_bounds, view_url, window_origin, window_size,
 };
 

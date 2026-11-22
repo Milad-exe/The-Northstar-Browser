@@ -40,6 +40,13 @@ pub const REGISTRY: &[(&str, &str, &str)] = &[
     ("hovercard", "renderer/TabHoverCard/index.html", "tab-hover-card-preload.js"),
     ("miniplayer", "renderer/MiniPlayer/index.html", "miniplayer-preload.js"),
     ("extensions", "renderer/ExtensionsPanel/index.html", "extensions-panel-preload.js"),
+    // Split view and side panel furniture (features/layout); one SplitBar
+    // page serves the divider and both pane handles, told apart by its hash.
+    ("split-divider", "renderer/SplitBar/index.html#divider", "split-preload.js"),
+    ("split-pane0", "renderer/SplitBar/index.html#pane0", "split-preload.js"),
+    ("split-pane1", "renderer/SplitBar/index.html#pane1", "split-preload.js"),
+    ("splitdrop", "renderer/SplitDrop/index.html", "split-drop-preload.js"),
+    ("sidepanel", "renderer/SidePanel/index.html", "side-panel-preload.js"),
     // Glance furniture. The preview page itself (`GLANCE`) is not built from
     // here: it is a web page on the active tab's profile, made by
     // features/reading, but it lives in the same overlay map so stacking and
@@ -58,6 +65,10 @@ pub fn card_selector(name: &str) -> &'static str {
         "find" => ".find-bar",
         "folderdropdown" => "#container",
         GLANCE_BAR => "#bar button",
+        "split-divider" => "#divider",
+        "split-pane0" | "split-pane1" => "#handle .pill, #handle .pad",
+        "splitdrop" => "body",
+        "sidepanel" => "#bar",
         _ => ".surface-card, #card, #panel",
     }
 }
@@ -247,7 +258,11 @@ impl App {
             .windows
             .get(&w)
             .map(|win| {
-                win.overlays.iter().filter(|(n, o)| o.visible && Some(n.as_str()) != keep && !is_glance(n)).map(|(n, _)| n.clone()).collect()
+                win.overlays
+                    .iter()
+                    .filter(|(n, o)| o.visible && Some(n.as_str()) != keep && !is_glance(n) && !crate::features::layout::is_furniture(n))
+                    .map(|(n, _)| n.clone())
+                    .collect()
             })
             .unwrap_or_default();
         // A click anywhere else blurs the glance, which dismisses it.

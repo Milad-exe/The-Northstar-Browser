@@ -209,6 +209,7 @@ impl App {
                 overlays: Default::default(),
                 closed: Vec::new(),
                 split: None,
+                split_geom: Default::default(),
                 folders: Vec::new(),
                 related_anchor: None,
                 zoom: Default::default(),

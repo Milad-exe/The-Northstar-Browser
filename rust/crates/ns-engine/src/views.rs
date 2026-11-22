@@ -333,6 +333,17 @@ pub fn activate_window(win: WinId) {
     });
 }
 
+/// Lift the window over other windows without taking focus (a tab drag
+/// shows the window it is over).
+pub fn raise_window(win: WinId) {
+    with_window(win, |w| w.bring_to_top());
+}
+
+/// Move and size the window: `r` is its screen rectangle, in layout pixels.
+pub fn set_window_bounds(win: WinId, r: Rect) {
+    with_window(win, |w| w.set_bounds(Some(&cef_rect(r))));
+}
+
 pub fn set_fullscreen(win: WinId, on: bool) {
     WINDOWS.with(|w| {
         if let Some(r) = w.borrow().get(&win) {
@@ -644,6 +655,32 @@ fn set_if_moved(view: &View, want: cef::Rect) {
     if (now.x, now.y, now.width, now.height) != (want.x, want.y, want.width, want.height) {
         view.set_bounds(Some(&want));
     }
+}
+
+/// Move a page view, browser and all, into another window's page layer.
+/// The browser lives on (its page, scroll and history stay) because the
+/// registry keeps its view referenced while it is between layers.
+pub fn move_view(id: ViewId, to: WinId) -> bool {
+    let Some((from, placement, view)) = VIEWS.with(|v| v.borrow().get(&id).map(|r| (r.win, r.placement, r.view.clone()))) else { return false };
+    if placement != Placement::Page || from == to {
+        return false;
+    }
+    let layer = |w: WinId| WINDOWS.with(|x| x.borrow().get(&w).and_then(|r| r.page.as_ref().map(|(p, _)| p.clone())));
+    let (Some(src), Some(dst)) = (layer(from), layer(to)) else { return false };
+    VIEWS.with(|v| {
+        if let Some(r) = v.borrow_mut().get_mut(&id) {
+            r.win = to;
+        }
+    });
+    // A view still waiting for its profile is made in `to` when it is ready.
+    if let Some(view) = view {
+        let mut as_view = View::from(&view);
+        src.remove_child_view(Some(&mut as_view));
+        dst.add_child_view(Some(&mut as_view));
+    }
+    relayout_page(from);
+    relayout_page(to);
+    true
 }
 
 /// Where a view was last placed (window layout pixels).
