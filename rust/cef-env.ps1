@@ -19,7 +19,9 @@ function Copy-CefRuntime([string]$out) {
     $dist = Get-ChildItem (Join-Path $env:CEF_PATH '*\cef_windows_x86_64') -Directory | Select-Object -First 1
     if (-not $dist) { throw "CEF is not downloaded yet: build once so cef-dll-sys fetches it into $env:CEF_PATH" }
     New-Item -ItemType Directory -Force $out | Out-Null
-    foreach ($pat in '*.dll', '*.pak', '*.dat', '*.bin', '*.json') { Copy-Item (Join-Path $dist.FullName $pat) $out -Force }
+    # The one JSON file the runtime reads is the software-Vulkan driver's
+    # manifest; the distribution's archive.json is download metadata.
+    foreach ($pat in '*.dll', '*.pak', '*.dat', '*.bin', 'vk_swiftshader_icd.json') { Copy-Item (Join-Path $dist.FullName $pat) $out -Force }
     Copy-Item (Join-Path $dist.FullName 'locales') $out -Recurse -Force
     return $dist.FullName
 }
