@@ -195,3 +195,61 @@ pub(crate) fn is_rounded(child: usize) -> bool {
         out
     }
 }
+
+fn class_of(h: HWND) -> String {
+    let mut buf = [0u16; 64];
+    // SAFETY: a window handle and a sized buffer.
+    let n = unsafe { windows::Win32::UI::WindowsAndMessaging::GetClassNameW(h, &mut buf) }.max(0) as usize;
+    String::from_utf16_lossy(&buf[..n])
+}
+
+/// Whether `h` is inside a page's native window (a `CefBrowserWindow`).
+fn in_page(mut h: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::GetParent;
+    for _ in 0..8 {
+        if h.is_invalid() {
+            return false;
+        }
+        if class_of(h) == "CefBrowserWindow" {
+            return true;
+        }
+        // SAFETY: a window handle.
+        h = unsafe { GetParent(h) }.unwrap_or_default();
+    }
+    false
+}
+
+/// A press somewhere in a browser window (from the UI thread's mouse hook).
+/// When a page window holds the keyboard and the press lands on the chrome
+/// (its input window, directly under the browser window), the keyboard
+/// goes back to the chrome once the press is handled: the Views focus
+/// still thinks the chrome has it — it never saw the page's native window
+/// take it — so it would not move it back by itself, and typing in the
+/// address bar went to the page.
+pub(crate) fn pressed(target: usize) {
+    use windows::Win32::UI::{
+        Input::KeyboardAndMouse::GetFocus,
+        WindowsAndMessaging::{GetAncestor, GA_PARENT, GA_ROOT},
+    };
+    let h = hwnd(target);
+    if h.is_invalid() || class_of(h) != "Chrome_RenderWidgetHostHWND" || in_page(h) {
+        return;
+    }
+    // SAFETY: window handles.
+    let (root, parent, focus) = unsafe { (GetAncestor(h, GA_ROOT), GetAncestor(h, GA_PARENT), GetFocus()) };
+    if parent != root || !in_page(focus) {
+        return;
+    }
+    let root = root.0 as usize;
+    crate::cef_app::post_fn(Box::new(move || crate::views::focus_chrome(root)));
+}
+
+/// Give the keyboard to the browser window's own top-level window (the
+/// Views widget the chrome is drawn in).
+pub(crate) fn focus_window(root: usize) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+    // SAFETY: a window handle of this process.
+    if let Err(e) = unsafe { SetFocus(Some(hwnd(root))) } {
+        log::debug!("engine: focusing the window: {e}");
+    }
+}

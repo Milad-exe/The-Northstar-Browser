@@ -241,7 +241,7 @@ mod sysmenu {
                 log::warn!("engine: page popup menu: {e}");
                 return;
             }
-            let old = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, proc as usize as isize);
+            let old = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, proc as *const () as usize as isize);
             WRAPPED.with(|m| m.borrow_mut().insert(h, (old, id)));
         }
     }

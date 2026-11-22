@@ -194,6 +194,9 @@ mod mouse {
         if code == HC_ACTION as i32 && press && lparam.0 != 0 {
             // SAFETY: for HC_ACTION, lparam points at a MOUSEHOOKSTRUCT.
             let h = unsafe { (*(lparam.0 as *const MOUSEHOOKSTRUCT)).hwnd.0 as usize };
+            if wparam.0 as u32 != WM_MOUSEWHEEL {
+                crate::native::pressed(h);
+            }
             PRESSES.with(|p| {
                 if let Ok(mut p) = p.try_borrow_mut() {
                     p.push((h, Instant::now()));
