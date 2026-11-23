@@ -16,6 +16,9 @@ pub fn preload_for_page(url: &str) -> &'static str {
     }
 }
 
+/// Preloads of the shell's own pages (assets/), not the Electron build's.
+const BUILT_IN_PRELOADS: &[(&str, &str)] = &[("__ns/js-dialog-preload.js", include_str!("../assets/js-dialog-preload.js"))];
+
 fn wrap(name: &str) -> String {
     wrap_in(name, "window.__nsBridge.require, window.__nsBridge.process")
 }
@@ -23,12 +26,17 @@ fn wrap(name: &str) -> String {
 /// A preload as a function of `require` and `process` (`with`: the two
 /// arguments it is called with).
 fn wrap_in(name: &str, with: &str) -> String {
-    let path = assets::root().join("preload").join(name);
-    let src = match std::fs::read_to_string(&path) {
-        Ok(s) => s,
-        Err(e) => {
-            log::error!("bridge: cannot read preload {}: {e}", path.display());
-            return String::new();
+    let src = match BUILT_IN_PRELOADS.iter().find(|(n, _)| *n == name) {
+        Some((_, s)) => s.to_string(),
+        None => {
+            let path = assets::root().join("preload").join(name);
+            match std::fs::read_to_string(&path) {
+                Ok(s) => s,
+                Err(e) => {
+                    log::error!("bridge: cannot read preload {}: {e}", path.display());
+                    return String::new();
+                }
+            }
         }
     };
     // Internal pages are served over the app origin rather than file://; the

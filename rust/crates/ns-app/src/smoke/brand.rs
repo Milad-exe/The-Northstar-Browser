@@ -1,12 +1,20 @@
 //! Smoke steps for the engine's own surfaces: nothing a page can bring up
 //! (a notification, alert / confirm / prompt, the leave-page question, a
 //! sign-in request) shows a window the engine draws itself — each is
-//! Northstar's.
+//! Northstar's. The page dialogs are answered through their card's own
+//! IPC, as a click would.
 
 use std::cell::RefCell;
 
-use super::{schedule, Smoke};
-use crate::app::{App, Target, TabOpts};
+use serde_json::{json, Value};
+
+use super::{probe_tab, probe_until, probe_value, schedule, shot, wait_for, Smoke};
+use crate::{
+    app::{App, TabOpts, Target},
+    features::dialogs,
+    handlers,
+    ipc::{Call, Kind, ViewKey},
+};
 
 pub const FIRST: usize = 760;
 pub const LAST: usize = 799;
@@ -39,6 +47,7 @@ fn serve() -> String {
 struct Run {
     base: String,
     tab: u32,
+    other: u32,
     before: Vec<isize>,
 }
 
@@ -79,10 +88,17 @@ fn remember_windows() {
     RUN.with(|r| r.borrow_mut().before = now);
 }
 
-/// Windows that appeared since `remember_windows`.
-fn new_windows() -> Vec<(isize, String, String)> {
+/// Windows that appeared since `remember_windows`, other than Northstar's
+/// own popups (overlays are owned by the browser window).
+fn new_windows(app: &App) -> Vec<(isize, String, String)> {
     let before = RUN.with(|r| r.borrow().before.clone());
-    windows_of_process().into_iter().filter(|w| !before.contains(&w.0)).collect()
+    let ours: Vec<isize> = app
+        .windows
+        .values()
+        .flat_map(|x| crate::capture::visible_popups(windows::Win32::Foundation::HWND(x.window.hwnd() as _)))
+        .map(|h| h.0 as isize)
+        .collect();
+    windows_of_process().into_iter().filter(|w| !before.contains(&w.0) && !ours.contains(&w.0)).collect()
 }
 
 fn open(app: &mut App, w: u32, path: &str) -> Option<u32> {
@@ -107,15 +123,49 @@ fn close(app: &mut App, w: u32) {
 }
 
 /// What a surface brought up: checked, and printed for diagnosis.
-fn report(smoke: &mut Smoke, what: &str) {
-    let fresh = new_windows();
+fn report(app: &App, smoke: &mut Smoke, what: &str) {
+    let fresh = new_windows(app);
     for (_, class, title) in &fresh {
         println!("  {what}: window {class:?} {title:?}");
     }
     smoke.check(&format!("{what} shows no window of the engine's own"), fresh.is_empty(), format!("{fresh:?}"));
 }
 
-pub fn step(app: &mut App, _target: &Target, smoke: &mut Smoke, n: usize) -> Option<i32> {
+/// Answer the dialog on screen the way its card does.
+fn answer(app: &mut App, target: &Target, w: u32, ok: bool, text: Option<&str>) {
+    let c = Call { from: ViewKey::Overlay(w, dialogs::OVERLAY.into()), kind: Kind::Send, channel: "dialog:answer".into(), args: vec![json!(ok), json!(text)], trusted: true };
+    if let Err(e) = handlers::route(app, target, &c) {
+        println!("  dialog answer failed: {e}");
+    }
+}
+
+/// The page's `window.__r`, once it is `want`.
+fn result_until(app: &App, smoke: &mut Smoke, w: u32, n: usize, want: &'static str) {
+    let t = RUN.with(|r| r.borrow().tab);
+    probe_until(app, smoke, n, 5_000, "brand-r", move |app| probe_tab(app, w, t, "brand-r", "window.__r"), move |v| v == &json!(want));
+}
+
+fn result(smoke: &Smoke) -> Value {
+    probe_value(smoke, "brand-r").cloned().unwrap_or(Value::Null)
+}
+
+/// Wait for a dialog of `kind` on screen, then run step `n`.
+fn dialog_until(app: &App, smoke: &mut Smoke, w: u32, n: usize, kind: &'static str) {
+    wait_for(app, smoke, n, 5_000, move |_, _| dialogs::shown(w).is_some_and(|d| d["kind"] == json!(kind)));
+}
+
+fn card_up(app: &App, w: u32) -> bool {
+    app.overlay_visible(w, dialogs::OVERLAY)
+}
+
+fn tab_url(app: &App, w: u32) -> String {
+    let t = RUN.with(|r| r.borrow().tab);
+    app.windows.get(&w).and_then(|x| x.tabs.get(&t)).and_then(|t| t.view.as_ref()).and_then(|v| v.url().ok()).unwrap_or_default()
+}
+
+const LEAVE_GUARD: &str = "window.onbeforeunload = (e) => { e.preventDefault(); e.returnValue = ''; }; document.querySelector('p').textContent = 'edited';";
+
+pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Option<i32> {
     let w = *app.windows.keys().next()?;
     let next = super::real_input::FIRST;
     match n {
@@ -131,60 +181,126 @@ pub fn step(app: &mut App, _target: &Target, smoke: &mut Smoke, n: usize) -> Opt
             eval(app, w, "new Notification('Smoke brand', { body: 'hello' })");
             schedule(app, 762, 2000);
         }
+        // ── alert / confirm / prompt ──
         762 => {
-            report(smoke, "a web notification");
+            report(app, smoke, "a web notification");
             remember_windows();
-            eval(app, w, "setTimeout(() => alert('smoke alert'), 0)");
-            schedule(app, 763, 1500);
+            eval(app, w, "setTimeout(() => { alert('smoke alert'); window.__r = 'alert done'; }, 0)");
+            dialog_until(app, smoke, w, 763, "alert");
         }
         763 => {
-            report(smoke, "alert()");
-            close(app, w);
-            open(app, w, "/")?;
-            schedule(app, 764, 2000);
+            let d = dialogs::shown(w).unwrap_or_default();
+            let host = RUN.with(|r| r.borrow().base.trim_start_matches("http://").to_string());
+            smoke.check("alert() shows Northstar's dialog, naming the site", card_up(app, w) && d["message"] == json!("smoke alert") && d["host"] == json!(host), &d);
+            report(app, smoke, "alert()");
+            shot(app, w, "763-alert");
+            answer(app, target, w, true, None);
+            result_until(app, smoke, w, 764, "alert done");
         }
         764 => {
-            remember_windows();
-            eval(app, w, "setTimeout(() => window.__c = confirm('smoke confirm'), 0)");
-            schedule(app, 765, 1500);
+            smoke.check("OK lets the page carry on, and the dialog goes", result(smoke) == json!("alert done") && !card_up(app, w), result(smoke));
+            eval(app, w, "setTimeout(() => { window.__r = 'confirm ' + confirm('smoke confirm'); }, 0)");
+            dialog_until(app, smoke, w, 765, "confirm");
         }
         765 => {
-            report(smoke, "confirm()");
-            close(app, w);
-            open(app, w, "/")?;
-            schedule(app, 766, 2000);
+            report(app, smoke, "confirm()");
+            answer(app, target, w, false, None);
+            result_until(app, smoke, w, 766, "confirm false");
         }
         766 => {
-            remember_windows();
-            eval(app, w, "setTimeout(() => window.__p = prompt('smoke prompt', 'x'), 0)");
-            schedule(app, 767, 1500);
+            smoke.check("confirm() answered Cancel returns false", result(smoke) == json!("confirm false"), result(smoke));
+            eval(app, w, "setTimeout(() => { window.__r = 'prompt ' + prompt('smoke prompt', 'x'); }, 0)");
+            dialog_until(app, smoke, w, 767, "prompt");
         }
         767 => {
-            report(smoke, "prompt()");
-            close(app, w);
-            open(app, w, "/")?;
-            schedule(app, 768, 2000);
+            let d = dialogs::shown(w).unwrap_or_default();
+            smoke.check("prompt() shows its default text", d["value"] == json!("x"), &d);
+            report(app, smoke, "prompt()");
+            shot(app, w, "767-prompt");
+            answer(app, target, w, true, Some("typed"));
+            result_until(app, smoke, w, 768, "prompt typed");
         }
         768 => {
-            eval(app, w, "document.body.click(); window.onbeforeunload = (e) => { e.preventDefault(); e.returnValue = ''; }; document.querySelector('p').textContent = 'edited';");
-            schedule(app, 769, 500);
+            smoke.check("prompt() returns what was typed", result(smoke) == json!("prompt typed"), result(smoke));
+            eval(app, w, "setTimeout(() => { alert('waits'); window.__r = 'waited'; }, 0)");
+            dialog_until(app, smoke, w, 769, "alert");
         }
+        // ── Tab-modal ──
         769 => {
-            remember_windows();
             let base = RUN.with(|r| r.borrow().base.clone());
-            let t = RUN.with(|r| r.borrow().tab);
-            app.load_in_tab(w, t, &format!("{base}/?away"));
-            schedule(app, 770, 1500);
+            let o = app.create_tab(w, &format!("{base}/?other"), TabOpts { active: true, ..Default::default() })?;
+            RUN.with(|r| r.borrow_mut().other = o);
+            schedule(app, 770, 600);
         }
         770 => {
-            report(smoke, "the leave-page question");
-            close(app, w);
-            remember_windows();
-            open(app, w, "/auth")?;
-            schedule(app, 771, 2500);
+            smoke.check("another tab hides the dialog (it belongs to its tab)", !card_up(app, w) && dialogs::shown(w).is_none(), card_up(app, w));
+            let t = RUN.with(|r| r.borrow().tab);
+            app.activate(w, t);
+            schedule(app, 771, 600);
         }
         771 => {
-            report(smoke, "a sign-in request");
+            smoke.check("back on its tab the dialog shows again", card_up(app, w) && dialogs::shown(w).is_some_and(|d| d["message"] == json!("waits")), card_up(app, w));
+            answer(app, target, w, true, None);
+            result_until(app, smoke, w, 772, "waited");
+        }
+        // ── The leave-page question ──
+        772 => {
+            eval(app, w, LEAVE_GUARD);
+            schedule(app, 773, 500);
+        }
+        773 => {
+            remember_windows();
+            let (base, t) = RUN.with(|r| (r.borrow().base.clone(), r.borrow().tab));
+            app.load_in_tab(w, t, &format!("{base}/?away"));
+            dialog_until(app, smoke, w, 774, "leave");
+        }
+        774 => {
+            smoke.check("leaving a page that asks shows Northstar's Leave site? dialog", card_up(app, w), "no card");
+            report(app, smoke, "the leave-page question");
+            shot(app, w, "774-leave");
+            answer(app, target, w, false, None);
+            schedule(app, 775, 1000);
+        }
+        775 => {
+            let url = tab_url(app, w);
+            smoke.check("Cancel keeps the page", !url.contains("away") && !card_up(app, w), &url);
+            let (base, t) = RUN.with(|r| (r.borrow().base.clone(), r.borrow().tab));
+            app.load_in_tab(w, t, &format!("{base}/?away"));
+            dialog_until(app, smoke, w, 776, "leave");
+        }
+        776 => {
+            answer(app, target, w, true, None);
+            wait_for(app, smoke, 777, 5_000, move |app, _| tab_url(app, w).contains("away"));
+        }
+        777 => {
+            smoke.check("Leave goes on to the next page", tab_url(app, w).contains("away"), tab_url(app, w));
+            eval(app, w, LEAVE_GUARD);
+            schedule(app, 778, 500);
+        }
+        778 => {
+            let (base, t) = RUN.with(|r| (r.borrow().base.clone(), r.borrow().tab));
+            app.load_in_tab(w, t, &format!("{base}/?again"));
+            dialog_until(app, smoke, w, 779, "leave");
+        }
+        779 => {
+            // Closing the tab while its question is open (under the engine's
+            // own dialog this crashed the browser).
+            close(app, w);
+            schedule(app, 780, 1500);
+        }
+        780 => {
+            smoke.check("closing a tab with its dialog open takes the dialog with it", !card_up(app, w) && dialogs::shown(w).is_none(), card_up(app, w));
+            let o = RUN.with(|r| r.borrow().other);
+            if let Some(win) = app.windows.get_mut(&w) {
+                win.remove_tab(o);
+            }
+            remember_windows();
+            open(app, w, "/auth")?;
+            schedule(app, 781, 2500);
+        }
+        // ── Sign-in requests ──
+        781 => {
+            report(app, smoke, "a sign-in request");
             close(app, w);
             schedule(app, next, 300);
         }

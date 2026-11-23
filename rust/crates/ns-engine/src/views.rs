@@ -802,6 +802,8 @@ pub fn destroy_view(id: ViewId) {
     let Some(rec) = VIEWS.with(|v| v.borrow_mut().remove(&id)) else { return };
     log::debug!("engine: destroy view {}", id.0);
     crate::page::forget_view(id);
+    // A dialog still open would hold the browser mid-close.
+    crate::page::drop_dialogs(id);
     crate::watchdog::reset(id);
     FOCUSED.with(|f| f.borrow_mut().remove(&id));
     // A browser in a Views layout closes by leaving it: once the view is out
@@ -1937,6 +1939,10 @@ wrap_client! {
 
         fn find_handler(&self) -> Option<FindHandler> {
             Some(crate::page::Finds::new())
+        }
+
+        fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
+            Some(crate::page::Dialogs::new())
         }
 
         fn request_handler(&self) -> Option<RequestHandler> {

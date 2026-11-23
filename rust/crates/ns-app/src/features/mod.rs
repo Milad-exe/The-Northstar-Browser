@@ -24,6 +24,7 @@
 //! - `winstate` — window size, position and maximized state across runs
 //! - `process` — startup switches, GPU setting, app id, quit on a signal, container GC
 
+pub mod dialogs;
 pub mod extensions;
 pub mod focus;
 pub mod layout;
@@ -86,6 +87,7 @@ pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
         .or_else(|| update::route(app, target, call))
         .or_else(|| nav::route(app, target, call))
         .or_else(|| safety::route(app, target, call))
+        .or_else(|| dialogs::route(app, call))
         .or_else(|| library::route(app, target, call))
         .or_else(|| panels::route(app, target, call))
         .or_else(|| looks::route(app, target, call))
@@ -110,6 +112,7 @@ pub fn on_event(app: &mut App, target: &Target, ev: &UserEvent) {
     layout::on_event(app, target, ev);
     tools::on_event(app, target, ev);
     safety::on_event(app, target, ev);
+    dialogs::on_event(app, ev);
     links::on_event(app, target, ev);
     zoom::on_event(app, target, ev);
     process::on_event(app, target, ev);
@@ -124,6 +127,7 @@ pub fn after_event(app: &mut App) {
     extensions::after_event(app);
     layout::after_event(app);
     safety::after_event(app);
+    dialogs::after_event(app);
 }
 
 pub fn on_view_created(app: &mut App, key: &ViewKey) {

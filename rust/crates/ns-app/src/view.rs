@@ -785,6 +785,17 @@ fn page_event(ev: ne::Event) -> Option<UserEvent> {
                 "validFrom": c.valid_from, "validTo": c.valid_to, "fingerprint": fingerprint});
             Some(UserEvent::Feature("safety", "cert-error".into(), d))
         }
+        E::Dialog { view, id, kind, origin, message, default } => {
+            let Some((w, i)) = tab_of(Some(view)) else {
+                // Only tabs show dialogs; anything else (the chrome, a panel)
+                // gets Cancel, as a page with dialogs suppressed would.
+                log::warn!("dialog from a view that is not a tab ({kind}): cancelled");
+                ne::dialog_answer(id, false, None);
+                return None;
+            };
+            Some(UserEvent::Feature("dialogs", "open".into(), json!({"w": w, "i": i, "id": id, "kind": kind, "origin": origin, "message": message, "default": default})))
+        }
+        E::DialogClosed { id, .. } => Some(UserEvent::Feature("dialogs", "closed".into(), json!({"id": id}))),
         E::Unresponsive { view, id } => {
             let Some((w, i)) = tab_of(Some(view)) else {
                 ne::unresponsive_answer(id, false);

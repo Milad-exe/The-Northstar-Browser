@@ -95,6 +95,7 @@ const PURIFY: &[u8] = include_bytes!("../assets/vendor/purify.min.js");
 /// backdrop, and the article the smoke run reads.
 const BUILT_IN: &[(&str, &[u8])] = &[
     ("__ns/glance-backdrop.html", include_bytes!("../assets/glance-backdrop.html")),
+    ("__ns/js-dialog.html", include_bytes!("../assets/js-dialog.html")),
     ("__ns/fixtures/article.html", include_bytes!("../assets/fixtures/article.html")),
     ("__ns/fixtures/media.html", include_bytes!("../assets/fixtures/media.html")),
 ];
@@ -122,7 +123,8 @@ pub fn serve(rel: &str) -> Option<(String, Vec<u8>)> {
         return Some((mime(rel).into(), PURIFY.to_vec()));
     }
     if let Some((_, bytes)) = BUILT_IN.iter().find(|(p, _)| rel == *p) {
-        return Some((mime(rel).into(), bytes.to_vec()));
+        let html = rel.ends_with(".html").then(|| allow_ipc(&String::from_utf8_lossy(bytes))).flatten();
+        return Some((mime(rel).into(), html.map(String::into_bytes).unwrap_or_else(|| bytes.to_vec())));
     }
     let path = resolve(rel)?;
     match std::fs::read(&path) {
