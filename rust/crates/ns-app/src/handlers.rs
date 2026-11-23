@@ -25,6 +25,8 @@ const PUBLIC: &[&str] = &[
     "extensions-live-state", "extensions-gone", "ext:devtools.tabIdSync",
     // The store's own buttons; store.rs answers only a tab showing the store.
     "webstore:version", "webstore:status", "webstore:begin-install", "webstore:get-all", "webstore:set-enabled", "webstore:uninstall",
+    // A web page's notifications (features/notify.rs checks the site's decision).
+    "__ns:notify", "__ns:notify-close", "__ns:notify-reset",
 ];
 
 pub fn route(app: &mut App, target: &Target, call: &Call) -> Reply {

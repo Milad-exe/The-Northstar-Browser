@@ -74,13 +74,13 @@ fn windows_of_process() -> Vec<(isize, String, String)> {
     list
 }
 
-fn remember_windows() {
+pub(super) fn remember_windows() {
     let now = windows_of_process().into_iter().map(|w| w.0).collect();
     RUN.with(|r| r.borrow_mut().before = now);
 }
 
 /// Windows that appeared since `remember_windows`.
-fn new_windows() -> Vec<(isize, String, String)> {
+pub(super) fn new_windows() -> Vec<(isize, String, String)> {
     let before = RUN.with(|r| r.borrow().before.clone());
     windows_of_process().into_iter().filter(|w| !before.contains(&w.0)).collect()
 }
@@ -117,7 +117,7 @@ fn report(smoke: &mut Smoke, what: &str) {
 
 pub fn step(app: &mut App, _target: &Target, smoke: &mut Smoke, n: usize) -> Option<i32> {
     let w = *app.windows.keys().next()?;
-    let next = super::real_input::FIRST;
+    let next = super::notify::FIRST;
     match n {
         760 => {
             let base = serve();

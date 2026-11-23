@@ -123,6 +123,16 @@ pub fn effective_state(app: &mut App, origin: &str, name: &str, private: bool) -
     stored_state(app, origin, name, !private)
 }
 
+/// Whether `origin`, in tab `i` of window `w`, may use `name` now: its
+/// stored decision (a private tab's override), or an answer given to this
+/// tab without "Remember".
+pub fn allows(app: &mut App, w: u32, i: u32, origin: &str, name: &str, private: bool) -> bool {
+    if let Some((_, _, a)) = app.ext.panels.perms.temp.get(&(w, i)).and_then(|v| v.iter().find(|(o, n, _)| o == origin && parts(n).any(|p| p == name))) {
+        return *a;
+    }
+    effective_state(app, origin, name, private) == "allow"
+}
+
 pub fn list_private(app: &mut App, origin: &str) -> Value {
     Value::Array(
         ns_store::site_permissions::MANAGED
