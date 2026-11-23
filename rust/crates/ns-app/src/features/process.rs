@@ -191,6 +191,38 @@ pub fn install_quit_signals() {
             log::warn!("process: no console signal handler: {e}");
         }
     }
+    #[cfg(unix)]
+    unix_signals();
+}
+
+/// SIGINT, SIGTERM and SIGHUP quit through the loop, so the session is
+/// saved; a second one while quitting is ignored. A thread waits on them
+/// (signal-hook), so nothing runs inside a signal handler. Untested: no
+/// macOS or Linux build has been made yet (E4).
+#[cfg(unix)]
+fn unix_signals() {
+    use signal_hook::{
+        consts::{SIGHUP, SIGINT, SIGTERM},
+        iterator::Signals,
+    };
+    let mut signals = match Signals::new([SIGINT, SIGTERM, SIGHUP]) {
+        Ok(s) => s,
+        Err(e) => {
+            log::warn!("process: no signal handler: {e}");
+            return;
+        }
+    };
+    let spawned = std::thread::Builder::new().name("signals".into()).spawn(move || {
+        for sig in signals.forever() {
+            if !SIGNALLED.swap(true, Ordering::SeqCst) {
+                log::info!("process: signal {sig}: quitting");
+                ns_engine::wake(Box::new(QuitSignal));
+            }
+        }
+    });
+    if let Err(e) = spawned {
+        log::warn!("process: no signal thread: {e}");
+    }
 }
 
 // ── Dormant containers ───────────────────────────────────────────────────────

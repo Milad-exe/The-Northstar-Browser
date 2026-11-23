@@ -17,16 +17,24 @@ pub fn clipboard_write(text: &str) -> bool {
 
 #[cfg(not(windows))]
 pub fn clipboard_write(text: &str) -> bool {
-    use std::io::Write;
     let tools: &[(&str, &[&str])] = if cfg!(target_os = "macos") {
         &[("pbcopy", &[])]
     } else {
         &[("wl-copy", &[]), ("xclip", &["-selection", "clipboard"]), ("xsel", &["--clipboard", "--input"])]
     };
+    pipe_to_first(tools, text.as_bytes())
+}
+
+/// Hand `data` on stdin to the first of `tools` that starts.
+#[cfg(not(windows))]
+fn pipe_to_first(tools: &[(&str, &[&str])], data: &[u8]) -> bool {
+    use std::io::Write;
     for (cmd, args) in tools {
         if let Ok(mut child) = std::process::Command::new(cmd).args(*args).stdin(std::process::Stdio::piped()).spawn() {
             if let Some(stdin) = child.stdin.as_mut() {
-                let _ = stdin.write_all(text.as_bytes());
+                if let Err(e) = stdin.write_all(data) {
+                    log::warn!("os: clipboard ({cmd}): {e}");
+                }
             }
             drop(child.stdin.take());
             return child.wait().map(|s| s.success()).unwrap_or(false);
@@ -183,10 +191,35 @@ pub fn clipboard_write_png(png: &[u8]) -> bool {
     true
 }
 
-#[cfg(not(windows))]
-pub fn clipboard_write_png(_png: &[u8]) -> bool {
-    log::warn!("os: copying an image is not supported on this system yet");
-    false
+/// macOS: AppleScript reads the PNG from a temporary file into the
+/// clipboard as PNG data (pbcopy takes text only). Untested: no macOS build
+/// has been made yet (E4).
+#[cfg(target_os = "macos")]
+pub fn clipboard_write_png(png: &[u8]) -> bool {
+    let path = std::env::temp_dir().join(format!("northstar-copy-{}.png", std::process::id()));
+    if let Err(e) = std::fs::write(&path, png) {
+        log::warn!("os: copying an image: {e}");
+        return false;
+    }
+    let script = format!("set the clipboard to (read (POSIX file \"{}\") as «class PNGf»)", path.display().to_string().replace('"', "\\\""));
+    let ok = match std::process::Command::new("osascript").args(["-e", &script]).status() {
+        Ok(s) => s.success(),
+        Err(e) => {
+            log::warn!("os: copying an image (osascript): {e}");
+            false
+        }
+    };
+    if let Err(e) = std::fs::remove_file(&path) {
+        log::debug!("os: {}: {e}", path.display());
+    }
+    ok
+}
+
+/// Linux and the rest: the PNG on stdin of wl-copy (Wayland) or xclip (X11),
+/// typed `image/png`. Untested: no Linux build has been made yet (E4).
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn clipboard_write_png(png: &[u8]) -> bool {
+    pipe_to_first(&[("wl-copy", &["--type", "image/png"]), ("xclip", &["-selection", "clipboard", "-t", "image/png"])], png)
 }
 
 #[cfg(test)]
