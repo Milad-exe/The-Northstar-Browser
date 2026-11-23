@@ -120,7 +120,11 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         561 => {
             let base = RUN.with(|r| r.borrow().base.clone());
             call(app, target, w, "glance:open", vec![json!(format!("{base}/tall.html?glance"))]);
-            schedule(app, 562, 2000);
+            // Until the glance's own view has its page (under load it can
+            // take longer than any fixed delay; expanding earlier reloads).
+            super::wait_for(app, smoke, 562, 10_000, move |app, _| {
+                glance_view(app, w).and_then(|v| v.url().ok()).is_some_and(|u| u.ends_with("?glance")) && !glance_view(app, w).is_some_and(|v| v.is_loading())
+            });
         }
         562 => {
             smoke.check("a glance opens over the page", crate::features::reading::is_glancing(app, w), "not open");
@@ -134,8 +138,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let from_bar = Call { from: ViewKey::Overlay(w, "glance-bar".into()), kind: Kind::Send, channel: "glance:bar-promote".into(), args: vec![], trusted: true };
             let _ = handlers::route(app, target, &from_bar);
             let t = RUN.with(|r| r.borrow().tab);
-            probe_tab(app, w, t, "adopted", "[window.__adopted, Math.round(window.scrollY), location.search]");
-            schedule(app, 564, 800);
+            super::probe_until(app, smoke, 564, 8_000, "adopted", move |app| probe_tab(app, w, t, "adopted", "[window.__adopted, Math.round(window.scrollY), location.search]"), |v| v.get(2) == Some(&json!("?glance")));
         }
         564 => {
             let (base, t) = RUN.with(|r| (r.borrow().base.clone(), r.borrow().tab));

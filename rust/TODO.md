@@ -5,7 +5,7 @@ it does worse, and what could be better than either. Sizes: **S** an hour or
 two, **M** a day or so, **L** several days or more. ROADMAP.md has the
 background for each item (search the item's name).
 
-State today (branch `rust-port`, 298 smoke checks, more with the opt-in real-input steps): 297 of the 298 IPC channels the reused
+State today (branch `rust-port`, 298 smoke checks (306 with NORTHSTAR_OSR=1), more with the opt-in real-input steps): 297 of the 298 IPC channels the reused
 preloads send are answered (the last, `ext:devtools.tabIdSync`, belongs to
 DevTools-panel extensions below); 220 smoke checks and the unit tests pass on Windows 11. macOS and
 Linux have never been built.
@@ -46,16 +46,18 @@ Linux have never been built.
 
 ## 2. Works, but differently or worse
 
-- [ ] **Page-card corners are clipped, not anti-aliased**: Windows cuts the page window to a rounded pixel mask, so the curve's edge is stepped (menus and panels, which the OS rounds, are smooth). See §4 for a smooth fix. **—**
+- [~] **Page-card corners are clipped, not anti-aliased**: Windows cuts the page window to a rounded pixel mask, so the curve's edge is stepped (menus and panels, which the OS rounds, are smooth). See §6 for a smooth fix. **—** — opt-in fix: NORTHSTAR_OSR=1 draws pages off-screen with anti-aliased corners; the default stays clipped (off-screen pages lack screen-reader access and drags to other apps)
 - [x] **Hung-page detection** is a 15 s watchdog ping; a page busy that long counts as hung even if you haven't typed into it (Chromium waits for unanswered input). **S** — done: only unanswered input counts, as in Chromium
 - [x] **"Playing sound"** is reported by the page; media inside cross-origin iframes isn't seen. **M** — done: cross-origin iframes report too
-- [ ] **Split view and drag furniture is opaque** (views can't be transparent): the divider is exactly the gap, and the drop sheet shows a snapshot of the panes. **—**
-- [ ] **The glance backdrop is a snapshot**, so a page animating behind it freezes while the glance is open. **—**
+- [ ] **Split view and drag furniture is opaque** (views can't be transparent): the divider is exactly the gap, and the drop sheet shows a snapshot of the panes. **—** — not attempted with off-screen pages yet
+- [~] **The glance backdrop is a snapshot**, so a page animating behind it freezes while the glance is open. **—** — with NORTHSTAR_OSR=1 the backdrop is see-through over the live page
 - [~] **Copy image / video frame to the clipboard** is Windows-only. **S** (per OS) — written for macOS/Linux (osascript, wl-copy/xclip); untested
 - [~] **Console Ctrl+C / close saves the session** on Windows only. **S** (per OS) — written for macOS/Linux (signal-hook); untested
 - [x] **Renderer processes are not sandboxed** (`no_sandbox`); Electron's tabs were. **M–L** — done: Chromium's sandbox via CEF's bootstrap exe (the app is now northstar.dll); renderers run at Untrusted integrity
 
 ## 3. Other operating systems (phase E4) — not started
+
+Deferred (decided 2026-11-23): no macOS/Linux code until there is a machine (or WSL) to build and test it on.
 
 - [ ] Build on macOS and Linux at all (CEF helper app bundle on macOS). **L**
 - [ ] Password store key: DPAPI → macOS Keychain / Linux Secret Service. **M**
@@ -84,11 +86,13 @@ Linux have never been built.
 - [x] **This machine's GPU process crashes** at startup (Chromium falls back to software rendering); check on other hardware. **S** — not reproducible with the new bootstrap exe; the shell sets no GPU flags
 - [x] **Dead code warnings** in ns-app (`emit_chromes`, `clear_browsing_data`, `since_for_range`, `BrowserWindow::id`, `key`, `successor`, `sheet_shown`, `LoadStarted`'s URL): remove or use. **S** — done
 - [x] **Smoke screenshots of the chrome** can show a stale or blank chrome when the window was covered (Chromium stops painting occluded windows); the on-screen capture should wait for a fresh frame. **S** — done: occlusion tracking off in smoke runs, and shots wait for a fresh frame
+- [ ] **A crash at exit, now and then**: a smoke run that passed every check exited with 0xFFFF7003 (Crashpad's code for a crash with no handler connected), twice in about six runs; the reruns exited 0. Something faults during process teardown after the run. **M**
+- [ ] **Off-screen mode: the per-tab extension badge** check (step 602) failed once in a full NORTHSTAR_OSR=1 run and passed on rerun; the tab-id offset the live toolbar relies on may shift. **S–M**
 - [x] Remove the leftover worktrees under `Ink-rust-wt/` once nothing more is merged from them. **S** — done (only the off-screen rendering experiment's remains while it runs)
 
 ## 6. Possible improvements (beyond the Electron build)
 
-- [ ] **Smooth (anti-aliased) page corners and see-through surfaces**: render pages off-screen (CEF shared-texture OSR) and composite them in the shell — also enables real transparency (glance backdrop over the live page, panel shadows, split furniture that overlaps pages). Large: input, IME, accessibility and drag-and-drop must be forwarded by hand. **L**
+- [~] **Smooth (anti-aliased) page corners and see-through surfaces**: render pages off-screen (CEF shared-texture OSR) and composite them in the shell — also enables real transparency (glance backdrop over the live page, panel shadows, split furniture that overlaps pages). Large: input, IME, accessibility and drag-and-drop must be forwarded by hand. **L** — opt-in (NORTHSTAR_OSR=1): DirectComposition with a rounded clip; mouse, keyboard, basic IME, cursors, tooltips and <select> forwarded; missing: screen readers, drags to other apps, touch/pen, IME reconversion; GPU shared textures untested (NORTHSTAR_OSR_SHARED=1)
 - [x] **Animated panels**: popups are real windows now, so they could fade/slide with DWM transitions instead of appearing instantly (overlays run with reduced motion today). **S–M** — done: a 120 ms fade-in, off when Windows animations are off
 - [x] **Installer**: optional desktop shortcut, a "launch now" checkbox, choose per-user vs all users. **S** — done: desktop shortcut, launch, and per-user or all users (elevated only when chosen)
 - [x] **Delta updates**: ship only changed files instead of the full ~186 MB package. **M** — done: a per-file manifest; only changed files download (needs dist/files/* uploaded with each release)

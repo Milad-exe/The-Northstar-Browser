@@ -261,6 +261,11 @@ impl WebView {
         ne::view_url(self.id).ok_or_else(|| "no page yet".into())
     }
 
+    /// Whether the view is loading a page now.
+    pub fn is_loading(&self) -> bool {
+        LOADING.with(|l| l.borrow().contains(&self.id))
+    }
+
     pub fn load_url(&self, url: &str) -> Result<()> {
         if ne::load_url(self.id, url) {
             Ok(())
