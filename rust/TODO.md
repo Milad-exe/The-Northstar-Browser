@@ -84,7 +84,7 @@ Linux have never been built.
 - [x] **This machine's GPU process crashes** at startup (Chromium falls back to software rendering); check on other hardware. **S** — not reproducible with the new bootstrap exe; the shell sets no GPU flags
 - [x] **Dead code warnings** in ns-app (`emit_chromes`, `clear_browsing_data`, `since_for_range`, `BrowserWindow::id`, `key`, `successor`, `sheet_shown`, `LoadStarted`'s URL): remove or use. **S** — done
 - [x] **Smoke screenshots of the chrome** can show a stale or blank chrome when the window was covered (Chromium stops painting occluded windows); the on-screen capture should wait for a fresh frame. **S** — done: occlusion tracking off in smoke runs, and shots wait for a fresh frame
-- [ ] Remove the leftover worktrees under `Ink-rust-wt/` once nothing more is merged from them. **S**
+- [x] Remove the leftover worktrees under `Ink-rust-wt/` once nothing more is merged from them. **S** — done (only the off-screen rendering experiment's remains while it runs)
 
 ## 6. Possible improvements (beyond the Electron build)
 
