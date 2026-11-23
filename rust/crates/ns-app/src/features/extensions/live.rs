@@ -34,6 +34,17 @@ use crate::{
 
 /// The name prefix of the hidden views (`ViewKey::Overlay(w, "extlive:…")`).
 pub const PREFIX: &str = "extlive:";
+/// The prefix of a hidden view that takes its extension out (`uninstall`).
+pub const GONE: &str = "extgone:";
+
+/// Run in an extension's own page: it uninstalls itself (no prompt) and says
+/// how that went.
+const UNINSTALL: &str = r#"(() => {
+  const ipc = window.__nsBridge && window.__nsBridge.ipcRenderer;
+  if (!ipc || !chrome.management) return;
+  chrome.management.uninstallSelf({ showConfirmDialog: false })
+    .then(() => ipc.send('extensions-gone', ''), (e) => ipc.send('extensions-gone', String(e && e.message || e)));
+})();"#;
 
 /// Reads the action's state every 1.5 s and reports it when it changes.
 /// `window.__nsLiveTabs` (set from Rust): `[[key, browserId], …]`;
@@ -116,6 +127,7 @@ fn active_tabs(app: &App) -> Vec<(u32, u32, Option<String>, Option<i32>)> {
 /// Keep one hidden view per (profile in use, extension with an action)
 /// running, and hand each the active tabs of its profile.
 pub fn on_tick(app: &mut App) {
+    app.ext.extensions.gone.retain(|(_, _, at)| at.elapsed() < std::time::Duration::from_secs(10));
     if !app.ext.extensions.toolbar_seen {
         return;
     }
@@ -165,8 +177,64 @@ pub fn on_tick(app: &mut App) {
     }
 }
 
+/// Take extension `id` out of the running engine now, in every profile in
+/// use: `chrome.management.uninstallSelf`, which any extension may call,
+/// run in a page of its own (its live view's, when it has one). (Installing or switching one on or off has no
+/// such call: those wait for the next start.)
+pub fn uninstall(app: &mut App, id: &str) {
+    let mut profiles: Vec<Option<String>> = Vec::new();
+    for win in app.windows.values().filter(|x| !x.private) {
+        for t in win.tabs.values().filter(|t| !t.private) {
+            let p = if t.ui { app.space_profile.as_ref().and_then(|f| f(&t.workspace)) } else { profile_of(app, t) };
+            if !profiles.contains(&p) {
+                profiles.push(p);
+            }
+        }
+    }
+    let Some((&w, win)) = app.windows.iter().next() else { return };
+    for p in profiles {
+        // Its live view, when it has one, is already a page of its own.
+        if let Some(l) = app.ext.extensions.live.get(&key_of(&p, id)) {
+            match l.view.evaluate_script(UNINSTALL) {
+                Ok(()) => continue,
+                Err(e) => log::warn!("extensions: remove {id} now: {e}"),
+            }
+        }
+        let key = ViewKey::Overlay(w, format!("{GONE}{}", key_of(&p, id)));
+        let opts = ViewOpts { preload: "", chrome: false, private: false, visible: false, page: false, profile: p };
+        match App::build_view_pub(&win.window, &app.proxy, &key, &format!("chrome-extension://{id}/manifest.json"), Bounds { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, &opts) {
+            Ok(v) => {
+                app.ext.extensions.gone.push((key, v, std::time::Instant::now()));
+            }
+            Err(e) => log::warn!("extensions: remove {id} now: {e}"),
+        }
+    }
+}
+
+/// A removal view said it failed. (On success the engine closes the page
+/// with its extension before it can say so; `on_tick` lets it go.)
+pub fn gone(app: &mut App, call: &Call) -> bool {
+    if !matches!(&call.from, ViewKey::Overlay(_, n) if n.starts_with(GONE)) {
+        return false;
+    }
+    let err = call.str(0);
+    if !err.is_empty() {
+        log::warn!("extensions: could not remove {:?} until the next start: {err}", call.from);
+    }
+    app.ext.extensions.gone.retain(|(k, _, _)| *k != call.from);
+    true
+}
+
 /// A hidden view finished loading: start its script (again after a reload).
 pub fn loaded(app: &mut App, name: &str) {
+    if name.starts_with(GONE) {
+        if let Some((_, v, _)) = app.ext.extensions.gone.iter().find(|(k, _, _)| matches!(k, ViewKey::Overlay(_, n) if n == name)) {
+            if let Err(e) = v.evaluate_script(UNINSTALL) {
+                log::warn!("extensions: remove script: {e}");
+            }
+        }
+        return;
+    }
     let Some(k) = name.strip_prefix(PREFIX) else { return };
     if let Some(l) = app.ext.extensions.live.get_mut(k) {
         l.tabs_sent.clear();

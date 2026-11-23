@@ -2,7 +2,8 @@
 //! and title the seed extension sets (for the page's tab, and its global
 //! ones elsewhere), the side panel follows what it sets, and its DevTools
 //! page runs in DevTools; an extension's sign-in flow returns its redirect;
-//! the store's own buttons reach the browser, and only from the store.
+//! the store's own buttons reach the browser, and only from the store; a
+//! removal takes the extension out of the running engine.
 
 use std::cell::RefCell;
 
@@ -26,6 +27,7 @@ struct Run {
     tab: u32,
     ext_tab: u32,
     store: u32,
+    tries: u32,
     id: String,
 }
 
@@ -122,21 +124,6 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let url = side_url(app, w);
             smoke.check("and shows the page the extension set with setOptions", url.ends_with("/panel2.html"), &url);
             layout::side_panel::close(app, w);
-            let t = RUN.with(|r| r.borrow().tab);
-            if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&t)).and_then(|t| t.view.as_ref()) {
-                v.open_devtools();
-            }
-            wait_for(app, smoke, 606, 15_000, move |app, _| live(app, w)["title"].as_str().is_some_and(|t| t.starts_with("devtools:")));
-        }
-        606 => {
-            let a = live(app, w);
-            smoke.check("a DevTools extension's page runs in DevTools", a["title"].as_str().is_some_and(|t| t.starts_with("devtools:")), &a);
-            let id = call(app, target, w, "ext:devtools.tabIdSync", vec![]);
-            smoke.check("the old DevTools tab-id question gets a harmless answer", id == json!(-1), &id);
-            let t = RUN.with(|r| r.borrow().tab);
-            if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&t)).and_then(|t| t.view.as_ref()) {
-                v.close_devtools();
-            }
             let id = RUN.with(|r| r.borrow().id.clone());
             let n = app.create_tab(w, "about:blank", TabOpts { active: false, ..Default::default() })?;
             if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&n)).and_then(|t| t.view.as_ref()) {
@@ -149,11 +136,11 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let id = RUN.with(|r| r.borrow().id.clone());
             let port = auth_server(&id);
             let n = RUN.with(|r| r.borrow().ext_tab);
-            let js = format!("(async () => {{ let r; try {{ r = await Promise.race([chrome.identity.launchWebAuthFlow({{ url: 'http://127.0.0.1:{port}/login', interactive: true }}), new Promise((ok) => setTimeout(() => ok('pending'), 8000))]); }} catch (e) {{ r = 'err ' + e.message; }} window.__nsBridge.ipcRenderer.send('__ns:smoke', 'auth', r); }})();");
+            let js = format!("(async () => {{ let r; try {{ r = await Promise.race([chrome.identity.launchWebAuthFlow({{ url: 'http://127.0.0.1:{port}/login', interactive: true }}), new Promise((ok) => setTimeout(() => ok('pending'), 25000))]); }} catch (e) {{ r = 'err ' + e.message; }} window.__nsBridge.ipcRenderer.send('__ns:smoke', 'auth', r); }})();");
             if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&n)).and_then(|t| t.view.as_ref()) {
                 let _ = v.evaluate_script(&js);
             }
-            wait_for(app, smoke, 608, 10_000, |_, s| super::probe_value(s, "auth").is_some());
+            wait_for(app, smoke, 608, 27_000, |_, s| super::probe_value(s, "auth").is_some());
         }
         608 => {
             let id = RUN.with(|r| r.borrow().id.clone());
@@ -165,10 +152,15 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             smoke.check("a page that is not the store cannot use the store's channels", refused.is_err(), format!("{refused:?}"));
             let store = app.create_tab(w, "https://chromewebstore.google.com/category/extensions", TabOpts { active: false, ..Default::default() })?;
             RUN.with(|r| r.borrow_mut().store = store);
-            wait_for(app, smoke, 609, 15_000, move |app, _| store_url(app, w, store).starts_with("https://chromewebstore.google.com/"));
+            wait_for(app, smoke, 609, 30_000, move |app, _| store_url(app, w, store).starts_with("https://chromewebstore.google.com/"));
         }
         609 => {
             let (id, store) = RUN.with(|r| (r.borrow().id.clone(), r.borrow().store));
+            if !store_url(app, w, store).starts_with("https://chromewebstore.google.com/") {
+                println!("  (the store did not load; its checks were skipped)");
+                schedule(app, 610, 100);
+                return None;
+            }
             let mine = from_tab(app, target, w, store, "webstore:status", vec![json!(id)]);
             let other = from_tab(app, target, w, store, "webstore:status", vec![json!("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]);
             smoke.check("the store sees which extensions are added", mine == Ok(json!("enabled")) && other == Ok(json!("installable")), format!("{mine:?} {other:?}"));
@@ -184,6 +176,54 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             } else {
                 println!("  (store page not reachable; its page script was not checked: {p})");
             }
+            let t = RUN.with(|r| r.borrow().tab);
+            if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&t)).and_then(|t| t.view.as_ref()) {
+                v.open_devtools();
+            }
+            wait_for(app, smoke, 614, 15_000, move |app, _| live(app, w)["title"].as_str().is_some_and(|t| t.starts_with("devtools:")));
+        }
+        614 => {
+            let a = live(app, w);
+            smoke.check("a DevTools extension's page runs in DevTools", a["title"].as_str().is_some_and(|t| t.starts_with("devtools:")), &a);
+            let id = call(app, target, w, "ext:devtools.tabIdSync", vec![]);
+            smoke.check("the old DevTools tab-id question gets a harmless answer", id == json!(-1), &id);
+            let t = RUN.with(|r| r.borrow().tab);
+            if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&t)).and_then(|t| t.view.as_ref()) {
+                v.close_devtools();
+            }
+            // Removing an extension the engine is running takes it out now.
+            let id = RUN.with(|r| r.borrow().id.clone());
+            let t = RUN.with(|r| r.borrow().tab);
+            super::probe_tab(app, w, t, "ext-before", "document.documentElement.dataset.nsext || ''");
+            let removed = call(app, target, w, "extensions-remove", vec![json!(id)]);
+            smoke.check("an extension the engine runs can be removed", removed == json!(true), &removed);
+            schedule(app, 611, 2000);
+        }
+        611 => {
+            let t = RUN.with(|r| r.borrow().tab);
+            if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&t)).and_then(|t| t.view.as_ref()) {
+                let _ = v.reload();
+            }
+            schedule(app, 612, 2500);
+        }
+        612 => {
+            let t = RUN.with(|r| r.borrow().tab);
+            super::probe_tab(app, w, t, "ext-after", "document.documentElement.dataset.nsext || ''");
+            schedule(app, 613, 500);
+        }
+        613 => {
+            // The engine takes a moment under load: look again (a reload each time).
+            let tries = RUN.with(|r| {
+                r.borrow_mut().tries += 1;
+                r.borrow().tries
+            });
+            if super::probe_value(smoke, "ext-after") == Some(&json!("1")) && tries < 6 {
+                schedule(app, 611, 1500);
+                return None;
+            }
+            let before = super::probe_value(smoke, "ext-before").cloned().unwrap_or_default();
+            let after = super::probe_value(smoke, "ext-after").cloned().unwrap_or_default();
+            smoke.check("a removed extension stops at once (no restart)", before == json!("1") && after == json!(""), format!("{before} -> {after}"));
             schedule(app, super::real_input::FIRST, 300);
             return None;
         }

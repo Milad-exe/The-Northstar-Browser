@@ -1,10 +1,12 @@
 //! Feature area: extensions (features/extensions.js, ipc/extensions.js).
 //!
 //! The engine runs Chrome extensions — content scripts, request blocking,
-//! background workers — loaded at startup from the registry (com.rs), so a
-//! change applies on the next launch. Toolbar buttons, popups and side
-//! panels have no host yet; Settings › Extensions lists, adds, removes and
-//! switches them. Content scripts cannot match `northstar://`, so no
+//! background workers — loaded at startup from the registry (com.rs), so an
+//! install or a switch applies on the next launch; a removal also goes at
+//! once (live.rs `uninstall`). The toolbar (toolbar.rs, live.rs) hosts
+//! their actions and popups, side panels sit beside the page
+//! (layout/side_panel.rs), and Settings › Extensions or the store's own
+//! button (store.rs) add, remove and switch them. Content scripts cannot match `northstar://`, so no
 //! extension script runs beside trusted IPC.
 //!
 //! The registry (`extensions.json` in the profile folder) is the truth.
@@ -84,6 +86,9 @@ pub struct State {
     /// A chrome has asked for the toolbar: keep the live views running.
     toolbar_seen: bool,
     live: live::Views,
+    /// Hidden views removing an extension from the running engine, and
+    /// when each was made.
+    gone: Vec<(ViewKey, crate::view::WebView, std::time::Instant)>,
 }
 
 fn reg_file(app: &App) -> PathBuf {
@@ -267,14 +272,16 @@ fn store_download_url(id: &str) -> String {
 
 // ── Registry changes ─────────────────────────────────────────────────────────
 
-fn changed(app: &mut App) {
+/// `later`: the change waits for the next start (the engine loads
+/// extensions at startup, see the module doc) — say so where it was made.
+fn changed(app: &mut App, later: bool) {
     save(app);
     sync(app, true);
     for win in app.windows.values() {
         win.emit_all("extensions-changed", &[]);
-        // The engine loads extensions at startup (see the module doc): say
-        // so where the change was made.
-        win.emit("notice", &[json!({"text": "Extension changes take effect the next time Northstar starts."})]);
+        if later {
+            win.emit("notice", &[json!({"text": "Extension changes take effect the next time Northstar starts."})]);
+        }
     }
     toolbar::changed(app);
 }
@@ -289,7 +296,7 @@ fn register(app: &mut App, e: Ext) -> Value {
     let out = json!({"ok": true, "id": e.id, "name": e.name});
     list.push(e);
     list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    changed(app);
+    changed(app, true);
     out
 }
 
@@ -356,7 +363,12 @@ fn remove(app: &mut App, id: &str) -> bool {
             gone.push(id.clone());
         }
     }
-    changed(app);
+    // One the engine is running goes now; one added this run was never loaded.
+    let live = e.enabled && app.ext.extensions.loaded.contains(&e.path);
+    if let (true, Some(id)) = (live, &e.id) {
+        live::uninstall(app, id);
+    }
+    changed(app, !live);
     if e.owned {
         // The engine may still hold files a moment; leftovers go at next start.
         let _ = fs::remove_dir_all(&e.path);
@@ -367,7 +379,7 @@ fn remove(app: &mut App, id: &str) -> bool {
 fn set_enabled(app: &mut App, id: &str, on: bool) -> bool {
     let Some(n) = find_idx(app, id) else { return false };
     reg(app)[n].enabled = on;
-    changed(app);
+    changed(app, true);
     true
 }
 

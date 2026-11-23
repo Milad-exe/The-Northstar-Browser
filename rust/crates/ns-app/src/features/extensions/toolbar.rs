@@ -291,6 +291,7 @@ pub fn route(app: &mut App, call: &Call) -> Option<Reply> {
         "extensions-set-pinned" => json!(set_pinned(app, call.str(0), call.arg(1).as_bool().unwrap_or(true))),
         "extensions-close-action-popup" => json!(close_popup(app, w)),
         "extensions-live-state" => json!(super::live::report(app, call)),
+        "extensions-gone" => json!(super::live::gone(app, call)),
         "extensions-popup-size" if matches!(&call.from, ViewKey::Overlay(_, n) if n == POPUP) => {
             fit_popup(app, w, call.arg(0));
             Value::Null
@@ -314,7 +315,7 @@ pub fn route(app: &mut App, call: &Call) -> Option<Reply> {
 
 pub fn on_event(app: &mut App, ev: &UserEvent) {
     match ev {
-        UserEvent::LoadFinished(ViewKey::Overlay(_, n), _) if n.starts_with(super::live::PREFIX) => super::live::loaded(app, n),
+        UserEvent::LoadFinished(ViewKey::Overlay(_, n), _) if n.starts_with(super::live::PREFIX) || n.starts_with(super::live::GONE) => super::live::loaded(app, n),
         UserEvent::LoadFinished(ViewKey::Overlay(w, n), _) if n == POPUP => {
             if let Some(o) = app.windows.get(w).and_then(|x| x.overlays.get(POPUP)) {
                 if let Err(e) = o.view.evaluate_script(SETUP) {
