@@ -228,6 +228,10 @@ impl WebView {
         ne::dev_tools(self.id);
     }
 
+    pub fn close_devtools(&self) {
+        ne::close_dev_tools(self.id);
+    }
+
     pub fn go_back(&self) -> Result<()> {
         ne::go_back(self.id);
         Ok(())

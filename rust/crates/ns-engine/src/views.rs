@@ -1370,6 +1370,12 @@ pub fn dev_tools(id: ViewId) {
     }
 }
 
+pub fn close_dev_tools(id: ViewId) {
+    if let Some(h) = browser_of(id).and_then(|b| b.host()) {
+        h.close_dev_tools();
+    }
+}
+
 /// Send a DevTools-protocol command; its result comes back as
 /// [`Event::EvalResult`] with `request`.
 pub fn devtools_method(id: ViewId, method: &str, params: Value, request: u64) -> bool {

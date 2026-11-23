@@ -1,6 +1,7 @@
 //! Smoke steps for extensions while they run: the toolbar shows the badge
 //! and title the seed extension sets (for the page's tab, and its global
-//! ones elsewhere), and the side panel follows what it sets.
+//! ones elsewhere), the side panel follows what it sets, and its DevTools
+//! page runs in DevTools; an extension's sign-in flow returns its redirect.
 
 use std::cell::RefCell;
 
@@ -21,6 +22,7 @@ const PAGE: &str = "<!doctype html><title>Smoke extension page</title><script>wi
 #[derive(Default)]
 struct Run {
     tab: u32,
+    ext_tab: u32,
     id: String,
 }
 
@@ -107,10 +109,64 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let url = side_url(app, w);
             smoke.check("and shows the page the extension set with setOptions", url.ends_with("/panel2.html"), &url);
             layout::side_panel::close(app, w);
+            let t = RUN.with(|r| r.borrow().tab);
+            if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&t)).and_then(|t| t.view.as_ref()) {
+                v.open_devtools();
+            }
+            wait_for(app, smoke, 606, 15_000, move |app, _| live(app, w)["title"].as_str().is_some_and(|t| t.starts_with("devtools:")));
+        }
+        606 => {
+            let a = live(app, w);
+            smoke.check("a DevTools extension's page runs in DevTools", a["title"].as_str().is_some_and(|t| t.starts_with("devtools:")), &a);
+            let id = call(app, target, w, "ext:devtools.tabIdSync", vec![]);
+            smoke.check("the old DevTools tab-id question gets a harmless answer", id == json!(-1), &id);
+            let t = RUN.with(|r| r.borrow().tab);
+            if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&t)).and_then(|t| t.view.as_ref()) {
+                v.close_devtools();
+            }
+            let id = RUN.with(|r| r.borrow().id.clone());
+            let n = app.create_tab(w, "about:blank", TabOpts { active: false, ..Default::default() })?;
+            if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&n)).and_then(|t| t.view.as_ref()) {
+                let _ = v.load_url(&format!("chrome-extension://{id}/popup.html"));
+            }
+            RUN.with(|r| r.borrow_mut().ext_tab = n);
+            schedule(app, 607, 2500);
+        }
+        607 => {
+            let id = RUN.with(|r| r.borrow().id.clone());
+            let port = auth_server(&id);
+            let n = RUN.with(|r| r.borrow().ext_tab);
+            let js = format!("(async () => {{ let r; try {{ r = await Promise.race([chrome.identity.launchWebAuthFlow({{ url: 'http://127.0.0.1:{port}/login', interactive: true }}), new Promise((ok) => setTimeout(() => ok('pending'), 8000))]); }} catch (e) {{ r = 'err ' + e.message; }} window.__nsBridge.ipcRenderer.send('__ns:smoke', 'auth', r); }})();");
+            if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&n)).and_then(|t| t.view.as_ref()) {
+                let _ = v.evaluate_script(&js);
+            }
+            wait_for(app, smoke, 608, 10_000, |_, s| super::probe_value(s, "auth").is_some());
+        }
+        608 => {
+            let id = RUN.with(|r| r.borrow().id.clone());
+            let r = super::probe_value(smoke, "auth").cloned().unwrap_or_default();
+            smoke.check("launchWebAuthFlow hands back the redirect address", r == json!(format!("https://{id}.chromiumapp.org/done?code=42")), &r);
             schedule(app, super::real_input::FIRST, 300);
             return None;
         }
         _ => return Some(1),
     }
     None
+}
+
+/// A sign-in page that finishes by itself (redirects to the extension's
+/// chromiumapp.org address) 3 s after it loads.
+fn auth_server(id: &str) -> u16 {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = l.local_addr().map(|a| a.port()).unwrap_or(0);
+    let page = format!("<!doctype html><title>Sign in</title><p>Sign in</p><script>setTimeout(() => location.href = 'https://{id}.chromiumapp.org/done?code=42', 3000);</script>");
+    std::thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            let mut b = [0u8; 2048];
+            let _ = s.read(&mut b);
+            let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len());
+        }
+    });
+    port
 }

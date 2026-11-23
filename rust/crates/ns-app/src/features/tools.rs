@@ -14,9 +14,12 @@
 //!
 //! Two channels of the Electron build are answered as unavailable:
 //! `google-login` (an OAuth sign-in nothing in the UI calls, which the
-//! provider refuses in embedded browsers) and `devtools-panel-open` (DevTools
-//! extension panels need the DevTools frontend's extension host, which an
-//! embedded engine does not run; `devtools-panels-list` lists none).
+//! provider refuses in embedded browsers) and `devtools-panel-open`: the
+//! engine's own DevTools window runs extensions' `devtools_page`s and shows
+//! their panels, so the Electron build's stand-in host (a panel in the side
+//! column) is not needed — `devtools-panels-list` lists none, and
+//! `ext:devtools.tabIdSync` (asked only by that build's extension polyfill,
+//! which does not exist here) answers -1.
 
 pub mod clear;
 pub mod cosmetic;
@@ -43,7 +46,8 @@ pub struct State {
 pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
     match call.channel.as_str() {
         "google-login" => return Some(Ok(json!({"success": false, "error": "not available in this build"}))),
-        "devtools-panel-open" => return Some(Ok(json!({"ok": false, "error": "DevTools extension panels are not available"}))),
+        "devtools-panel-open" => return Some(Ok(json!({"ok": false, "error": "Extension panels are in DevTools (F12)"}))),
+        "ext:devtools.tabIdSync" => return Some(Ok(json!(-1))),
         "notice-dismissed" => {
             let id: String = call.str(0).chars().take(40).collect();
             let mut seen: Vec<Value> = app.state.get("dismissedNotices").as_array().cloned().unwrap_or_default();

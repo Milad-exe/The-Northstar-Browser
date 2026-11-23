@@ -22,7 +22,7 @@ const PUBLIC: &[&str] = &[
     // reporting its size (features/extensions/toolbar.rs).
     "extensions-close-action-popup", "extensions-popup-size", "cosmetic-filter-state",
     // An extension's action state, read in its hidden page (features/extensions/live.rs).
-    "extensions-live-state",
+    "extensions-live-state", "ext:devtools.tabIdSync",
 ];
 
 pub fn route(app: &mut App, target: &Target, call: &Call) -> Reply {
