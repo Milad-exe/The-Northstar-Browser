@@ -1,13 +1,34 @@
 //! Smoke steps for the engine's security and plumbing: renderers run in
-//! Chromium's sandbox.
+//! Chromium's sandbox; a bad certificate in a glance shows the warning there.
 
-use super::{schedule, Smoke};
-use crate::app::{App, Target};
+use std::cell::RefCell;
+
+use serde_json::json;
+
+use super::{call, safety::query, schedule, wait_for, Smoke};
+use crate::{
+    app::{App, Target},
+    handlers,
+    ipc::{Call, Kind, ViewKey},
+    overlays::GLANCE,
+};
+
+const TLS_PAGE: &str = "<!doctype html><title>Smoke glance TLS</title><p>Behind a self-signed certificate.</p>";
+
+thread_local! {
+    /// The HTTPS stand-in the glance opens.
+    static TLS: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+fn glance_url(app: &App, w: u32) -> String {
+    app.windows.get(&w).and_then(|x| x.overlays.get(GLANCE)).and_then(|o| o.view.url().ok()).unwrap_or_default()
+}
 
 pub const FIRST: usize = 640;
 pub const LAST: usize = 679;
 
-pub fn step(app: &mut App, _target: &Target, smoke: &mut Smoke, n: usize) -> Option<i32> {
+pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Option<i32> {
+    let w = *app.windows.keys().next()?;
     match n {
         640 => {
             // Renderers run at untrusted integrity (Chromium's renderer
@@ -18,6 +39,33 @@ pub fn step(app: &mut App, _target: &Target, smoke: &mut Smoke, n: usize) -> Opt
                 let untrusted = levels.iter().filter(|&&l| l == 0).count();
                 smoke.check("renderer processes run in the sandbox", untrusted >= 2, format!("child integrity levels {levels:x?}"));
             }
+            // As `localhost`: the engine remembers the safety steps'
+            // accepted certificate for 127.0.0.1 until restart.
+            let (tls, _) = super::safety::serve_tls(TLS_PAGE);
+            let tls = tls.replace("127.0.0.1", "localhost");
+            TLS.with(|t| *t.borrow_mut() = tls.clone());
+            call(app, target, w, "glance:open", vec![json!(tls)]);
+            wait_for(app, smoke, 641, 15_000, move |app, _| glance_url(app, w).contains("/renderer/CertWarning/"));
+        }
+        641 => {
+            let url = glance_url(app, w);
+            smoke.check("a bad certificate in a glance shows the warning there", url.contains("/renderer/CertWarning/") && crate::features::reading::is_glancing(app, w), &url);
+            let tls = TLS.with(|t| t.borrow().clone());
+            let proceed = Call {
+                from: ViewKey::Overlay(w, GLANCE.into()),
+                kind: Kind::Send,
+                channel: "cert:proceed".into(),
+                args: vec![json!(query(&url, "host")), json!(query(&url, "fingerprint")), json!(tls)],
+                trusted: true,
+            };
+            let _ = handlers::route(app, target, &proceed);
+            wait_for(app, smoke, 642, 15_000, move |app, _| glance_url(app, w) == tls);
+        }
+        642 => {
+            let tls = TLS.with(|t| t.borrow().clone());
+            smoke.check("continuing from the glance's warning loads the site in it", glance_url(app, w) == tls, glance_url(app, w));
+            call(app, target, w, "cert:clear-exceptions", vec![]);
+            crate::features::reading::close_glance(app, w);
             schedule(app, super::real_input::FIRST, 100);
         }
         _ => return Some(1),

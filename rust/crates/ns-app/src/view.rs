@@ -696,14 +696,19 @@ fn page_event(ev: ne::Event) -> Option<UserEvent> {
             feature("ctx-request", d)
         }
         E::CertificateError { view, id, url, error, cert } => {
-            let Some((w, i)) = tab_of(Some(view)) else {
-                log::warn!("cert: {error} for {url} outside a tab: cancelled");
-                ne::certificate_answer(id, false);
-                return None;
+            // A tab, or the glance (its warning shows in the preview).
+            let (w, i, glance) = match key_of(view) {
+                Some(ViewKey::Tab(w, i)) => (w, i, false),
+                Some(ViewKey::Overlay(w, n)) if n == crate::overlays::GLANCE => (w, 0, true),
+                _ => {
+                    log::warn!("cert: {error} for {url} outside a tab: cancelled");
+                    ne::certificate_answer(id, false);
+                    return None;
+                }
             };
             let c = cert.unwrap_or_default();
             let fingerprint = if c.der.is_empty() { String::new() } else { cert_fingerprint(&c.der) };
-            let d = json!({"w": w, "i": i, "id": id, "url": url, "error": error, "subject": c.subject, "issuer": c.issuer,
+            let d = json!({"w": w, "i": i, "glance": glance, "id": id, "url": url, "error": error, "subject": c.subject, "issuer": c.issuer,
                 "validFrom": c.valid_from, "validTo": c.valid_to, "fingerprint": fingerprint});
             Some(UserEvent::Feature("safety", "cert-error".into(), d))
         }
