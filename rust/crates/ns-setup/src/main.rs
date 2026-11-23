@@ -3,15 +3,19 @@
 //! The release package (`Northstar-native-win-x64.zip`, what the built-in
 //! updater also downloads) is appended to this program by `package.ps1`,
 //! followed by a footer: its length and a magic tag. Running the result
-//! installs per user — no administrator prompt — into
+//! installs per user by default — no administrator prompt — into
 //! `%LOCALAPPDATA%\Programs\Northstar`, where the updater can later swap files
-//! in place:
+//! in place. Chosen on the first page (or `--all-users`), it installs for
+//! every user instead: into Program Files, with the Start menu shortcut and
+//! the registry entries machine-wide (HKLM). Only then are administrator
+//! rights asked for, by a relaunch of this program elevated (`runas`) that
+//! installs silently while this window shows progress. In both:
 //!
 //! - the package is unpacked beside the old install and swapped in;
 //! - this program, without its payload, is kept as `uninstall.exe`;
 //! - a Start menu shortcut, an "Apps & features" entry, and the browser's
 //!   registration (so Windows offers it as a default browser) are written
-//!   under the current user.
+//!   under the current user (or the machine).
 //!
 //! `uninstall.exe` takes all of that away again; the browsing profile
 //! (`%APPDATA%\Northstar Native`) is kept unless the user asks otherwise.
@@ -21,7 +25,9 @@
 //! shortcut; the uninstaller asks and reports in the same window.
 //!
 //! Flags: `--silent` (no window, no launch), `--desktop-shortcut` (with
-//! `--silent`), `--uninstall`, `--dir <folder>`, and for tests
+//! `--silent`), `--uninstall`, `--dir <folder>`, `--all-users` (it asks for
+//! administrator rights unless it has them; with `--silent` it must), and
+//! for tests
 //! `--reg-root <subkey>` (all registry writes under `HKCU\<subkey>`),
 //! `--shortcuts <folder>` and `--desktop <folder>` (default: `Desktop`
 //! inside the `--shortcuts` folder).
@@ -46,6 +52,8 @@ pub struct Opts {
     pub desktop: Option<PathBuf>,
     /// Add a desktop shortcut (the window asks; this is for `--silent`).
     pub desktop_shortcut: bool,
+    /// For every user of the machine (Program Files, HKLM).
+    pub all_users: bool,
 }
 
 pub fn parse(args: impl Iterator<Item = String>) -> Opts {
@@ -60,6 +68,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Opts {
             "--shortcuts" => o.shortcuts = it.next().map(PathBuf::from),
             "--desktop" => o.desktop = it.next().map(PathBuf::from),
             "--desktop-shortcut" => o.desktop_shortcut = true,
+            "--all-users" => o.all_users = true,
             _ => {}
         }
     }
@@ -75,6 +84,8 @@ fn main() {
     let named_uninstall = me.as_ref().and_then(|p| p.file_stem().map(|s| s.to_string_lossy().eq_ignore_ascii_case("uninstall"))).unwrap_or(false);
     if named_uninstall && o.dir.is_none() {
         o.dir = me.as_ref().and_then(|p| p.parent()).map(PathBuf::from);
+        // One in Program Files was installed for every user.
+        o.all_users |= o.dir.as_deref().is_some_and(win::in_program_files);
     }
     let code = if o.uninstall || named_uninstall { win::run_uninstall(&o) } else { win::run_install(&o) };
     std::process::exit(code);

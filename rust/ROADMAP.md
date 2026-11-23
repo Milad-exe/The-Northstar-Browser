@@ -119,7 +119,7 @@ passes on Windows:
 | E2 | CEF backend | **done** — Views windows (frameless, native drag regions, minimum size, icon), the chrome / page-layer / overlay placements, `northstar://` (display-isolated) pages, IPC on its own `nsipc://` scheme with parked replies (cancel-safe), trust by the requesting frame's URL or, for a page the browser has not yet seen commit, a per-view key the renderer gives only to an internal document's main world; bridge + preload injection into the page's own world (never an extension's isolated world), per-profile and private request contexts (views wait for a new profile's context to initialize), commands and DevTools calls queued until a view's browser exists, downloads, permission prompts, context menus (our overlay; edit commands run on the frame), find, the request filter (`on_before_resource_load` → ns-shield), navigation filters, crash events, certificate errors (held for the shell), a hung-page watchdog, a cross-thread wake for the shell, extensions loaded at startup with every other one switched off. Views close by leaving the hierarchy (never `CloseBrowser`, which closes the containing widget — for a tab, the shared page layer); quitting waits for every browser to close. `cargo run -p ns-engine --example layers` checks the view layers under churn |
 | E3 | Shell port | **done** — `ns-app` runs on `ns-engine`; wry, tao and WebView2 are gone. `view.rs` is the boundary (the `WebView` / `Window` handles the shell holds, and the translation of engine events into the shell's own events); feature areas are unchanged above it. The smoke run passes on CEF (102 checks); `cef-dev.ps1 -Test -Smoke` builds, unit-tests and runs it |
 | E4 | OS services | everything still Windows-only gets a per-OS path: the store key (DPAPI → macOS Keychain / Secret Service), browser-import locations, the real-cursor polls (peek, sidebar drag), window capture for the smoke run |
-| E5 | Packaging | Windows **done**: `package.ps1` builds the portable folder, the updater's zip (+ SHA-256) and `Northstar-Setup-x64.exe` (`crates/ns-setup`: the zip appended to a small setup program; per-user install into `%LOCALAPPDATA%\Programs\Northstar` with no administrator prompt, a Start menu shortcut, an Apps & features entry with `uninstall.exe`, and the browser's registration — ProgID, `StartMenuInternet` capabilities and `RegisteredApplications` — so Windows offers it as a default browser; `--silent`; the uninstaller keeps the profile unless asked). Setup runs in one small native window (`ns-setup/src/ui.rs`, plain Win32 with the app icon and a manifest — `asInvoker`, so Windows' installer detection never asks for administrator rights, themed controls, DPI-aware): it asks, shows a progress bar while unpacking (the package is read in place from the installer, not loaded into memory), then offers "Launch Northstar" (on) and "Create a desktop shortcut" (off) with Finish; the uninstaller asks (with "Also delete browsing data", off) and reports in the same window, and removes the desktop shortcut too. `--silent` shows nothing (`--desktop-shortcut` adds one). Run as `uninstall.exe` it removes the folder it sits in. `northstar.exe` and the setup program carry the app icon as a resource (written by `crates/ns-setup/winres.rs`, no resource compiler needed). The updater (`features/update.rs` `apply`) swaps every file the package carries — the exe, the engine's DLLs, paks and `locales/`, `resources/` — file by file: each namesake is renamed to `*.old` (Windows allows that for a running exe, a loaded DLL and the engine's open paks, but not for a folder with an open file inside, so `locales/` cannot move whole), any failure puts everything back, files the package does not carry (`uninstall.exe`) stay, and the next start deletes the `*.old` leftovers; a unit test does it under a loaded DLL and an open pak. Code signing is optional and off until a certificate exists (SmartScreen warns on an unsigned installer): `package.ps1` signs with signtool when `NORTHSTAR_SIGN_CERT` (a .pfx, with `NORTHSTAR_SIGN_PASSWORD`) or `NORTHSTAR_SIGN_THUMBPRINT` (the certificate store) is set (`NORTHSTAR_SIGN_TIMESTAMP` names the timestamp server, default DigiCert, `none` to skip; `NORTHSTAR_SIGNTOOL` the tool, else PATH or the Windows SDK) and prints that it is not signing otherwise. `northstar.exe` is signed before it is zipped, the setup program on its own, and the installer last, over the appended package: a signature covers every byte before its table at the end of the file, so the installer reads its footer from where that table starts, and the setup program's own signature pointer is cleared in the bundle and restored when it is written out, so `uninstall.exe` keeps a valid signature (`ns-setup/src/payload.rs`; unit-tested with a simulated signature, and checked once with a throwaway self-signed certificate: every file verifies up to the untrusted root, a flipped package byte reports a hash mismatch). Not yet: macOS `.app`/`.dmg` with helpers, Linux tree/AppImage |
+| E5 | Packaging | Windows **done**: `package.ps1` builds the portable folder, the updater's zip (+ SHA-256) and `Northstar-Setup-x64.exe` (`crates/ns-setup`: the zip appended to a small setup program; per-user install into `%LOCALAPPDATA%\Programs\Northstar` with no administrator prompt by default — or, when "Install for all users of this computer" is ticked on the first page (`--all-users`), into Program Files with the Start menu shortcut, the registration and the Apps & features entry machine-wide (HKLM; the entry's uninstall command carries `--all-users`, and an `uninstall.exe` in Program Files knows it anyway): only then does setup relaunch itself elevated (`ShellExecuteEx` `runas`, so Windows asks), the elevated copy installs silently while the window shows progress, and a refused prompt returns to the choice; the desktop shortcut and "Launch" stay with the unelevated window (the user's own desktop, the browser never started elevated), and an elevated uninstall leaves the user's browsing data and desktop shortcut to the window too. The browser cannot write Program Files, so the updater there offers the release page (its installer) instead of swapping files. Tests use `--reg-root` (always under HKCU, never elevated) and temporary folders; the elevated path itself was not run here (it would install machine-wide). Either way: a Start menu shortcut, an Apps & features entry with `uninstall.exe`, and the browser's registration — ProgID, `StartMenuInternet` capabilities and `RegisteredApplications` — so Windows offers it as a default browser; `--silent`; the uninstaller keeps the profile unless asked). Setup runs in one small native window (`ns-setup/src/ui.rs`, plain Win32 with the app icon and a manifest — `asInvoker`, so Windows' installer detection never asks for administrator rights, themed controls, DPI-aware): it asks, shows a progress bar while unpacking (the package is read in place from the installer, not loaded into memory), then offers "Launch Northstar" (on) and "Create a desktop shortcut" (off) with Finish; the uninstaller asks (with "Also delete browsing data", off) and reports in the same window, and removes the desktop shortcut too. `--silent` shows nothing (`--desktop-shortcut` adds one). Run as `uninstall.exe` it removes the folder it sits in. `northstar.exe` and the setup program carry the app icon as a resource (written by `crates/ns-setup/winres.rs`, no resource compiler needed). The updater (`features/update.rs` `apply`) swaps every file the package carries — the exe, the engine's DLLs, paks and `locales/`, `resources/` — file by file: each namesake is renamed to `*.old` (Windows allows that for a running exe, a loaded DLL and the engine's open paks, but not for a folder with an open file inside, so `locales/` cannot move whole), any failure puts everything back, files the package does not carry (`uninstall.exe`) stay, and the next start deletes the `*.old` leftovers; a unit test does it under a loaded DLL and an open pak. Delta updates: `package.ps1` also writes `Northstar-native-win-x64.files.json` (+ `.sha256`) — every file of the package with its SHA-256 and size — and `dist/files/`, each file named by its hash (content-addressed, so identical files dedupe and an unchanged file keeps its asset name across releases), to upload as release assets (or host elsewhere, `NORTHSTAR_FILES_BASE` → the manifest's `base`). When a release has them, the updater checks the manifest against its hash, hashes the installed files, downloads only those that differ (each checked against the manifest's hash and size) and stages just them — the file-by-file swap leaves the rest alone. A release without the manifest, a changed file with no asset, or any failure on the way falls back to the whole zip, still checked against its `.sha256` (smoke steps 685–686: two of three files come down, the zip is never fetched). An install the browser cannot write (all users, Program Files) is offered the release page instead. Code signing is optional and off until a certificate exists (SmartScreen warns on an unsigned installer): `package.ps1` signs with signtool when `NORTHSTAR_SIGN_CERT` (a .pfx, with `NORTHSTAR_SIGN_PASSWORD`) or `NORTHSTAR_SIGN_THUMBPRINT` (the certificate store) is set (`NORTHSTAR_SIGN_TIMESTAMP` names the timestamp server, default DigiCert, `none` to skip; `NORTHSTAR_SIGNTOOL` the tool, else PATH or the Windows SDK) and prints that it is not signing otherwise. `northstar.exe` is signed before it is zipped, the setup program on its own, and the installer last, over the appended package: a signature covers every byte before its table at the end of the file, so the installer reads its footer from where that table starts, and the setup program's own signature pointer is cleared in the bundle and restored when it is written out, so `uninstall.exe` keeps a valid signature (`ns-setup/src/payload.rs`; unit-tested with a simulated signature, and checked once with a throwaway self-signed certificate: every file verifies up to the untrusted root, a flipped package byte reports a hash mismatch). Not yet: macOS `.app`/`.dmg` with helpers, Linux tree/AppImage |
 
 ## What is rebuilt, what is reused
 
@@ -174,8 +174,8 @@ user benefit. Everything that Electron's main process did is Rust.
 - **"Playing sound" comes from the page**: CEF's audio hook captures sound instead of playing it, so the pages report media elements and Web Audio contexts: the main frame through its bridge, every subframe — cross-origin players included — through the frame script, over `__ns:audible` (with an id of the frame's own; one of the two channels a subframe may use). The tab is audible while its main frame or any frame is; each new main document clears the frames' reports (`__ns:audible-reset`), as a frame's own report may not get out while it unloads. Smoke steps 647–649.
 - **Clearing browsing data by time range**: the engine's cache and storage clears take no range (`Network.clearBrowserCache`, `Storage.clearDataForOrigin`). The cache always goes whole (Electron's did too); "all time" clears every cookie, the storage of every site in history and saved HTTP logins, as Electron did. A shorter range clears, as in Chrome, the cookies made in it (CEF's cookie visitor gives each cookie's creation time and may delete it: `ns_engine::delete_cookies_since`), plus the storage — not the cookies — of the sites visited in it. History honours the range. Smoke steps 654–657.
 - **Header edits** by the shield: CEF has no per-header remove, but `CefRequest::SetHeaderMap` replaces the whole map, so the engine rebuilds it without the removed headers (`page.rs` `edit_headers`). The referrer is outside that map in CEF (`GetHeaderByName("Referer")` is always empty): the shield now reads it with `GetReferrerURL` and trims it with `SetReferrer`, keeping the request's policy — before this the cross-site referrer trimming never ran. Smoke step 653.
-- **Widevine**: CEF's Widevine CDM path (component updater, VMP signing) is not set up yet.
 - **GPU process**: the startup crash once seen on the development machine (Chromium falling back to software rendering) no longer happens: runs with a temporary profile start one hardware GPU process (`--gpu-recent-crash-count=0`, no SwiftShader) sandboxed, with `no-sandbox`, and even with the executable's manifest removed, on an NVIDIA RTX 4060 + AMD integrated machine. The shell sets no GPU switches of its own (only `disable-gpu` / `disable-gpu-compositing` when acceleration is off in Settings), so nothing in the flags caused it; The engine's examples (plain executables, not the bootstrap, unsandboxed) still log `ContextResult::kFatalFailure: Failed to create shared context for virtualization` from their GPU process, so the earlier crash most likely belonged to the shell's own pre-bootstrap executable; if it comes back in the browser, `NORTHSTAR_ENGINE_SWITCHES=enable-logging=stderr` shows the GPU process's exit.
+- **Widevine works, without VMP**: CEF 156's runtime carries Chromium's component updater, which (with the root cache path the engine sets) fetches the Widevine CDM from Google into `<profile>/engine/WidevineCdm` about a minute after the first start; from then on `navigator.requestMediaKeySystemAccess('com.widevine.alpha', …)` resolves and `createMediaKeys()` succeeds (smoke step 684; skipped, not failed, on a machine that never fetched it, i.e. offline). Until the first fetch, Widevine content fails as on a fresh Chrome. The limit is Verified Media Path: services that insist on it (Netflix, with error M7121-1331; some others for HD) refuse playback, because CEF's standard distribution binaries carry no VMP signature (`*.sig` next to the exe and `libcef.dll`). castLabs' free EVS service signs only their own Electron for Content Security releases; a custom Chromium build such as CEF needs their commercial Widevine 3PL program or a Widevine licence from Google (castlabs/electron-releases wiki, "EVS"). Services that accept software-only (L3, no VMP) decryption play.
 - **Safari import**: macOS-only in the Electron build; offered once the macOS build runs.
 - **Tabs moving between windows keep their live page**: the engine moves the tab's browser into the other window (`move_view`), so its page, scroll, form state and history carry over, as does its history tree. Internal pages, tabs not loaded yet, and a tab arriving in a space on another profile are rebuilt at their URL with their history tree instead. (The Electron build reloaded every moved tab.) The drag is followed from the real cursor (Windows-only for now, like the sidebar drag; E4).
 - **Split and drop-sheet furniture is opaque**: the divider is exactly the gap between the panes (Electron's 14px grip would cover both pages' edges), each pane handle shows its pill and reposition pad as a small card, and the drop sheet shows a snapshot of the panes beneath it while a tab is dragged.
@@ -198,11 +198,12 @@ user benefit. Everything that Electron's main process did is Rust.
 - **Load errors** show `renderer/Error` with Electron's `url`, `code`, `desc` (the tab keeps the failed address); aborts and certificate errors (which have their own page) are skipped. A failed http(s) load, and startup after 2.5 s, run the captive-portal probe (ns-shield `captive`) off the loop; a portal opens its sign-in page once, with a notice, and is watched until the network is through. The smoke run never probes (no network).
 - **The window title** follows the active tab's title (Electron's `updateWindowTitle`).
 - **Glance expand adopts the preview**, as Electron did: the glance's page view becomes the tab's own (re-keyed in `view.rs`, placed where the tab's page was, which goes), so the document, its scroll and form state survive; its own history is added to the tab's tree, so Back steps through it and then returns to where the glance started. A glance in a private tab sits on that tab's own session so its page can become the tab's. A glance that is not showing a web page (a load error) loads its URL in the tab instead.
-- **Console signals quit cleanly on Windows only**: Ctrl+C, Ctrl+Break and the console closing save the session and quit (`features/process.rs`, as main.js's SIGINT/SIGTERM/SIGHUP); the handler is added once the engine is up, since the engine installs its own (which quit without saving) and the last one added runs first; macOS/Linux signals are not handled yet (E4). A shipped build has no console, so the OS closing its windows is the path there.
+- **Console signals quit cleanly on Windows only**: Ctrl+C, Ctrl+Break and the console closing save the session and quit (`features/process.rs`, as main.js's SIGINT/SIGTERM/SIGHUP); the handler is added once the engine is up, since the engine installs its own (which quit without saving) and the last one added runs first; on macOS/Linux, SIGINT, SIGTERM and SIGHUP do the same through a thread waiting on them (`signal-hook`; a second signal while quitting is ignored) — written and built for Windows only, never compiled or run on a Unix system (no such build exists yet, E4). A shipped build has no console, so the OS closing its windows is the path there.
 - **Dormant containers**: the container GC (6 s after start) drops unnamed containers no tab uses whose jar holds no cookies, as removing a container in Settings does, and deletes the jar's folder (`engine/ns-c-<id>`) once the engine lets go of it (Electron cleared its storage). A folder still held, and the jar of a container removed in Settings, go at the next start, before the engine opens anything (`sweep_container_jars`).
 - **Camera and microphone in one request** get one doorhanger that names both ("use your camera and microphone", as permission-prompt.js): a remembered answer is stored for each, either one blocked refuses the pair, and both must be allowed for it to go through unasked.
 - **Web notifications show as the engine's own notification popups**: CEF runs Chromium's notification code, so `new Notification(...)` (once allowed) shows Chromium's notification card at the bottom-right of the screen, drawn by the browser process — not a Windows toast in the notification centre as in Electron. Chromium's bridge to Windows toasts needs its notification COM activator registered for the app id (`com.northstar.native`) to route a click back, which this build does not install, so the cards stay; clicking one is untested. Whether a site may notify is the shell's stored decision: Chromium remembers every permission it grants or denies (a site it remembers never asks again), so the shell gives every profile's engine settings each stored decision for notifications, location, camera and microphone (`ns_engine::set_site_permission`) at startup and on every change, and takes back answers that were for one page (Allow without Remember, a denial on the way out) once no page holds them, and at quit. After a crash such a one-page answer can stay remembered until that site's decision next changes.
-- **Copy video frame / Copy image to the clipboard** is Windows-only for now (PNG plus a bitmap); other systems log that it is unsupported (E4).
+- **The title bar's drag regions** (`ns-engine/src/caption.rs`, Windows): the chrome's `-webkit-app-region: drag` areas hit-test as the window's caption, so a right-click there was the OS's (the system menu) and a press never reached the chrome. As Electron's `system-context-menu` and WM_NCLBUTTONDOWN hook: a right-click opens the chrome's own menu at that point (`chrome-context-menu`) and any press there first closes open popups. It is a thread mouse hook, not the window's procedure: the press goes to Chromium's child window over the chrome (`Chrome_RenderWidgetHostHWND`, which answers the hit test as caption too). Alt+Space still opens the system menu.
+- **Copy video frame / Copy image to the clipboard**: Windows puts a PNG plus a bitmap on the clipboard; macOS reads the PNG in through `osascript` (`«class PNGf»`, pbcopy takes text only) and Linux pipes it to `wl-copy --type image/png` or `xclip -t image/png` — those two paths are written but never compiled or run (no macOS/Linux build yet, E4).
 
 ## Main-process behaviour (decisions)
 
@@ -215,6 +216,87 @@ user benefit. Everything that Electron's main process did is Rust.
 - **Sandbox** (Windows): renderers, the GPU process and utilities run in Chromium's sandbox, as Electron's tabs did. CEF 138+ no longer ships `cef_sandbox.lib`; the sandbox comes from CEF's bootstrap executable instead, so the shell is `northstar.dll` (ns-app is a `cdylib` exporting `RunWinMain` / `RunConsoleMain`) and `northstar.exe` is CEF's `bootstrap.exe` (`bootstrapc.exe`, the console one, in debug builds), copied by ns-app's build.rs with the app's icon and version information written into it (Task Manager shows "Northstar"). The bootstrap starts the sandbox and hands it to every process (`Config::sandbox_info`; helper processes go straight to the engine and touch nothing on disk). The smoke run checks that renderers run at untrusted integrity (step 640). A release ships and signs both files with the same certificate (package.ps1). `NORTHSTAR_ENGINE_SWITCHES=no-sandbox` turns it off in a debug build. Not yet: Chromium's AppContainer-sandboxed utilities need their install folder readable by `ALL APPLICATION PACKAGES` (Chrome's installer adds that ACL); without it a run logs "Sandbox cannot access executable" once and that utility does not start — nothing the smoke run uses, but the installer should grant it.
 - **Debugging channels**: a shipped (release) build exits on `--remote-debugging-port/-pipe/-address`, and ignores `NORTHSTAR_ENGINE_SWITCHES` entirely — anything able to set that variable could otherwise open the same channel. Debug builds honour both; no extra dev flag, since a flag a release honours is one malware can pass.
 - **App id**: `com.northstar.native` (release) / `com.northstar.native.dev` (debug), set before any window; the installer stamps the release id on its Start menu shortcut (`System.AppUserModel.ID`). Not Electron's `com.northstar.browser`, so the two builds installed side by side do not group together.
+
+## Panels fade in (Windows)
+
+A panel's popup window fades in as it shows (`popup::fade_in`): the window
+is made layered at alpha 0, shown, raised to opaque in six 20 ms steps, and
+the layered style is removed at the end, so a shown panel composes as any
+window. Off when Windows' "Show animations" is off
+(`SPI_GETCLIENTAREAANIMATION`, the system's reduced motion). Hiding stays
+instant (as menus close in Chrome). Sampled on screen every ~12 ms at the
+card's top (this machine, software compositing): with the fade the pixel
+rises monotonically from the page behind to the card colour over ~140 ms;
+without it, a re-shown panel first showed one frame of its previous
+contents (e.g. `3a3939` before `201e1e`) and a first show a grey frame —
+the fade hides the stale frame and softens the first. Not verified on
+GPU compositing (this machine's GPU process fails): if a layered window
+showed its GPU content wrongly there, it would be for the 120 ms of the
+fade only, since the style goes afterwards. Smoke 696 checks a shown
+panel is no longer layered.
+
+## Accessibility (Windows)
+
+Checked with UI Automation (`uia-tree.ps1 -ProcessId <pid>`, the
+UIAutomationClient tree a screen reader walks; the first query switches
+Chromium's accessibility on). The browser window is a `Window` named after
+the active tab; under it the chrome is a `Document` ("Northstar") whose
+toolbar buttons, address field (ComboBox "Address and search") and tab rows
+carry their labels; each page is a `Document` named after its page inside
+its own native child window; each panel (menus, downloads, prompts, glance,
+extension popups, side panel) is a popup window owned by the browser window,
+with its `Document` inside. Those windows were unnamed panes: the page's
+window is now named after its page title (`set_view_title` → its window
+text), and each panel's popup window after what it is ("Context menu",
+"Downloads", "Find in page", … — `overlays::accessible_name`; its CEF title
+and window text, since Chromium does not give a menu-type widget's title to
+its window). Smoke 695–696 check the window texts UIA reads. Not done: the
+panel names are English only (the UI's own strings are translated), and a
+real screen reader (NVDA, Narrator) was not run here.
+
+## Startup and memory (measured)
+
+Debug build, this machine (Windows 11; its GPU process fails at startup and
+Chromium falls back to software), a fresh smoke profile, three runs each.
+The log records every launch (`startup: … ms after launch`, `features/process.rs`);
+smoke steps 687–694 print them and check they are there.
+
+| | before | after |
+|---|---|---|
+| profile open (store, shield lists) | 17 ms | 17 ms |
+| engine ready (CEF initialised) | 110–116 ms | same |
+| chrome document loaded | 264–336 ms | same |
+| first tab (new-tab page) loaded | 353–665 ms | same |
+| chrome's first contentful paint | 860–1022 ms | same; **281–296 ms** with graphics acceleration off |
+| a new tab's page, Ctrl+T to loaded | ≤ 100 ms (the step polls at 100 ms) | same |
+| memory, chrome + one new-tab page | 239–252 MB private, 9 processes | same |
+| each further tab (an ordinary page on a site of its own) | 73–75 MB, one renderer process | same |
+| given back by sleeping it | 64 MB (~87%) | same |
+
+What the numbers say, and what was done:
+
+- **Nothing on the UI thread is worth deferring**: the profile opens in 17 ms
+  and the engine is up at ~110 ms; the slow start-up jobs (captive-portal
+  probe 2.5 s, container GC 6 s, update check 15 s) already wait. The first
+  tab is made as soon as the chrome loads and is ready before the chrome
+  first paints.
+- **The ~600 ms between the chrome loading and its first paint is the
+  failing GPU process** (the same run with `disable-gpu` paints at ~290 ms).
+  That is this machine's driver, not the shell; Settings › Performance
+  (graphics acceleration off) is the remedy there. Chromium does not
+  remember a GPU failure between launches, and CEF reports none, so the
+  shell cannot switch it off by itself without guessing.
+- **The new-tab page is not preloaded**: it already opens within one 100 ms
+  poll, and a spare page kept warm per session (normal, private, each
+  container) would cost ~75 MB each to save less than that.
+- **Tab sleep is tuned for this engine**: a tab is a renderer process of its
+  own here and sleeping it (closing its browser) gives back ~87% of it, so
+  sleeping is cheap and worth more than in Electron. The setting stays
+  30 minutes (as Electron), but when the machine is short of memory (≥ 85%
+  of physical memory in use, `GlobalMemoryStatusEx`) idle tabs sleep after
+  5 minutes (or the setting, if shorter); the same exemptions apply
+  (audio, edits, capture, PiP, DevTools, notifications, pinned, private).
+  Other systems use the setting alone for now (E4).
 
 ## Testing
 
@@ -236,7 +318,8 @@ user benefit. Everything that Electron's main process did is Rust.
   with Chromium's occlusion tracking off (`CalculateNativeWinOcclusion`,
   `disable-backgrounding-occluded-windows`): a covered window used to stop
   painting, leaving shots stale or blank;
-  `NORTHSTAR_ENGINE_SWITCHES=a,b=c` adds engine switches for diagnosis (debug builds only).
+  `NORTHSTAR_ENGINE_SWITCHES=a,b=c` adds engine switches for diagnosis (debug builds only);
+  `NORTHSTAR_SMOKE_FROM=<step>` starts at a later step (for steps that stand alone).
 - Smoke steps wait for what they check, not for a fixed time: `wait_for`
   holds the next step until a condition holds (looked at every 100 ms, up to
   a generous deadline, after which the step's checks report what never
@@ -253,11 +336,13 @@ user benefit. Everything that Electron's main process did is Rust.
   extension are there; earlier steps' state is not) — e.g. `600` for the extension steps
   (600–616: run-time badges, titles, popups and side panels, DevTools pages, sign-in flows,
   the store's channels, a live removal), which need no other step.
-- `NORTHSTAR_SMOKE_REAL_INPUT=1` adds steps 530–544, driven by real OS input
+- `NORTHSTAR_SMOKE_REAL_INPUT=1` adds steps 530–548, driven by real OS input
   (Win32 `SendInput`, so they move the user's own mouse and are off by
   default): a click on a page's native child window gives it the keyboard,
   a click into the omnibox and typing move it to the chrome and back, and
-  drags on the sidebar's edge and the split divider follow the pointer.
+  drags on the sidebar's edge and the split divider follow the pointer, and a
+  right-click on the title bar's drag region opens the chrome's menu (a click
+  there closes it).
   `NORTHSTAR_SMOKE_REAL_INPUT=only` runs just those steps (a few seconds
   of the mouse instead of a whole run). Results are read from app state and
   probes. Every input first checks that
@@ -270,5 +355,5 @@ user benefit. Everything that Electron's main process did is Rust.
   and the browser window takes it — the Views focus never saw the page take
   it, so it would not move it back itself); and the chrome no longer hears
   its own clicks as page clicks (it runs the same preload, and the echo
-  blurred the address bar it had just focused). All five pass.
+  blurred the address bar it had just focused). All seven pass.
 - `powershell -File package.ps1` — portable release in `rust/dist/Northstar` (the exe, the engine runtime, `resources/`), plus the updater's release assets (`Northstar-native-win-x64.zip` + `.sha256`).

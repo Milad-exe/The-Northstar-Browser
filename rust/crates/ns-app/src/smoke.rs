@@ -17,6 +17,7 @@ mod corners;
 mod easy;
 mod engine;
 mod ext;
+mod gaps;
 mod pages;
 mod real_input;
 pub(crate) mod links;
@@ -115,7 +116,9 @@ fn ready_to_run(app: &App, smoke: &mut Smoke, n: usize) -> bool {
 }
 
 /// Where the run starts: the real-input steps alone with
-/// `NORTHSTAR_SMOKE_REAL_INPUT=only`, else at the beginning.
+/// `NORTHSTAR_SMOKE_REAL_INPUT=only`, a later step with
+/// `NORTHSTAR_SMOKE_FROM=<step>` (for steps that stand alone), else at the
+/// beginning.
 pub fn first_step() -> usize {
     if std::env::var("NORTHSTAR_SMOKE_REAL_INPUT").is_ok_and(|v| v == "only") {
         real_input::FIRST
@@ -1052,6 +1055,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         n @ pages::FIRST..=pages::LAST => return pages::step(app, target, smoke, n),
         n @ ext::FIRST..=ext::LAST => return ext::step(app, target, smoke, n),
         n @ engine::FIRST..=engine::LAST => return engine::step(app, target, smoke, n),
+        n @ gaps::FIRST..=gaps::LAST => return gaps::step(app, target, smoke, n),
         n @ real_input::FIRST..=real_input::LAST => return real_input::step(app, target, smoke, n),
         n if n >= safety::FIRST => return safety::step(app, target, smoke, n),
         _ => return Some(1),

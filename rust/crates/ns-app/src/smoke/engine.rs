@@ -361,7 +361,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         657 => {
             let got = COOKIE.with(|c| c.borrow().clone()).unwrap_or_default();
             smoke.check("clearing the last hour's cookies takes one made now", !got.contains("ns_recent") && got != "?", &got);
-            schedule(app, super::real_input::FIRST, 100);
+            schedule(app, super::gaps::FIRST, 100);
         }
         _ => return Some(1),
     }

@@ -62,6 +62,8 @@ enum Act {
     Move(i32, i32),
     Down,
     Up,
+    /// A secondary-button click where the pointer is.
+    Secondary,
     Text(&'static str),
     Key(VIRTUAL_KEY),
     Pause(u64),
@@ -77,6 +79,8 @@ struct Run {
     /// The sidebar width the edge drag should end at.
     width: f64,
     ratio: f64,
+    /// A title-bar drag point on the screen, away from the menu.
+    caption: (i32, i32),
 }
 
 thread_local! {
@@ -157,7 +161,7 @@ fn play(hwnd: isize, acts: Vec<Act>) -> Arc<AtomicU8> {
         for act in acts {
             let check = match act {
                 Act::Move(x, y) => Some((x, y)),
-                Act::Down => Some(at),
+                Act::Down | Act::Secondary => Some(at),
                 _ => None,
             };
             let ok = if matches!(act, Act::Pause(_) | Act::Up) {
@@ -180,6 +184,11 @@ fn play(hwnd: isize, acts: Vec<Act>) -> Arc<AtomicU8> {
                     Act::Down => {
                         held = send(&[mouse(down, 0, 0)]);
                         held
+                    }
+                    Act::Secondary => {
+                        // The other button: right, unless the buttons are swapped.
+                        let (sd, su) = if down == MOUSEEVENTF_LEFTDOWN { (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP) } else { (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP) };
+                        send(&[mouse(sd, 0, 0), mouse(su, 0, 0)])
                     }
                     Act::Text(t) => t.encode_utf16().all(|c| send(&[key(VIRTUAL_KEY(0), c, KEYEVENTF_UNICODE), key(VIRTUAL_KEY(0), c, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)])),
                     Act::Key(vk) => send(&[key(vk, 0, KEYBD_EVENT_FLAGS(0)), key(vk, 0, KEYEVENTF_KEYUP)]),
@@ -439,6 +448,30 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             );
             call(app, target, w, "tab:closeSplit", vec![]);
             after_event(app);
+            // Two points on the title bar's drag region, far apart: the menu
+            // opens at the first, the click that closes it goes to the last.
+            let id = app.windows.get(&w)?.window.id();
+            let width = app.windows.get(&w)?.window.content_size().0;
+            let drag: Vec<(f64, f64)> = (0..((width as i32 - 160) / 16)).map(|i| (80.0 + i as f64 * 16.0, 24.0)).filter(|&(x, y)| ns_engine::caption_probe(id, x, y, false)).collect();
+            let (Some(&first), Some(&last)) = (drag.first(), drag.last()) else {
+                return skip(smoke, "no drag region on the title bar");
+            };
+            if last.0 - first.0 < 300.0 {
+                return skip(smoke, "the title bar's drag region is too short");
+            }
+            let at = screen(app, w, first.0, first.1);
+            RUN.with(|r| r.borrow_mut().caption = screen(app, w, last.0, last.1));
+            gesture(app, smoke, w, 545, vec![Act::Move(at.0, at.1), Act::Pause(80), Act::Secondary, Act::Pause(400)]);
+        }
+        545 => wait_for(app, smoke, 546, 3000, move |app, _| app.overlay_visible(w, "ctxmenu")),
+        546 => {
+            smoke.check("a real right-click on the title bar's drag region opens the chrome's menu", app.overlay_visible(w, "ctxmenu"), "no menu (the OS's own?)");
+            let at = RUN.with(|r| r.borrow().caption);
+            gesture(app, smoke, w, 547, click(at));
+        }
+        547 => wait_for(app, smoke, 548, 3000, move |app, _| !app.overlay_visible(w, "ctxmenu")),
+        548 => {
+            smoke.check("a real click on the drag region closes it", !app.overlay_visible(w, "ctxmenu"), "still open");
             return done(smoke);
         }
         _ => return Some(1),

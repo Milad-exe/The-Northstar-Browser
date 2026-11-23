@@ -4,6 +4,12 @@
 #   rust/dist/Northstar/resources/{renderer,locales,icons,preload}  (DOMPurify is built in)
 #   rust/dist/Northstar-native-win-x64.zip (+ .sha256)  — the release assets the
 #   built-in updater looks for (ns-app/src/features/update.rs)
+#   rust/dist/Northstar-native-win-x64.files.json (+ .sha256) and rust/dist/files/
+#   — the per-file layout for delta updates: the manifest lists every file of
+#   the package (path, SHA-256, size) and files/ holds each one named by its
+#   hash. Upload them as release assets too (or host files/ elsewhere and set
+#   NORTHSTAR_FILES_BASE to its URL, ending in /); the updater then downloads
+#   only the files that changed. A release without them updates from the zip.
 #   rust/dist/Northstar-Setup-x64.exe  — the installer: ns-setup with that zip
 #   appended (per user, no administrator prompt; see crates/ns-setup)
 # The exe finds its UI in resources/ next to itself (see ns-app/src/assets.rs).
@@ -90,6 +96,26 @@ try {
     $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
     Set-Content -Encoding ascii -NoNewline -Path "$zip.sha256" -Value "$hash  Northstar-native-win-x64.zip"
     Write-Host "Release assets: $zip (+ .sha256)"
+    # The per-file layout (delta updates): content-addressed, so a file that
+    # did not change keeps its asset name from release to release.
+    $filesDir = Join-Path $here 'dist\files'
+    if (Test-Path $filesDir) { Remove-Item -Recurse -Force $filesDir }
+    New-Item -ItemType Directory -Force $filesDir | Out-Null
+    $root = (Resolve-Path $out).Path.TrimEnd('\') + '\'
+    $entries = foreach ($f in Get-ChildItem -Recurse -File $out | Sort-Object FullName) {
+        $h = (Get-FileHash -Algorithm SHA256 $f.FullName).Hash.ToLower()
+        $dest = Join-Path $filesDir $h
+        if (-not (Test-Path $dest)) { Copy-Item $f.FullName $dest }
+        [ordered]@{ path = $f.FullName.Substring($root.Length).Replace('\', '/'); sha256 = $h; size = $f.Length }
+    }
+    $version = (Select-String -Path (Join-Path $here 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+    $manifestObj = [ordered]@{ version = $version; files = @($entries) }
+    if ($env:NORTHSTAR_FILES_BASE) { $manifestObj.base = $env:NORTHSTAR_FILES_BASE }
+    $manifest = Join-Path $here 'dist\Northstar-native-win-x64.files.json'
+    [IO.File]::WriteAllText($manifest, ($manifestObj | ConvertTo-Json -Depth 4 -Compress))
+    $mhash = (Get-FileHash -Algorithm SHA256 $manifest).Hash.ToLower()
+    Set-Content -Encoding ascii -NoNewline -Path "$manifest.sha256" -Value "$mhash  Northstar-native-win-x64.files.json"
+    Write-Host "Delta layout: $manifest (+ .sha256), $(@(Get-ChildItem $filesDir).Count) files in $filesDir"
     # The installer (crates/ns-setup/src/payload.rs): the setup program, the
     # package, then a footer — the setup program's own certificate table
     # size, the package's length, and a tag. The setup program is signed

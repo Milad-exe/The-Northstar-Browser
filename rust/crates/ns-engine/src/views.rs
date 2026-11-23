@@ -47,6 +47,8 @@ struct ViewRec {
     script: String,
     /// What every frame of its pages runs (ViewOpts::frame_script).
     frame_script: String,
+    /// The name screen readers give its window ([`set_view_title`]).
+    title: String,
     _devtools: Option<Registration>,
     /// Commands given before the browser existed, run once it does.
     queued: Vec<Queued>,
@@ -182,6 +184,8 @@ wrap_window_delegate! {
             });
             WINDOWS.with(|w| w.borrow_mut().insert(self.id, WinRec { window: window.clone(), page, page_rect: Rect::default() }));
             window.show();
+            #[cfg(windows)]
+            crate::caption::watch(handle_bits(window.window_handle()), self.id);
         }
 
         fn on_window_bounds_changed(&self, window: Option<&mut Window>, _new_bounds: Option<&cef::Rect>) {
@@ -232,6 +236,8 @@ wrap_window_delegate! {
 
         fn on_window_destroyed(&self, _window: Option<&mut Window>) {
             WINDOWS.with(|w| w.borrow_mut().remove(&self.id));
+            #[cfg(windows)]
+            crate::caption::forget(self.id);
             crate::emit(Event::WindowCloseRequested(self.id));
         }
     }
@@ -400,6 +406,45 @@ pub fn set_icon_png(win: WinId, png: &[u8]) {
 
 pub fn set_title(win: WinId, title: &str) {
     with_window(win, |w| w.set_title(Some(&s(title))));
+}
+
+/// The name screen readers give view `id`'s own window: an overlay's popup
+/// window (its title), a page's native child window (its window text). A
+/// chrome view has no window of its own (its browser window's title says).
+pub fn set_view_title(id: ViewId, title: &str) {
+    let changed = VIEWS.with(|v| {
+        let mut v = v.borrow_mut();
+        let Some(r) = v.get_mut(&id) else { return false };
+        let changed = r.title != title;
+        r.title = title.to_string();
+        changed
+    });
+    if changed {
+        name_window(id);
+    }
+}
+
+/// Give view `id`'s window its name, once the window exists.
+fn name_window(id: ViewId) {
+    let Some((title, popup, _child)) = VIEWS.with(|v| v.borrow().get(&id).map(|r| (r.title.clone(), r.popup.clone(), r.child))) else { return };
+    if title.is_empty() {
+        return;
+    }
+    // A popup is a menu-type widget, whose title Chromium does not hand to
+    // its native window: the window text is set as well (what UIA reads).
+    #[cfg(windows)]
+    let popup_hwnd = popup.as_ref().map(|p| handle_bits(p.window_handle())).filter(|h| *h != 0);
+    if let Some(p) = popup {
+        p.set_title(Some(&s(&title)));
+    }
+    #[cfg(windows)]
+    for h in [_child, popup_hwnd].into_iter().flatten() {
+        use windows::{core::HSTRING, Win32::{Foundation::HWND, UI::WindowsAndMessaging::SetWindowTextW}};
+        // SAFETY: a window handle (a dead one only fails).
+        if let Err(e) = unsafe { SetWindowTextW(HWND(h as _), &HSTRING::from(title.as_str())) } {
+            log::debug!("engine: naming view {}'s window: {e}", id.0);
+        }
+    }
 }
 
 pub fn window_title(win: WinId) -> String {
@@ -630,6 +675,7 @@ pub fn create_view(win: WinId, o: ViewOpts) -> Option<ViewId> {
                 region: None,
                 script,
                 frame_script: o.frame_script,
+                title: String::new(),
                 _devtools: None,
                 queued: Vec::new(),
             },
@@ -733,6 +779,7 @@ fn build(id: ViewId) -> bool {
                     r.popup = popup;
                 }
             });
+            name_window(id);
         }
     }
     set_bounds(id, bounds);
@@ -1152,7 +1199,11 @@ pub fn set_visible(id: ViewId, on: bool) {
             if let Some(p) = popup {
                 if on {
                     place_overlay(id);
-                    p.show();
+                    if p.is_visible() != 0 {
+                        p.show();
+                    } else {
+                        crate::popup::fade_in(&p);
+                    }
                 } else {
                     p.hide();
                 }
@@ -1550,6 +1601,7 @@ wrap_life_span_handler! {
                             r.child = h;
                         }
                     });
+                    name_window(self.id);
                 }
                 // Destroyed before it existed (a page popup has no record).
                 None if !crate::webpopup::is_popup(self.id) => {

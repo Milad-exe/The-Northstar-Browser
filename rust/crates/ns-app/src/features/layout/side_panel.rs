@@ -93,6 +93,7 @@ pub fn open(app: &mut App, w: u32, ext: &str) -> Result<(), String> {
             Bounds { x: 0.0, y: 0.0, w: 10.0, h: 10.0 },
             &ViewOpts { preload: "preload.js", chrome: false, private: false, visible: false, page: true, profile: profile.clone() },
         )?;
+        view.set_title("Side panel");
         win.overlays.insert(PAGE.into(), Overlay { view, visible: false, bounds: Bounds::default(), state: Value::Null, loaded: false, pending: Vec::new() });
     } else if app.ext.layout.side.open.get(&w).map(|o| o.url != url).unwrap_or(true) {
         if let Some(o) = win.overlays.get(PAGE) {

@@ -165,6 +165,7 @@ fn open_popup(app: &mut App, w: u32, id: &str, anchor: &Value) -> bool {
             return false;
         }
     };
+    view.set_title("Extension");
     let Some(win) = app.windows.get_mut(&w) else { return false };
     win.overlays.insert(POPUP.into(), Overlay { view, visible: true, bounds: b, state: json!({"id": id, "anchor": anchor}), loaded: false, pending: Vec::new() });
     true

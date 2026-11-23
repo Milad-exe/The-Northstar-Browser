@@ -55,6 +55,22 @@ pub(crate) fn post_fn_delayed(f: Job, ms: i64) {
     post_delayed_task(ThreadId::UI, Some(&mut t), ms);
 }
 
+/// A UI-thread job for later, from the UI thread (it may hold UI-only
+/// handles: it never leaves the thread).
+pub(crate) fn post_fn_delayed_local(f: Box<dyn FnOnce()>, ms: i64) {
+    struct Local(Box<dyn FnOnce()>);
+    // SAFETY: posted to the UI thread from the UI thread; it runs there.
+    unsafe impl Send for Local {}
+    let job = Local(f);
+    post_fn_delayed(
+        Box::new(move || {
+            let job = job;
+            (job.0)()
+        }),
+        ms,
+    );
+}
+
 pub(crate) fn post_drain() {
     post_fn(Box::new(crate::drain));
 }

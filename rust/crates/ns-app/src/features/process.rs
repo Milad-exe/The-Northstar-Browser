@@ -1,11 +1,15 @@
 //! The process around the browser (main.js): the engine switches it starts
 //! with, the graphics-acceleration setting, refusing a debugging channel in a
 //! shipped build, the Windows taskbar identity, a clean quit on a console
-//! signal, and dropping dormant containers once the session is back.
+//! signal, dropping dormant containers once the session is back, and the
+//! startup timings (launch → the chrome's first paint → the first tab).
 
 use std::{
-    sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        OnceLock,
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde_json::{json, Value};
@@ -187,6 +191,38 @@ pub fn install_quit_signals() {
             log::warn!("process: no console signal handler: {e}");
         }
     }
+    #[cfg(unix)]
+    unix_signals();
+}
+
+/// SIGINT, SIGTERM and SIGHUP quit through the loop, so the session is
+/// saved; a second one while quitting is ignored. A thread waits on them
+/// (signal-hook), so nothing runs inside a signal handler. Untested: no
+/// macOS or Linux build has been made yet (E4).
+#[cfg(unix)]
+fn unix_signals() {
+    use signal_hook::{
+        consts::{SIGHUP, SIGINT, SIGTERM},
+        iterator::Signals,
+    };
+    let mut signals = match Signals::new([SIGINT, SIGTERM, SIGHUP]) {
+        Ok(s) => s,
+        Err(e) => {
+            log::warn!("process: no signal handler: {e}");
+            return;
+        }
+    };
+    let spawned = std::thread::Builder::new().name("signals".into()).spawn(move || {
+        for sig in signals.forever() {
+            if !SIGNALLED.swap(true, Ordering::SeqCst) {
+                log::info!("process: signal {sig}: quitting");
+                ns_engine::wake(Box::new(QuitSignal));
+            }
+        }
+    });
+    if let Err(e) = spawned {
+        log::warn!("process: no signal thread: {e}");
+    }
 }
 
 // ── Dormant containers ───────────────────────────────────────────────────────
@@ -198,6 +234,54 @@ const GC_AFTER: Duration = Duration::from_secs(6);
 pub struct State {
     started: Option<Instant>,
     gc_done: bool,
+    /// Startup timings: (what, ms after launch), first of each only.
+    pub marks: Vec<(&'static str, f64)>,
+}
+
+/// When the process started (set first thing in `main`).
+static LAUNCH: OnceLock<(Instant, SystemTime)> = OnceLock::new();
+
+pub fn note_launch() {
+    let _ = LAUNCH.set((Instant::now(), SystemTime::now()));
+}
+
+/// Milliseconds since launch.
+pub fn since_launch() -> f64 {
+    LAUNCH.get().map(|(i, _)| i.elapsed().as_secs_f64() * 1000.0).unwrap_or(0.0)
+}
+
+/// Record a startup mark once, and log it.
+pub fn mark(app: &mut App, what: &'static str, ms: f64) {
+    let marks = &mut app.ext.process.marks;
+    if marks.iter().any(|(w, _)| *w == what) {
+        return;
+    }
+    log::info!("startup: {what} {ms:.0} ms after launch");
+    marks.push((what, ms));
+}
+
+/// The first window's chrome has loaded: note it, and ask the chrome when
+/// it first painted (its first-contentful-paint, in wall-clock time).
+pub fn on_chrome_loaded(app: &mut App, w: u32) {
+    mark(app, "chrome loaded", since_launch());
+    let Some(win) = app.windows.get(&w) else { return };
+    let Some(&(_, wall)) = LAUNCH.get() else { return };
+    let launched = wall.duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0);
+    let proxy = app.proxy.clone();
+    win.chrome.eval_value(FCP, move |v| {
+        match v.and_then(|v| v.as_f64()) {
+            Some(at) => post(&proxy, UserEvent::Feature("process", "painted".into(), json!(at - launched))),
+            None => log::warn!("startup: the chrome reported no first paint"),
+        }
+    });
+}
+
+/// The chrome's first contentful paint, as epoch milliseconds (waits for it).
+const FCP: &str = "new Promise((done) => { const t0 = Date.now(); const look = () => { const e = performance.getEntriesByName('first-contentful-paint')[0]; if (e) done(performance.timeOrigin + e.startTime); else if (Date.now() - t0 > 10000) done(null); else setTimeout(look, 50); }; look(); })";
+
+/// A tab finished its first load.
+pub fn on_tab_loaded(app: &mut App) {
+    mark(app, "first tab loaded", since_launch());
 }
 
 /// Drop auto-minted containers no tab uses whose jar holds no cookies — a
@@ -262,9 +346,13 @@ pub fn sweep_container_jars(engine: &std::path::Path, live: &[String]) {
 }
 
 pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
+    if let UserEvent::LoadFinished(crate::ipc::ViewKey::Tab(..), _) = ev {
+        on_tab_loaded(app);
+    }
     if let UserEvent::Feature("process", kind, d) = ev {
         match kind.as_str() {
             "gc-count" => on_gc_count(app, d),
+            "painted" => mark(app, "chrome first paint", d.as_f64().unwrap_or(0.0)),
             other => log::debug!("process: unknown event {other}"),
         }
     }

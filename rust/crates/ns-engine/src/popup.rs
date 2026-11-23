@@ -30,6 +30,58 @@ fn round(window: &Window) {
 #[cfg(not(windows))]
 fn round(_window: &Window) {}
 
+/// Fade an overlay's window in as it shows (layered alpha, ~120 ms), unless
+/// Windows' "Show animations" is off. The layered style goes again at the
+/// end, so a shown panel composes as before.
+#[cfg(windows)]
+pub(crate) fn fade_in(window: &Window) {
+    use windows::Win32::{
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{GetWindowLongPtrW, SetLayeredWindowAttributes, SetWindowLongPtrW, SystemParametersInfoW, GWL_EXSTYLE, LWA_ALPHA, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WS_EX_LAYERED},
+    };
+    let mut animate = windows::core::BOOL(1);
+    // SAFETY: reads one BOOL setting into `animate`.
+    if unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut animate as *mut _ as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) }.is_ok() && !animate.as_bool() {
+        window.show();
+        return;
+    }
+    let h = crate::views::handle_bits(window.window_handle());
+    let hwnd = HWND(h as _);
+    // SAFETY: a live window of this thread.
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED.0 as isize);
+        if let Err(e) = SetLayeredWindowAttributes(hwnd, Default::default(), 0, LWA_ALPHA) {
+            log::debug!("engine: panel fade: {e}");
+        }
+    }
+    window.show();
+    const STEPS: i64 = 6;
+    for k in 1..=STEPS {
+        let w = window.clone();
+        crate::cef_app::post_fn_delayed_local(
+            Box::new(move || {
+                let hwnd = HWND(crate::views::handle_bits(w.window_handle()) as _);
+                // SAFETY: as above; a window closed meanwhile only fails.
+                unsafe {
+                    if k < STEPS {
+                        let _ = SetLayeredWindowAttributes(hwnd, Default::default(), (255 * k / STEPS) as u8, LWA_ALPHA);
+                    } else {
+                        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & !(WS_EX_LAYERED.0 as isize));
+                    }
+                }
+            }),
+            k * 20,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn fade_in(window: &Window) {
+    window.show();
+}
+
 // An overlay's window: frameless, parented to its browser window as a menu
 // (never clipped to it, no taskbar button), hidden until shown.
 wrap_window_delegate! {

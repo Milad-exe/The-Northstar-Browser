@@ -224,6 +224,7 @@ impl ns_engine::Host for Shellhost {
         }
         match view::translate(ev) {
             Shell::Ready => {
+                features::process::mark(&mut self.app, "engine ready", features::process::since_launch());
                 // After the engine is up: a handler added later runs first, and
                 // the engine adds its own while it starts.
                 features::process::install_quit_signals();
@@ -259,6 +260,21 @@ impl ns_engine::Host for Shellhost {
                     self.app.dismiss_popups(w, None);
                 }
             }
+            // The drag regions never see a press: the OS takes it as one on
+            // the window frame (window-manager.js). A right-click opens the
+            // chrome's own menu there; any press closes open popups.
+            Shell::CaptionMenu(id, x, y) => {
+                let Some(w) = self.window_of(id) else { return };
+                self.app.dismiss_popups(w, None);
+                if let Some(win) = self.app.windows.get(&w) {
+                    win.emit("chrome-context-menu", &[serde_json::json!({ "x": x, "y": y })]);
+                }
+            }
+            Shell::CaptionPress(id) => {
+                if let Some(w) = self.window_of(id) {
+                    self.app.dismiss_popups(w, None);
+                }
+            }
             Shell::Focus(id, true) => {
                 if let Some(w) = self.window_of(id) {
                     self.app.ext.links.last_focused = Some(w);
@@ -291,6 +307,7 @@ pub extern "C" fn RunConsoleMain(_argc: i32, _argv: *mut *mut std::ffi::c_char, 
 }
 
 fn main(sandbox_info: *mut std::ffi::c_void) -> i32 {
+    features::process::note_launch();
     // The engine's helper processes (renderer, GPU, …) run this same binary.
     let helper = std::env::args().any(|a| a.starts_with("--type="));
     if helper {
@@ -338,6 +355,7 @@ fn main(sandbox_info: *mut std::ffi::c_void) -> i32 {
     features::process::set_app_user_model_id();
     config.switches = features::extensions::startup_switches(&data_dir);
     let mut state = Some(State::open(data_dir.clone()));
+    log::info!("startup: profile open {:.0} ms after launch", features::process::since_launch());
     if let Some(s) = &mut state {
         let gpu = s.get("hardwareAcceleration").as_bool() != Some(false);
         features::process::set_launched_with_gpu(gpu);

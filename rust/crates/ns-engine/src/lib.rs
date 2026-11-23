@@ -31,6 +31,8 @@
 //! never re-entered while it handles one (the guarantee an event loop gives).
 //! Every function here must be called on that thread.
 
+#[cfg(windows)]
+mod caption;
 mod cef_app;
 #[cfg(windows)]
 mod native;
@@ -43,6 +45,13 @@ mod views;
 mod watchdog;
 mod webpopup;
 
+#[cfg(windows)]
+pub use caption::caption_probe;
+/// Drag regions are the OS's only on Windows.
+#[cfg(not(windows))]
+pub fn caption_probe(_win: WinId, _x: f64, _y: f64, _right_click: bool) -> bool {
+    false
+}
 pub use popup::{close_popup, create_popup, popup_active, popup_handle, window_active};
 pub use webpopup::{page_popup_key, page_popups};
 
@@ -59,7 +68,7 @@ pub use watchdog::{unresponsive_answer, HANG_AFTER};
 pub use views::{
     activate_window, close_window, create_view, create_window, create_window_at, destroy_view, dev_tools, close_dev_tools, devtools_method, eval, eval_with_gesture,
     eval_with_result, find, focus, go_back, go_forward, is_fullscreen, is_maximized, is_minimized, load_url, maximize_toggle, minimize, move_view, native_handle,
-    page_is_rounded, print, raise, set_corner_radius, raise_window, reload, scale_factor, set_bounds, set_clip, set_fullscreen, set_icon_png, set_muted, set_title, set_visible, set_window_bounds, set_zoom, start_download, stop,
+    page_is_rounded, print, raise, set_corner_radius, raise_window, reload, scale_factor, set_bounds, set_clip, set_fullscreen, set_icon_png, set_muted, set_view_title, set_title, set_visible, set_window_bounds, set_zoom, start_download, stop,
     stop_finding, view_bounds, view_url, window_bounds, window_origin, window_size, window_title, forget_private, forget_profile, last_focused, click, private_sessions, ShowAs,
 };
 
@@ -161,6 +170,11 @@ pub enum Event {
     WindowResized(WinId, f64, f64),
     WindowCloseRequested(WinId),
     WindowFocus(WinId, bool),
+    /// A right-click on the window's drag region, at this client point
+    /// (layout pixels): the OS's system menu was not shown.
+    CaptionMenu(WinId, f64, f64),
+    /// A press on the window's drag region (before any window drag).
+    CaptionPress(WinId),
     Created(ViewId),
     Title(ViewId, String),
     Url(ViewId, String),
