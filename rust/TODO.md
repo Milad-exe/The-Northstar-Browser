@@ -15,13 +15,13 @@ Linux have never been built.
 ## 1. Still missing compared with Electron
 
 ### Extensions
-- [ ] **Badges and titles an extension sets while running** (`chrome.action.setBadgeText`, `setTitle`, `setIcon`): the toolbar shows only the manifest's title and icon. **M**
-- [ ] **`chrome.action.onClicked`** for an action with no popup: the click does nothing (the engine has no way to send it). **M–L**
-- [ ] **Installs, removals and switches apply only after a restart** (a notice says so). Electron applied them live. **L** (needs a runtime extension API CEF does not offer)
-- [ ] **The store's own "Add" button** does nothing; installs go through Settings. **M**
-- [ ] **Side panels set at run time** (`chrome.sidePanel.setOptions/setPanelBehavior`): only the manifest's `default_path` is used. **M**
-- [ ] **DevTools-panel extensions** (`devtools-panel-open` answers "unavailable"; `ext:devtools.tabIdSync` is unhandled). **L**
-- [ ] **`chrome.identity.launchWebAuthFlow`** polyfill (ext-identity.js) has no native replacement — unverified. **M**
+- [x] **Badges and titles an extension sets while running** (`chrome.action.setBadgeText`, `setTitle`, `setIcon`): the toolbar shows only the manifest's title and icon. **M** — done: badges, colours, titles and setPopup read live (icons set with setIcon: no getter, not possible)
+- [~] **`chrome.action.onClicked`** for an action with no popup: the click does nothing (the engine has no way to send it). **M–L** — not possible in CEF: Chromium fires it only from its own toolbar/browser windows; setPanelBehavior click works
+- [~] **Installs, removals and switches apply only after a restart** (a notice says so). Electron applied them live. **L** (needs a runtime extension API CEF does not offer) — removals now apply at once; installs and switches still need a restart (CEF has no API)
+- [x] **The store's own "Add" button** does nothing; installs go through Settings. **M** — done: the store page installs through Northstar (applies at next start)
+- [x] **Side panels set at run time** (`chrome.sidePanel.setOptions/setPanelBehavior`): only the manifest's `default_path` is used. **M** — done: setOptions / setPanelBehavior read live (sidePanel.open not picked up)
+- [x] **DevTools-panel extensions** (`devtools-panel-open` answers "unavailable"; `ext:devtools.tabIdSync` is unhandled). **L** — done: they already work in the engine's DevTools window (F12)
+- [~] **`chrome.identity.launchWebAuthFlow`** polyfill (ext-identity.js) has no native replacement — unverified. **M** — partly: silent / self-redirecting flows work; interactive ones wait (Chromium wants its own browser windows)
 
 ### Pages and windows
 - [x] **Page popups** (sign-in windows): shortcuts like Ctrl+W don't work in them, they close when the app quits (Electron kept running), and they don't appear in history or the tab UI. **M** — done: Ctrl+W/R/F5, Alt+←/→, Ctrl+P and "Copy address" in the system menu; visits go into history; they still close with the app (decided: they belong to their opener's page)
@@ -92,5 +92,5 @@ Linux have never been built.
 - [ ] **Delta updates**: ship only changed files instead of the full ~186 MB package. **M**
 - [ ] **Startup time**: measure cold start and first paint; preload the new-tab page. **M**
 - [ ] **Memory**: tab sleep closes the browser; measure and tune the thresholds for this engine. **S–M**
-- [ ] **Extension popups as rounded, shadowed popup windows** like the other panels (they already are popup windows; check sizing past the window edge). **S**
+- [x] **Extension popups as rounded, shadowed popup windows** like the other panels (they already are popup windows; check sizing past the window edge). **S** — done: kept under their button, full height to the screen's work area
 - [ ] **Accessibility pass** on the native windows (screen-reader names for popup windows and page windows). **M**
