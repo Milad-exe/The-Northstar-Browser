@@ -89,13 +89,14 @@ fn corner_blend(app: &App, w: u32, i: u32) -> Result<(usize, usize, String), Str
     Ok((blended, total, format!("chrome {chrome:?}, page {page:?}")))
 }
 
-/// On screen, a pixel 20 layout pixels in from the page's bottom-left.
+/// In the composited window, a pixel 20 layout pixels in from the page's
+/// left edge, halfway down (left of the glance card).
 fn backdrop_pixel(app: &App, w: u32, i: u32) -> Result<(i32, i32, i32), String> {
     let win = app.windows.get(&w).ok_or("no window")?;
     let b = win.tabs.get(&i).and_then(|t| t.view.as_ref()).and_then(|v| v.bounds().ok()).ok_or("no page view")?;
-    let (cw, _, buf) = crate::capture::screen_rgba(HWND(win.window.hwnd() as _))?;
+    let (cw, _, buf) = crate::capture::window_rgba(HWND(win.window.hwnd() as _))?;
     let s = win.scale();
-    let (x, y) = (((b.x + 20.0) * s).round() as usize, ((b.y + b.h - 20.0) * s).round() as usize);
+    let (x, y) = (((b.x + 20.0) * s).round() as usize, ((b.y + b.h / 2.0) * s).round() as usize);
     let k = (y * cw as usize + x) * 4;
     buf.get(k..k + 3).map(|p| (p[0] as i32, p[1] as i32, p[2] as i32)).ok_or_else(|| "outside the capture".into())
 }
@@ -173,8 +174,8 @@ pub fn step(app: &mut App, _target: &Target, smoke: &mut Smoke, n: usize) -> Opt
         725 => {
             let i = TAB.with(Cell::get);
             shot(app, w, "725-osr-glance");
-            // Near the card's bottom-left corner, outside the glance: the
-            // page's magenta, dimmed — not the backdrop's own dark fill.
+            // Beside the glance: the page's magenta, dimmed — not the
+            // backdrop's own dark fill.
             let seen = backdrop_pixel(app, w, i);
             let through = seen.as_ref().is_ok_and(|&(r, g, b)| r > g + 40 && r > b && r < 0xd0);
             smoke.check("the glance backdrop shows the live page through its dim layer", through, format!("{seen:?}"));
