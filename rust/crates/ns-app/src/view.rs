@@ -187,6 +187,11 @@ impl WebView {
         Ok(())
     }
 
+    /// The name screen readers give this view's own window.
+    pub fn set_title(&self, title: &str) {
+        ne::set_view_title(self.id, title);
+    }
+
     pub fn set_visible(&self, on: bool) -> Result<()> {
         ne::set_visible(self.id, on);
         Ok(())

@@ -212,6 +212,25 @@ user benefit. Everything that Electron's main process did is Rust.
 - **Debugging channels**: a shipped (release) build exits on `--remote-debugging-port/-pipe/-address`, and ignores `NORTHSTAR_ENGINE_SWITCHES` entirely — anything able to set that variable could otherwise open the same channel. Debug builds honour both; no extra dev flag, since a flag a release honours is one malware can pass.
 - **App id**: `com.northstar.native` (release) / `com.northstar.native.dev` (debug), set before any window; the installer stamps the release id on its Start menu shortcut (`System.AppUserModel.ID`). Not Electron's `com.northstar.browser`, so the two builds installed side by side do not group together.
 
+## Accessibility (Windows)
+
+Checked with UI Automation (`uia-tree.ps1 -ProcessId <pid>`, the
+UIAutomationClient tree a screen reader walks; the first query switches
+Chromium's accessibility on). The browser window is a `Window` named after
+the active tab; under it the chrome is a `Document` ("Northstar") whose
+toolbar buttons, address field (ComboBox "Address and search") and tab rows
+carry their labels; each page is a `Document` named after its page inside
+its own native child window; each panel (menus, downloads, prompts, glance,
+extension popups, side panel) is a popup window owned by the browser window,
+with its `Document` inside. Those windows were unnamed panes: the page's
+window is now named after its page title (`set_view_title` → its window
+text), and each panel's popup window after what it is ("Context menu",
+"Downloads", "Find in page", … — `overlays::accessible_name`; its CEF title
+and window text, since Chromium does not give a menu-type widget's title to
+its window). Smoke 695–696 check the window texts UIA reads. Not done: the
+panel names are English only (the UI's own strings are translated), and a
+real screen reader (NVDA, Narrator) was not run here.
+
 ## Startup and memory (measured)
 
 Debug build, this machine (Windows 11; its GPU process fails at startup and

@@ -81,6 +81,63 @@ fn serve_delta_release(files: &'static [(&'static str, &'static [u8])], seen: Se
     format!("{base}/feed.json")
 }
 
+const NAMED: &str = "<!doctype html><title>Smoke named page</title><p>Named.</p>";
+
+/// The texts of browser window `top`'s page windows (its children of
+/// CEF's browser-window class) and of the windows it owns (its panels).
+#[cfg(windows)]
+fn window_names(top: isize) -> (Vec<String>, Vec<String>) {
+    use windows::{
+        core::BOOL,
+        Win32::{
+            Foundation::{HWND, LPARAM},
+            UI::WindowsAndMessaging::{EnumChildWindows, EnumWindows, GetClassNameW, GetWindow, GetWindowTextW, GW_OWNER},
+        },
+    };
+    fn text(h: HWND) -> String {
+        let mut buf = [0u16; 256];
+        // SAFETY: a window handle and a buffer of the length passed.
+        let n = unsafe { GetWindowTextW(h, &mut buf) };
+        String::from_utf16_lossy(&buf[..n.max(0) as usize])
+    }
+    struct Found {
+        top: HWND,
+        pages: Vec<String>,
+        popups: Vec<String>,
+    }
+    unsafe extern "system" fn child(h: HWND, lp: LPARAM) -> BOOL {
+        // SAFETY: lp is the Found this enumeration was started with.
+        let f = unsafe { &mut *(lp.0 as *mut Found) };
+        let mut class = [0u16; 64];
+        // SAFETY: a window handle and a buffer of the length passed.
+        let n = unsafe { GetClassNameW(h, &mut class) };
+        if String::from_utf16_lossy(&class[..n.max(0) as usize]) == "CefBrowserWindow" {
+            f.pages.push(text(h));
+        }
+        BOOL(1)
+    }
+    unsafe extern "system" fn owned(h: HWND, lp: LPARAM) -> BOOL {
+        // SAFETY: as above.
+        let f = unsafe { &mut *(lp.0 as *mut Found) };
+        // SAFETY: a window handle.
+        if unsafe { GetWindow(h, GW_OWNER) }.is_ok_and(|o| o == f.top) {
+            f.popups.push(text(h));
+        }
+        BOOL(1)
+    }
+    let mut f = Found { top: HWND(top as _), pages: Vec::new(), popups: Vec::new() };
+    let lp = LPARAM(&mut f as *mut Found as isize);
+    // SAFETY: the callbacks only read windows and write `f`, which outlives
+    // both (synchronous) enumerations.
+    unsafe {
+        let _ = EnumChildWindows(Some(f.top), Some(child), lp);
+        if let Err(e) = EnumWindows(Some(owned), lp) {
+            log::warn!("smoke: listing windows: {e}");
+        }
+    }
+    (f.pages, f.popups)
+}
+
 /// A page with some weight: a long styled document and a drawn canvas.
 const HEAVY: &str = "<!doctype html><title>Smoke heavy page</title><style>p{font:14px serif;margin:4px}</style><canvas id=c width=1200 height=800></canvas><script>const x=document.getElementById('c').getContext('2d');for(let i=0;i<4000;i++){x.fillStyle='hsl('+(i%360)+',60%,50%)';x.fillRect(Math.random()*1200,Math.random()*800,20,20);}const f=document.createDocumentFragment();for(let i=0;i<3000;i++){const p=document.createElement('p');p.textContent='Paragraph '+i+' of a long page, there to give the renderer something to lay out.';f.appendChild(p);}document.body.appendChild(f);window.__data=new Array(200000).fill(0).map((_, i)=>({i, s:'item '+i}));</script>";
 
@@ -323,6 +380,26 @@ pub fn step(app: &mut App, _target: &Target, smoke: &mut Smoke, n: usize) -> Opt
                 for i in HEAVY_TABS.with(|t| t.borrow().clone()) {
                     x.remove_tab(i);
                 }
+            }
+            schedule(app, 695, 300);
+        }
+        // ── Screen-reader names ─────────────────────────────────────────────
+        695 => {
+            let t = app.create_tab(w, &serve_page(NAMED), TabOpts { active: true, ..Default::default() })?;
+            TAB.with(|c| c.set(t));
+            super::call(app, _target, w, "ctxmenu:open", vec![json!({"kind": "menu", "x": 120, "y": 200, "rows": [{"label": "Rename"}, {"label": "Close"}]})]);
+            wait_for(app, smoke, 696, 10_000, move |app, _| super::page_ready(app, w, t, "Smoke named page") && app.overlay_visible(w, "ctxmenu"));
+        }
+        696 => {
+            // What UI Automation reads for a plain window: its text. The
+            // page is a child window of the browser window; panels are
+            // popup windows it owns.
+            let (pages, popups) = window_names(win.window.hwnd());
+            smoke.check("a page's window is named after its page", pages.iter().any(|n| n == "Smoke named page"), format!("{pages:?}"));
+            smoke.check("a panel's window is named for what it is", popups.iter().any(|n| n == "Context menu"), format!("{popups:?}"));
+            app.dismiss_popups(w, None);
+            if let Some(x) = app.windows.get_mut(&w) {
+                x.remove_tab(TAB.with(Cell::get));
             }
             schedule(app, super::real_input::FIRST, 300);
         }

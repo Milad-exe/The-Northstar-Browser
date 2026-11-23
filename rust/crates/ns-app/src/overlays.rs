@@ -56,6 +56,36 @@ pub const REGISTRY: &[(&str, &str, &str)] = &[
     (GLANCE_BAR, "renderer/GlanceBar/index.html", "glance-bar-preload.js"),
 ];
 
+/// What a screen reader calls an overlay's window (each is a popup window
+/// of its own; untitled, it was an unnamed pane).
+pub fn accessible_name(name: &str) -> &'static str {
+    match name {
+        "menu" => "Menu",
+        "ctxmenu" => "Context menu",
+        "suggestions" => "Address bar suggestions",
+        "downloads" => "Downloads",
+        "find" => "Find in page",
+        "siteinfo" => "Site information",
+        "themepanel" => "Theme",
+        "bookmarkprompt" => "Bookmark",
+        "folderdropdown" => "Bookmark folder",
+        "pageactions" => "Page actions",
+        "passwordprompt" => "Save password",
+        "permission" => "Permission request",
+        "hangprompt" => "Page not responding",
+        "hovercard" => "Tab preview",
+        "miniplayer" => "Mini player",
+        "extensions" => "Extensions",
+        "split-divider" => "Split view divider",
+        "split-pane0" | "split-pane1" => "Split view pane",
+        "splitdrop" => "Split view",
+        "sidepanel" => "Side panel",
+        GLANCE => "Glance preview",
+        GLANCE_BACKDROP | GLANCE_BAR => "Glance",
+        _ => "Panel",
+    }
+}
+
 /// The element(s) an overlay page draws its card with. The engine draws a
 /// view opaque, so only the card's box is shown (bridge::card_script reports
 /// it, the engine cuts the view to it); everything around it is the window.
@@ -189,6 +219,7 @@ impl App {
         let built = Self::build_overlay(self, w, &key, &assets::url(page), b, preload);
         match built {
             Ok(view) => {
+                view.set_title(accessible_name(name));
                 let win = self.windows.get_mut(&w).unwrap();
                 win.overlays.insert(name.to_string(), Overlay { view, visible: false, bounds: b, state: Value::Null, loaded: false, pending: Vec::new() });
                 crate::features::on_view_created(self, &key);

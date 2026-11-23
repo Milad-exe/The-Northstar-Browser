@@ -142,6 +142,7 @@ pub fn open_glance(app: &mut App, w: u32, url: &str) {
             return;
         }
     };
+    view.set_title(crate::overlays::accessible_name(GLANCE));
     let furniture = app.ensure_overlay(w, GLANCE_BACKDROP) & app.ensure_overlay(w, GLANCE_BAR);
     let Some(win) = app.windows.get_mut(&w) else { return };
     win.overlays.insert(

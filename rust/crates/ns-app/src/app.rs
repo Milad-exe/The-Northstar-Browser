@@ -460,7 +460,18 @@ impl App {
 
     pub fn on_page_event(&mut self, target: &Target, ev: UserEvent) {
         match ev {
-            UserEvent::Title(ViewKey::Tab(w, i), title) => self.with_tab(w, i, |t| t.title = title, |win| win.send_tab_update(i)),
+            UserEvent::Title(ViewKey::Tab(w, i), title) => self.with_tab(
+                w,
+                i,
+                |t| {
+                    // The page's window is named after it, for screen readers.
+                    if let Some(v) = &t.view {
+                        v.set_title(&title);
+                    }
+                    t.title = title
+                },
+                |win| win.send_tab_update(i),
+            ),
             UserEvent::Title(..) => {}
             UserEvent::LoadStarted(ViewKey::Tab(w, i)) => self.with_tab(w, i, |t| t.loading = true, |win| win.send_loading(i)),
             UserEvent::LoadFinished(ViewKey::Tab(w, i), _) => self.with_tab(w, i, |t| t.loading = false, |win| win.send_loading(i)),
