@@ -1,7 +1,8 @@
 //! Smoke steps for the engine's security and plumbing: renderers run in
 //! Chromium's sandbox; a bad certificate in a glance shows the warning there;
 //! link and omnibox preconnects open a connection, never from a private tab;
-//! sound from a cross-origin iframe marks its tab as playing.
+//! sound from a cross-origin iframe marks its tab as playing; "Save page as"
+//! writes a page with its resources (HTML and folder) or as one MHTML file.
 
 use std::cell::RefCell;
 
@@ -20,6 +21,38 @@ use crate::{
 const OUTER: &str = "<!doctype html><title>Smoke frame audio</title><iframe allow=\"autoplay\" src=\"\"></iframe><script>const f = document.querySelector('iframe'); f.src = 'http://localhost:' + location.port + '/inner.html'; window.go = (m) => f.contentWindow.postMessage(m, '*');</script>";
 /// The framed player: a Web Audio tone.
 const INNER: &str = "<!doctype html><title>Smoke inner player</title><script>let c = null; addEventListener('message', (e) => { if (e.data === 'play') { c = new AudioContext(); const o = c.createOscillator(); o.connect(c.destination); o.start(); c.resume(); } else if (e.data === 'stop' && c) { c.close(); } });</script>";
+
+/// A page with a stylesheet (which has an image of its own) and an image.
+const SAVED: &[(&str, &str, &str)] = &[
+    ("/site.html", "text/html", "<!doctype html><title>Smoke saved page</title><link rel=\"stylesheet\" href=\"css/site.css\"><p>Saved with its resources.</p><img src=\"img/dot.svg\" width=\"8\" height=\"8\">"),
+    ("/css/site.css", "text/css", "body { background: url(../img/bg.svg) repeat; }"),
+    ("/img/dot.svg", "image/svg+xml", "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"8\" height=\"8\"><circle cx=\"4\" cy=\"4\" r=\"4\" fill=\"#c03\"/></svg>"),
+    ("/img/bg.svg", "image/svg+xml", "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"><rect width=\"4\" height=\"4\" fill=\"#eee\"/></svg>"),
+];
+
+/// Serve `routes` (path, type, body) on a local port; returns its base URL.
+fn serve_typed(routes: &'static [(&'static str, &'static str, &'static str)]) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut req = [0u8; 2048];
+                let n = stream.read(&mut req).unwrap_or(0);
+                let line = String::from_utf8_lossy(&req[..n]);
+                let path = line.split_whitespace().nth(1).unwrap_or("/").to_string();
+                let (status, kind, body) = match routes.iter().find(|(p, ..)| *p == path) {
+                    Some((_, k, b)) => ("200 OK", *k, *b),
+                    None => ("404 Not Found", "text/plain", ""),
+                };
+                let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = stream.write_all(body.as_bytes());
+            });
+        }
+    });
+    base
+}
 
 const TLS_PAGE: &str = "<!doctype html><title>Smoke glance TLS</title><p>Behind a self-signed certificate.</p>";
 
@@ -201,6 +234,31 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         649 => {
             let t = RUN.with(|r| r.borrow().tab);
             smoke.check("and the mark goes when the frame stops", !tab_audible(app, w, t), "still playing");
+            // ── Save page as ─────────────────────────────────────────────────
+            let base = serve_typed(SAVED);
+            let t = app.create_tab(w, &format!("{base}/site.html"), TabOpts { active: true, ..Default::default() })?;
+            RUN.with(|r| r.borrow_mut().tab = t);
+            wait_for(app, smoke, 650, 15_000, move |app, _| page_ready(app, w, t, "Smoke saved page"));
+        }
+        650 => {
+            let dir = app.state.data_dir.clone();
+            let _ = crate::features::tools::save_page::save_to(app, w, dir.join("saved.html"));
+            let _ = crate::features::tools::save_page::save_to(app, w, dir.join("saved.mhtml"));
+            wait_for(app, smoke, 651, 15_000, move |_, _| dir.join("saved.html").is_file() && dir.join("saved.mhtml").is_file());
+        }
+        651 => {
+            let dir = app.state.data_dir.clone();
+            let html = std::fs::read_to_string(dir.join("saved.html")).unwrap_or_default();
+            let css = std::fs::read_to_string(dir.join("saved_files").join("site.css")).unwrap_or_default();
+            let files = ["site.css", "dot.svg", "bg.svg"].map(|f| dir.join("saved_files").join(f).is_file());
+            smoke.check(
+                "\"Web page, complete\" saves the resources beside the page",
+                html.contains("href=\"saved_files/site.css\"") && html.contains("src=\"saved_files/dot.svg\"") && files == [true; 3],
+                format!("{files:?} {}", html.chars().take(400).collect::<String>()),
+            );
+            smoke.check("and its stylesheet points at the saved copies", css.contains("url(\"bg.svg\")"), &css);
+            let mhtml = std::fs::read_to_string(dir.join("saved.mhtml")).unwrap_or_default();
+            smoke.check("\"Web page, single file\" saves one MHTML file", mhtml.contains("MIME-Version") && mhtml.contains("Smoke saved page"), mhtml.len());
             schedule(app, super::real_input::FIRST, 100);
         }
         _ => return Some(1),

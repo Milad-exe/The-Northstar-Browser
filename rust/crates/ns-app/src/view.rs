@@ -91,6 +91,18 @@ fn sound(view: ViewId, frame: Option<String>, on: bool, reset: bool) -> bool {
     })
 }
 
+/// [`WebView::cdp`] by the view's id, for a chain of calls made from
+/// earlier calls' results.
+pub fn cdp_on(id: ViewId, method: &str, params: Value, done: impl FnOnce(Option<Value>) + 'static) {
+    let req = NEXT_REQ.with(|n| n.replace(n.get() + 1));
+    CDP.with(|c| c.borrow_mut().insert(req, Box::new(done)));
+    if !ne::devtools_method(id, method, params, req) {
+        if let Some(f) = CDP.with(|c| c.borrow_mut().remove(&req)) {
+            f(None);
+        }
+    }
+}
+
 pub fn key_of(id: ViewId) -> Option<ViewKey> {
     VIEWS.with(|v| v.borrow().get(&id).map(|r| r.key.clone()))
 }
@@ -305,13 +317,7 @@ impl WebView {
 
     /// Call a DevTools-protocol method; `done` gets its result (None on failure).
     pub fn cdp(&self, method: &str, params: Value, done: impl FnOnce(Option<Value>) + 'static) {
-        let req = NEXT_REQ.with(|n| n.replace(n.get() + 1));
-        CDP.with(|c| c.borrow_mut().insert(req, Box::new(done)));
-        if !ne::devtools_method(self.id, method, params, req) {
-            if let Some(f) = CDP.with(|c| c.borrow_mut().remove(&req)) {
-                f(None);
-            }
-        }
+        cdp_on(self.id, method, params, done);
     }
 
     /// Evaluate `js` and get its JSON value (promises awaited).

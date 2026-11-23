@@ -1313,7 +1313,7 @@ fn tools_step(app: &mut App, target: &Target, smoke: &mut Smoke, w: u32, n: usiz
         104 => {
             let saved = app.state.data_dir.join(crate::features::tools::save_page::file_name(&fixture()));
             let text = std::fs::read_to_string(&saved).unwrap_or_default();
-            smoke.check("Save page as writes the page as one MHTML file", text.contains("MIME-Version") && text.contains("Field Notes"), saved.display());
+            smoke.check("Save page as writes the page as HTML (web page, complete)", text.contains("<!-- saved from url=") && text.contains("Field Notes"), saved.display());
             // Spell check: the chosen languages reach the engine.
             let st = call(app, target, w, "spellcheck:set", vec![json!({"languages": ["de", "en-GB"]})]);
             let langs = ns_engine::spellcheck_languages();
