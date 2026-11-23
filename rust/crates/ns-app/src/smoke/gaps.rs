@@ -397,7 +397,10 @@ pub fn step(app: &mut App, _target: &Target, smoke: &mut Smoke, n: usize) -> Opt
             let (pages, popups) = window_names(win.window.hwnd());
             smoke.check("a page's window is named after its page", pages.iter().any(|n| n == "Smoke named page"), format!("{pages:?}"));
             smoke.check("a panel's window is named for what it is", popups.iter().any(|n| n == "Context menu"), format!("{popups:?}"));
-            // The panel faded in; once shown it is an ordinary window again.
+            // Past the fade (~120 ms), a shown panel is an ordinary window again.
+            schedule(app, 697, 400);
+        }
+        697 => {
             let layered = crate::capture::visible_popups(windows::Win32::Foundation::HWND(win.window.hwnd() as _)).iter().any(|h| {
                 use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWL_EXSTYLE, WS_EX_LAYERED};
                 // SAFETY: reads a window's style.
