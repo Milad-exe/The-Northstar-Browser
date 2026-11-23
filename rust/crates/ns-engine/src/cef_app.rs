@@ -231,7 +231,8 @@ pub(crate) fn run(config: Config, make_host: impl FnOnce() -> Box<dyn Host>) -> 
     let _ = SWITCHES.set(config.switches.clone());
     let mut app = NsApp::new();
     // Renderer, GPU and utility processes run here and return.
-    let code = execute_process(Some(args.as_main_args()), Some(&mut app), std::ptr::null_mut());
+    let sandbox = config.sandbox_info.cast::<u8>();
+    let code = execute_process(Some(args.as_main_args()), Some(&mut app), sandbox);
     if code >= 0 {
         return code;
     }
@@ -239,7 +240,7 @@ pub(crate) fn run(config: Config, make_host: impl FnOnce() -> Box<dyn Host>) -> 
     let _ = std::fs::create_dir_all(&root);
     let _ = SHARED.set(Shared { data_dir: config.data_dir.clone(), assets: config.assets.clone(), bridge: config.bridge.clone(), request_filter: config.request_filter.clone(), request_headers: config.request_headers.clone() });
     let settings = Settings {
-        no_sandbox: 1,
+        no_sandbox: sandbox.is_null() as i32,
         root_cache_path: CefString::from(root.to_string_lossy().as_ref()),
         cache_path: CefString::from(root.join("Default").to_string_lossy().as_ref()),
         user_agent_product: CefString::from(config.user_agent_product.as_deref().unwrap_or("")),
@@ -247,7 +248,7 @@ pub(crate) fn run(config: Config, make_host: impl FnOnce() -> Box<dyn Host>) -> 
         persist_session_cookies: 1,
         ..Default::default()
     };
-    if initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), std::ptr::null_mut()) != 1 {
+    if initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), sandbox) != 1 {
         // Another process runs on this data directory: it has been handed
         // this launch (on_already_running_app_relaunch), so this one is done.
         if get_exit_code() == Resultcode::NORMAL_EXIT_PROCESS_NOTIFIED.get_raw() {

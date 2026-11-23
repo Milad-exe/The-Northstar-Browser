@@ -26,9 +26,9 @@ fn res_entry(out: &mut Vec<u8>, kind: u16, name: u16, flags: u16, data: &[u8]) {
     }
 }
 
-/// A `.res` holding the `.ico` file's images as icon group 1 (what Explorer,
-/// shortcuts and `LoadImage(…, 1, IMAGE_ICON)` use) and `manifest`, if any.
-pub fn write_res(ico: &[u8], manifest: Option<&str>, out: &Path) -> std::io::Result<()> {
+/// An `.ico` file as Windows resources: its images (`RT_ICON` 1..=n) and the
+/// group that lists them.
+pub fn icon_resources(ico: &[u8]) -> std::io::Result<(Vec<(u16, &[u8])>, Vec<u8>)> {
     let bad = || std::io::Error::new(std::io::ErrorKind::InvalidData, "not an .ico file");
     let u16_at = |i: usize| ico.get(i..i + 2).map(|b| u16::from_le_bytes([b[0], b[1]])).ok_or_else(bad);
     let u32_at = |i: usize| ico.get(i..i + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).ok_or_else(bad);
@@ -36,18 +36,28 @@ pub fn write_res(ico: &[u8], manifest: Option<&str>, out: &Path) -> std::io::Res
         return Err(bad());
     }
     let count = u16_at(4)?;
-    let mut res = Vec::new();
-    res_entry(&mut res, 0, 0, 0, &[]);
+    let mut images = Vec::new();
     let mut group = Vec::new();
     group.extend_from_slice(&[0, 0, 1, 0]);
     group.extend_from_slice(&count.to_le_bytes());
     for i in 0..count {
         let e = 6 + 16 * i as usize;
         let (size, offset) = (u32_at(e + 8)? as usize, u32_at(e + 12)? as usize);
-        let image = ico.get(offset..offset + size).ok_or_else(bad)?;
-        res_entry(&mut res, RT_ICON, i + 1, 0x1010, image);
+        images.push((i + 1, ico.get(offset..offset + size).ok_or_else(bad)?));
         group.extend_from_slice(&ico[e..e + 12]); // size, colours, planes, bits, bytes
         group.extend_from_slice(&(i + 1).to_le_bytes());
+    }
+    Ok((images, group))
+}
+
+/// A `.res` holding the `.ico` file's images as icon group 1 (what Explorer,
+/// shortcuts and `LoadImage(…, 1, IMAGE_ICON)` use) and `manifest`, if any.
+pub fn write_res(ico: &[u8], manifest: Option<&str>, out: &Path) -> std::io::Result<()> {
+    let (images, group) = icon_resources(ico)?;
+    let mut res = Vec::new();
+    res_entry(&mut res, 0, 0, 0, &[]);
+    for (id, image) in images {
+        res_entry(&mut res, RT_ICON, id, 0x1010, image);
     }
     res_entry(&mut res, RT_GROUP_ICON, 1, 0x1030, &group);
     if let Some(m) = manifest {

@@ -4,8 +4,11 @@
 //! message loop; the shell is its [`ns_engine::Host`]. Engine events and IPC
 //! requests arrive one at a time on that thread (view.rs turns them into
 //! [`UserEvent`]s); nothing touches app state off it.
-
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+//!
+//! On Windows the shell is `northstar.dll`, started by CEF's bootstrap
+//! executable (copied to `northstar.exe` by build.rs): the bootstrap sets up
+//! Chromium's sandbox and calls [`RunWinMain`] / [`RunConsoleMain`] with the
+//! sandbox information every process (browser and helpers) hands the engine.
 
 mod app;
 mod assets;
@@ -273,51 +276,68 @@ impl ns_engine::Host for Shellhost {
     }
 }
 
-fn main() {
+/// The entry point CEF's windowed bootstrap (`bootstrap.exe`) calls.
+#[cfg(windows)]
+#[no_mangle]
+pub extern "C" fn RunWinMain(_instance: *mut std::ffi::c_void, _cmd_line: *const u16, _show: i32, sandbox_info: *mut std::ffi::c_void, _version: *mut std::ffi::c_void) -> i32 {
+    main(sandbox_info)
+}
+
+/// The entry point CEF's console bootstrap (`bootstrapc.exe`, debug builds) calls.
+#[cfg(windows)]
+#[no_mangle]
+pub extern "C" fn RunConsoleMain(_argc: i32, _argv: *mut *mut std::ffi::c_char, sandbox_info: *mut std::ffi::c_void, _version: *mut std::ffi::c_void) -> i32 {
+    main(sandbox_info)
+}
+
+fn main(sandbox_info: *mut std::ffi::c_void) -> i32 {
     // The engine's helper processes (renderer, GPU, …) run this same binary.
     let helper = std::env::args().any(|a| a.starts_with("--type="));
+    if helper {
+        // Sandboxed: nothing here may touch the profile or the disk.
+        let assets: ns_engine::Assets = Arc::new(assets::serve);
+        let mut config = ns_engine::Config::new(std::env::temp_dir(), assets, String::new());
+        config.sandbox_info = sandbox_info;
+        return ns_engine::run(config, || unreachable!("a helper process hosts no shell"));
+    }
     let args = parse_args(std::env::args().skip(1));
     let data_dir = if args.smoke { std::env::temp_dir().join(format!("northstar-smoke-{}", std::process::id())) } else { args.data_dir.clone() };
-    let lock = if helper { None } else { Some(instance(&data_dir)) };
-    let lock = match lock {
-        Some(Instance::Second) => {
+    let lock = match instance(&data_dir) {
+        Instance::Second => {
             // Nothing of the profile is touched (the running instance owns
             // it, its log included): the engine forwards this launch.
             let assets: ns_engine::Assets = Arc::new(assets::serve);
-            let code = ns_engine::run(ns_engine::Config::new(data_dir, assets, String::new()), || Box::new(Relay));
-            std::process::exit(code);
+            let mut config = ns_engine::Config::new(data_dir, assets, String::new());
+            config.sandbox_info = sandbox_info;
+            return ns_engine::run(config, || Box::new(Relay));
         }
-        Some(Instance::First(f)) => f,
-        None => None,
+        Instance::First(f) => f,
     };
-    if !helper {
-        logging::init(&data_dir);
-        // A panic inside an engine callback aborts the process; say why first.
-        let default = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            log::error!("panic: {info}");
-            default(info);
-        }));
-        log::info!("profile: {}", data_dir.display());
-    }
+    logging::init(&data_dir);
+    // A panic inside an engine callback aborts the process; say why first.
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!("panic: {info}");
+        default(info);
+    }));
+    log::info!("profile: {}", data_dir.display());
     let assets: ns_engine::Assets = Arc::new(assets::serve);
     let mut config = ns_engine::Config::new(data_dir.clone(), assets, String::new());
+    config.sandbox_info = sandbox_info;
     config.request_headers = netfilter::READ_HEADERS.iter().map(|h| h.to_string()).collect();
-    if args.smoke && !helper {
+    if args.smoke {
         smoke::seed_profile(&data_dir);
     }
     let shipped = !cfg!(debug_assertions);
-    if !helper {
-        let argv: Vec<String> = std::env::args().collect();
-        if features::process::refuses_debugging(&argv, shipped) {
-            log::warn!("refusing to start with a remote-debugging switch in a shipped build");
-            std::process::exit(1);
-        }
-        // Before any window exists.
-        features::process::set_app_user_model_id();
+    let argv: Vec<String> = std::env::args().collect();
+    if features::process::refuses_debugging(&argv, shipped) {
+        log::warn!("refusing to start with a remote-debugging switch in a shipped build");
+        return 1;
     }
+    // Before any window exists.
+    features::process::set_app_user_model_id();
     config.switches = features::extensions::startup_switches(&data_dir);
-    let mut state = if helper { None } else { Some(State::open(data_dir.clone())) };
+    let mut state = Some(State::open(data_dir.clone()));
     if let Some(s) = &mut state {
         let gpu = s.get("hardwareAcceleration").as_bool() != Some(false);
         features::process::set_launched_with_gpu(gpu);
@@ -350,9 +370,6 @@ fn main() {
         let state = state.expect("browser process state");
         Box::new(Shellhost { app: App::new(state, smoke_run), smoke: smoke::Smoke::new(), urls, quitting: false })
     });
-    if helper {
-        std::process::exit(code);
-    }
     let code = EXIT.with(|e| e.get()).unwrap_or(code);
     drop(lock);
     if smoke_run {

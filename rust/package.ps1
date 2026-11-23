@@ -1,5 +1,6 @@
 # Build a portable release of the native shell:
-#   rust/dist/Northstar/northstar.exe + the engine's runtime (libcef.dll, paks, locales/, …)
+#   rust/dist/Northstar/northstar.exe (CEF's bootstrap, which starts the sandbox)
+#   + northstar.dll (the shell) + the engine's runtime (libcef.dll, paks, locales/, …)
 #   rust/dist/Northstar/resources/{renderer,locales,icons,preload}  (DOMPurify is built in)
 #   rust/dist/Northstar-native-win-x64.zip (+ .sha256)  — the release assets the
 #   built-in updater looks for (ns-app/src/features/update.rs)
@@ -13,8 +14,8 @@
 #   NORTHSTAR_SIGN_TIMESTAMP   RFC 3161 timestamp server (default DigiCert's;
 #                              "none" signs without a timestamp)
 #   NORTHSTAR_SIGNTOOL         signtool.exe, when it is not on PATH or in the Windows SDK
-# northstar.exe is signed before it is zipped; the setup program is signed on
-# its own (it becomes uninstall.exe), then the whole installer is signed last.
+# northstar.exe and northstar.dll are signed with the same certificate before
+# they are zipped; the setup program is signed on its own (it becomes uninstall.exe), then the whole installer is signed last.
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = Split-Path -Parent $here
 . (Join-Path $here 'cef-env.ps1')
@@ -69,8 +70,10 @@ try {
     if (Test-Path $out) { Remove-Item -Recurse -Force $out }
     $res = Join-Path $out 'resources'
     New-Item -ItemType Directory -Force $res | Out-Null
-    Copy-Item (Join-Path $here 'target\release\northstar.exe') $out
-    Invoke-Sign (Join-Path $out 'northstar.exe')
+    foreach ($f in 'northstar.exe', 'northstar.dll') {
+        Copy-Item (Join-Path $here "target\release\$f") $out
+        Invoke-Sign (Join-Path $out $f)
+    }
     $cef = Copy-CefRuntime $out
     # The engine's own third-party notices.
     Copy-Item (Join-Path $cef 'CREDITS.html') (Join-Path $out 'CEF_CREDITS.html')

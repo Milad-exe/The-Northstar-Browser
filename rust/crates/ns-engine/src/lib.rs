@@ -249,11 +249,14 @@ pub struct Config {
     pub request_filter: Option<RequestFilter>,
     /// The request headers the filter reads.
     pub request_headers: Vec<String>,
+    /// Chromium's sandbox, as CEF's bootstrap executable handed it to the
+    /// process (Windows); null runs every process unsandboxed.
+    pub sandbox_info: *mut std::ffi::c_void,
 }
 
 impl Config {
     pub fn new(data_dir: PathBuf, assets: Assets, bridge: String) -> Config {
-        Config { data_dir, assets, bridge, switches: Vec::new(), user_agent_product: None, user_agent: None, request_filter: None, request_headers: Vec::new() }
+        Config { data_dir, assets, bridge, switches: Vec::new(), user_agent_product: None, user_agent: None, request_filter: None, request_headers: Vec::new(), sandbox_info: std::ptr::null_mut() }
     }
 }
 

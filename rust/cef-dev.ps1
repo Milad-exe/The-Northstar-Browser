@@ -11,7 +11,7 @@ Push-Location $here
 try {
     # Cargo reports progress on stderr; let it through as plain output.
     $ErrorActionPreference = 'Continue'
-    & $cargo build -p ns-app -p ns-engine --bins --examples 2>&1 | ForEach-Object { "$_" }
+    & $cargo build -p ns-app -p ns-engine --lib --bins --examples 2>&1 | ForEach-Object { "$_" }
     if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
     $ErrorActionPreference = 'Stop'
     $out = Join-Path $here 'target\debug'
