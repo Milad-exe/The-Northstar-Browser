@@ -5,7 +5,7 @@ it does worse, and what could be better than either. Sizes: **S** an hour or
 two, **M** a day or so, **L** several days or more. ROADMAP.md has the
 background for each item (search the item's name).
 
-State today (branch `rust-port`, 256 smoke checks; 261 with the opt-in real-input steps): 297 of the 298 IPC channels the reused
+State today (branch `rust-port`, 298 smoke checks, more with the opt-in real-input steps): 297 of the 298 IPC channels the reused
 preloads send are answered (the last, `ext:devtools.tabIdSync`, belongs to
 DevTools-panel extensions below); 220 smoke checks and the unit tests pass on Windows 11. macOS and
 Linux have never been built.
@@ -29,7 +29,7 @@ Linux have never been built.
 - [x] **Ads inside iframes** are only blocked by the network filter: cosmetic hiding, the JS-surface alignment and private-tab hardening run in the main frame only. **M** — done: the three page scripts run in every frame; subframes get no bridge
 - [x] **Certificate errors in subresources** are just cancelled, and the warning page shows only in tabs (not in a glance). **S–M** — done: the glance shows the warning too; subresources stay blocked, as in Chrome
 - [x] **Camera + microphone in one request** shows a single prompt (for the microphone) whose answer covers both. **S** — done: one prompt names both
-- [ ] **Right-click on the title-bar drag area** likely shows the OS system menu instead of the chrome's menu — unverified. **S**
+- [x] **Right-click on the title-bar drag area** likely shows the OS system menu instead of the chrome's menu — unverified. **S** — done: the chrome's own menu, and a press there closes popups
 - [x] **Web notifications**: whether CEF shows them at all here is untested; there is no notification host. **M** — done: CEF shows Chromium's own notification cards; the stored per-site decision now governs them (Windows toasts need a COM activator — not done)
 
 ### Settings, data, misc
@@ -41,7 +41,7 @@ Linux have never been built.
 - [x] **Shield header removal** sets the header empty (CEF has no remove). **—** (engine limit) — done: headers are really removed; the referrer trimming that never ran now does
 - [x] **Dormant containers** leave their folder on disk after GC. **S** — done: the folder is deleted, or swept at the next start
 - [x] **A removed spell-check word** stays until the next launch. **S** — won't fix: CEF can add words but not remove them; it goes at the next launch
-- [ ] **Widevine** (some streaming video): CEF's CDM path is not set up. **L**
+- [~] **Widevine** (some streaming video): CEF's CDM path is not set up. **L** — done (L3): the CDM arrives via the component updater; services that demand VMP signing (Netflix) refuse — needs a paid signing programme
 - [ ] **Safari import**: once the macOS build exists. **M**
 
 ## 2. Works, but differently or worse
@@ -51,8 +51,8 @@ Linux have never been built.
 - [x] **"Playing sound"** is reported by the page; media inside cross-origin iframes isn't seen. **M** — done: cross-origin iframes report too
 - [ ] **Split view and drag furniture is opaque** (views can't be transparent): the divider is exactly the gap, and the drop sheet shows a snapshot of the panes. **—**
 - [ ] **The glance backdrop is a snapshot**, so a page animating behind it freezes while the glance is open. **—**
-- [ ] **Copy image / video frame to the clipboard** is Windows-only. **S** (per OS)
-- [ ] **Console Ctrl+C / close saves the session** on Windows only. **S** (per OS)
+- [~] **Copy image / video frame to the clipboard** is Windows-only. **S** (per OS) — written for macOS/Linux (osascript, wl-copy/xclip); untested
+- [~] **Console Ctrl+C / close saves the session** on Windows only. **S** (per OS) — written for macOS/Linux (signal-hook); untested
 - [x] **Renderer processes are not sandboxed** (`no_sandbox`); Electron's tabs were. **M–L** — done: Chromium's sandbox via CEF's bootstrap exe (the app is now northstar.dll); renderers run at Untrusted integrity
 
 ## 3. Other operating systems (phase E4) — not started
@@ -64,7 +64,7 @@ Linux have never been built.
 - [ ] Rounded corners: menus/panels (macOS `NSWindow` layer radius; Linux needs a compositor) and the page card (macOS `NSView` child with `cornerRadius` — smooth; Linux X11 shape mask). **M**
 - [ ] Smoke-run window capture per OS. **S**
 - [ ] macOS: app menu, dock, keep running with no window, reopen on activate, `open-url`, Cmd shortcuts and trackpad swipe, camera/mic OS permission check, `use-mock-keychain`. **M–L**
-- [ ] Signals (SIGINT/SIGTERM/SIGHUP) save and quit. **S**
+- [~] Signals (SIGINT/SIGTERM/SIGHUP) save and quit. **S** — written; untested (no macOS/Linux build here)
 
 ## 4. Shipping (phase E5)
 
@@ -89,10 +89,10 @@ Linux have never been built.
 ## 6. Possible improvements (beyond the Electron build)
 
 - [ ] **Smooth (anti-aliased) page corners and see-through surfaces**: render pages off-screen (CEF shared-texture OSR) and composite them in the shell — also enables real transparency (glance backdrop over the live page, panel shadows, split furniture that overlaps pages). Large: input, IME, accessibility and drag-and-drop must be forwarded by hand. **L**
-- [ ] **Animated panels**: popups are real windows now, so they could fade/slide with DWM transitions instead of appearing instantly (overlays run with reduced motion today). **S–M**
-- [ ] **Installer**: optional desktop shortcut, a "launch now" checkbox, choose per-user vs all users. **S**
-- [ ] **Delta updates**: ship only changed files instead of the full ~186 MB package. **M**
-- [ ] **Startup time**: measure cold start and first paint; preload the new-tab page. **M**
-- [ ] **Memory**: tab sleep closes the browser; measure and tune the thresholds for this engine. **S–M**
+- [x] **Animated panels**: popups are real windows now, so they could fade/slide with DWM transitions instead of appearing instantly (overlays run with reduced motion today). **S–M** — done: a 120 ms fade-in, off when Windows animations are off
+- [x] **Installer**: optional desktop shortcut, a "launch now" checkbox, choose per-user vs all users. **S** — done: desktop shortcut, launch, and per-user or all users (elevated only when chosen)
+- [x] **Delta updates**: ship only changed files instead of the full ~186 MB package. **M** — done: a per-file manifest; only changed files download (needs dist/files/* uploaded with each release)
+- [x] **Startup time**: measure cold start and first paint; preload the new-tab page. **M** — measured: ~110 ms to engine ready, ~280 ms chrome loaded; nothing worth deferring (see ROADMAP)
+- [x] **Memory**: tab sleep closes the browser; measure and tune the thresholds for this engine. **S–M** — measured: ~75 MB per tab; idle tabs sleep after 5 min under memory pressure
 - [x] **Extension popups as rounded, shadowed popup windows** like the other panels (they already are popup windows; check sizing past the window edge). **S** — done: kept under their button, full height to the screen's work area
-- [ ] **Accessibility pass** on the native windows (screen-reader names for popup windows and page windows). **M**
+- [x] **Accessibility pass** on the native windows (screen-reader names for popup windows and page windows). **M** — done: page and panel windows are named for screen readers (English names; untested with a real reader)
