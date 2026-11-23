@@ -2,7 +2,9 @@
 //! Chromium's sandbox; a bad certificate in a glance shows the warning there;
 //! link and omnibox preconnects open a connection, never from a private tab;
 //! sound from a cross-origin iframe marks its tab as playing; "Save page as"
-//! writes a page with its resources (HTML and folder) or as one MHTML file.
+//! writes a page with its resources (HTML and folder) or as one MHTML file;
+//! the shield's header edits reach the request (a cross-site referrer
+//! trimmed).
 
 use std::cell::RefCell;
 
@@ -52,6 +54,49 @@ fn serve_typed(routes: &'static [(&'static str, &'static str, &'static str)]) ->
         }
     });
     base
+}
+
+/// Asks for its full address to be sent as the referrer everywhere, then
+/// loads an image from another site.
+const REFERRING: &str = "<!doctype html><meta name=\"referrer\" content=\"unsafe-url\"><title>Smoke referrer</title><script>window.load = (src) => { const i = new Image(); i.src = src; document.body.appendChild(i); };</script><body></body>";
+
+/// A local origin recording the Referer each request brought.
+fn referer_recorder() -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().unwrap().port();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let log = log.clone();
+            std::thread::spawn(move || {
+                let mut req = [0u8; 4096];
+                let n = stream.read(&mut req).unwrap_or(0);
+                let text = String::from_utf8_lossy(&req[..n]).to_string();
+                if text.is_empty() {
+                    return;
+                }
+                let referer = text.lines().find_map(|l| l.strip_prefix("Referer: ").or_else(|| l.strip_prefix("referer: "))).unwrap_or("-").to_string();
+                if text.starts_with("GET /pixel") {
+                    log.lock().unwrap_or_else(|e| e.into_inner()).push(referer);
+                }
+                let body = if text.starts_with("GET /ref.html") { REFERRING } else { "" };
+                let kind = if body.is_empty() { "image/gif" } else { "text/html" };
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = stream.write_all(body.as_bytes());
+            });
+        }
+    });
+    (port, seen)
+}
+
+thread_local! {
+    static REFERERS: RefCell<Option<std::sync::Arc<std::sync::Mutex<Vec<String>>>>> = const { RefCell::new(None) };
+}
+
+fn referers() -> Vec<String> {
+    REFERERS.with(|r| r.borrow().as_ref().map(|m| m.lock().unwrap_or_else(|e| e.into_inner()).clone()).unwrap_or_default())
 }
 
 const TLS_PAGE: &str = "<!doctype html><title>Smoke glance TLS</title><p>Behind a self-signed certificate.</p>";
@@ -259,6 +304,27 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             smoke.check("and its stylesheet points at the saved copies", css.contains("url(\"bg.svg\")"), &css);
             let mhtml = std::fs::read_to_string(dir.join("saved.mhtml")).unwrap_or_default();
             smoke.check("\"Web page, single file\" saves one MHTML file", mhtml.contains("MIME-Version") && mhtml.contains("Smoke saved page"), mhtml.len());
+            // ── Shield header edits ──────────────────────────────────────────
+            // Two sites on one server (`*.localhost` is loopback).
+            let (port, seen) = referer_recorder();
+            REFERERS.with(|r| *r.borrow_mut() = Some(seen));
+            let t = app.create_tab(w, &format!("http://page.localhost:{port}/ref.html"), TabOpts { active: true, ..Default::default() })?;
+            RUN.with(|r| r.borrow_mut().tab = t);
+            wait_for(app, smoke, 652, 15_000, move |app, _| page_ready(app, w, t, "Smoke referrer"));
+        }
+        652 => {
+            let t = RUN.with(|r| r.borrow().tab);
+            let port = app.windows.get(&w).and_then(|x| x.tabs.get(&t)).and_then(|x| url::Url::parse(&x.url).ok()).and_then(|u| u.port()).unwrap_or(0);
+            if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&t)).and_then(|x| x.view.as_ref()) {
+                let _ = v.evaluate_script(&format!("window.load('http://img.localhost:{port}/pixel')"));
+            }
+            wait_for(app, smoke, 653, 10_000, |_, _| !referers().is_empty());
+        }
+        653 => {
+            let t = RUN.with(|r| r.borrow().tab);
+            let port = app.windows.get(&w).and_then(|x| x.tabs.get(&t)).and_then(|x| url::Url::parse(&x.url).ok()).and_then(|u| u.port()).unwrap_or(0);
+            let got = referers();
+            smoke.check("a cross-site request's referrer is trimmed to the origin", got == [format!("http://page.localhost:{port}/")], format!("{got:?}"));
             schedule(app, super::real_input::FIRST, 100);
         }
         _ => return Some(1),
