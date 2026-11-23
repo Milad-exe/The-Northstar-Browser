@@ -275,6 +275,25 @@ fn notify_associations() {
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
 }
 
+/// Let the engine's sandboxed AppContainer processes read the install
+/// folder (as Chrome's installer does): `ALL APPLICATION PACKAGES` gets read
+/// and execute, inherited. Without it one sandboxed utility cannot start
+/// ("Sandbox cannot access executable"). A failure is logged, not fatal.
+fn grant_app_containers(dir: &Path) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let out = Command::new("icacls")
+        .arg(dir)
+        .args(["/grant", "*S-1-15-2-1:(OI)(CI)(RX)", "/T", "/C", "/Q"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+    match out {
+        Ok(o) if o.status.success() => {}
+        Ok(o) => eprintln!("setup: icacls: {}", String::from_utf8_lossy(&o.stderr).trim()),
+        Err(e) => eprintln!("setup: icacls: {e}"),
+    }
+}
+
 // ── Install / uninstall ──────────────────────────────────────────────────────
 
 /// Install from the package appended to `me`; `progress` hears (bytes
@@ -294,6 +313,7 @@ pub fn install(o: &Opts, me: &Path, progress: &mut dyn FnMut(u64, u64)) -> Resul
     }
     fs::write(staged.join(UNINSTALLER), payload::program(me)?).map_err(|e| format!("uninstaller: {e}"))?;
     payload::swap_in(&staged, &dir)?;
+    grant_app_containers(&dir);
     if let Some(sc) = shortcut_dir(o) {
         let _ = fs::create_dir_all(&sc);
         if let Err(e) = make_shortcut(&sc.join(format!("{APP}.lnk")), &dir.join(EXE)) {
@@ -713,6 +733,8 @@ mod tests {
         let setup = base.join("setup.exe");
         fs::write(&setup, payload::bundle(b"PROGRAM", &z.into_inner())).unwrap();
         let dir = install(&o, &setup, &mut |_, _| {}).unwrap();
+        let acl = Command::new("icacls").arg(&dir).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        assert!(acl.contains("APPLICATION PACKAGES"), "the sandbox may read the folder: {acl}");
         assert!(base.join("Start").join("Northstar.lnk").is_file());
         assert!(read_value(&root, UNINSTALL_KEY, "UninstallString").unwrap().ends_with("uninstall.exe\" --all-users"));
         assert!(read_value(&root, UNINSTALL_KEY, "QuietUninstallString").unwrap().ends_with("--all-users --silent"));

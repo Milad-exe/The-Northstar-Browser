@@ -68,7 +68,7 @@ Linux have never been built.
 
 ## 4. Shipping (phase E5)
 
-- [ ] **Installer: grant `ALL APPLICATION PACKAGES` read access to the install folder** (as Chrome's installer does), so the sandbox's AppContainer utility can start. **S**
+- [x] **Installer: grant `ALL APPLICATION PACKAGES` read access to the install folder** (as Chrome's installer does), so the sandbox's AppContainer utility can start. **S** — done: setup grants it (icacls) after unpacking; unit-tested
 
 - [x] **Code-sign** the installer and the app (SmartScreen warns on an unsigned installer today). **S** once a certificate exists — ready: package.ps1 signs when a certificate is configured (NORTHSTAR_SIGN_*); still needs a real certificate
 - [x] **Installer progress window** (it asks, unpacks silently, then starts the browser). **S–M** — done: progress, "Launch" and "Desktop shortcut" options; the uninstaller uses it too
