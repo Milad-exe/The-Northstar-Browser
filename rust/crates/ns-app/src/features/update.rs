@@ -17,6 +17,15 @@
 //! version updates whole — and the next start deletes the leftovers. Any
 //! failure part-way puts the old files back.
 //!
+//! Delta updates: a release may also carry a manifest of every file in the
+//! package (`Northstar-native-win-x64.files.json`, with its own `.sha256`)
+//! and each file as an asset named by its SHA-256 (or under the manifest's
+//! `base` URL). The updater then hashes the installed files, downloads only
+//! the ones that differ (each checked against the manifest) and stages just
+//! those; the swap below leaves files the stage does not carry alone. A
+//! release without the manifest, a file it cannot find, or any failure on
+//! the way falls back to the whole package.
+//!
 //! Only a packaged build (its UI in `resources/` beside the exe) installs; a
 //! source run reads the feed and points at the release page instead.
 //! `NORTHSTAR_UPDATE_FEED` names a stand-in release JSON (the smoke run serves
@@ -40,6 +49,8 @@ use crate::{
 
 pub const REPO: &str = "Milad-exe/The-Northstar-Browser";
 pub const ASSET: &str = "Northstar-native-win-x64.zip";
+/// The per-file manifest (package.ps1).
+pub const MANIFEST: &str = "Northstar-native-win-x64.files.json";
 const FIRST_CHECK: Duration = Duration::from_secs(15);
 const CHECK_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
 const TIMEOUT: Duration = Duration::from_secs(8);
@@ -75,6 +86,10 @@ pub struct Offer {
     pub notes: String,
     /// The package and its hash file, when the release carries the native build.
     pub package: Option<(String, String)>,
+    /// The per-file manifest and its hash file, when the release has them.
+    pub manifest: Option<(String, String)>,
+    /// Every asset: name → download URL (per-file assets are named by hash).
+    pub assets: std::collections::HashMap<String, String>,
 }
 
 pub fn read_release(r: &Value) -> Option<Offer> {
@@ -84,16 +99,127 @@ pub fn read_release(r: &Value) -> Option<Offer> {
     let url_of = |name: &str| {
         r["assets"].as_array().and_then(|a| a.iter().find(|x| x["name"] == name)).and_then(|x| x["browser_download_url"].as_str()).map(String::from)
     };
-    let package = match (url_of(ASSET), url_of(&format!("{ASSET}.sha256"))) {
+    let pair = |name: &str| match (url_of(name), url_of(&format!("{name}.sha256"))) {
         (Some(z), Some(h)) => Some((z, h)),
         _ => None,
     };
+    let assets = r["assets"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|x| Some((x["name"].as_str()?.to_string(), x["browser_download_url"].as_str()?.to_string()))).collect())
+        .unwrap_or_default();
     Some(Offer {
         version,
         page: r["html_url"].as_str().map(String::from).unwrap_or_else(|| format!("https://github.com/{REPO}/releases")),
         notes: r["body"].as_str().unwrap_or("").chars().take(2000).collect(),
-        package,
+        package: pair(ASSET),
+        manifest: pair(MANIFEST),
+        assets,
     })
+}
+
+// ── Delta updates ────────────────────────────────────────────────────────────
+
+/// One file of the package, as the manifest lists it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    /// Relative, `/`-separated.
+    pub path: String,
+    pub sha256: String,
+    pub size: u64,
+}
+
+/// The manifest's files and the URL prefix files may be fetched from
+/// (`base` + hash). Entries with an unsafe path or a malformed hash make
+/// the whole manifest unusable.
+pub fn parse_manifest(v: &Value) -> Option<(Vec<Entry>, Option<String>)> {
+    let files = v["files"].as_array()?;
+    let mut out = Vec::with_capacity(files.len());
+    for f in files {
+        let path = f["path"].as_str()?.to_string();
+        let sha256 = parse_sha256(f["sha256"].as_str()?)?;
+        let size = f["size"].as_u64()?;
+        let rel = Path::new(&path);
+        if path.is_empty() || !rel.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+            return None;
+        }
+        out.push(Entry { path, sha256, size });
+    }
+    Some((out, v["base"].as_str().map(String::from)))
+}
+
+fn hash_file(p: &Path) -> Option<String> {
+    let mut f = fs::File::open(p).ok()?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        let n = f.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Some(hex(&h.finalize()))
+}
+
+/// The entries the install in `dir` does not already have byte for byte.
+pub fn changed(entries: &[Entry], dir: &Path) -> Vec<Entry> {
+    entries
+        .iter()
+        .filter(|e| {
+            let p = dir.join(&e.path);
+            let same_size = fs::metadata(&p).map(|m| m.len() == e.size).unwrap_or(false);
+            !(same_size && hash_file(&p).as_deref() == Some(e.sha256.as_str()))
+        })
+        .cloned()
+        .collect()
+}
+
+/// Where each changed file downloads from; None if one has no source.
+fn sources(changed: &[Entry], base: Option<&str>, assets: &std::collections::HashMap<String, String>) -> Option<Vec<String>> {
+    changed.iter().map(|e| base.map(|b| format!("{b}{}", e.sha256)).or_else(|| assets.get(&e.sha256).cloned())).collect()
+}
+
+/// Download the changed files of `offer` into `staged`, each checked
+/// against the manifest. Ok(false): the release offers no per-file layout
+/// (or not all of it), so the whole package is needed.
+fn stage_delta(proxy: &Proxy, offer: &Offer, dir: &Path, staged: &Path) -> Result<bool, String> {
+    let Some((man_url, man_sha)) = &offer.manifest else { return Ok(false) };
+    let want = get_bytes(man_sha, TIMEOUT, |_, _| {}).map(|b| parse_sha256(&String::from_utf8_lossy(&b)))?.ok_or("bad manifest hash file")?;
+    let bytes = get_bytes(man_url, TIMEOUT, |_, _| {})?;
+    if hex(&Sha256::digest(&bytes)) != want {
+        return Err("manifest hash mismatch".into());
+    }
+    let v: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let (entries, base) = parse_manifest(&v).ok_or("unreadable manifest")?;
+    if !entries.iter().any(|e| e.path == "northstar.exe") {
+        return Err("the manifest has no northstar.exe".into());
+    }
+    let todo = changed(&entries, dir);
+    let Some(urls) = sources(&todo, base.as_deref(), &offer.assets) else {
+        log::info!("update: the release lacks some per-file assets; downloading the whole package");
+        return Ok(false);
+    };
+    let total: u64 = todo.iter().map(|e| e.size).sum::<u64>().max(1);
+    log::info!("update: {} of {} files changed ({} KB)", todo.len(), entries.len(), total / 1024);
+    let (mut done, mut last) = (0u64, 0u64);
+    for (e, url) in todo.iter().zip(urls) {
+        let data = get_bytes(&url, Duration::from_secs(10 * 60), |_, _| {})?;
+        if data.len() as u64 != e.size || hex(&Sha256::digest(&data)) != e.sha256 {
+            return Err(format!("{} did not match the manifest", e.path));
+        }
+        let out = staged.join(&e.path);
+        if let Some(parent) = out.parent() {
+            fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+        }
+        fs::write(&out, &data).map_err(|err| format!("write {}: {err}", out.display()))?;
+        done += e.size;
+        let pct = done * 100 / total;
+        if pct >= last + 5 {
+            last = pct;
+            send(proxy, "progress", json!({"percent": pct}));
+        }
+    }
+    Ok(true)
 }
 
 /// The hash out of a `.sha256` file (`<hex>` or `<hex>  <name>`).
@@ -332,6 +458,21 @@ fn run_check(proxy: Proxy, install: Option<PathBuf>) {
         return send(&proxy, "available", json!({"latest": offer.version, "url": offer.page, "notes": offer.notes}));
     };
     send(&proxy, "downloading", json!({"latest": offer.version, "notes": offer.notes, "percent": 0}));
+    let staged = dir.join(STAGING).join(&offer.version);
+    let _ = fs::remove_dir_all(&staged);
+    if let Err(e) = fs::create_dir_all(&staged) {
+        log::warn!("update: staging: {e}");
+        return fail("The update could not be unpacked.");
+    }
+    match stage_delta(&proxy, &offer, &dir, &staged) {
+        Ok(true) => return send(&proxy, "ready", json!({"latest": offer.version, "notes": offer.notes, "staged": staged, "delta": true})),
+        Ok(false) => {}
+        Err(e) => {
+            log::warn!("update: per-file update failed ({e}); downloading the whole package");
+            let _ = fs::remove_dir_all(&staged);
+            let _ = fs::create_dir_all(&staged);
+        }
+    }
     let want = match get_bytes(&sha_url, TIMEOUT, |_, _| {}).map(|b| parse_sha256(&String::from_utf8_lossy(&b))) {
         Ok(Some(h)) => h,
         other => {
@@ -358,9 +499,7 @@ fn run_check(proxy: Proxy, install: Option<PathBuf>) {
         log::warn!("update: hash mismatch: expected {want}, got {got}");
         return fail("The downloaded update was damaged. Try again later.");
     }
-    let staged = dir.join(STAGING).join(&offer.version);
-    let _ = fs::remove_dir_all(&staged);
-    if let Err(e) = fs::create_dir_all(&staged).map_err(|e| e.to_string()).and_then(|_| extract(&bytes, &staged)) {
+    if let Err(e) = extract(&bytes, &staged) {
         log::warn!("update: unpack: {e}");
         let _ = fs::remove_dir_all(&staged);
         return fail("The update could not be unpacked.");
@@ -395,6 +534,11 @@ fn set(app: &mut App, status: Value) {
     for win in app.windows.values() {
         win.emit_all("update-state", &[s.clone()]);
     }
+}
+
+/// What the update is doing (`status`, `latest`, `delta`, …).
+pub fn status(app: &App) -> &Value {
+    &app.ext.update.status
 }
 
 fn busy(app: &App) -> bool {
@@ -460,7 +604,8 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
         "ready" => {
             app.ext.update.staged = d["staged"].as_str().map(PathBuf::from);
             log::info!("update: downloaded {}; installs on relaunch or quit", d["latest"]);
-            set(app, json!({"status": "ready", "latest": d["latest"], "notes": d["notes"]}));
+            // `delta`: only the changed files came down.
+            set(app, json!({"status": "ready", "latest": d["latest"], "notes": d["notes"], "delta": d["delta"].as_bool().unwrap_or(false)}));
         }
         "error" => set(app, json!({"status": "error", "error": d["error"]})),
         other => log::debug!("update: unknown event {other}"),
@@ -548,6 +693,38 @@ mod tests {
         ]});
         assert_eq!(read_release(&r).unwrap().package, Some(("https://example.com/n.zip".into(), "https://example.com/n.zip.sha256".into())));
         assert!(read_release(&json!({"tag_name": "latest"})).is_none());
+    }
+
+    #[test]
+    fn manifests_list_safe_paths_and_only_changed_files_download() {
+        let h = |b: &[u8]| hex(&Sha256::digest(b));
+        let m = json!({"base": "https://cdn.example/f/", "files": [
+            {"path": "northstar.exe", "sha256": h(b"new exe"), "size": 7},
+            {"path": "resources/renderer/ui.txt", "sha256": h(b"ui"), "size": 2},
+            {"path": "locales/en-US.pak", "sha256": h(b"same"), "size": 4},
+        ]});
+        let (entries, base) = parse_manifest(&m).unwrap();
+        assert_eq!((entries.len(), base.as_deref()), (3, Some("https://cdn.example/f/")));
+        for bad in ["../evil.dll", "C:/Windows/evil.dll", "/abs", ""] {
+            let m = json!({"files": [{"path": bad, "sha256": h(b"x"), "size": 1}]});
+            assert!(parse_manifest(&m).is_none(), "{bad} refused");
+        }
+        assert!(parse_manifest(&json!({"files": [{"path": "a", "sha256": "nothex", "size": 1}]})).is_none());
+
+        let dir = tmp("delta");
+        fs::write(dir.join("northstar.exe"), b"old exe").unwrap();
+        fs::create_dir_all(dir.join("locales")).unwrap();
+        fs::write(dir.join("locales").join("en-US.pak"), b"same").unwrap();
+        let todo = changed(&entries, &dir);
+        assert_eq!(todo.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(), ["northstar.exe", "resources/renderer/ui.txt"]);
+        // Sources: the manifest's base, else an asset named by the hash, else none.
+        let mut assets = std::collections::HashMap::new();
+        assert_eq!(sources(&todo, base.as_deref(), &assets).unwrap()[0], format!("https://cdn.example/f/{}", h(b"new exe")));
+        assets.insert(h(b"new exe"), "https://gh/a".to_string());
+        assert_eq!(sources(&todo, None, &assets), None, "one file has no source: the whole package");
+        assets.insert(h(b"ui"), "https://gh/b".to_string());
+        assert_eq!(sources(&todo, None, &assets).unwrap(), ["https://gh/a", "https://gh/b"]);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
