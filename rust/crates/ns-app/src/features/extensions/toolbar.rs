@@ -6,6 +6,7 @@
 //!
 //! An action without a popup would fire `chrome.action.onClicked`, which the
 //! engine gives no way to send; that click is logged and does nothing.
+//! Badges, titles and popups set at run time come from live.rs.
 
 use std::{fs, path::Path};
 
@@ -56,18 +57,27 @@ const SETUP: &str = r#"(() => {
 })();"#;
 
 /// An extension's toolbar action, from its manifest.
-struct Action {
-    title: String,
-    popup: Option<String>,
+pub struct Action {
+    pub title: String,
+    pub popup: Option<String>,
+    /// The manifest declares an action.
+    pub present: bool,
 }
 
-fn action_of(path: &str, name: &str) -> Action {
+pub fn action_of(path: &str, name: &str) -> Action {
     let root = Path::new(path);
     let m: Value = fs::read_to_string(root.join("manifest.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
     let a = if m["action"].is_object() { &m["action"] } else { &m["browser_action"] };
     let title = a["default_title"].as_str().map(|t| localize(root, &m, t)).filter(|t| !t.is_empty()).unwrap_or_else(|| name.to_string());
     let popup = a["default_popup"].as_str().filter(|p| !p.is_empty()).map(|p| p.trim_start_matches('/').to_string());
-    Action { title, popup }
+    Action { title, popup, present: a.is_object() }
+}
+
+/// The popup page an extension set at run time (`chrome.action.setPopup`;
+/// empty: none), relative to its root.
+fn live_popup(live: &Value, id: &str) -> Option<Option<String>> {
+    let p = live["popup"].as_str()?;
+    Some(Some(p.strip_prefix(&format!("chrome-extension://{id}/")).unwrap_or(p).to_string()).filter(|p| !p.is_empty()))
 }
 
 fn pinned_map(app: &mut App) -> Value {
@@ -87,14 +97,27 @@ pub fn is_pinned(app: &mut App, id: &str) -> bool {
 /// The toolbar's state (`browserAction.getState`): every enabled extension
 /// the engine has loaded.
 fn state(app: &mut App, w: u32) -> Value {
+    app.ext.extensions.toolbar_seen = true;
     let active = app.windows.get(&w).and_then(|x| x.active).map(|a| a as i64).unwrap_or(-1);
-    let actions: Vec<Value> = reg(app)
+    let list: Vec<super::Ext> = reg(app).iter().filter(|e| e.enabled).cloned().collect();
+    let actions: Vec<Value> = list
         .iter()
-        .filter(|e| e.enabled)
         .filter_map(|e| {
             let id = e.id.clone()?;
             let a = action_of(&e.path, &e.name);
-            Some(json!({"id": id, "title": a.title, "popup": a.popup, "icon": e.icon, "tabs": {}}))
+            let mut row = json!({"id": id, "title": a.title, "popup": a.popup, "icon": e.icon, "tabs": {}});
+            // What it set while running, for this window's active tab.
+            if let Some(live) = super::live::state_for(app, w, &id) {
+                if let Some(t) = live["title"].as_str().filter(|t| !t.is_empty()) {
+                    row["title"] = json!(t);
+                }
+                if let Some(p) = live_popup(&live, &id) {
+                    row["popup"] = json!(p);
+                }
+                row["text"] = live["text"].clone();
+                row["color"] = live["color"].clone();
+            }
+            Some(row)
         })
         .collect();
     json!({"activeTabId": active, "actions": actions})
@@ -114,7 +137,8 @@ fn open_popup(app: &mut App, w: u32, id: &str, anchor: &Value) -> bool {
         let e = &reg(app)[n];
         (e.name.clone(), e.path.clone())
     };
-    let Some(page) = action_of(&path, &name).popup else {
+    let live = super::live::state_for(app, w, id).and_then(|l| live_popup(&l, id));
+    let Some(page) = live.unwrap_or_else(|| action_of(&path, &name).popup) else {
         log::info!("extensions: {name} has no popup; its click event is not supported");
         return false;
     };
@@ -266,6 +290,7 @@ pub fn route(app: &mut App, call: &Call) -> Option<Reply> {
         "extensions-panel-height" => json!(panel_height(app, w, call.arg(0).as_f64().unwrap_or(f64::NAN))),
         "extensions-set-pinned" => json!(set_pinned(app, call.str(0), call.arg(1).as_bool().unwrap_or(true))),
         "extensions-close-action-popup" => json!(close_popup(app, w)),
+        "extensions-live-state" => json!(super::live::report(app, call)),
         "extensions-popup-size" if matches!(&call.from, ViewKey::Overlay(_, n) if n == POPUP) => {
             fit_popup(app, w, call.arg(0));
             Value::Null
@@ -289,6 +314,7 @@ pub fn route(app: &mut App, call: &Call) -> Option<Reply> {
 
 pub fn on_event(app: &mut App, ev: &UserEvent) {
     match ev {
+        UserEvent::LoadFinished(ViewKey::Overlay(_, n), _) if n.starts_with(super::live::PREFIX) => super::live::loaded(app, n),
         UserEvent::LoadFinished(ViewKey::Overlay(w, n), _) if n == POPUP => {
             if let Some(o) = app.windows.get(w).and_then(|x| x.overlays.get(POPUP)) {
                 if let Err(e) = o.view.evaluate_script(SETUP) {

@@ -242,3 +242,10 @@ mod tests {
         assert_ne!(a, b);
     }
 }
+
+/// The engine's browser id of `view`, once its browser exists. Chromium
+/// numbers tabs in the same order it creates browsers, so this lines our
+/// views up with the tab ids extensions see (features/extensions/live.rs).
+pub fn browser_id(view: ViewId) -> Option<i32> {
+    browser_views().lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(_, v)| **v == view).map(|(b, _)| *b)
+}

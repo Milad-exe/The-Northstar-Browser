@@ -53,6 +53,7 @@ pub use page::{
     permission_answer, set_site_permission, Certificate, DownloadState, NavFilter, Navigation, NetDecision, NetRequest, RequestFilter, Resource,
 };
 pub use info::{count_cookies, has_devtools, work_areas};
+pub use scheme::browser_id;
 pub use spell::{add_dictionary_word, set_spellcheck, spellcheck_languages};
 pub use watchdog::{unresponsive_answer, HANG_AFTER};
 pub use views::{

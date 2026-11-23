@@ -154,6 +154,7 @@ pub fn on_tick(app: &mut App, target: &Target) {
     reading::on_tick(app, target);
     tools::on_tick(app, target);
     process::on_tick(app, target);
+    extensions::on_tick(app);
 }
 
 pub fn on_quit(app: &mut App) {

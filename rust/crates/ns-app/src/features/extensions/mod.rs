@@ -18,6 +18,7 @@
 
 pub mod crx;
 mod com;
+pub mod live;
 mod toolbar;
 
 pub use toolbar::{after_event, POPUP};
@@ -76,6 +77,11 @@ pub struct State {
     /// Web profiles brought in line with the registry this run.
     synced: HashSet<String>,
     cleaned: bool,
+    /// Folders the engine loaded at startup (the registry's enabled entries then).
+    loaded: HashSet<String>,
+    /// A chrome has asked for the toolbar: keep the live views running.
+    toolbar_seen: bool,
+    live: live::Views,
 }
 
 fn reg_file(app: &App) -> PathBuf {
@@ -88,7 +94,8 @@ fn owned_dir(app: &App) -> PathBuf {
 
 fn reg(app: &mut App) -> &mut Vec<Ext> {
     if app.ext.extensions.reg.is_none() {
-        let list = fs::read_to_string(reg_file(app)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let list: Vec<Ext> = fs::read_to_string(reg_file(app)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        app.ext.extensions.loaded = list.iter().filter(|e| e.enabled).map(|e| e.path.clone()).collect();
         app.ext.extensions.reg = Some(list);
     }
     app.ext.extensions.reg.as_mut().unwrap()
@@ -522,6 +529,10 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
         "add-failed" => log::warn!("extensions: the engine refused {}: {}", d["path"], d["error"]),
         other => log::debug!("extensions: unknown event {other}"),
     }
+}
+
+pub fn on_tick(app: &mut App) {
+    live::on_tick(app);
 }
 
 /// A web view appeared: its profile gets the installed set (once per run).

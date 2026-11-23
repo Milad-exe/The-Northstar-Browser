@@ -15,6 +15,7 @@ use crate::{
 mod behaviour;
 mod corners;
 mod easy;
+mod ext;
 mod pages;
 mod real_input;
 pub(crate) mod links;
@@ -118,7 +119,7 @@ pub fn first_step() -> usize {
     if std::env::var("NORTHSTAR_SMOKE_REAL_INPUT").is_ok_and(|v| v == "only") {
         real_input::FIRST
     } else {
-        0
+        std::env::var("NORTHSTAR_SMOKE_FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
     }
 }
 
@@ -269,11 +270,18 @@ pub fn seed_profile(data_dir: &std::path::Path) {
     let _ = std::fs::create_dir_all(&ext);
     let _ = std::fs::write(
         ext.join("manifest.json"),
-        r#"{"manifest_version": 3, "name": "Smoke Seed", "version": "1.0", "permissions": ["storage"], "action": {"default_title": "Seed", "default_popup": "popup.html"}, "content_scripts": [{"matches": ["<all_urls>"], "js": ["cs.js"], "run_at": "document_end"}], "side_panel": {"default_path": "panel.html"}}"#,
+        r#"{"manifest_version": 3, "name": "Smoke Seed", "version": "1.0", "permissions": ["storage", "sidePanel", "identity"], "background": {"service_worker": "bg.js"}, "action": {"default_title": "Seed", "default_popup": "popup.html"}, "content_scripts": [{"matches": ["<all_urls>"], "js": ["cs.js"], "run_at": "document_end"}], "side_panel": {"default_path": "panel.html"}}"#,
     );
     let _ = std::fs::write(ext.join("popup.html"), "<!doctype html><html><body style='width:220px;height:90px'>Seed popup<script src='popup.js'></script></body></html>");
     let _ = std::fs::write(ext.join("popup.js"), "document.title = 'popup:' + (chrome.runtime && chrome.runtime.id) + ':' + typeof chrome.storage + ':' + typeof chrome.tabs + ':' + typeof chrome.action;");
-    let _ = std::fs::write(ext.join("cs.js"), "document.documentElement.dataset.nsext = '1';");
+    // A page asks it (through its content script) to change its action and
+    // side panel while it runs (smoke/ext.rs).
+    let _ = std::fs::write(ext.join("cs.js"), "document.documentElement.dataset.nsext = '1'; document.addEventListener('ns-seed', (e) => chrome.runtime.sendMessage(e.detail).catch(() => {}));");
+    let _ = std::fs::write(
+        ext.join("bg.js"),
+        "chrome.runtime.onMessage.addListener((m, sender) => {            if (m === 'live') { chrome.action.setBadgeText({ text: '7' }); chrome.action.setBadgeBackgroundColor({ color: '#0a7' }); chrome.action.setTitle({ title: 'Seed live' }); chrome.action.setBadgeText({ tabId: sender.tab.id, text: 'T' }); }            if (m === 'panel') { chrome.sidePanel.setOptions({ path: 'panel2.html' }); chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }); }          });",
+    );
+    let _ = std::fs::write(ext.join("panel2.html"), "<!doctype html><title>Seed panel two</title><body>Set at run time</body>");
     let _ = std::fs::write(ext.join("panel.html"), "<!doctype html><title>Seed panel</title><body style=\"font: 14px sans-serif; padding: 12px\">Smoke seed side panel</body>");
     let reg = json!([{"id": null, "name": "Smoke Seed", "version": "1.0", "description": "", "path": ext.to_string_lossy(), "enabled": true}]);
     let _ = std::fs::write(data_dir.join("extensions.json"), serde_json::to_vec_pretty(&reg).unwrap_or_default());
@@ -915,7 +923,14 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
                 ext.join("manifest.json"),
                 r#"{"manifest_version": 3, "name": "Smoke Marker", "version": "1.0", "description": "Marks pages it runs on.", "content_scripts": [{"matches": ["<all_urls>"], "js": ["cs.js"], "run_at": "document_end"}]}"#,
             );
-            let _ = std::fs::write(ext.join("cs.js"), "document.documentElement.dataset.nsext = '1';");
+            // A page asks it (through its content script) to change its action and
+    // side panel while it runs (smoke/ext.rs).
+    let _ = std::fs::write(ext.join("cs.js"), "document.documentElement.dataset.nsext = '1'; document.addEventListener('ns-seed', (e) => chrome.runtime.sendMessage(e.detail).catch(() => {}));");
+    let _ = std::fs::write(
+        ext.join("bg.js"),
+        "chrome.runtime.onMessage.addListener((m, sender) => {            if (m === 'live') { chrome.action.setBadgeText({ text: '7' }); chrome.action.setBadgeBackgroundColor({ color: '#0a7' }); chrome.action.setTitle({ title: 'Seed live' }); chrome.action.setBadgeText({ tabId: sender.tab.id, text: 'T' }); }            if (m === 'panel') { chrome.sidePanel.setOptions({ path: 'panel2.html' }); chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }); }          });",
+    );
+    let _ = std::fs::write(ext.join("panel2.html"), "<!doctype html><title>Seed panel two</title><body>Set at run time</body>");
             let t = app.create_tab(w, &page, TabOpts { active: true, ..Default::default() })?;
             smoke.media_from = Some(t);
             schedule(app, 47, 2500);
@@ -1030,6 +1045,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         n @ behaviour::FIRST..=499 => return behaviour::step(app, target, smoke, n),
         n @ easy::FIRST..=easy::LAST => return easy::step(app, target, smoke, n),
         n @ pages::FIRST..=pages::LAST => return pages::step(app, target, smoke, n),
+        n @ ext::FIRST..=ext::LAST => return ext::step(app, target, smoke, n),
         n @ real_input::FIRST..=real_input::LAST => return real_input::step(app, target, smoke, n),
         n if n >= safety::FIRST => return safety::step(app, target, smoke, n),
         _ => return Some(1),
