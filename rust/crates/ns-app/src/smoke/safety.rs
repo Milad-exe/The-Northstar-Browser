@@ -69,7 +69,7 @@ fn shown(app: &App, w: u32, i: u32) -> String {
     app.windows.get(&w).and_then(|x| x.tabs.get(&i)).map(|t| t.url.clone()).unwrap_or_default()
 }
 
-fn query(url: &str, key: &str) -> String {
+pub(super) fn query(url: &str, key: &str) -> String {
     url::Url::parse(url).ok().and_then(|u| u.query_pairs().find(|(k, _)| k == key).map(|(_, v)| v.into_owned())).unwrap_or_default()
 }
 
@@ -306,7 +306,7 @@ fn self_signed() -> (Vec<u8>, Vec<u8>) {
 
 /// Serve one page over HTTPS with a self-signed certificate; returns its
 /// URL and the certificate (DER).
-fn serve_tls(html: &'static str) -> (String, Vec<u8>) {
+pub(super) fn serve_tls(html: &'static str) -> (String, Vec<u8>) {
     use std::io::{Read, Write};
     use std::sync::Arc;
     let (cert, key) = self_signed();

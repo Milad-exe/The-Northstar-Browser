@@ -15,6 +15,7 @@ use crate::{
 mod behaviour;
 mod corners;
 mod easy;
+mod engine;
 mod ext;
 mod pages;
 mod real_input;
@@ -1050,6 +1051,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         n @ easy::FIRST..=easy::LAST => return easy::step(app, target, smoke, n),
         n @ pages::FIRST..=pages::LAST => return pages::step(app, target, smoke, n),
         n @ ext::FIRST..=ext::LAST => return ext::step(app, target, smoke, n),
+        n @ engine::FIRST..=engine::LAST => return engine::step(app, target, smoke, n),
         n @ real_input::FIRST..=real_input::LAST => return real_input::step(app, target, smoke, n),
         n if n >= safety::FIRST => return safety::step(app, target, smoke, n),
         _ => return Some(1),
@@ -1331,7 +1333,7 @@ fn tools_step(app: &mut App, target: &Target, smoke: &mut Smoke, w: u32, n: usiz
         104 => {
             let saved = app.state.data_dir.join(crate::features::tools::save_page::file_name(&fixture()));
             let text = std::fs::read_to_string(&saved).unwrap_or_default();
-            smoke.check("Save page as writes the page as one MHTML file", text.contains("MIME-Version") && text.contains("Field Notes"), saved.display());
+            smoke.check("Save page as writes the page as HTML (web page, complete)", text.contains("<!-- saved from url=") && text.contains("Field Notes"), saved.display());
             // Spell check: the chosen languages reach the engine.
             let st = call(app, target, w, "spellcheck:set", vec![json!({"languages": ["de", "en-GB"]})]);
             let langs = ns_engine::spellcheck_languages();

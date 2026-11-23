@@ -53,8 +53,55 @@ thread_local! {
 }
 
 /// The only channels a subframe may use: its page scripts asking whether
-/// cosmetic hiding stays on for its host (bridge::frame_script).
-const FRAME_CHANNELS: &[&str] = &["cosmetic-filter-state"];
+/// cosmetic hiding stays on for its host, and reporting its sound
+/// (bridge::frame_script).
+const FRAME_CHANNELS: &[&str] = &["cosmetic-filter-state", "__ns:audible"];
+
+/// What makes a view's page audible: its main frame, and the subframes
+/// (by the id each reports with) making sound now.
+#[derive(Default)]
+struct Sound {
+    main: bool,
+    frames: std::collections::HashSet<String>,
+}
+
+thread_local! {
+    static SOUND: RefCell<HashMap<ViewId, Sound>> = RefCell::new(HashMap::new());
+}
+
+/// Notes one report — the main frame's (`frame` None), a subframe's, or a
+/// new main document (`reset`: the last one's frames are gone) — and says
+/// whether the page is audible now.
+fn sound(view: ViewId, frame: Option<String>, on: bool, reset: bool) -> bool {
+    SOUND.with(|s| {
+        let mut s = s.borrow_mut();
+        let e = s.entry(view).or_default();
+        if reset {
+            *e = Sound::default();
+        } else if let Some(id) = frame {
+            if on {
+                e.frames.insert(id);
+            } else {
+                e.frames.remove(&id);
+            }
+        } else {
+            e.main = on;
+        }
+        e.main || !e.frames.is_empty()
+    })
+}
+
+/// [`WebView::cdp`] by the view's id, for a chain of calls made from
+/// earlier calls' results.
+pub fn cdp_on(id: ViewId, method: &str, params: Value, done: impl FnOnce(Option<Value>) + 'static) {
+    let req = NEXT_REQ.with(|n| n.replace(n.get() + 1));
+    CDP.with(|c| c.borrow_mut().insert(req, Box::new(done)));
+    if !ne::devtools_method(id, method, params, req) {
+        if let Some(f) = CDP.with(|c| c.borrow_mut().remove(&req)) {
+            f(None);
+        }
+    }
+}
 
 pub fn key_of(id: ViewId) -> Option<ViewKey> {
     VIEWS.with(|v| v.borrow().get(&id).map(|r| r.key.clone()))
@@ -77,6 +124,7 @@ impl Drop for WebView {
     fn drop(&mut self) {
         VIEWS.with(|v| v.borrow_mut().remove(&self.id));
         LOADING.with(|l| l.borrow_mut().remove(&self.id));
+        SOUND.with(|l| l.borrow_mut().remove(&self.id));
         ne::destroy_view(self.id);
     }
 }
@@ -273,13 +321,7 @@ impl WebView {
 
     /// Call a DevTools-protocol method; `done` gets its result (None on failure).
     pub fn cdp(&self, method: &str, params: Value, done: impl FnOnce(Option<Value>) + 'static) {
-        let req = NEXT_REQ.with(|n| n.replace(n.get() + 1));
-        CDP.with(|c| c.borrow_mut().insert(req, Box::new(done)));
-        if !ne::devtools_method(self.id, method, params, req) {
-            if let Some(f) = CDP.with(|c| c.borrow_mut().remove(&req)) {
-                f(None);
-            }
-        }
+        cdp_on(self.id, method, params, done);
     }
 
     /// Evaluate `js` and get its JSON value (promises awaited).
@@ -550,12 +592,16 @@ pub fn translate(ev: ne::Event) -> Shell {
                 ne::set_clip(view, Some(ne::Rect { x: n("x"), y: n("y"), w: n("w"), h: n("h") }));
                 return Shell::Nothing;
             }
-            // The page's own report of whether it is making sound (bridge.js).
-            if channel == "__ns:audible" {
+            // The page's own report of whether it is making sound (bridge.js;
+            // subframes: bridge::frame_script).
+            if channel == "__ns:audible" || channel == "__ns:audible-reset" {
                 if kind != Kind::Send {
                     ne::reply(token, Ok(Value::Null));
                 }
-                return Shell::Event(UserEvent::Audio(from, args.first().and_then(Value::as_bool).unwrap_or(false)));
+                let reset = channel == "__ns:audible-reset";
+                let on = args.first().and_then(Value::as_bool).unwrap_or(false);
+                let frame = (!main_frame).then(|| args.get(1).and_then(Value::as_str).unwrap_or("").to_string());
+                return Shell::Event(UserEvent::Audio(from, sound(view, frame, on, reset)));
             }
             let responder = (kind != Kind::Send).then_some(Responder(token));
             Shell::Event(UserEvent::Ipc(Call { from, kind, channel, args, trusted }, responder))
@@ -700,14 +746,19 @@ fn page_event(ev: ne::Event) -> Option<UserEvent> {
             feature("ctx-request", d)
         }
         E::CertificateError { view, id, url, error, cert } => {
-            let Some((w, i)) = tab_of(Some(view)) else {
-                log::warn!("cert: {error} for {url} outside a tab: cancelled");
-                ne::certificate_answer(id, false);
-                return None;
+            // A tab, or the glance (its warning shows in the preview).
+            let (w, i, glance) = match key_of(view) {
+                Some(ViewKey::Tab(w, i)) => (w, i, false),
+                Some(ViewKey::Overlay(w, n)) if n == crate::overlays::GLANCE => (w, 0, true),
+                _ => {
+                    log::warn!("cert: {error} for {url} outside a tab: cancelled");
+                    ne::certificate_answer(id, false);
+                    return None;
+                }
             };
             let c = cert.unwrap_or_default();
             let fingerprint = if c.der.is_empty() { String::new() } else { cert_fingerprint(&c.der) };
-            let d = json!({"w": w, "i": i, "id": id, "url": url, "error": error, "subject": c.subject, "issuer": c.issuer,
+            let d = json!({"w": w, "i": i, "glance": glance, "id": id, "url": url, "error": error, "subject": c.subject, "issuer": c.issuer,
                 "validFrom": c.valid_from, "validTo": c.valid_to, "fingerprint": fingerprint});
             Some(UserEvent::Feature("safety", "cert-error".into(), d))
         }

@@ -666,6 +666,38 @@ pub enum NetDecision {
 
 pub type RequestFilter = std::sync::Arc<dyn Fn(&NetRequest) -> NetDecision + Send + Sync>;
 
+/// Apply the filter's header edits. CEF has no per-header remove, but the
+/// whole map can be replaced, so it is rebuilt without the removed (and
+/// with the set) headers; the referrer lives outside that map and is
+/// replaced with its own call, keeping the request's policy.
+fn edit_headers(req: &mut Request, edits: Vec<(String, Option<String>)>) {
+    let (referrer, edits): (Vec<_>, Vec<_>) = edits.into_iter().partition(|(n, _)| n.eq_ignore_ascii_case("referer"));
+    if let Some((_, v)) = referrer.into_iter().last() {
+        let policy = req.referrer_policy();
+        req.set_referrer(Some(&s(v.as_deref().unwrap_or(""))), policy);
+    }
+    if edits.is_empty() {
+        return;
+    }
+    let mut old = CefStringMultimap::new();
+    req.header_map(Some(&mut old));
+    let mut map = CefStringMultimap::new();
+    for (k, values) in old {
+        if edits.iter().any(|(n, _)| n.eq_ignore_ascii_case(&k)) {
+            continue;
+        }
+        for v in values {
+            map.append(&k, &v);
+        }
+    }
+    for (name, value) in &edits {
+        if let Some(v) = value {
+            map.append(name, v);
+        }
+    }
+    req.set_header_map(Some(&mut map));
+}
+
 fn is_web(url: &str) -> bool {
     url.starts_with("http://") || url.starts_with("https://") || url.starts_with("ws://") || url.starts_with("wss://")
 }
@@ -688,7 +720,8 @@ wrap_resource_request_handler! {
                 .request_headers
                 .iter()
                 .filter_map(|h| {
-                    let v = us(&req.header_by_name(Some(&s(h))));
+                    // CEF keeps the referrer out of the header map.
+                    let v = if h.eq_ignore_ascii_case("referer") { us(&req.referrer_url()) } else { us(&req.header_by_name(Some(&s(h)))) };
                     (!v.is_empty()).then(|| (h.clone(), v))
                 })
                 .collect();
@@ -701,12 +734,7 @@ wrap_resource_request_handler! {
                     cont
                 }
                 NetDecision::Headers(edits) => {
-                    for (name, value) in edits {
-                        match value {
-                            Some(v) => req.set_header_by_name(Some(&s(&name)), Some(&s(&v)), 1),
-                            None => req.set_header_by_name(Some(&s(&name)), Some(&s("")), 1),
-                        }
-                    }
+                    edit_headers(req, edits);
                     cont
                 }
             }

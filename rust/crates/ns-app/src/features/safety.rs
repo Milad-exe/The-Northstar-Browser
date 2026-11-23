@@ -342,7 +342,12 @@ fn on_load_error(app: &mut App, d: &Value) {
 // ── Certificates ─────────────────────────────────────────────────────────────
 
 fn on_cert_error(app: &mut App, d: &Value) {
-    let (w, i, id) = (d["w"].as_u64().unwrap_or(0) as u32, d["i"].as_u64().unwrap_or(0) as u32, d["id"].as_u64().unwrap_or(0));
+    let (w, mut i, id) = (d["w"].as_u64().unwrap_or(0) as u32, d["i"].as_u64().unwrap_or(0) as u32, d["id"].as_u64().unwrap_or(0));
+    // The glance sits on the session of the tab it floats over.
+    let glance = d["glance"].as_bool() == Some(true);
+    if glance {
+        i = app.windows.get(&w).and_then(|x| x.active).unwrap_or(0);
+    }
     let url = d["url"].as_str().unwrap_or("").to_string();
     let error = d["error"].as_str().unwrap_or("");
     let fingerprint = d["fingerprint"].as_str().unwrap_or("");
@@ -354,7 +359,7 @@ fn on_cert_error(app: &mut App, d: &Value) {
     }
     log::warn!("cert: {error} for {host}");
     ns_engine::certificate_answer(id, false);
-    if !app.windows.get(&w).map(|x| x.tabs.contains_key(&i)).unwrap_or(false) {
+    if !glance && !app.windows.get(&w).map(|x| x.tabs.contains_key(&i)).unwrap_or(false) {
         return;
     }
     let kind = explanation(error);
@@ -376,11 +381,23 @@ fn on_cert_error(app: &mut App, d: &Value) {
             ("validTo", iso(d["validTo"].as_i64().unwrap_or(0))),
         ],
     );
+    if glance {
+        if let Some(o) = app.windows.get(&w).and_then(|x| x.overlays.get(crate::overlays::GLANCE)) {
+            if let Err(e) = o.view.load_url(&page) {
+                log::warn!("cert: glance warning: {e}");
+            }
+        }
+        return;
+    }
     show_interstitial(app, w, i, page, &url);
 }
 
 fn proceed(app: &mut App, call: &Call) {
-    let ViewKey::Tab(w, i) = call.from else { return };
+    let (w, i, glance) = match &call.from {
+        ViewKey::Tab(w, i) => (*w, *i, false),
+        ViewKey::Overlay(w, n) if n == crate::overlays::GLANCE => (*w, app.windows.get(w).and_then(|x| x.active).unwrap_or(0), true),
+        _ => return,
+    };
     let (host, fingerprint) = (call.str(0), call.str(1));
     if host.is_empty() {
         return;
@@ -388,8 +405,15 @@ fn proceed(app: &mut App, call: &Call) {
     let private = tab_private(app, w, i);
     app.ext.safety.certs.accept(private, host, fingerprint);
     let target = call.str(2);
-    if web_origin(target).is_some() {
+    if web_origin(target).is_none() {
+        return;
+    }
+    if !glance {
         app.load_in_tab(w, i, target);
+    } else if let Some(o) = app.windows.get(&w).and_then(|x| x.overlays.get(crate::overlays::GLANCE)) {
+        if let Err(e) = o.view.load_url(target) {
+            log::warn!("cert: glance proceed: {e}");
+        }
     }
 }
 

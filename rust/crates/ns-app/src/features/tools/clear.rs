@@ -1,13 +1,14 @@
 //! Clearing browsing data in the engine (ipc/settings.js
 //! `clear-browsing-data`; the history half is the looks area's).
 //!
-//! The engine's own clears take no time range: the cache always goes whole.
-//! Cookies and site data ("all time") go whole too — every cookie, and the
-//! storage (local storage, IndexedDB, service workers, cache storage, …) of
-//! every site in history — with the saved HTTP logins, as Electron did. For a
-//! shorter range they go only for the sites visited in it: the nearest the
-//! engine comes to "data from the last hour", and it does not sign you out
-//! of every other site.
+//! The engine's cache and storage clears take no time range: the cache
+//! always goes whole (Electron's did too). Cookies and site data ("all
+//! time") go whole — every cookie, and the storage (local storage, IndexedDB,
+//! service workers, cache storage, …) of every site in history — with the
+//! saved HTTP logins, as Electron did. For a shorter range, as in Chrome, the
+//! cookies made in it go (each jar's cookies carry their creation time), and
+//! the storage of the sites visited in it: the nearest the engine comes to
+//! "site data from the last hour", and it signs you out of nothing older.
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -70,9 +71,15 @@ fn profile_views(app: &App) -> Vec<&WebView> {
     out
 }
 
-/// Clear the cache and/or cookies and site data. `all` = every cookie;
-/// otherwise only `sites` lose theirs.
-pub fn engine_data(app: &App, cache: bool, cookies: bool, all: bool, sites: &[String]) {
+/// What a ranged clear takes from a visited site: its storage, not its
+/// cookies (those go by when they were made).
+const SITE_STORAGE: &str = "file_systems,indexeddb,local_storage,websql,service_workers,cache_storage,shader_cache,storage_buckets";
+
+/// Clear the cache and/or cookies and site data made at or after `since`
+/// (Unix ms; 0 = all time). All time: every cookie and `sites`' storage;
+/// otherwise the cookies made since then and `sites`' storage.
+pub fn engine_data(app: &App, cache: bool, cookies: bool, since: i64, sites: &[String]) {
+    let all = since == 0;
     if !cache && !cookies {
         return;
     }
@@ -90,15 +97,18 @@ pub fn engine_data(app: &App, cache: bool, cookies: bool, all: bool, sites: &[St
         }
         if all {
             v.cdp("Network.clearBrowserCookies", json!({}), done);
+        } else if !ns_engine::delete_cookies_since(v.id(), since) {
+            log::warn!("clear: could not read a cookie jar");
         }
+        let storage = if all { "all" } else { SITE_STORAGE };
         for origin in sites {
-            v.cdp("Storage.clearDataForOrigin", json!({"origin": origin, "storageTypes": "all"}), done);
+            v.cdp("Storage.clearDataForOrigin", json!({"origin": origin, "storageTypes": storage}), done);
         }
     }
     if cookies && all {
         ns_engine::clear_auth_credentials();
     }
-    log::info!("clear: cache={cache} cookies={cookies} all={all} sites={}", sites.len());
+    log::info!("clear: cache={cache} cookies={cookies} since={since} sites={}", sites.len());
 }
 
 #[cfg(test)]

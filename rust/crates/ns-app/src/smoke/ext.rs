@@ -263,7 +263,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let before = super::probe_value(smoke, "ext-before").cloned().unwrap_or_default();
             let after = super::probe_value(smoke, "ext-after").cloned().unwrap_or_default();
             smoke.check("a removed extension stops at once (no restart)", before == json!("1") && after == json!(""), format!("{before} -> {after}"));
-            schedule(app, super::real_input::FIRST, 300);
+            schedule(app, super::engine::FIRST, 300);
             return None;
         }
         _ => return Some(1),

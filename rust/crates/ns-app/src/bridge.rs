@@ -93,17 +93,56 @@ pub fn card_script(selector: &str) -> String {
 /// surface, cosmetic ad hiding and, in private tabs, fingerprint hardening.
 /// Each skips the app's own pages itself. The main frame hands them its
 /// bridge; a subframe never gets one: its `require('electron')` can only ask
-/// for its cosmetic state (the one channel the shell answers a subframe on,
-/// view.rs). `webFrame.executeJavaScript` code is handed back to the engine,
-/// which runs it as the frame's own (past the page's CSP).
+/// for its cosmetic state and report whether it makes sound ([`FRAME_AUDIO`];
+/// the two channels the shell takes from a subframe, view.rs).
+/// `webFrame.executeJavaScript` code is handed back to the engine, which runs
+/// it as the frame's own (past the page's CSP).
 pub fn frame_script(private: bool) -> String {
     let mut names = vec!["chrome-spoof.js", "ad-block-cosmetic.js"];
     if private {
         names.push("private-hardening.js");
     }
     let body: Vec<String> = names.iter().map(|n| wrap_in(n, "require, process")).collect();
-    format!("{FRAME_HEAD}\n{}\n{FRAME_TAIL}", body.join("\n;\n"))
+    format!("{FRAME_HEAD}\n{}\n;\n{FRAME_AUDIO}\n{FRAME_TAIL}", body.join("\n;\n"))
 }
+
+/// Whether a subframe is making sound, as bridge.js reports it for the main
+/// frame (media in a cross-origin player, a Web Audio game): sent on change,
+/// with an id of the frame's own, so the tab is audible while any of its
+/// frames is. The main frame, on each new document, tells the shell the
+/// last document's frames are gone (view.rs).
+const FRAME_AUDIO: &str = r#"(function () {
+    if (bridge) { if (/^https?:$/.test(location.protocol)) ipcRenderer.send('__ns:audible-reset'); return; }
+    const id = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    let last = false;
+    const contexts = new Set();
+    function check() {
+      let now = false;
+      for (const m of document.querySelectorAll('audio, video')) {
+        if (!m.paused && !m.ended && !m.muted && m.volume > 0) { now = true; break; }
+      }
+      if (!now) for (const c of contexts) if (c.state === 'running') { now = true; break; }
+      if (now === last) return;
+      last = now;
+      ipcRenderer.send('__ns:audible', now, id);
+    }
+    const soon = () => setTimeout(check, 0);
+    for (const ev of ['play', 'playing', 'pause', 'ended', 'emptied', 'volumechange']) document.addEventListener(ev, soon, true);
+    for (const name of ['AudioContext', 'webkitAudioContext']) {
+      const Real = window[name];
+      if (typeof Real !== 'function') continue;
+      window[name] = new Proxy(Real, {
+        construct(target, args, newTarget) {
+          const c = Reflect.construct(target, args, newTarget);
+          contexts.add(c);
+          c.addEventListener('statechange', () => { if (c.state === 'closed') contexts.delete(c); check(); });
+          soon();
+          return c;
+        },
+      });
+    }
+    window.addEventListener('pagehide', () => { if (last) { last = false; ipcRenderer.send('__ns:audible', false, id); } });
+  })();"#;
 
 /// Opens [`frame_script`]: the `require` and `process` its preloads get.
 const FRAME_HEAD: &str = r#";(function () {
@@ -117,7 +156,10 @@ const FRAME_HEAD: &str = r#";(function () {
         .then((t) => { const m = t ? JSON.parse(t) : {}; if (m.__error) throw new Error(m.__error); return m.value; });
     },
     on() { return ipcRenderer; },
-    send() {},
+    send(channel, ...args) {
+      if (channel !== '__ns:audible') return;
+      fetch('nsipc://ipc/send', { method: 'POST', body: JSON.stringify({ channel, args }), headers: { 'Content-Type': 'text/plain' } }).catch(() => {});
+    },
   };
   const webFrame = { executeJavaScript(code) { pending.push(String(code)); return Promise.resolve(); } };
   const electron = { ipcRenderer, webFrame };

@@ -476,7 +476,7 @@ fn clear_browsing_data(app: &mut App, payload: &Value) -> Value {
     if types["downloads"].as_bool() == Some(true) {
         crate::features::tools::clear::downloads(app);
     }
-    crate::features::tools::clear::engine_data(app, cache, cookies, since == 0, &sites);
+    crate::features::tools::clear::engine_data(app, cache, cookies, since, &sites);
     theme::broadcast(app, "browsing-data-cleared", &[]);
     json!({"ok": true})
 }

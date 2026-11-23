@@ -52,7 +52,7 @@ pub use page::{
     add_navigation_filter, cert_error_name, certificate_answer, clear_auth_credentials, context_command, context_spelling, download_continue, download_op, edit_command,
     permission_answer, set_site_permission, Certificate, DownloadState, NavFilter, Navigation, NetDecision, NetRequest, RequestFilter, Resource,
 };
-pub use info::{count_cookies, has_devtools, work_areas};
+pub use info::{count_cookies, delete_cookies_since, has_devtools, work_areas};
 pub use scheme::browser_id;
 pub use spell::{add_dictionary_word, set_spellcheck, spellcheck_languages};
 pub use watchdog::{unresponsive_answer, HANG_AFTER};
@@ -250,11 +250,14 @@ pub struct Config {
     pub request_filter: Option<RequestFilter>,
     /// The request headers the filter reads.
     pub request_headers: Vec<String>,
+    /// Chromium's sandbox, as CEF's bootstrap executable handed it to the
+    /// process (Windows); null runs every process unsandboxed.
+    pub sandbox_info: *mut std::ffi::c_void,
 }
 
 impl Config {
     pub fn new(data_dir: PathBuf, assets: Assets, bridge: String) -> Config {
-        Config { data_dir, assets, bridge, switches: Vec::new(), user_agent_product: None, user_agent: None, request_filter: None, request_headers: Vec::new() }
+        Config { data_dir, assets, bridge, switches: Vec::new(), user_agent_product: None, user_agent: None, request_filter: None, request_headers: Vec::new(), sandbox_info: std::ptr::null_mut() }
     }
 }
 
