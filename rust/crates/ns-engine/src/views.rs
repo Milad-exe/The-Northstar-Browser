@@ -721,6 +721,17 @@ fn build(id: ViewId) -> bool {
     #[cfg(windows)]
     if placement == Placement::Page {
         let Some(parent) = native_handle(win) else { return false };
+        if crate::osr::enabled() {
+            // Off-screen: the host window exists at once (the browser later).
+            let Some(child) = crate::osr::create(id, parent, &mut client, &spec.url, &settings, extra.as_mut(), ctx.as_mut()) else { return false };
+            VIEWS.with(|v| {
+                if let Some(r) = v.borrow_mut().get_mut(&id) {
+                    r.child = Some(child);
+                }
+            });
+            place_native(id);
+            return true;
+        }
         if !crate::native::create(parent, &mut client, &spec.url, &settings, extra.as_mut(), ctx.as_mut()) {
             log::error!("engine: the page browser was not made");
             return false;
@@ -813,8 +824,13 @@ pub fn destroy_view(id: ViewId) {
         }
         Placement::Page => {
             #[cfg(windows)]
-            if let (Some(h), Some(b)) = (rec.child, &rec.browser) {
-                crate::native::close(b, h);
+            match (rec.child, &rec.browser) {
+                (Some(h), Some(b)) if is_windowless(b) => crate::osr::close(b, h),
+                (Some(h), Some(b)) => crate::native::close(b, h),
+                // An off-screen page whose browser is still coming: its
+                // window goes now, the browser when it arrives.
+                (Some(_), None) => crate::osr::forget(id),
+                _ => {}
             }
             let panel = WINDOWS.with(|w| w.borrow().get(&rec.win).and_then(|r| r.page.as_ref().map(|(p, _)| p.clone())));
             if let (Some(p), Some(v)) = (panel, &rec.view) {
@@ -870,7 +886,7 @@ pub(crate) fn page_at_hwnd(pages: &[ViewId], h: usize) -> Option<ViewId> {
     use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::IsChild};
     pages.iter().copied().find(|v| {
         // SAFETY: IsChild only reads; either window may be gone (then false).
-        browser_of(*v).and_then(|b| crate::native::browser_hwnd(&b)).is_some_and(|top| top == h || unsafe { IsChild(HWND(top as _), HWND(h as _)) }.as_bool())
+        VIEWS.with(|x| x.borrow().get(v).and_then(|r| r.child)).is_some_and(|top| top == h || unsafe { IsChild(HWND(top as _), HWND(h as _)) }.as_bool())
     })
 }
 
@@ -969,7 +985,8 @@ pub fn move_view(id: ViewId, to: WinId) -> bool {
         });
         // Not made yet: it is made in `to` (its record says so) when ready.
         if let Some(h) = child {
-            if !crate::native::reparent(h, parent) {
+            let moved = if crate::osr::is_osr(id) { crate::osr::reparent(h, parent) } else { crate::native::reparent(h, parent) };
+            if !moved {
                 log::warn!("engine: moving a page window failed");
                 return false;
             }
@@ -1056,7 +1073,8 @@ pub(crate) fn focus_chrome(root: usize) {
 pub fn page_is_rounded(id: ViewId) -> bool {
     #[cfg(windows)]
     {
-        VIEWS.with(|v| v.borrow().get(&id).and_then(|r| r.child)).map(crate::native::is_rounded).unwrap_or(false)
+        let rounded = if crate::osr::is_osr(id) { crate::osr::is_rounded } else { crate::native::is_rounded };
+        VIEWS.with(|v| v.borrow().get(&id).and_then(|r| r.child)).map(rounded).unwrap_or(false)
     }
     #[cfg(not(windows))]
     {
@@ -1076,6 +1094,10 @@ fn place_native(id: ViewId) {
             return;
         };
         let Some(parent) = native_handle(win) else { return };
+        if crate::osr::is_osr(id) {
+            crate::osr::apply(child, parent, b, radius, visible);
+            return;
+        }
         crate::native::apply(child, parent, b, radius, visible, &mut region);
         VIEWS.with(|v| {
             if let Some(r) = v.borrow_mut().get_mut(&id) {
@@ -1231,6 +1253,9 @@ pub fn raise(id: ViewId) {
         #[cfg(windows)]
         if let Some(h) = VIEWS.with(|v| v.borrow().get(&id).and_then(|r| r.child)) {
             crate::native::raise(h);
+            if crate::osr::is_osr(id) {
+                crate::osr::raise(h);
+            }
         }
         let panel = WINDOWS.with(|w| w.borrow().get(&win).and_then(|r| r.page.as_ref().map(|(p, _)| p.clone())));
         if let (Some(p), Some(view)) = (panel, view) {
@@ -1304,6 +1329,14 @@ fn run_queued(b: &Browser, q: Queued) {
             }
         }
         Queued::Focus => {
+            // An off-screen page takes the keyboard through its window.
+            #[cfg(windows)]
+            if is_windowless(b) {
+                let id = crate::scheme::browser_views().lock().unwrap_or_else(|e| e.into_inner()).get(&b.identifier()).copied();
+                if id.is_some_and(crate::osr::focus) {
+                    return;
+                }
+            }
             if let Some(h) = b.host() {
                 h.set_focus(1);
             }
@@ -1535,6 +1568,23 @@ wrap_display_handler! {
             crate::emit(Event::MediaAccess { view: self.id, video: has_video_access != 0, audio: has_audio_access != 0 });
         }
 
+        fn on_cursor_change(&self, _browser: Option<&mut Browser>, cursor: sys::HCURSOR, _type_: CursorType, _custom: Option<&CursorInfo>) -> i32 {
+            // An off-screen page has no window for CEF to set it on.
+            #[cfg(windows)]
+            return (crate::osr::is_osr(self.id) && crate::osr::set_cursor(self.id, cursor as isize)) as i32;
+            #[cfg(not(windows))]
+            0
+        }
+
+        fn on_tooltip(&self, _browser: Option<&mut Browser>, text: Option<&mut CefString>) -> i32 {
+            #[cfg(windows)]
+            if crate::osr::is_osr(self.id) {
+                return crate::osr::tooltip(self.id, &text.map(|t| t.to_string()).unwrap_or_default()) as i32;
+            }
+            let _ = text;
+            0
+        }
+
         fn on_console_message(&self, _browser: Option<&mut Browser>, level: LogSeverity, message: Option<&CefString>, source: Option<&CefString>, line: i32) -> i32 {
             let msg = message.map(CefString::to_string).unwrap_or_default();
             let src = source.map(CefString::to_string).unwrap_or_default();
@@ -1594,6 +1644,8 @@ wrap_life_span_handler! {
             let native = VIEWS.with(|v| v.borrow().get(&self.id).map(|r| r.placement == Placement::Page && r.view.is_none()));
             #[cfg(windows)]
             match native {
+                // Off-screen: its window is the engine's own, made with it.
+                Some(true) if is_windowless(b) => crate::osr::created(self.id, b),
                 Some(true) => {
                     let h = crate::native::browser_hwnd(b);
                     VIEWS.with(|v| {
@@ -1605,7 +1657,11 @@ wrap_life_span_handler! {
                 }
                 // Destroyed before it existed (a page popup has no record).
                 None if !crate::webpopup::is_popup(self.id) => {
-                    if let Some(h) = crate::native::browser_hwnd(b) {
+                    if is_windowless(b) {
+                        if let Some(h) = b.host() {
+                            h.close_browser(1);
+                        }
+                    } else if let Some(h) = crate::native::browser_hwnd(b) {
                         crate::native::close(b, h);
                     }
                     return;
@@ -1703,6 +1759,11 @@ wrap_life_span_handler! {
         /// shell tears views down itself (see destroy_view). A page popup's
         /// own window does close with it (window.close()).
         fn do_close(&self, browser: Option<&mut Browser>) -> i32 {
+            // A windowless browser closes only when let (it has no window
+            // for the shell to take down).
+            if browser.as_deref().is_some_and(is_windowless) {
+                return 0;
+            }
             #[cfg(windows)]
             if browser.as_deref().is_some_and(crate::native::do_close) {
                 return 1;
@@ -1724,6 +1785,11 @@ wrap_life_span_handler! {
             }
         }
     }
+}
+
+/// Whether a browser renders off-screen (see crate::osr).
+fn is_windowless(b: &Browser) -> bool {
+    b.host().is_some_and(|h| h.is_window_rendering_disabled() != 0)
 }
 
 /// Where a link the page opens goes, by the disposition Chromium gave it.
@@ -1817,6 +1883,13 @@ wrap_client! {
     impl Client {
         fn display_handler(&self) -> Option<DisplayHandler> {
             Some(Display::new(self.id))
+        }
+
+        fn render_handler(&self) -> Option<RenderHandler> {
+            #[cfg(windows)]
+            return crate::osr::handler(self.id);
+            #[cfg(not(windows))]
+            None
         }
 
         fn load_handler(&self) -> Option<LoadHandler> {

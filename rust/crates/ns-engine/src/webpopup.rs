@@ -166,6 +166,9 @@ pub(crate) fn native_window_info(id: ViewId, info: &mut WindowInfo) {
     info.bounds = cef::Rect { x, y, width: w, height: h };
     info.window_name = CefString::from(title.as_str());
     info.runtime_style = RuntimeStyle::ALLOY;
+    // An off-screen page's popup would be windowless too.
+    info.windowless_rendering_enabled = 0;
+    info.shared_texture_enabled = 0;
 }
 
 /// A native popup's browser exists: remember its window, give it the app's
