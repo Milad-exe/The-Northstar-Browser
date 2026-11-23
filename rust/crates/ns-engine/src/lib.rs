@@ -69,6 +69,26 @@ pub fn osr_stats() -> (u64, u64, f64) {
     #[cfg(not(windows))]
     (0, 0, 0.0)
 }
+/// An off-screen page's input window (`None` for a native page view).
+pub fn osr_page_window(view: ViewId) -> Option<usize> {
+    #[cfg(windows)]
+    return osr::page_window(view);
+    #[cfg(not(windows))]
+    {
+        let _ = view;
+        None
+    }
+}
+/// Whether an off-screen page shows a `<select>` popup.
+pub fn osr_popup_shown(view: ViewId) -> bool {
+    #[cfg(windows)]
+    return osr::popup_shown(view);
+    #[cfg(not(windows))]
+    {
+        let _ = view;
+        false
+    }
+}
 pub use popup::{close_popup, create_popup, popup_active, popup_handle, window_active};
 pub use webpopup::{page_popup_key, page_popups};
 

@@ -82,8 +82,8 @@ pub(crate) fn enable(on: bool) {
     SHARED.store(std::env::var("NORTHSTAR_OSR_SHARED").is_ok_and(|v| v == "1"), Ordering::Relaxed);
 }
 
-/// Views whose browser is windowless (CEF asks for their render handler,
-/// possibly off the UI thread).
+/// Views whose browser is (or was) windowless (CEF asks for their render
+/// handler, possibly off the UI thread).
 fn osr_views() -> &'static Mutex<HashSet<ViewId>> {
     static V: OnceLock<Mutex<HashSet<ViewId>>> = OnceLock::new();
     V.get_or_init(Default::default)
@@ -150,7 +150,6 @@ struct Layer {
 }
 
 struct Page {
-    view: ViewId,
     browser: Option<Browser>,
     /// The page's visual (at its place in the window): the page and the
     /// `<select>` popup over it.
@@ -369,7 +368,6 @@ pub(crate) fn create(
             frame.AddVisual(&page, false, None)?;
             frame.AddVisual(&popup, true, &page)?;
             Ok(Page {
-                view: id,
                 browser: None,
                 frame,
                 page: Layer { visual: page, surface: None },
@@ -626,6 +624,16 @@ pub(crate) fn is_rounded(child: usize) -> bool {
     PAGES.with(|p| p.borrow().get(&(child as isize)).is_some_and(|x| x.radius > 0.0 && x.shown_in.is_some()))
 }
 
+/// A page's input window (tests post input to it).
+pub fn page_window(id: ViewId) -> Option<usize> {
+    key_of(id).map(|k| k as usize)
+}
+
+/// Whether a page shows a `<select>` popup (tests).
+pub fn popup_shown(id: ViewId) -> bool {
+    with_page(id, |p| p.popup_rect.is_some() && p.popup.surface.is_some()).unwrap_or(false)
+}
+
 /// Give the page the keyboard: its window takes the focus, which tells the
 /// browser (WM_SETFOCUS).
 pub(crate) fn focus(id: ViewId) -> bool {
@@ -637,34 +645,63 @@ pub(crate) fn focus(id: ViewId) -> bool {
     true
 }
 
-/// Close a page: hidden at once, the browser closed; its window and
-/// compositor objects go with it.
+/// Close a page: hidden at once, then the browser closed. Its records and
+/// window stay until the browser has gone ([`closed`]): CEF asks a closing
+/// windowless browser's render handler for its size to the end.
 pub(crate) fn close(b: &Browser, child: usize) {
+    retire(child as isize);
     if let Some(h) = b.host() {
         h.close_browser(1);
     }
-    let view = PAGES.with(|p| p.borrow().get(&(child as isize)).map(|x| x.view));
-    if let Some(v) = view {
-        forget(v);
+}
+
+/// A page whose browser is still coming: hidden now, gone with the browser
+/// (which is closed as soon as it exists).
+pub(crate) fn abandon(id: ViewId) {
+    if let Some(key) = key_of(id) {
+        retire(key);
     }
 }
 
-pub(crate) fn forget(id: ViewId) {
-    osr_views().lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-    let Some(key) = BY_VIEW.with(|v| v.borrow_mut().remove(&id)) else { return };
+/// Hidden, and out of its browser window: the browser (whose parent window
+/// this is) may outlive that window, and CEF fails hard on a closing
+/// browser whose parent window has been destroyed.
+fn retire(key: isize) {
+    hide(key);
+    // SAFETY: a window this module made, moved under the message-only parent.
+    if let Err(e) = unsafe { SetParent(HWND(key as _), Some(HWND_MESSAGE)) } {
+        log::warn!("engine: parking a closing page's window: {e}");
+    }
+}
+
+fn hide(key: isize) {
     set_shown(key, None);
-    let page = PAGES.with(|p| p.borrow_mut().remove(&key));
-    // SAFETY: windows this module made.
+    // SAFETY: a window this module made.
     unsafe {
         let _ = ShowWindow(HWND(key as _), SW_HIDE);
-        if let Some(t) = page.as_ref().and_then(|p| p.tooltip) {
-            let _ = DestroyWindow(t);
-        }
+    }
+}
+
+/// The view's browser has closed (on_before_close): its window and
+/// compositor objects go.
+pub(crate) fn closed(id: ViewId) {
+    forget(id);
+}
+
+/// The view stays among the windowless ones: CEF may still ask for its
+/// render handler after on_before_close, and fails hard without one.
+fn forget(id: ViewId) {
+    let Some(key) = BY_VIEW.with(|v| v.borrow_mut().remove(&id)) else { return };
+    hide(key);
+    let page = PAGES.with(|p| p.borrow_mut().remove(&key));
+    if let Some(t) = page.as_ref().and_then(|p| p.tooltip) {
+        // SAFETY: a window this module made.
+        let _ = unsafe { DestroyWindow(t) };
     }
     drop(page);
     // Not inside a CEF callback.
     crate::cef_app::post_fn(Box::new(move || {
-        // SAFETY: the input window this module made; the browser is closing.
+        // SAFETY: the input window this module made; its browser is gone.
         if let Err(e) = unsafe { DestroyWindow(HWND(key as _)) } {
             log::debug!("engine: closing an off-screen page window: {e}");
         }

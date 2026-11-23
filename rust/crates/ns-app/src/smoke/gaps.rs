@@ -412,7 +412,7 @@ pub fn step(app: &mut App, _target: &Target, smoke: &mut Smoke, n: usize) -> Opt
             if let Some(x) = app.windows.get_mut(&w) {
                 x.remove_tab(TAB.with(Cell::get));
             }
-            schedule(app, super::real_input::FIRST, 300);
+            schedule(app, super::osr::FIRST, 300);
         }
         _ => return Some(1),
     }

@@ -19,6 +19,7 @@ mod engine;
 mod ext;
 mod gaps;
 mod pages;
+mod osr;
 mod real_input;
 pub(crate) mod links;
 pub(crate) mod safety;
@@ -1056,6 +1057,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         n @ ext::FIRST..=ext::LAST => return ext::step(app, target, smoke, n),
         n @ engine::FIRST..=engine::LAST => return engine::step(app, target, smoke, n),
         n @ gaps::FIRST..=gaps::LAST => return gaps::step(app, target, smoke, n),
+        n @ osr::FIRST..=osr::LAST => return osr::step(app, target, smoke, n),
         n @ real_input::FIRST..=real_input::LAST => return real_input::step(app, target, smoke, n),
         n if n >= safety::FIRST => return safety::step(app, target, smoke, n),
         _ => return Some(1),

@@ -827,9 +827,9 @@ pub fn destroy_view(id: ViewId) {
             match (rec.child, &rec.browser) {
                 (Some(h), Some(b)) if is_windowless(b) => crate::osr::close(b, h),
                 (Some(h), Some(b)) => crate::native::close(b, h),
-                // An off-screen page whose browser is still coming: its
-                // window goes now, the browser when it arrives.
-                (Some(_), None) => crate::osr::forget(id),
+                // An off-screen page whose browser is still coming: hidden
+                // now, gone with the browser when it arrives.
+                (Some(_), None) => crate::osr::abandon(id),
                 _ => {}
             }
             let panel = WINDOWS.with(|w| w.borrow().get(&rec.win).and_then(|r| r.page.as_ref().map(|(p, _)| p.clone())));
@@ -1778,6 +1778,8 @@ wrap_life_span_handler! {
             }
             crate::scheme::trust_keys().lock().unwrap_or_else(|e| e.into_inner()).remove(&self.id);
             crate::webpopup::closed(self.id);
+            #[cfg(windows)]
+            crate::osr::closed(self.id);
             LIVE.with(|l| l.set(l.get().saturating_sub(1)));
             crate::emit(Event::Closed(self.id));
             if QUIT_PENDING.with(|q| q.get()) && LIVE.with(|l| l.get()) == 0 {

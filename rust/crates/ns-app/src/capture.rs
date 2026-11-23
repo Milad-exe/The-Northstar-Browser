@@ -29,6 +29,12 @@ pub fn window_png(hwnd: HWND, out: &Path) -> Result<(), String> {
 /// them). The window is lifted above other programs' windows for the
 /// capture. `NORTHSTAR_SHOTS_SCREEN=1` makes the smoke run's shots use this.
 pub fn screen_png(hwnd: HWND, out: &Path) -> Result<(), String> {
+    let (w, h, buf) = screen_rgba(hwnd)?;
+    save_png(&buf, w, h, out)
+}
+
+/// [`screen_png`]'s pixels as RGBA.
+pub fn screen_rgba(hwnd: HWND) -> Result<(u32, u32, Vec<u8>), String> {
     use windows::Win32::{
         Foundation::POINT,
         Graphics::Gdi::{BitBlt, ClientToScreen, SRCCOPY},
@@ -58,7 +64,7 @@ pub fn screen_png(hwnd: HWND, out: &Path) -> Result<(), String> {
         let _ = DeleteDC(mem);
         ReleaseDC(None, screen);
         match buf {
-            Some(buf) if ok => save_png(&buf, w as u32, h as u32, out),
+            Some(buf) if ok => Ok((w as u32, h as u32, buf)),
             _ => Err("screen capture failed".into()),
         }
     }
