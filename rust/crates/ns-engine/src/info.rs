@@ -1,5 +1,6 @@
 //! What the shell asks about the machine and its views: the displays' work
-//! areas, whether a view's DevTools are open, how many cookies a profile holds.
+//! areas, whether a view's DevTools are open, how many cookies a profile
+//! holds; deleting the cookies made since a time.
 
 use std::sync::{
     atomic::{AtomicI64, Ordering},
@@ -78,4 +79,32 @@ pub fn count_cookies(profile: &str, done: impl FnOnce(Option<usize>) + Send + 's
     if manager.visit_all_cookies(Some(&mut visitor)) == 0 {
         tally.total.store(-1, Ordering::SeqCst);
     }
+}
+
+/// Microseconds between the Windows epoch (CEF's base time) and the Unix one.
+const UNIX_EPOCH_US: i64 = 11_644_473_600_000_000;
+
+wrap_cookie_visitor! {
+    struct SinceDeleter {
+        since_ms: i64,
+    }
+
+    impl CookieVisitor {
+        fn visit(&self, cookie: Option<&Cookie>, _count: i32, _total: i32, delete_cookie: Option<&mut i32>) -> i32 {
+            let created_ms = cookie.map(|c| (c.creation.val - UNIX_EPOCH_US) / 1000).unwrap_or(i64::MIN);
+            if let Some(d) = delete_cookie {
+                *d = (created_ms >= self.since_ms) as i32;
+            }
+            1
+        }
+    }
+}
+
+/// Delete the cookies made at or after `since_ms` (Unix ms) from the jar
+/// `view`'s page uses — Chrome's "cookies from the last hour".
+pub fn delete_cookies_since(view: ViewId, since_ms: i64) -> bool {
+    let manager = crate::views::browser_of(view).and_then(|b| b.host()).and_then(|h| h.request_context()).and_then(|c| c.cookie_manager(None));
+    let Some(manager) = manager else { return false };
+    let mut visitor = SinceDeleter::new(since_ms);
+    manager.visit_all_cookies(Some(&mut visitor)) != 0
 }

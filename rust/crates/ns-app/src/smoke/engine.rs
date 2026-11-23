@@ -4,7 +4,7 @@
 //! sound from a cross-origin iframe marks its tab as playing; "Save page as"
 //! writes a page with its resources (HTML and folder) or as one MHTML file;
 //! the shield's header edits reach the request (a cross-site referrer
-//! trimmed).
+//! trimmed); clearing the last hour's cookies takes a cookie made now.
 
 use std::cell::RefCell;
 
@@ -93,6 +93,19 @@ fn referer_recorder() -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
 
 thread_local! {
     static REFERERS: RefCell<Option<std::sync::Arc<std::sync::Mutex<Vec<String>>>>> = const { RefCell::new(None) };
+}
+
+thread_local! {
+    /// The page's `document.cookie` after a clear.
+    static COOKIE: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Reads the page's cookies into [`COOKIE`].
+fn read_cookie(app: &App, w: u32, t: u32) {
+    COOKIE.with(|c| *c.borrow_mut() = None);
+    if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&t)).and_then(|x| x.view.as_ref()) {
+        v.eval_value("document.cookie", |r| COOKIE.with(|c| *c.borrow_mut() = Some(r.and_then(|v| v.as_str().map(String::from)).unwrap_or_else(|| "?".into()))));
+    }
 }
 
 fn referers() -> Vec<String> {
@@ -325,6 +338,29 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let port = app.windows.get(&w).and_then(|x| x.tabs.get(&t)).and_then(|x| url::Url::parse(&x.url).ok()).and_then(|u| u.port()).unwrap_or(0);
             let got = referers();
             smoke.check("a cross-site request's referrer is trimmed to the origin", got == [format!("http://page.localhost:{port}/")], format!("{got:?}"));
+            // ── Clearing the last hour ───────────────────────────────────────
+            if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&t)).and_then(|x| x.view.as_ref()) {
+                let _ = v.evaluate_script("document.cookie = 'ns_recent=1; max-age=3600; path=/'");
+            }
+            schedule(app, 654, 500);
+        }
+        654 | 656 => {
+            let t = RUN.with(|r| r.borrow().tab);
+            read_cookie(app, w, t);
+            wait_for(app, smoke, n + 1, 5_000, |_, _| COOKIE.with(|c| c.borrow().is_some()));
+        }
+        655 => {
+            let before = COOKIE.with(|c| c.borrow().clone()).unwrap_or_default();
+            if !before.contains("ns_recent") {
+                println!("  the page's cookie was not set: {before:?}");
+            }
+            let r = call(app, target, w, "clear-browsing-data", vec![json!({"range": "hour", "types": {"cookies": true}})]);
+            smoke.check("clearing the last hour answers", r["ok"] == json!(true) && before.contains("ns_recent"), format!("{r} {before:?}"));
+            schedule(app, 656, 1500);
+        }
+        657 => {
+            let got = COOKIE.with(|c| c.borrow().clone()).unwrap_or_default();
+            smoke.check("clearing the last hour's cookies takes one made now", !got.contains("ns_recent") && got != "?", &got);
             schedule(app, super::real_input::FIRST, 100);
         }
         _ => return Some(1),

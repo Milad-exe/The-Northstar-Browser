@@ -52,7 +52,7 @@ pub use page::{
     add_navigation_filter, cert_error_name, certificate_answer, clear_auth_credentials, context_command, context_spelling, download_continue, download_op, edit_command,
     permission_answer, set_site_permission, Certificate, DownloadState, NavFilter, Navigation, NetDecision, NetRequest, RequestFilter, Resource,
 };
-pub use info::{count_cookies, has_devtools, work_areas};
+pub use info::{count_cookies, delete_cookies_since, has_devtools, work_areas};
 pub use spell::{add_dictionary_word, set_spellcheck, spellcheck_languages};
 pub use watchdog::{unresponsive_answer, HANG_AFTER};
 pub use views::{
