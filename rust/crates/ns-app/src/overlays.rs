@@ -216,7 +216,10 @@ impl App {
         };
         let key = ViewKey::Overlay(w, name.to_string());
         let b = Bounds { x: 0.0, y: 0.0, w: 10.0, h: 10.0 };
-        let built = Self::build_overlay(self, w, &key, &assets::url(page), b, preload);
+        // Pages composited by the engine (off-screen) let the backdrop be
+        // see-through: the live page shows under its dim layer.
+        let url = if name == GLANCE_BACKDROP && ns_engine::osr_enabled() { format!("{}#see-through", assets::url(page)) } else { assets::url(page) };
+        let built = Self::build_overlay(self, w, &key, &url, b, preload);
         match built {
             Ok(view) => {
                 view.set_title(accessible_name(name));

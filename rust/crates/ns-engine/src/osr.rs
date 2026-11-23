@@ -566,15 +566,52 @@ pub(crate) fn apply(child: usize, parent: usize, bounds: Rect, radius: f64, visi
 /// pages' borrow while the target changes.
 fn set_shown(key: isize, parent: Option<isize>) {
     let Some(mut page) = PAGES.with(|p| p.borrow_mut().remove(&key)) else { return };
+    let changed = page.shown_in != parent;
     show_in(&mut page, parent);
     PAGES.with(|p| p.borrow_mut().insert(key, page));
+    if let (true, Some(parent)) = (changed, parent) {
+        restack(parent);
+    }
 }
 
-/// Over the window's other pages.
+/// Stack the window's page visuals as their input windows are stacked (the
+/// shell orders those: a glance card over its backdrop, whichever is shown
+/// first).
+fn restack(parent: isize) {
+    let Some(root) = TARGETS.with(|t| t.borrow().get(&parent).map(|x| x.1.clone())) else { return };
+    // Top first, as the window manager lists them.
+    let mut order = Vec::new();
+    // SAFETY: walking the browser window's own child windows.
+    unsafe {
+        let mut c = GetWindow(HWND(parent as _), GW_CHILD).unwrap_or_default();
+        while !c.is_invalid() {
+            order.push(c.0 as isize);
+            c = GetWindow(c, GW_HWNDNEXT).unwrap_or_default();
+        }
+    }
+    let frames: Vec<IDCompositionVisual> =
+        PAGES.with(|p| order.iter().rev().filter_map(|k| p.borrow().get(k).filter(|x| x.shown_in == Some(parent)).map(|x| x.frame.clone())).collect());
+    // SAFETY: the root's own children, removed and added back bottom first.
+    let res = unsafe {
+        (|| -> windows::core::Result<()> {
+            root.RemoveAllVisuals()?;
+            for f in &frames {
+                root.AddVisual(f, false, None)?;
+            }
+            Ok(())
+        })()
+    };
+    if let Err(e) = res {
+        log::warn!("engine: stacking off-screen pages: {e}");
+    }
+    commit();
+}
+
+/// Over the window's other pages (its input window has just been raised).
 pub(crate) fn raise(child: usize) {
-    let Some(parent) = PAGES.with(|p| p.borrow().get(&(child as isize)).and_then(|x| x.shown_in)) else { return };
-    set_shown(child as isize, None);
-    set_shown(child as isize, Some(parent));
+    if let Some(parent) = PAGES.with(|p| p.borrow().get(&(child as isize)).and_then(|x| x.shown_in)) {
+        restack(parent);
+    }
 }
 
 /// The page's clip: its box, the corners rounded (anti-aliased).

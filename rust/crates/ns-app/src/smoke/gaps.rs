@@ -111,7 +111,8 @@ fn window_names(top: isize) -> (Vec<String>, Vec<String>) {
         let mut class = [0u16; 64];
         // SAFETY: a window handle and a buffer of the length passed.
         let n = unsafe { GetClassNameW(h, &mut class) };
-        if String::from_utf16_lossy(&class[..n.max(0) as usize]) == "CefBrowserWindow" {
+        // A native page's window, or an off-screen page's input window.
+        if matches!(String::from_utf16_lossy(&class[..n.max(0) as usize]).as_str(), "CefBrowserWindow" | "NorthstarOsrPage") {
             f.pages.push(text(h));
         }
         BOOL(1)

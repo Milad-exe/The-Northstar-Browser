@@ -174,7 +174,14 @@ impl WebView {
             private: b.private,
             visible: b.visible,
             // Web pages (and an extension's popup) start white, as in Chrome.
-            background: if b.page || matches!(b.key, ViewKey::Overlay(_, n) if n == crate::features::extensions::POPUP) { 0xffff_ffff } else { 0xff1b_1f2a },
+            background: if b.page || matches!(b.key, ViewKey::Overlay(_, n) if n == crate::features::extensions::POPUP) {
+                0xffff_ffff
+            } else if b.url.ends_with("#see-through") {
+                // Transparent (an off-screen view paints with alpha).
+                0
+            } else {
+                0xff1b_1f2a
+            },
             activatable: !matches!(b.key, ViewKey::Overlay(_, n) if crate::overlays::never_takes_keyboard(n)),
         };
         let id = ne::create_view(win.id, opts).ok_or_else(|| "the engine could not make a view".to_string())?;

@@ -1658,9 +1658,17 @@ wrap_life_span_handler! {
                 // Destroyed before it existed (a page popup has no record).
                 None if !crate::webpopup::is_popup(self.id) => {
                     if is_windowless(b) {
-                        if let Some(h) = b.host() {
-                            h.close_browser(1);
-                        }
+                        // Not from inside its creation: a windowless browser
+                        // is torn down on the spot.
+                        let b = b.clone();
+                        crate::cef_app::post_fn_delayed_local(
+                            Box::new(move || {
+                                if let Some(h) = b.host() {
+                                    h.close_browser(1);
+                                }
+                            }),
+                            0,
+                        );
                     } else if let Some(h) = crate::native::browser_hwnd(b) {
                         crate::native::close(b, h);
                     }

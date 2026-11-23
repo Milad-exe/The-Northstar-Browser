@@ -89,6 +89,17 @@ fn corner_blend(app: &App, w: u32, i: u32) -> Result<(usize, usize, String), Str
     Ok((blended, total, format!("chrome {chrome:?}, page {page:?}")))
 }
 
+/// On screen, a pixel 20 layout pixels in from the page's bottom-left.
+fn backdrop_pixel(app: &App, w: u32, i: u32) -> Result<(i32, i32, i32), String> {
+    let win = app.windows.get(&w).ok_or("no window")?;
+    let b = win.tabs.get(&i).and_then(|t| t.view.as_ref()).and_then(|v| v.bounds().ok()).ok_or("no page view")?;
+    let (cw, _, buf) = crate::capture::screen_rgba(HWND(win.window.hwnd() as _))?;
+    let s = win.scale();
+    let (x, y) = (((b.x + 20.0) * s).round() as usize, ((b.y + b.h - 20.0) * s).round() as usize);
+    let k = (y * cw as usize + x) * 4;
+    buf.get(k..k + 3).map(|p| (p[0] as i32, p[1] as i32, p[2] as i32)).ok_or_else(|| "outside the capture".into())
+}
+
 pub fn step(app: &mut App, _target: &Target, smoke: &mut Smoke, n: usize) -> Option<i32> {
     let w = *app.windows.keys().next()?;
     let next = super::real_input::FIRST;
@@ -155,6 +166,19 @@ pub fn step(app: &mut App, _target: &Target, smoke: &mut Smoke, n: usize) -> Opt
             let i = TAB.with(Cell::get);
             let view = view_of(app, w, i);
             smoke.check("choosing an option closes the popup", !view.is_some_and(ns_engine::osr_popup_shown), "still shown");
+            // A glance over the page: its backdrop is see-through.
+            crate::features::reading::open_glance(app, w, &super::fixture());
+            wait_for(app, smoke, 725, 10_000, move |app, _| app.overlay_visible(w, crate::overlays::GLANCE_BACKDROP));
+        }
+        725 => {
+            let i = TAB.with(Cell::get);
+            shot(app, w, "725-osr-glance");
+            // Near the card's bottom-left corner, outside the glance: the
+            // page's magenta, dimmed — not the backdrop's own dark fill.
+            let seen = backdrop_pixel(app, w, i);
+            let through = seen.as_ref().is_ok_and(|&(r, g, b)| r > g + 40 && r > b && r < 0xd0);
+            smoke.check("the glance backdrop shows the live page through its dim layer", through, format!("{seen:?}"));
+            crate::features::reading::close_glance(app, w);
             if let Some(x) = app.windows.get_mut(&w) {
                 x.remove_tab(i);
             }
