@@ -234,6 +234,8 @@ impl App {
             return;
         }
         win.chrome_ready = true;
+        crate::features::process::on_chrome_loaded(self, w);
+        let Some(win) = self.windows.get_mut(&w) else { return };
         if win.private {
             win.emit("set-private-window", &[json!(true)]);
         }

@@ -16,6 +16,39 @@ use crate::{
 
 const SCAN_EVERY: Duration = Duration::from_secs(60);
 const DEFAULT_MINUTES: u64 = 30;
+/// Under memory pressure, idle tabs sleep after this long whatever the
+/// setting: here each tab is a renderer process of its own, ~75 MB for an
+/// ordinary page, ~85% of which sleeping gives back (ROADMAP, measured).
+const PRESSED_MINUTES: u64 = 5;
+/// The share of physical memory in use (%) that counts as pressure.
+const PRESSURE_LOAD: u32 = 85;
+
+/// How long a tab must sit unseen before it sleeps: the setting, or less
+/// when the machine is short of memory.
+pub fn idle_after(setting_minutes: u64, memory_load: Option<u32>) -> Duration {
+    let mins = if memory_load.is_some_and(|l| l >= PRESSURE_LOAD) { setting_minutes.min(PRESSED_MINUTES) } else { setting_minutes };
+    Duration::from_secs(mins * 60)
+}
+
+/// The share of physical memory in use (%), where the OS says.
+#[cfg(windows)]
+fn memory_load() -> Option<u32> {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut m = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    // SAFETY: a sized out-structure.
+    match unsafe { GlobalMemoryStatusEx(&mut m) } {
+        Ok(()) => Some(m.dwMemoryLoad),
+        Err(e) => {
+            log::warn!("tab-sleep: memory status: {e}");
+            None
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn memory_load() -> Option<u32> {
+    None
+}
 
 fn is_web(url: &str) -> bool {
     let l = url.to_ascii_lowercase();
@@ -142,7 +175,11 @@ pub fn scan(app: &mut App) {
         return;
     }
     let mins = app.state.get("tabSleepMinutes").as_f64().filter(|m| *m >= 1.0).map(|m| m as u64).unwrap_or(DEFAULT_MINUTES);
-    let idle = Duration::from_secs(mins * 60);
+    let load = memory_load();
+    let idle = idle_after(mins, load);
+    if idle < Duration::from_secs(mins * 60) {
+        log::info!("tab-sleep: memory {}% in use: idle tabs sleep after {} min", load.unwrap_or(0), idle.as_secs() / 60);
+    }
     let mut due = Vec::new();
     for (w, win) in &app.windows {
         for (i, t) in &win.tabs {
@@ -177,5 +214,18 @@ pub fn scan(app: &mut App) {
         if unload(app, w, i) {
             log::debug!("tab-sleep: slept {w}:{i}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_pressure_shortens_the_idle_time() {
+        assert_eq!(idle_after(30, Some(50)), Duration::from_secs(30 * 60));
+        assert_eq!(idle_after(30, None), Duration::from_secs(30 * 60));
+        assert_eq!(idle_after(30, Some(90)), Duration::from_secs(5 * 60));
+        assert_eq!(idle_after(2, Some(95)), Duration::from_secs(2 * 60), "a shorter setting stays");
     }
 }

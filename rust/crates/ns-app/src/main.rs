@@ -221,6 +221,7 @@ impl ns_engine::Host for Shellhost {
         }
         match view::translate(ev) {
             Shell::Ready => {
+                features::process::mark(&mut self.app, "engine ready", features::process::since_launch());
                 // After the engine is up: a handler added later runs first, and
                 // the engine adds its own while it starts.
                 features::process::install_quit_signals();
@@ -289,6 +290,7 @@ impl ns_engine::Host for Shellhost {
 }
 
 fn main() {
+    features::process::note_launch();
     // The engine's helper processes (renderer, GPU, …) run this same binary.
     let helper = std::env::args().any(|a| a.starts_with("--type="));
     let args = parse_args(std::env::args().skip(1));
@@ -333,6 +335,9 @@ fn main() {
     }
     config.switches = features::extensions::startup_switches(&data_dir);
     let mut state = if helper { None } else { Some(State::open(data_dir.clone())) };
+    if !helper {
+        log::info!("startup: profile open {:.0} ms after launch", features::process::since_launch());
+    }
     if let Some(s) = &mut state {
         let gpu = s.get("hardwareAcceleration").as_bool() != Some(false);
         features::process::set_launched_with_gpu(gpu);

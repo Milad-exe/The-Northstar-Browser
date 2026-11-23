@@ -212,6 +212,50 @@ user benefit. Everything that Electron's main process did is Rust.
 - **Debugging channels**: a shipped (release) build exits on `--remote-debugging-port/-pipe/-address`, and ignores `NORTHSTAR_ENGINE_SWITCHES` entirely — anything able to set that variable could otherwise open the same channel. Debug builds honour both; no extra dev flag, since a flag a release honours is one malware can pass.
 - **App id**: `com.northstar.native` (release) / `com.northstar.native.dev` (debug), set before any window; the installer stamps the release id on its Start menu shortcut (`System.AppUserModel.ID`). Not Electron's `com.northstar.browser`, so the two builds installed side by side do not group together.
 
+## Startup and memory (measured)
+
+Debug build, this machine (Windows 11; its GPU process fails at startup and
+Chromium falls back to software), a fresh smoke profile, three runs each.
+The log records every launch (`startup: … ms after launch`, `features/process.rs`);
+smoke steps 687–694 print them and check they are there.
+
+| | before | after |
+|---|---|---|
+| profile open (store, shield lists) | 17 ms | 17 ms |
+| engine ready (CEF initialised) | 110–116 ms | same |
+| chrome document loaded | 264–336 ms | same |
+| first tab (new-tab page) loaded | 353–665 ms | same |
+| chrome's first contentful paint | 860–1022 ms | same; **281–296 ms** with graphics acceleration off |
+| a new tab's page, Ctrl+T to loaded | ≤ 100 ms (the step polls at 100 ms) | same |
+| memory, chrome + one new-tab page | 239–252 MB private, 9 processes | same |
+| each further tab (an ordinary page on a site of its own) | 73–75 MB, one renderer process | same |
+| given back by sleeping it | 64 MB (~87%) | same |
+
+What the numbers say, and what was done:
+
+- **Nothing on the UI thread is worth deferring**: the profile opens in 17 ms
+  and the engine is up at ~110 ms; the slow start-up jobs (captive-portal
+  probe 2.5 s, container GC 6 s, update check 15 s) already wait. The first
+  tab is made as soon as the chrome loads and is ready before the chrome
+  first paints.
+- **The ~600 ms between the chrome loading and its first paint is the
+  failing GPU process** (the same run with `disable-gpu` paints at ~290 ms).
+  That is this machine's driver, not the shell; Settings › Performance
+  (graphics acceleration off) is the remedy there. Chromium does not
+  remember a GPU failure between launches, and CEF reports none, so the
+  shell cannot switch it off by itself without guessing.
+- **The new-tab page is not preloaded**: it already opens within one 100 ms
+  poll, and a spare page kept warm per session (normal, private, each
+  container) would cost ~75 MB each to save less than that.
+- **Tab sleep is tuned for this engine**: a tab is a renderer process of its
+  own here and sleeping it (closing its browser) gives back ~87% of it, so
+  sleeping is cheap and worth more than in Electron. The setting stays
+  30 minutes (as Electron), but when the machine is short of memory (≥ 85%
+  of physical memory in use, `GlobalMemoryStatusEx`) idle tabs sleep after
+  5 minutes (or the setting, if shorter); the same exemptions apply
+  (audio, edits, capture, PiP, DevTools, notifications, pinned, private).
+  Other systems use the setting alone for now (E4).
+
 ## Testing
 
 - `cargo test` — the pure crates (the default members) carry the unit vectors
