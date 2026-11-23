@@ -1,13 +1,14 @@
 //! Smoke steps for the engine's security and plumbing: renderers run in
-//! Chromium's sandbox; a bad certificate in a glance shows the warning there.
+//! Chromium's sandbox; a bad certificate in a glance shows the warning there;
+//! link and omnibox preconnects open a connection, never from a private tab.
 
 use std::cell::RefCell;
 
 use serde_json::json;
 
-use super::{call, safety::query, schedule, wait_for, Smoke};
+use super::{call, page_ready, safety::query, schedule, serve_page, wait_for, Smoke, WEB_PAGE};
 use crate::{
-    app::{App, Target},
+    app::{App, TabOpts, Target},
     handlers,
     ipc::{Call, Kind, ViewKey},
     overlays::GLANCE,
@@ -15,9 +16,56 @@ use crate::{
 
 const TLS_PAGE: &str = "<!doctype html><title>Smoke glance TLS</title><p>Behind a self-signed certificate.</p>";
 
-thread_local! {
+#[derive(Default)]
+struct Run {
     /// The HTTPS stand-in the glance opens.
-    static TLS: RefCell<String> = const { RefCell::new(String::new()) };
+    tls: String,
+    /// A plain tab and a private one, on a web page.
+    tab: u32,
+    private: u32,
+    /// Origins that count the connections made to them: hovered in the
+    /// tab, hovered in the private tab, typed in the omnibox.
+    hover: Option<Listener>,
+    private_hover: Option<Listener>,
+    typed: Option<Listener>,
+}
+
+thread_local! {
+    static RUN: RefCell<Run> = RefCell::new(Run::default());
+}
+
+/// A local origin that only counts the connections opened to it.
+struct Listener {
+    origin: String,
+    count: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Listener {
+    fn start() -> Listener {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let origin = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let c = count.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                // Held open, as a preconnected socket waits for its request.
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(30));
+                    drop(s);
+                });
+            }
+        });
+        Listener { origin, count }
+    }
+
+    fn connections(&self) -> usize {
+        self.count.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+fn connections(pick: fn(&Run) -> &Option<Listener>) -> usize {
+    RUN.with(|r| pick(&r.borrow()).as_ref().map(Listener::connections).unwrap_or(0))
 }
 
 fn glance_url(app: &App, w: u32) -> String {
@@ -43,14 +91,14 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             // accepted certificate for 127.0.0.1 until restart.
             let (tls, _) = super::safety::serve_tls(TLS_PAGE);
             let tls = tls.replace("127.0.0.1", "localhost");
-            TLS.with(|t| *t.borrow_mut() = tls.clone());
+            RUN.with(|r| r.borrow_mut().tls = tls.clone());
             call(app, target, w, "glance:open", vec![json!(tls)]);
             wait_for(app, smoke, 641, 15_000, move |app, _| glance_url(app, w).contains("/renderer/CertWarning/"));
         }
         641 => {
             let url = glance_url(app, w);
             smoke.check("a bad certificate in a glance shows the warning there", url.contains("/renderer/CertWarning/") && crate::features::reading::is_glancing(app, w), &url);
-            let tls = TLS.with(|t| t.borrow().clone());
+            let tls = RUN.with(|r| r.borrow().tls.clone());
             let proceed = Call {
                 from: ViewKey::Overlay(w, GLANCE.into()),
                 kind: Kind::Send,
@@ -62,10 +110,55 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             wait_for(app, smoke, 642, 15_000, move |app, _| glance_url(app, w) == tls);
         }
         642 => {
-            let tls = TLS.with(|t| t.borrow().clone());
+            let tls = RUN.with(|r| r.borrow().tls.clone());
             smoke.check("continuing from the glance's warning loads the site in it", glance_url(app, w) == tls, glance_url(app, w));
             call(app, target, w, "cert:clear-exceptions", vec![]);
             crate::features::reading::close_glance(app, w);
+            // ── Preconnect ───────────────────────────────────────────────────
+            let tab = app.create_tab(w, &serve_page(WEB_PAGE), TabOpts { active: true, ..Default::default() })?;
+            let private = app.create_tab(w, &serve_page(WEB_PAGE), TabOpts { active: false, private: true, ..Default::default() })?;
+            RUN.with(|r| {
+                let mut r = r.borrow_mut();
+                r.tab = tab;
+                r.private = private;
+                r.hover = Some(Listener::start());
+                r.private_hover = Some(Listener::start());
+                r.typed = Some(Listener::start());
+            });
+            wait_for(app, smoke, 643, 15_000, move |app, _| page_ready(app, w, tab, "Smoke site page") && page_ready(app, w, private, "Smoke site page"));
+        }
+        643 => {
+            let (tab, private, hover, private_hover) = RUN.with(|r| {
+                let r = r.borrow();
+                (r.tab, r.private, r.hover.as_ref().map(|l| l.origin.clone()).unwrap_or_default(), r.private_hover.as_ref().map(|l| l.origin.clone()).unwrap_or_default())
+            });
+            for (i, origin) in [(tab, hover), (private, private_hover)] {
+                let c = Call { from: ViewKey::Tab(w, i), kind: Kind::Send, channel: "link-preconnect".into(), args: vec![json!(origin)], trusted: false };
+                let _ = handlers::route(app, target, &c);
+            }
+            // The private tab's chance to (wrongly) connect is the same wait.
+            wait_for(app, smoke, 644, 10_000, |_, _| connections(|r| &r.hover) > 0);
+        }
+        644 => {
+            let n = connections(|r| &r.hover);
+            smoke.check("hovering a link preconnects to its origin", n > 0, format!("{n} connections"));
+            let n = connections(|r| &r.private_hover);
+            smoke.check("but never from a private tab", n == 0, format!("{n} connections"));
+            let home = app.create_tab(w, "home", TabOpts { active: true, ..Default::default() })?;
+            RUN.with(|r| r.borrow_mut().tab = home);
+            wait_for(app, smoke, 645, 15_000, move |app, _| {
+                app.windows.get(&w).and_then(|x| x.tabs.get(&home)).and_then(|t| t.view.as_ref()).and_then(|v| v.url().ok()).is_some_and(|u| u.contains("/renderer/NewTab/"))
+            });
+        }
+        645 => {
+            let typed = RUN.with(|r| r.borrow().typed.as_ref().map(|l| l.origin.clone()).unwrap_or_default());
+            let c = Call { from: ViewKey::Chrome(w), kind: Kind::Send, channel: "omnibox-preconnect".into(), args: vec![json!(typed)], trusted: true };
+            let _ = handlers::route(app, target, &c);
+            wait_for(app, smoke, 646, 10_000, |_, _| connections(|r| &r.typed) > 0);
+        }
+        646 => {
+            let n = connections(|r| &r.typed);
+            smoke.check("a suggestion typed on the new-tab page preconnects", n > 0, format!("{n} connections"));
             schedule(app, super::real_input::FIRST, 100);
         }
         _ => return Some(1),

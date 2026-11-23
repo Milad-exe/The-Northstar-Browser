@@ -19,6 +19,7 @@
 //! - `tools`   — cosmetic ad hiding, Save page as, spell check, the Alt menu bar, clearing site data
 //! - `safety`  — save-password, hung-page and certificate prompts, the crash and load-error pages
 //! - `links`   — a second launch handing over its URLs, the captive-portal check
+//! - `preconnect` — warming a link's or an omnibox suggestion's origin
 //! - `zoom`    — per-site zoom, remembered and put back on navigation
 //! - `winstate` — window size, position and maximized state across runs
 //! - `process` — startup switches, GPU setting, app id, quit on a signal, container GC
@@ -33,6 +34,7 @@ pub mod nav;
 pub mod looks;
 pub mod panels;
 pub mod peek;
+pub mod preconnect;
 pub mod process;
 pub mod reading;
 pub mod resize;
@@ -61,6 +63,7 @@ pub struct Ext {
     pub update: update::State,
     pub nav: nav::State,
     pub peek: peek::State,
+    pub preconnect: preconnect::State,
     pub resize: resize::State,
     pub extensions: extensions::State,
     pub layout: layout::State,
@@ -88,6 +91,7 @@ pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
         .or_else(|| looks::route(app, target, call))
         .or_else(|| session::route(app, target, call))
         .or_else(|| reading::route(app, target, call))
+        .or_else(|| preconnect::route(app, target, call))
 }
 
 pub fn on_event(app: &mut App, target: &Target, ev: &UserEvent) {
