@@ -397,6 +397,14 @@ pub fn step(app: &mut App, _target: &Target, smoke: &mut Smoke, n: usize) -> Opt
             let (pages, popups) = window_names(win.window.hwnd());
             smoke.check("a page's window is named after its page", pages.iter().any(|n| n == "Smoke named page"), format!("{pages:?}"));
             smoke.check("a panel's window is named for what it is", popups.iter().any(|n| n == "Context menu"), format!("{popups:?}"));
+            // The panel faded in; once shown it is an ordinary window again.
+            let layered = crate::capture::visible_popups(windows::Win32::Foundation::HWND(win.window.hwnd() as _)).iter().any(|h| {
+                use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWL_EXSTYLE, WS_EX_LAYERED};
+                // SAFETY: reads a window's style.
+                let ex = unsafe { GetWindowLongPtrW(*h, GWL_EXSTYLE) };
+                ex & WS_EX_LAYERED.0 as isize != 0
+            });
+            smoke.check("a shown panel's fade has finished (not left layered)", !layered, "still layered");
             app.dismiss_popups(w, None);
             if let Some(x) = app.windows.get_mut(&w) {
                 x.remove_tab(TAB.with(Cell::get));

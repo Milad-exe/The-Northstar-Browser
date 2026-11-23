@@ -1199,7 +1199,11 @@ pub fn set_visible(id: ViewId, on: bool) {
             if let Some(p) = popup {
                 if on {
                     place_overlay(id);
-                    p.show();
+                    if p.is_visible() != 0 {
+                        p.show();
+                    } else {
+                        crate::popup::fade_in(&p);
+                    }
                 } else {
                     p.hide();
                 }

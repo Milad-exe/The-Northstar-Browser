@@ -212,6 +212,24 @@ user benefit. Everything that Electron's main process did is Rust.
 - **Debugging channels**: a shipped (release) build exits on `--remote-debugging-port/-pipe/-address`, and ignores `NORTHSTAR_ENGINE_SWITCHES` entirely — anything able to set that variable could otherwise open the same channel. Debug builds honour both; no extra dev flag, since a flag a release honours is one malware can pass.
 - **App id**: `com.northstar.native` (release) / `com.northstar.native.dev` (debug), set before any window; the installer stamps the release id on its Start menu shortcut (`System.AppUserModel.ID`). Not Electron's `com.northstar.browser`, so the two builds installed side by side do not group together.
 
+## Panels fade in (Windows)
+
+A panel's popup window fades in as it shows (`popup::fade_in`): the window
+is made layered at alpha 0, shown, raised to opaque in six 20 ms steps, and
+the layered style is removed at the end, so a shown panel composes as any
+window. Off when Windows' "Show animations" is off
+(`SPI_GETCLIENTAREAANIMATION`, the system's reduced motion). Hiding stays
+instant (as menus close in Chrome). Sampled on screen every ~12 ms at the
+card's top (this machine, software compositing): with the fade the pixel
+rises monotonically from the page behind to the card colour over ~140 ms;
+without it, a re-shown panel first showed one frame of its previous
+contents (e.g. `3a3939` before `201e1e`) and a first show a grey frame —
+the fade hides the stale frame and softens the first. Not verified on
+GPU compositing (this machine's GPU process fails): if a layered window
+showed its GPU content wrongly there, it would be for the 120 ms of the
+fade only, since the style goes afterwards. Smoke 696 checks a shown
+panel is no longer layered.
+
 ## Accessibility (Windows)
 
 Checked with UI Automation (`uia-tree.ps1 -ProcessId <pid>`, the
