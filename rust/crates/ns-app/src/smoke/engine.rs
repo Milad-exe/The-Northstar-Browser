@@ -1,6 +1,7 @@
 //! Smoke steps for the engine's security and plumbing: renderers run in
 //! Chromium's sandbox; a bad certificate in a glance shows the warning there;
-//! link and omnibox preconnects open a connection, never from a private tab.
+//! link and omnibox preconnects open a connection, never from a private tab;
+//! sound from a cross-origin iframe marks its tab as playing.
 
 use std::cell::RefCell;
 
@@ -13,6 +14,12 @@ use crate::{
     ipc::{Call, Kind, ViewKey},
     overlays::GLANCE,
 };
+
+/// Frames a player from another site (`localhost` is a different site
+/// from `127.0.0.1`), and tells it to play or stop.
+const OUTER: &str = "<!doctype html><title>Smoke frame audio</title><iframe allow=\"autoplay\" src=\"\"></iframe><script>const f = document.querySelector('iframe'); f.src = 'http://localhost:' + location.port + '/inner.html'; window.go = (m) => f.contentWindow.postMessage(m, '*');</script>";
+/// The framed player: a Web Audio tone.
+const INNER: &str = "<!doctype html><title>Smoke inner player</title><script>let c = null; addEventListener('message', (e) => { if (e.data === 'play') { c = new AudioContext(); const o = c.createOscillator(); o.connect(c.destination); o.start(); c.resume(); } else if (e.data === 'stop' && c) { c.close(); } });</script>";
 
 const TLS_PAGE: &str = "<!doctype html><title>Smoke glance TLS</title><p>Behind a self-signed certificate.</p>";
 
@@ -66,6 +73,10 @@ impl Listener {
 
 fn connections(pick: fn(&Run) -> &Option<Listener>) -> usize {
     RUN.with(|r| pick(&r.borrow()).as_ref().map(Listener::connections).unwrap_or(0))
+}
+
+fn tab_audible(app: &App, w: u32, i: u32) -> bool {
+    app.windows.get(&w).and_then(|x| x.tabs.get(&i)).is_some_and(|t| t.audible)
 }
 
 fn glance_url(app: &App, w: u32) -> String {
@@ -159,6 +170,37 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         646 => {
             let n = connections(|r| &r.typed);
             smoke.check("a suggestion typed on the new-tab page preconnects", n > 0, format!("{n} connections"));
+            // ── Sound from a cross-origin iframe ─────────────────────────────
+            static ROUTES: &[(&str, &str)] = &[("/outer.html", OUTER), ("/inner.html", INNER)];
+            let base = super::pages::serve(ROUTES);
+            let t = app.create_tab(w, &format!("{base}/outer.html"), TabOpts { active: true, ..Default::default() })?;
+            RUN.with(|r| r.borrow_mut().tab = t);
+            wait_for(app, smoke, 647, 15_000, move |app, _| page_ready(app, w, t, "Smoke frame audio"));
+        }
+        647 => {
+            let t = RUN.with(|r| r.borrow().tab);
+            // Muted (nothing reaches the speakers); the frame may play once
+            // the page has been clicked (the gesture) and lets it (`allow`).
+            if let Some(tab) = app.windows.get_mut(&w).and_then(|x| x.tabs.get_mut(&t)) {
+                tab.muted = true;
+                if let Some(v) = &tab.view {
+                    crate::surface::set_muted(v, true);
+                    crate::surface::eval_with_gesture(v, "setTimeout(() => window.go('play'), 500)");
+                }
+            }
+            wait_for(app, smoke, 648, 10_000, move |app, _| tab_audible(app, w, t));
+        }
+        648 => {
+            let t = RUN.with(|r| r.borrow().tab);
+            smoke.check("sound from a cross-origin iframe marks the tab as playing", tab_audible(app, w, t), "not playing");
+            if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&t)).and_then(|x| x.view.as_ref()) {
+                let _ = v.evaluate_script("window.go('stop')");
+            }
+            wait_for(app, smoke, 649, 10_000, move |app, _| !tab_audible(app, w, t));
+        }
+        649 => {
+            let t = RUN.with(|r| r.borrow().tab);
+            smoke.check("and the mark goes when the frame stops", !tab_audible(app, w, t), "still playing");
             schedule(app, super::real_input::FIRST, 100);
         }
         _ => return Some(1),

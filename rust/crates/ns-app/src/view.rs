@@ -53,8 +53,43 @@ thread_local! {
 }
 
 /// The only channels a subframe may use: its page scripts asking whether
-/// cosmetic hiding stays on for its host (bridge::frame_script).
-const FRAME_CHANNELS: &[&str] = &["cosmetic-filter-state"];
+/// cosmetic hiding stays on for its host, and reporting its sound
+/// (bridge::frame_script).
+const FRAME_CHANNELS: &[&str] = &["cosmetic-filter-state", "__ns:audible"];
+
+/// What makes a view's page audible: its main frame, and the subframes
+/// (by the id each reports with) making sound now.
+#[derive(Default)]
+struct Sound {
+    main: bool,
+    frames: std::collections::HashSet<String>,
+}
+
+thread_local! {
+    static SOUND: RefCell<HashMap<ViewId, Sound>> = RefCell::new(HashMap::new());
+}
+
+/// Notes one report — the main frame's (`frame` None), a subframe's, or a
+/// new main document (`reset`: the last one's frames are gone) — and says
+/// whether the page is audible now.
+fn sound(view: ViewId, frame: Option<String>, on: bool, reset: bool) -> bool {
+    SOUND.with(|s| {
+        let mut s = s.borrow_mut();
+        let e = s.entry(view).or_default();
+        if reset {
+            *e = Sound::default();
+        } else if let Some(id) = frame {
+            if on {
+                e.frames.insert(id);
+            } else {
+                e.frames.remove(&id);
+            }
+        } else {
+            e.main = on;
+        }
+        e.main || !e.frames.is_empty()
+    })
+}
 
 pub fn key_of(id: ViewId) -> Option<ViewKey> {
     VIEWS.with(|v| v.borrow().get(&id).map(|r| r.key.clone()))
@@ -77,6 +112,7 @@ impl Drop for WebView {
     fn drop(&mut self) {
         VIEWS.with(|v| v.borrow_mut().remove(&self.id));
         LOADING.with(|l| l.borrow_mut().remove(&self.id));
+        SOUND.with(|l| l.borrow_mut().remove(&self.id));
         ne::destroy_view(self.id);
     }
 }
@@ -546,12 +582,16 @@ pub fn translate(ev: ne::Event) -> Shell {
                 ne::set_clip(view, Some(ne::Rect { x: n("x"), y: n("y"), w: n("w"), h: n("h") }));
                 return Shell::Nothing;
             }
-            // The page's own report of whether it is making sound (bridge.js).
-            if channel == "__ns:audible" {
+            // The page's own report of whether it is making sound (bridge.js;
+            // subframes: bridge::frame_script).
+            if channel == "__ns:audible" || channel == "__ns:audible-reset" {
                 if kind != Kind::Send {
                     ne::reply(token, Ok(Value::Null));
                 }
-                return Shell::Event(UserEvent::Audio(from, args.first().and_then(Value::as_bool).unwrap_or(false)));
+                let reset = channel == "__ns:audible-reset";
+                let on = args.first().and_then(Value::as_bool).unwrap_or(false);
+                let frame = (!main_frame).then(|| args.get(1).and_then(Value::as_str).unwrap_or("").to_string());
+                return Shell::Event(UserEvent::Audio(from, sound(view, frame, on, reset)));
             }
             let responder = (kind != Kind::Send).then_some(Responder(token));
             Shell::Event(UserEvent::Ipc(Call { from, kind, channel, args, trusted }, responder))

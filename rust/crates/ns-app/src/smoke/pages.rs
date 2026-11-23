@@ -34,7 +34,7 @@ const STAY: &str = "<!doctype html><title>Popup visit title</title><p>Stays open
 
 /// Serve `routes` (path â†’ HTML) on a local port; returns `http://127.0.0.1:port`.
 /// The same server answers as `http://localhost:port`, another site.
-fn serve(routes: &'static [(&'static str, &'static str)]) -> String {
+pub(super) fn serve(routes: &'static [(&'static str, &'static str)]) -> String {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let base = format!("http://{}", listener.local_addr().unwrap());
