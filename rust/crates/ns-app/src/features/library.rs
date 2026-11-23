@@ -124,7 +124,7 @@ pub fn broadcast_bookmarks(app: &App) {
 }
 
 /// A page URL's host (with port), for favicon keys; "" when not http(s).
-fn web_host(url: &str) -> String {
+pub(crate) fn web_host(url: &str) -> String {
     match url::Url::parse(url) {
         Ok(u) if u.scheme() == "http" || u.scheme() == "https" => match (u.host_str(), u.port()) {
             (Some(h), Some(p)) => format!("{h}:{p}"),

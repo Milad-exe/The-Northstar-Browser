@@ -5,7 +5,7 @@ it does worse, and what could be better than either. Sizes: **S** an hour or
 two, **M** a day or so, **L** several days or more. ROADMAP.md has the
 background for each item (search the item's name).
 
-State today (branch `rust-port`, 298 smoke checks (306 with NORTHSTAR_OSR=1), more with the opt-in real-input steps): 297 of the 298 IPC channels the reused
+State today (branch `rust-port`, 340 smoke checks, more with the opt-in real-input steps): 297 of the 298 IPC channels the reused
 preloads send are answered (the last, `ext:devtools.tabIdSync`, belongs to
 DevTools-panel extensions below); 220 smoke checks and the unit tests pass on Windows 11. macOS and
 Linux have never been built.
@@ -89,6 +89,8 @@ Deferred (decided 2026-11-23): no macOS/Linux code until there is a machine (or 
 - [ ] **A crash at exit, now and then**: a smoke run that passed every check exited with 0xFFFF7003 (Crashpad's code for a crash with no handler connected), twice in about six runs; the reruns exited 0. Something faults during process teardown after the run. **M**
 - [ ] **Off-screen mode: the per-tab extension badge** check (step 602) failed once in a full NORTHSTAR_OSR=1 run and passed on rerun; the tab-id offset the live toolbar relies on may shift. **S–M**
 - [x] Remove the leftover worktrees under `Ink-rust-wt/` once nothing more is merged from them. **S** — done (only the off-screen rendering experiment's remains while it runs)
+
+- [x] **Northstar branding everywhere a page reaches the engine** — done: web notifications are Windows toasts under Northstar's name (not Chromium's card); alert / confirm / prompt and "Leave site?" are Northstar's card (they were dropped, or Chromium's window — which crashed when its tab closed); DevTools opens in Northstar's own window and icon; engine about: pages are searched for. Smoke 760–819 check that nothing a page brings up opens a window of the engine's own. Left: notifications made inside workers still reach Chromium's card; the first real toast is untested (tests may not show one).
 
 ## 6. Possible improvements (beyond the Electron build)
 

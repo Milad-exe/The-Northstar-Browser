@@ -119,6 +119,11 @@ pub fn pending_permission(app: &App, w: u32) -> u64 {
     app.ext.panels.perms.showing.get(&w).map(|s| s.0).unwrap_or(0)
 }
 
+/// Whether a site may use a managed permission in a tab now (perms::allows).
+pub fn site_allows(app: &mut App, w: u32, i: u32, origin: &str, name: &str, private: bool) -> bool {
+    perms::allows(app, w, i, origin, name, private)
+}
+
 /// The rows of the page menu open in window `w` (the smoke run picks by label).
 pub fn menu_labels(app: &App, w: u32) -> Vec<String> {
     app.ext.panels.menu.get(&w).map(|o| o.rows.iter().map(|r| r.label.clone()).collect()).unwrap_or_default()

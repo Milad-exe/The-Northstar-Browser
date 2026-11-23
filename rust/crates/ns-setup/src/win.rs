@@ -346,6 +346,7 @@ pub fn uninstall(o: &Opts, delete_profile: bool) -> Result<PathBuf, String> {
         }
     }
     unregister(o);
+    remove_notification_id(o);
     notify_associations();
     // The running uninstaller cannot delete itself: everything else goes
     // now, the folder after this program exits.
@@ -384,6 +385,12 @@ fn remove_profile() {
 /// puts it for an install for every user, which it makes unelevated).
 fn own_desktop(o: &Opts) -> Opts {
     Opts { all_users: false, ..o.clone() }
+}
+
+/// The app's id as the browser names it for its notifications (ns-app
+/// features/notify/toast.rs `register`), always the user's own.
+fn remove_notification_id(o: &Opts) {
+    Reg(&own_desktop(o)).remove(&format!(r"Software\Classes\AppUserModelId\{APP_USER_MODEL_ID}"));
 }
 
 fn remove_own_desktop_shortcut(o: &Opts) {
@@ -647,6 +654,7 @@ pub fn run_uninstall(o: &Opts) -> i32 {
         match run_elevated(&elevated_args(o, true)) {
             Ok(0) => {
                 remove_own_desktop_shortcut(o);
+                remove_notification_id(o);
                 if delete_profile {
                     remove_profile();
                 }
@@ -738,7 +746,11 @@ mod tests {
         assert!(base.join("Start").join("Northstar.lnk").is_file());
         assert!(read_value(&root, UNINSTALL_KEY, "UninstallString").unwrap().ends_with("uninstall.exe\" --all-users"));
         assert!(read_value(&root, UNINSTALL_KEY, "QuietUninstallString").unwrap().ends_with("--all-users --silent"));
+        // The browser names its id for notifications itself; that goes too.
+        let id = format!(r"Software\Classes\AppUserModelId\{APP_USER_MODEL_ID}");
+        Reg(&o).strings(&id, &[("DisplayName", APP)]).unwrap();
         uninstall(&o, false).unwrap();
+        assert!(read_value(&root, &id, "DisplayName").is_none(), "the notification id goes");
         assert!(!dir.exists() && read_value(&root, UNINSTALL_KEY, "DisplayName").is_none());
         unsafe {
             let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(root.as_str()));

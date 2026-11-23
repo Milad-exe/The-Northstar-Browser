@@ -14,6 +14,7 @@ use crate::{
 
 mod behaviour;
 mod brand;
+mod notify;
 mod corners;
 mod easy;
 mod engine;
@@ -1060,6 +1061,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         n @ gaps::FIRST..=gaps::LAST => return gaps::step(app, target, smoke, n),
         n @ osr::FIRST..=osr::LAST => return osr::step(app, target, smoke, n),
         n @ brand::FIRST..=brand::LAST => return brand::step(app, target, smoke, n),
+        n @ notify::FIRST..=notify::LAST => return notify::step(app, target, smoke, n),
         n @ real_input::FIRST..=real_input::LAST => return real_input::step(app, target, smoke, n),
         n if n >= safety::FIRST => return safety::step(app, target, smoke, n),
         _ => return Some(1),

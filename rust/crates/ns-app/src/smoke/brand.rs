@@ -83,14 +83,14 @@ fn windows_of_process() -> Vec<(isize, String, String)> {
     list
 }
 
-fn remember_windows() {
+pub(super) fn remember_windows() {
     let now = windows_of_process().into_iter().map(|w| w.0).collect();
     RUN.with(|r| r.borrow_mut().before = now);
 }
 
 /// Windows that appeared since `remember_windows`, other than Northstar's
 /// own popups (overlays are owned by the browser window).
-fn new_windows(app: &App) -> Vec<(isize, String, String)> {
+pub(super) fn new_windows(app: &App) -> Vec<(isize, String, String)> {
     let before = RUN.with(|r| r.borrow().before.clone());
     let ours: Vec<isize> = app
         .windows
@@ -218,7 +218,7 @@ const LEAVE_GUARD: &str = "window.onbeforeunload = (e) => { e.preventDefault(); 
 
 pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Option<i32> {
     let w = *app.windows.keys().next()?;
-    let next = super::real_input::FIRST;
+    let next = super::notify::FIRST;
     match n {
         760 => {
             let base = serve();

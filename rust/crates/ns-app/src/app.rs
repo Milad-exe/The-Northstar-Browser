@@ -585,7 +585,7 @@ fn token_or(target: &str, url: &str) -> String {
 }
 
 /// The app icon (logo-win.png in the source tree, icons/icon.png when packaged), as PNG.
-fn window_icon() -> Option<Vec<u8>> {
+pub(crate) fn window_icon() -> Option<Vec<u8>> {
     let root = assets::root();
     let path = [root.join("logo-win.png"), root.join("icons/icon.png")].into_iter().find(|p| p.is_file())?;
     std::fs::read(path).ok()
