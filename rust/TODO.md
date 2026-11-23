@@ -27,18 +27,18 @@ Linux have never been built.
 - [x] **Page popups** (sign-in windows): shortcuts like Ctrl+W don't work in them, they close when the app quits (Electron kept running), and they don't appear in history or the tab UI. **M** — done: Ctrl+W/R/F5, Alt+←/→, Ctrl+P and "Copy address" in the system menu; visits go into history; they still close with the app (decided: they belong to their opener's page)
 - [x] **Glance "expand" reloads the page** instead of adopting the preview, so scroll position is lost. **M** — done: the preview's own view becomes the tab's (page, scroll and history kept)
 - [x] **Ads inside iframes** are only blocked by the network filter: cosmetic hiding, the JS-surface alignment and private-tab hardening run in the main frame only. **M** — done: the three page scripts run in every frame; subframes get no bridge
-- [ ] **Certificate errors in subresources** are just cancelled, and the warning page shows only in tabs (not in a glance). **S–M**
+- [x] **Certificate errors in subresources** are just cancelled, and the warning page shows only in tabs (not in a glance). **S–M** — done: the glance shows the warning too; subresources stay blocked, as in Chrome
 - [x] **Camera + microphone in one request** shows a single prompt (for the microphone) whose answer covers both. **S** — done: one prompt names both
 - [ ] **Right-click on the title-bar drag area** likely shows the OS system menu instead of the chrome's menu — unverified. **S**
 - [x] **Web notifications**: whether CEF shows them at all here is untested; there is no notification host. **M** — done: CEF shows Chromium's own notification cards; the stored per-site decision now governs them (Windows toasts need a COM activator — not done)
 
 ### Settings, data, misc
 - [x] **Default-browser prompt** (`notices:pending`): the installer now registers Northstar, so "Make default" can open Windows' default-apps page. **S** — done (installed builds only)
-- [ ] **Link and omnibox preconnect** (`link-preconnect`, `omnibox-preconnect`) are stubs. **S–M**
-- [ ] **Save page as** writes one MHTML file, not Electron's HTML + folder. **M**
+- [x] **Link and omnibox preconnect** (`link-preconnect`, `omnibox-preconnect`) are stubs. **S–M** — done: <link rel=preconnect> on link hover and new-tab typing; never in private
+- [x] **Save page as** writes one MHTML file, not Electron's HTML + folder. **M** — done: "Web page, complete" (HTML + folder) and single-file MHTML
 - [x] **Menu bar Edit commands** act on the active tab's focused frame only, not the chrome. **S** — done: they act on the surface that last had the keyboard
-- [ ] **Clearing data by time range**: the cache always goes whole (Electron was the same); cookies and storage are cleared per site visited in the range. **—** (engine limit)
-- [ ] **Shield header removal** sets the header empty (CEF has no remove). **—** (engine limit)
+- [~] **Clearing data by time range**: the cache always goes whole (Electron was the same); cookies and storage are cleared per site visited in the range. **—** (engine limit) — better: cookies made in the range are deleted (as Chrome); the cache still goes whole
+- [x] **Shield header removal** sets the header empty (CEF has no remove). **—** (engine limit) — done: headers are really removed; the referrer trimming that never ran now does
 - [x] **Dormant containers** leave their folder on disk after GC. **S** — done: the folder is deleted, or swept at the next start
 - [x] **A removed spell-check word** stays until the next launch. **S** — won't fix: CEF can add words but not remove them; it goes at the next launch
 - [ ] **Widevine** (some streaming video): CEF's CDM path is not set up. **L**
@@ -48,12 +48,12 @@ Linux have never been built.
 
 - [ ] **Page-card corners are clipped, not anti-aliased**: Windows cuts the page window to a rounded pixel mask, so the curve's edge is stepped (menus and panels, which the OS rounds, are smooth). See §4 for a smooth fix. **—**
 - [x] **Hung-page detection** is a 15 s watchdog ping; a page busy that long counts as hung even if you haven't typed into it (Chromium waits for unanswered input). **S** — done: only unanswered input counts, as in Chromium
-- [ ] **"Playing sound"** is reported by the page; media inside cross-origin iframes isn't seen. **M**
+- [x] **"Playing sound"** is reported by the page; media inside cross-origin iframes isn't seen. **M** — done: cross-origin iframes report too
 - [ ] **Split view and drag furniture is opaque** (views can't be transparent): the divider is exactly the gap, and the drop sheet shows a snapshot of the panes. **—**
 - [ ] **The glance backdrop is a snapshot**, so a page animating behind it freezes while the glance is open. **—**
 - [ ] **Copy image / video frame to the clipboard** is Windows-only. **S** (per OS)
 - [ ] **Console Ctrl+C / close saves the session** on Windows only. **S** (per OS)
-- [ ] **Renderer processes are not sandboxed** (`no_sandbox`); Electron's tabs were. **M–L**
+- [x] **Renderer processes are not sandboxed** (`no_sandbox`); Electron's tabs were. **M–L** — done: Chromium's sandbox via CEF's bootstrap exe (the app is now northstar.dll); renderers run at Untrusted integrity
 
 ## 3. Other operating systems (phase E4) — not started
 
@@ -68,6 +68,8 @@ Linux have never been built.
 
 ## 4. Shipping (phase E5)
 
+- [ ] **Installer: grant `ALL APPLICATION PACKAGES` read access to the install folder** (as Chrome's installer does), so the sandbox's AppContainer utility can start. **S**
+
 - [x] **Code-sign** the installer and the app (SmartScreen warns on an unsigned installer today). **S** once a certificate exists — ready: package.ps1 signs when a certificate is configured (NORTHSTAR_SIGN_*); still needs a real certificate
 - [x] **Installer progress window** (it asks, unpacks silently, then starts the browser). **S–M** — done: progress, "Launch" and "Desktop shortcut" options; the uninstaller uses it too
 - [x] **The updater swapping CEF's runtime files** when a release moves to a new CEF version (today it swaps only the exe and `resources/`). **M** — done: every file the package carries is swapped, file by file, with roll-back
@@ -79,7 +81,7 @@ Linux have never been built.
 - [x] **Flaky smoke checks under load** (seen when several builds ran at once): reader view, "released drag keeps the width", crash-page checks, "popup sized to its page". Each passes alone; harden the waits. **M** — done: condition waits; 220/220 twice under heavy load
 - [x] **Real-input tests**: drags (divider, sidebar, tabs between windows) and focus between chrome and pages are only tested through their IPC entry points. A real-cursor harness (Win32 `SendInput`) would cover them. **M** — done: NORTHSTAR_SMOKE_REAL_INPUT=1 / only (opt-in, moves the real mouse)
 - [x] **Typing in the address bar after clicking a page** — done: a press on the toolbar takes the keyboard back from a page window before it is delivered, and the toolbar's own clicks no longer echo back as page clicks (which blurred the address bar it had just focused). The real-input steps pass 5/5.
-- [ ] **This machine's GPU process crashes** at startup (Chromium falls back to software rendering); check on other hardware. **S**
+- [x] **This machine's GPU process crashes** at startup (Chromium falls back to software rendering); check on other hardware. **S** — not reproducible with the new bootstrap exe; the shell sets no GPU flags
 - [x] **Dead code warnings** in ns-app (`emit_chromes`, `clear_browsing_data`, `since_for_range`, `BrowserWindow::id`, `key`, `successor`, `sheet_shown`, `LoadStarted`'s URL): remove or use. **S** — done
 - [x] **Smoke screenshots of the chrome** can show a stale or blank chrome when the window was covered (Chromium stops painting occluded windows); the on-screen capture should wait for a fresh frame. **S** — done: occlusion tracking off in smoke runs, and shots wait for a fresh frame
 - [ ] Remove the leftover worktrees under `Ink-rust-wt/` once nothing more is merged from them. **S**
