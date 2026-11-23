@@ -69,7 +69,8 @@ const SCRIPT: &str = r#"(() => {
       const out = { global: await read({}), tabs: {} };
       if (chrome.sidePanel) out.behavior = await chrome.sidePanel.getPanelBehavior();
       for (const [key, bid] of window.__nsLiveTabs || []) {
-        try { out.tabs[key] = await read({ tabId: bid + offset }); } catch (e) { /* not a tab (yet) */ }
+        // Not a tab (yet): which id was tried shows when the offset is off.
+        try { out.tabs[key] = await read({ tabId: bid + offset }); } catch (e) { (out.missed = out.missed || {})[key] = [bid, offset]; }
       }
       const s = JSON.stringify(out);
       if (s !== last) { last = s; ipc.send('extensions-live-state', out); }
@@ -281,6 +282,11 @@ pub fn side_panel(app: &App, w: u32, id: &str) -> Option<(Option<String>, Option
 
 /// The live state of extension `id` for window `w`'s active tab: the
 /// global values with that tab's on top.
+/// The hidden view's last report as it came (smoke diagnostics).
+pub fn raw_state(app: &App, w: u32, id: &str) -> Value {
+    view_for(app, w, id).map(|(l, _)| l.state.clone()).unwrap_or_default()
+}
+
 pub fn state_for(app: &App, w: u32, id: &str) -> Option<Value> {
     let (l, a) = view_for(app, w, id)?;
     let mut out = l.state["global"].clone();

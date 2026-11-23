@@ -1,7 +1,7 @@
 //! DevTools in a window of Northstar's own (Windows). Left to CEF, DevTools
 //! opens in Chromium's own browser frame, which draws Chromium's logo in its
 //! title bar and has no handle the app could set an icon on. Here it is a
-//! native child of a plain framed window that carries the app's icon and
+//! child of a plain framed window that carries the app's icon and
 //! DevTools' title, as tab pages are children of the browser window.
 
 use std::{cell::RefCell, collections::HashMap, sync::OnceLock};
@@ -95,7 +95,8 @@ pub(crate) fn show(browser: &Browser) {
     let _ = unsafe { GetClientRect(win, &mut r) };
     let mut info = WindowInfo::default().set_as_child(sys::HWND(key as _), &cef::Rect { x: 0, y: 0, width: r.right, height: r.bottom });
     info.style = WS_CHILD.0 | WS_CLIPCHILDREN.0 | WS_CLIPSIBLINGS.0 | WS_VISIBLE.0;
-    info.runtime_style = RuntimeStyle::ALLOY;
+    // CEF's own style: it makes no DevTools of the Alloy style (it says so
+    // and falls back), but keeps it in the window given.
     let mut client = DevToolsClient::new(key);
     host.show_dev_tools(Some(&info), Some(&mut client), None, None);
 }

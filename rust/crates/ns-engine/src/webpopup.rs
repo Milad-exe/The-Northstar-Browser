@@ -226,13 +226,14 @@ pub(crate) fn native_created(id: ViewId, b: &Browser) {
 /// wrapped to catch the one command.
 #[cfg(windows)]
 mod sysmenu {
-    use std::{cell::RefCell, collections::HashMap};
-
     use windows::{
         core::w,
         Win32::{
             Foundation::{HWND, LPARAM, LRESULT, WPARAM},
-            UI::WindowsAndMessaging::{AppendMenuW, CallWindowProcW, DefWindowProcW, GetSystemMenu, SetWindowLongPtrW, GWLP_WNDPROC, MF_SEPARATOR, MF_STRING, WM_NCDESTROY, WM_SYSCOMMAND, WNDPROC},
+            UI::{
+                Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+                WindowsAndMessaging::{AppendMenuW, GetSystemMenu, MF_SEPARATOR, MF_STRING, WM_NCDESTROY, WM_SYSCOMMAND},
+            },
         },
     };
 
@@ -240,16 +241,17 @@ mod sysmenu {
 
     /// A system command id: below 0xF000 and a multiple of 16.
     const COPY: usize = 0x4E50;
+    /// This subclass's id on the window.
+    const ID: usize = 1;
 
-    thread_local! {
-        /// Popup window → (its own procedure, its view).
-        static WRAPPED: RefCell<HashMap<usize, (isize, ViewId)>> = RefCell::new(HashMap::new());
-    }
-
+    /// Subclassed through comctl32 (not by swapping the window procedure):
+    /// putting a swapped procedure back while the window is being destroyed
+    /// broke the engine's own chain, and a popup still open at quit then
+    /// failed a check inside the engine as its window went.
     pub(super) fn add(h: usize, id: ViewId) {
         let hwnd = HWND(h as _);
-        // SAFETY: a live top-level window of this thread; its procedure is
-        // restored when it is destroyed.
+        // SAFETY: a live top-level window of this thread; the subclass is
+        // removed when it is destroyed.
         unsafe {
             let menu = GetSystemMenu(hwnd, false);
             if menu.is_invalid() {
@@ -260,17 +262,15 @@ mod sysmenu {
                 log::warn!("engine: page popup menu: {e}");
                 return;
             }
-            let old = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, proc as *const () as usize as isize);
-            WRAPPED.with(|m| m.borrow_mut().insert(h, (old, id)));
+            if !SetWindowSubclass(hwnd, Some(proc), ID, id.0 as usize).as_bool() {
+                log::warn!("engine: page popup {} menu: no subclass", id.0);
+            }
         }
     }
 
-    unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-        let Some((old, id)) = WRAPPED.with(|m| m.borrow().get(&(h.0 as usize)).copied()) else {
-            // SAFETY: the default procedure, for a window no longer wrapped.
-            return unsafe { DefWindowProcW(h, msg, wp, lp) };
-        };
+    unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _uid: usize, view: usize) -> LRESULT {
         if msg == WM_SYSCOMMAND && wp.0 & 0xFFF0 == COPY {
+            let id = ViewId(view as _);
             match super::url_of(id) {
                 Some(url) => crate::emit(Event::CopyText(url)),
                 None => log::warn!("engine: page popup {} has no address to copy", id.0),
@@ -278,15 +278,11 @@ mod sysmenu {
             return LRESULT(0);
         }
         if msg == WM_NCDESTROY {
-            WRAPPED.with(|m| m.borrow_mut().remove(&(h.0 as usize)));
-            // SAFETY: putting back the procedure this window had.
-            unsafe { SetWindowLongPtrW(h, GWLP_WNDPROC, old) };
+            // SAFETY: this window's own subclass.
+            let _ = unsafe { RemoveWindowSubclass(h, Some(proc), ID) };
         }
-        // SAFETY: `old` is the window's own procedure, read from it in `add`.
-        unsafe {
-            let old: WNDPROC = std::mem::transmute::<isize, WNDPROC>(old);
-            CallWindowProcW(old, h, msg, wp, lp)
-        }
+        // SAFETY: the rest of the window's chain.
+        unsafe { DefSubclassProc(h, msg, wp, lp) }
     }
 }
 

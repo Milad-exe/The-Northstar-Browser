@@ -14,6 +14,7 @@ mod app;
 mod assets;
 mod bridge;
 mod capture;
+mod crashwatch;
 mod event;
 mod features;
 mod handlers;

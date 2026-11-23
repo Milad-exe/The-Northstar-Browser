@@ -103,7 +103,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             smoke.check(
                 "a badge and title an extension sets at run time show in the toolbar",
                 a["title"] == json!("Seed live") && a["text"] == json!("T") && a["color"] == json!("rgba(0,170,119,1)"),
-                &a,
+                format!("{a} (report: {})", crate::features::extensions::live::raw_state(app, w, &RUN.with(|r| r.borrow().id.clone()))),
             );
             super::shot(app, w, "60-extension-badge");
             app.create_tab(w, "home", TabOpts { active: true, ..Default::default() })?;

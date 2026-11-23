@@ -1080,6 +1080,7 @@ fn popup_fitted(app: &App, w: u32) -> bool {
 
 fn finish(smoke: &Smoke) -> Option<i32> {
     println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
+    crate::crashwatch::arm();
     Some(if smoke.failures.is_empty() { 0 } else { 1 })
 }
 
