@@ -9,11 +9,11 @@
 //! loaded. Neither the width nor whether it is open outlives the window, as
 //! in the Electron build.
 //!
-//! Which page: the extension's `side_panel.default_path`. The engine runs
-//! extensions without the `chrome.sidePanel` API, so a path or behaviour an
-//! extension sets at run time is not seen; one with a side panel and no
-//! action popup opens its panel on a toolbar click (what such extensions
-//! ask for with `setPanelBehavior`).
+//! Which page: what the extension set with `chrome.sidePanel.setOptions`
+//! (globally or for the active tab; read back by extensions/live.rs), else
+//! its `side_panel.default_path`. A toolbar click opens the panel when it
+//! said so with `setPanelBehavior`, or (before it says) when it has a side
+//! panel and no action popup.
 
 use std::collections::HashMap;
 
@@ -45,9 +45,10 @@ pub struct State {
     open: HashMap<u32, Open>,
 }
 
-/// An installed, enabled extension with a side panel: (id, name, page path,
-/// opens on a toolbar click).
-fn panels(app: &App) -> Vec<(String, String, String, bool)> {
+/// An installed, enabled extension with a side panel in window `w`: (id,
+/// name, page path, opens on a toolbar click) — what it set at run time,
+/// else its manifest.
+fn panels(app: &App, w: u32) -> Vec<(String, String, String, bool)> {
     let reg: Vec<Value> = std::fs::read_to_string(app.state.data_dir.join("extensions.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     reg.iter()
         .filter(|e| e["enabled"].as_bool().unwrap_or(false))
@@ -55,9 +56,12 @@ fn panels(app: &App) -> Vec<(String, String, String, bool)> {
             let id = e["id"].as_str()?.to_string();
             let root = std::path::Path::new(e["path"].as_str()?);
             let manifest: Value = serde_json::from_str(&std::fs::read_to_string(root.join("manifest.json")).ok()?).ok()?;
-            let path = manifest["side_panel"]["default_path"].as_str()?.trim_start_matches('/').to_string();
             let action = if manifest["action"].is_object() { &manifest["action"] } else { &manifest["browser_action"] };
-            let on_click = action["default_popup"].as_str().map(str::is_empty).unwrap_or(true);
+            let no_popup = action["default_popup"].as_str().map(str::is_empty).unwrap_or(true);
+            let (path, on_click) = match crate::features::extensions::live::side_panel(app, w, &id) {
+                Some((path, behavior)) => (path?, behavior.unwrap_or(no_popup)),
+                None => (manifest["side_panel"]["default_path"].as_str()?.trim_start_matches('/').to_string(), no_popup),
+            };
             Some((id, e["name"].as_str().unwrap_or("").to_string(), path, on_click))
         })
         .collect()
@@ -69,7 +73,7 @@ pub fn open(app: &mut App, w: u32, ext: &str) -> Result<(), String> {
     if win.private {
         return Err("Side panels are not available in private windows".into());
     }
-    let (id, name, path, _) = panels(app).into_iter().find(|p| p.0 == ext).ok_or("No side panel path set for this extension")?;
+    let (id, name, path, _) = panels(app, w).into_iter().find(|p| p.0 == ext).ok_or("No side panel path set for this extension")?;
     let url = format!("chrome-extension://{id}/{path}");
     // The page runs in the profile its extension is loaded into.
     let profile = app.space_profile.as_ref().and_then(|f| f(&win.workspace));
@@ -150,7 +154,7 @@ pub fn place(win: &BrowserWindow, page: Bounds) {
 pub fn route(app: &mut App, call: &Call) -> Option<Reply> {
     let w = call.from.window();
     Some(Ok(match call.channel.as_str() {
-        "side-panel-behavior-get" => json!(panels(app).into_iter().filter(|p| p.3).map(|p| p.0).collect::<Vec<_>>()),
+        "side-panel-behavior-get" => json!(panels(app, w).into_iter().filter(|p| p.3).map(|p| p.0).collect::<Vec<_>>()),
         "side-panel-open-for" => match open(app, w, call.str(0)) {
             Ok(()) => json!({"ok": true}),
             Err(e) => json!({"ok": false, "error": e}),
