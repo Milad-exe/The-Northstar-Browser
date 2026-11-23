@@ -302,7 +302,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         584 => {
             let p = probe_value(smoke, "notify-after").cloned().unwrap_or(Value::Null);
             smoke.check("and the next page asks again", p == json!("default"), &p);
-            schedule(app, super::real_input::FIRST, 300);
+            schedule(app, super::gaps::FIRST, 300);
             return None;
         }
         _ => return Some(1),

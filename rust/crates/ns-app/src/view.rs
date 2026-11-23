@@ -484,6 +484,10 @@ pub enum Shell {
     Resized(WinId),
     CloseRequested(WinId),
     Focus(WinId, bool),
+    /// A right-click on the window's drag region (client layout pixels).
+    CaptionMenu(WinId, f64, f64),
+    /// A press on the window's drag region.
+    CaptionPress(WinId),
     Event(UserEvent),
     Events(Vec<UserEvent>),
     Nothing,
@@ -511,6 +515,8 @@ pub fn translate(ev: ne::Event) -> Shell {
             FOCUSED.with(|f| f.borrow_mut().insert(w, on));
             Shell::Focus(w, on)
         }
+        E::CaptionMenu(w, x, y) => Shell::CaptionMenu(w, x, y),
+        E::CaptionPress(w) => Shell::CaptionPress(w),
         E::User(b) => match b.downcast::<UserEvent>() {
             Ok(ev) => Shell::Event(*ev),
             Err(_) => Shell::Nothing,

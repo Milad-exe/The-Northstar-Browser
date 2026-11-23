@@ -182,6 +182,8 @@ wrap_window_delegate! {
             });
             WINDOWS.with(|w| w.borrow_mut().insert(self.id, WinRec { window: window.clone(), page, page_rect: Rect::default() }));
             window.show();
+            #[cfg(windows)]
+            crate::caption::watch(handle_bits(window.window_handle()), self.id);
         }
 
         fn on_window_bounds_changed(&self, window: Option<&mut Window>, _new_bounds: Option<&cef::Rect>) {
@@ -232,6 +234,8 @@ wrap_window_delegate! {
 
         fn on_window_destroyed(&self, _window: Option<&mut Window>) {
             WINDOWS.with(|w| w.borrow_mut().remove(&self.id));
+            #[cfg(windows)]
+            crate::caption::forget(self.id);
             crate::emit(Event::WindowCloseRequested(self.id));
         }
     }

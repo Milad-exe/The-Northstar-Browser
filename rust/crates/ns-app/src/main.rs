@@ -256,6 +256,21 @@ impl ns_engine::Host for Shellhost {
                     self.app.dismiss_popups(w, None);
                 }
             }
+            // The drag regions never see a press: the OS takes it as one on
+            // the window frame (window-manager.js). A right-click opens the
+            // chrome's own menu there; any press closes open popups.
+            Shell::CaptionMenu(id, x, y) => {
+                let Some(w) = self.window_of(id) else { return };
+                self.app.dismiss_popups(w, None);
+                if let Some(win) = self.app.windows.get(&w) {
+                    win.emit("chrome-context-menu", &[serde_json::json!({ "x": x, "y": y })]);
+                }
+            }
+            Shell::CaptionPress(id) => {
+                if let Some(w) = self.window_of(id) {
+                    self.app.dismiss_popups(w, None);
+                }
+            }
             Shell::Focus(id, true) => {
                 if let Some(w) = self.window_of(id) {
                     self.app.ext.links.last_focused = Some(w);

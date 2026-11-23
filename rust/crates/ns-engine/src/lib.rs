@@ -31,6 +31,8 @@
 //! never re-entered while it handles one (the guarantee an event loop gives).
 //! Every function here must be called on that thread.
 
+#[cfg(windows)]
+mod caption;
 mod cef_app;
 #[cfg(windows)]
 mod native;
@@ -43,6 +45,13 @@ mod views;
 mod watchdog;
 mod webpopup;
 
+#[cfg(windows)]
+pub use caption::caption_probe;
+/// Drag regions are the OS's only on Windows.
+#[cfg(not(windows))]
+pub fn caption_probe(_win: WinId, _x: f64, _y: f64, _right_click: bool) -> bool {
+    false
+}
 pub use popup::{close_popup, create_popup, popup_active, popup_handle, window_active};
 pub use webpopup::{page_popup_key, page_popups};
 
@@ -160,6 +169,11 @@ pub enum Event {
     WindowResized(WinId, f64, f64),
     WindowCloseRequested(WinId),
     WindowFocus(WinId, bool),
+    /// A right-click on the window's drag region, at this client point
+    /// (layout pixels): the OS's system menu was not shown.
+    CaptionMenu(WinId, f64, f64),
+    /// A press on the window's drag region (before any window drag).
+    CaptionPress(WinId),
     Created(ViewId),
     Title(ViewId, String),
     Url(ViewId, String),

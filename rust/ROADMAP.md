@@ -198,6 +198,7 @@ user benefit. Everything that Electron's main process did is Rust.
 - **Dormant containers**: the container GC (6 s after start) drops unnamed containers no tab uses whose jar holds no cookies, as removing a container in Settings does, and deletes the jar's folder (`engine/ns-c-<id>`) once the engine lets go of it (Electron cleared its storage). A folder still held, and the jar of a container removed in Settings, go at the next start, before the engine opens anything (`sweep_container_jars`).
 - **Camera and microphone in one request** get one doorhanger that names both ("use your camera and microphone", as permission-prompt.js): a remembered answer is stored for each, either one blocked refuses the pair, and both must be allowed for it to go through unasked.
 - **Web notifications show as the engine's own notification popups**: CEF runs Chromium's notification code, so `new Notification(...)` (once allowed) shows Chromium's notification card at the bottom-right of the screen, drawn by the browser process — not a Windows toast in the notification centre as in Electron. Chromium's bridge to Windows toasts needs its notification COM activator registered for the app id (`com.northstar.native`) to route a click back, which this build does not install, so the cards stay; clicking one is untested. Whether a site may notify is the shell's stored decision: Chromium remembers every permission it grants or denies (a site it remembers never asks again), so the shell gives every profile's engine settings each stored decision for notifications, location, camera and microphone (`ns_engine::set_site_permission`) at startup and on every change, and takes back answers that were for one page (Allow without Remember, a denial on the way out) once no page holds them, and at quit. After a crash such a one-page answer can stay remembered until that site's decision next changes.
+- **The title bar's drag regions** (`ns-engine/src/caption.rs`, Windows): the chrome's `-webkit-app-region: drag` areas hit-test as the window's caption, so a right-click there was the OS's (the system menu) and a press never reached the chrome. As Electron's `system-context-menu` and WM_NCLBUTTONDOWN hook: a right-click opens the chrome's own menu at that point (`chrome-context-menu`) and any press there first closes open popups. It is a thread mouse hook, not the window's procedure: the press goes to Chromium's child window over the chrome (`Chrome_RenderWidgetHostHWND`, which answers the hit test as caption too). Alt+Space still opens the system menu.
 - **Copy video frame / Copy image to the clipboard** is Windows-only for now (PNG plus a bitmap); other systems log that it is unsupported (E4).
 
 ## Main-process behaviour (decisions)
@@ -231,7 +232,8 @@ user benefit. Everything that Electron's main process did is Rust.
   with Chromium's occlusion tracking off (`CalculateNativeWinOcclusion`,
   `disable-backgrounding-occluded-windows`): a covered window used to stop
   painting, leaving shots stale or blank;
-  `NORTHSTAR_ENGINE_SWITCHES=a,b=c` adds engine switches for diagnosis (debug builds only).
+  `NORTHSTAR_ENGINE_SWITCHES=a,b=c` adds engine switches for diagnosis (debug builds only);
+  `NORTHSTAR_SMOKE_FROM=<step>` starts at a later step (for steps that stand alone).
 - Smoke steps wait for what they check, not for a fixed time: `wait_for`
   holds the next step until a condition holds (looked at every 100 ms, up to
   a generous deadline, after which the step's checks report what never
@@ -244,11 +246,13 @@ user benefit. Everything that Electron's main process did is Rust.
   overlay opens", which was checked 2.5 s after opening, long enough for
   another program taking the focus to dismiss the menu (correctly); it is
   now checked as it opens.
-- `NORTHSTAR_SMOKE_REAL_INPUT=1` adds steps 530–544, driven by real OS input
+- `NORTHSTAR_SMOKE_REAL_INPUT=1` adds steps 530–548, driven by real OS input
   (Win32 `SendInput`, so they move the user's own mouse and are off by
   default): a click on a page's native child window gives it the keyboard,
   a click into the omnibox and typing move it to the chrome and back, and
-  drags on the sidebar's edge and the split divider follow the pointer.
+  drags on the sidebar's edge and the split divider follow the pointer, and a
+  right-click on the title bar's drag region opens the chrome's menu (a click
+  there closes it).
   `NORTHSTAR_SMOKE_REAL_INPUT=only` runs just those steps (a few seconds
   of the mouse instead of a whole run). Results are read from app state and
   probes. Every input first checks that
@@ -261,5 +265,5 @@ user benefit. Everything that Electron's main process did is Rust.
   and the browser window takes it — the Views focus never saw the page take
   it, so it would not move it back itself); and the chrome no longer hears
   its own clicks as page clicks (it runs the same preload, and the echo
-  blurred the address bar it had just focused). All five pass.
+  blurred the address bar it had just focused). All seven pass.
 - `powershell -File package.ps1` — portable release in `rust/dist/Northstar` (the exe, the engine runtime, `resources/`), plus the updater's release assets (`Northstar-native-win-x64.zip` + `.sha256`).
