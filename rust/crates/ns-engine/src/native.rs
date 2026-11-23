@@ -111,7 +111,7 @@ pub(crate) fn apply(child: usize, parent: usize, bounds: Rect, radius: f64, visi
 /// in the z-order, so a real click on a page landed on the chrome and the
 /// page never had the mouse or the keyboard. Kept at the bottom, it still
 /// takes the clicks everywhere outside the page card.
-fn lower_chrome_input(parent: usize) {
+pub(crate) fn lower_chrome_input(parent: usize) {
     // SAFETY: walking and reordering the parent's own child windows.
     unsafe {
         let mut c = GetWindow(hwnd(parent), GW_CHILD).unwrap_or_default();
@@ -210,7 +210,8 @@ fn in_page(mut h: HWND) -> bool {
         if h.is_invalid() {
             return false;
         }
-        if class_of(h) == "CefBrowserWindow" {
+        let c = class_of(h);
+        if c == "CefBrowserWindow" || c == crate::osr::CLASS_NAME {
             return true;
         }
         // SAFETY: a window handle.

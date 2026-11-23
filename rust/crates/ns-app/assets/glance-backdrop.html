@@ -3,20 +3,23 @@
 <head>
   <meta charset="UTF-8">
   <title>Glance</title>
-  <!-- The dim layer behind a glance. The engine draws views opaque, so the
+  <!-- The dim layer behind a glance. Windowed views draw opaque, so the
        page behind is shown as a snapshot (features/reading.rs sends it in),
-       dimmed. A press anywhere on it dismisses the preview
+       dimmed; with off-screen pages (#see-through) the view is transparent
+       and the live page shows through the dim layer. A press anywhere on it dismisses the preview
        (window.glanceBar comes from glance-bar-preload.js). -->
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0d14; }
     #shot { position: absolute; display: none; user-select: none; -webkit-user-drag: none; }
     #dim { position: fixed; inset: 0; background: rgba(8, 10, 20, 0.5); }
+    html.see-through, html.see-through body { background: transparent; }
   </style>
 </head>
 <body>
   <img id="shot" alt="">
   <div id="dim"></div>
   <script>
+    if (location.hash === '#see-through') document.documentElement.classList.add('see-through');
     // { src, x, y, w, h }: the snapshot and where it sat, in this page's px.
     window.__glanceShot = (s) => {
       const img = document.getElementById('shot');

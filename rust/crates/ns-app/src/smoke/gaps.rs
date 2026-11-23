@@ -111,7 +111,8 @@ fn window_names(top: isize) -> (Vec<String>, Vec<String>) {
         let mut class = [0u16; 64];
         // SAFETY: a window handle and a buffer of the length passed.
         let n = unsafe { GetClassNameW(h, &mut class) };
-        if String::from_utf16_lossy(&class[..n.max(0) as usize]) == "CefBrowserWindow" {
+        // A native page's window, or an off-screen page's input window.
+        if matches!(String::from_utf16_lossy(&class[..n.max(0) as usize]).as_str(), "CefBrowserWindow" | "NorthstarOsrPage") {
             f.pages.push(text(h));
         }
         BOOL(1)
@@ -412,7 +413,7 @@ pub fn step(app: &mut App, _target: &Target, smoke: &mut Smoke, n: usize) -> Opt
             if let Some(x) = app.windows.get_mut(&w) {
                 x.remove_tab(TAB.with(Cell::get));
             }
-            schedule(app, super::real_input::FIRST, 300);
+            schedule(app, super::osr::FIRST, 300);
         }
         _ => return Some(1),
     }

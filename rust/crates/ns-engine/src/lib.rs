@@ -36,6 +36,8 @@ mod caption;
 mod cef_app;
 #[cfg(windows)]
 mod native;
+#[cfg(windows)]
+mod osr;
 mod info;
 mod page;
 mod scheme;
@@ -51,6 +53,41 @@ pub use caption::caption_probe;
 #[cfg(not(windows))]
 pub fn caption_probe(_win: WinId, _x: f64, _y: f64, _right_click: bool) -> bool {
     false
+}
+/// Whether page views render off-screen (see `Config::osr`).
+pub fn osr_enabled() -> bool {
+    #[cfg(windows)]
+    return osr::enabled();
+    #[cfg(not(windows))]
+    false
+}
+/// Off-screen frames presented, how many were shared textures, and the mean
+/// time to present one (µs); zeros when off.
+pub fn osr_stats() -> (u64, u64, f64) {
+    #[cfg(windows)]
+    return osr::stats();
+    #[cfg(not(windows))]
+    (0, 0, 0.0)
+}
+/// An off-screen page's input window (`None` for a native page view).
+pub fn osr_page_window(view: ViewId) -> Option<usize> {
+    #[cfg(windows)]
+    return osr::page_window(view);
+    #[cfg(not(windows))]
+    {
+        let _ = view;
+        None
+    }
+}
+/// Whether an off-screen page shows a `<select>` popup.
+pub fn osr_popup_shown(view: ViewId) -> bool {
+    #[cfg(windows)]
+    return osr::popup_shown(view);
+    #[cfg(not(windows))]
+    {
+        let _ = view;
+        false
+    }
 }
 pub use popup::{close_popup, create_popup, popup_active, popup_handle, window_active};
 pub use webpopup::{page_popup_key, page_popups};
@@ -267,11 +304,15 @@ pub struct Config {
     /// Chromium's sandbox, as CEF's bootstrap executable handed it to the
     /// process (Windows); null runs every process unsandboxed.
     pub sandbox_info: *mut std::ffi::c_void,
+    /// Page views render off-screen and are composited by the engine
+    /// (Windows): anti-aliased page corners. Off by default; the
+    /// `NORTHSTAR_OSR=1` environment variable turns it on too.
+    pub osr: bool,
 }
 
 impl Config {
     pub fn new(data_dir: PathBuf, assets: Assets, bridge: String) -> Config {
-        Config { data_dir, assets, bridge, switches: Vec::new(), user_agent_product: None, user_agent: None, request_filter: None, request_headers: Vec::new(), sandbox_info: std::ptr::null_mut() }
+        Config { data_dir, assets, bridge, switches: Vec::new(), user_agent_product: None, user_agent: None, request_filter: None, request_headers: Vec::new(), sandbox_info: std::ptr::null_mut(), osr: false }
     }
 }
 

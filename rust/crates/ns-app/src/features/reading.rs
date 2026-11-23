@@ -177,9 +177,10 @@ thread_local! {
     static GLANCE_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-/// The engine draws views opaque, so the backdrop cannot let the page show
+/// Windowed views draw opaque, so the backdrop cannot let the page show
 /// through: it shows a snapshot of the tab, dimmed, and appears once that
-/// snapshot is in (or without it, if the capture fails).
+/// snapshot is in (or without it, if the capture fails). With off-screen
+/// pages it is see-through over the live page (overlays.rs `#see-through`).
 fn show_backdrop(win: &crate::window::BrowserWindow) {
     let gen = GLANCE_GEN.with(|g| {
         g.set(g.get() + 1);
@@ -197,7 +198,8 @@ fn show_backdrop(win: &crate::window::BrowserWindow) {
         // Already stacked under the preview (raise_overlays); only shown now.
         ns_engine::set_visible(back_id, true);
     };
-    let Some(tab) = tab else {
+    // Off-screen pages: the backdrop is see-through, no snapshot needed.
+    let Some(tab) = tab.filter(|_| !ns_engine::osr_enabled()) else {
         reveal(Value::Null);
         return;
     };
