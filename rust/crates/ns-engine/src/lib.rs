@@ -35,6 +35,8 @@
 mod caption;
 mod cef_app;
 #[cfg(windows)]
+mod devtools;
+#[cfg(windows)]
 mod native;
 #[cfg(windows)]
 mod osr;

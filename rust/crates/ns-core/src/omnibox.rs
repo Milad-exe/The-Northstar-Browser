@@ -100,9 +100,11 @@ pub fn to_navigable_url(text: &str, engines: &[Engine], default_id: &str) -> Str
     if web::starts_with_ci(t, "http://") || web::starts_with_ci(t, "https://") || web::starts_with_ci(t, "northstar://") {
         return t.into();
     }
-    if ["file:", "about:", "data:", "blob:"].iter().any(|p| web::starts_with_ci(t, p)) {
+    if ["file:", "data:", "blob:"].iter().any(|p| web::starts_with_ci(t, p)) || t.eq_ignore_ascii_case("about:blank") {
         return t.into();
     }
+    // Any other about: page is the engine's own (about:version is its
+    // chrome://version), carrying its name: searched for, like chrome://.
     // A web page's source (Ctrl+U opens one).
     if web::starts_with_ci(t, "view-source:") && ["http://", "https://"].iter().any(|p| web::starts_with_ci(&t[12..], p)) {
         return t.into();
@@ -719,6 +721,10 @@ mod tests {
         assert_eq!(nav("?example.com"), "https://www.google.com/search?q=example.com");
         assert_eq!(nav("? two words"), "https://www.google.com/search?q=two%20words");
         assert_eq!(nav("?"), "");
+        // The engine's own pages are searched for, never opened.
+        assert_eq!(nav("about:blank"), "about:blank");
+        assert_eq!(nav("about:version"), "https://www.google.com/search?q=about%3Aversion");
+        assert!(nav("chrome://version").starts_with("https://www.google.com/search?q="));
     }
 
     #[test]

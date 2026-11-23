@@ -171,27 +171,43 @@ pub(crate) fn native_window_info(id: ViewId, info: &mut WindowInfo) {
     info.shared_texture_enabled = 0;
 }
 
+/// Give top-level window `to` the icons of browser window `from` (the
+/// app's; the engine's own windows would show Chromium's).
+#[cfg(windows)]
+pub(crate) fn copy_icon(from: usize, to: usize) {
+    use windows::Win32::{
+        Foundation::{HWND, LPARAM, WPARAM},
+        UI::WindowsAndMessaging::{SendMessageW, ICON_BIG, ICON_SMALL, ICON_SMALL2, WM_GETICON, WM_SETICON},
+    };
+    // SAFETY: window handles; the icons stay owned by `from`.
+    unsafe {
+        let get = |which: u32| SendMessageW(HWND(from as _), WM_GETICON, Some(WPARAM(which as usize)), Some(LPARAM(0))).0;
+        let big = get(ICON_BIG);
+        // A window given only one icon still shows it in its title bar
+        // (Windows scales it): without a small one set, the window class's
+        // (Chromium's, in the engine's own windows) would show there.
+        let small = [get(ICON_SMALL), get(ICON_SMALL2), big].into_iter().find(|i| *i != 0).unwrap_or(0);
+        for (which, icon) in [(ICON_BIG, big), (ICON_SMALL, small)] {
+            if icon != 0 {
+                SendMessageW(HWND(to as _), WM_SETICON, Some(WPARAM(which as usize)), Some(LPARAM(icon)));
+            }
+        }
+    }
+}
+
 /// A native popup's browser exists: remember its window, give it the app's
 /// icon (the opener's window's) and its title.
 #[cfg(windows)]
 pub(crate) fn native_created(id: ViewId, b: &Browser) {
     use windows::Win32::{
-        Foundation::{HWND, LPARAM, WPARAM},
-        UI::WindowsAndMessaging::{GetAncestor, SendMessageW, GA_ROOT, ICON_BIG, ICON_SMALL, WM_GETICON, WM_SETICON},
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{GetAncestor, GA_ROOT},
     };
     let Some(child) = crate::native::browser_hwnd(b) else { return };
-    // SAFETY: window handles; the icons stay owned by the opener's window.
+    // SAFETY: a window handle.
     let top = unsafe { GetAncestor(HWND(child as _), GA_ROOT) };
-    let opener = crate::views::window_of(root_of(id)).and_then(crate::views::native_handle);
-    unsafe {
-        if let Some(o) = opener {
-            for which in [ICON_BIG, ICON_SMALL] {
-                let icon = SendMessageW(HWND(o as _), WM_GETICON, Some(WPARAM(which as usize)), Some(LPARAM(0)));
-                if icon.0 != 0 {
-                    SendMessageW(top, WM_SETICON, Some(WPARAM(which as usize)), Some(LPARAM(icon.0)));
-                }
-            }
-        }
+    if let Some(o) = crate::views::window_of(root_of(id)).and_then(crate::views::native_handle) {
+        copy_icon(o, top.0 as usize);
     }
     let title = OPEN.with(|o| {
         let mut o = o.borrow_mut();
@@ -281,7 +297,7 @@ fn url_of(id: ViewId) -> Option<String> {
 }
 
 #[cfg(windows)]
-fn set_native_title(h: usize, title: &str) {
+pub(crate) fn set_native_title(h: usize, title: &str) {
     use windows::{core::HSTRING, Win32::{Foundation::HWND, UI::WindowsAndMessaging::SetWindowTextW}};
     // SAFETY: a window handle.
     let _ = unsafe { SetWindowTextW(HWND(h as _), &HSTRING::from(title)) };

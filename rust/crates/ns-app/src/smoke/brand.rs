@@ -163,6 +163,57 @@ fn tab_url(app: &App, w: u32) -> String {
     app.windows.get(&w).and_then(|x| x.tabs.get(&t)).and_then(|t| t.view.as_ref()).and_then(|v| v.url().ok()).unwrap_or_default()
 }
 
+fn devtools_windows() -> Vec<(isize, String, String)> {
+    windows_of_process().into_iter().filter(|w| w.2.starts_with("DevTools")).collect()
+}
+
+/// A window's class icons (big, small): its title bar and taskbar show them.
+fn class_icons(h: isize) -> (usize, usize) {
+    use windows::Win32::{
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{GetClassLongPtrW, GCLP_HICON, GCLP_HICONSM},
+    };
+    // SAFETY: a window handle of this process.
+    unsafe { (GetClassLongPtrW(HWND(h as _), GCLP_HICON), GetClassLongPtrW(HWND(h as _), GCLP_HICONSM)) }
+}
+
+fn post_close(h: isize) {
+    use windows::Win32::{
+        Foundation::{HWND, LPARAM, WPARAM},
+        UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE},
+    };
+    // SAFETY: a window handle of this process.
+    if let Err(e) = unsafe { PostMessageW(Some(HWND(h as _)), WM_CLOSE, WPARAM(0), LPARAM(0)) } {
+        println!("  closing a window failed: {e}");
+    }
+}
+
+fn page(app: &App, w: u32) -> Option<ns_engine::ViewId> {
+    let t = RUN.with(|r| r.borrow().tab);
+    app.windows.get(&w).and_then(|x| x.tabs.get(&t)).and_then(|t| t.view.as_ref()).map(|v| v.id())
+}
+
+/// No window title names Chromium, Chrome or CEF.
+fn unbranded(list: &[(isize, String, String)]) -> bool {
+    list.iter().all(|(_, _, title)| {
+        let t = title.to_lowercase();
+        !t.contains("chromium") && !t.contains("chrome") && !t.contains("cef")
+    })
+}
+
+/// Screenshots of new windows (with NORTHSTAR_SHOTS), title bar and all.
+fn save_windows(list: &[(isize, String, String)], name: &str) {
+    let Ok(dir) = std::env::var("NORTHSTAR_SHOTS") else { return };
+    for (k, (h, class, title)) in list.iter().enumerate() {
+        println!("  {name}: window {class:?} {title:?}");
+        let path = std::path::Path::new(&dir).join(format!("{name}-{k}.png"));
+        match crate::capture::window_png(windows::Win32::Foundation::HWND(*h as _), &path) {
+            Ok(()) => println!("  shot {}", path.display()),
+            Err(e) => println!("  shot {name} failed: {e}"),
+        }
+    }
+}
+
 const LEAVE_GUARD: &str = "window.onbeforeunload = (e) => { e.preventDefault(); e.returnValue = ''; }; document.querySelector('p').textContent = 'edited';";
 
 pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Option<i32> {
@@ -301,6 +352,60 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         // ── Sign-in requests ──
         781 => {
             report(app, smoke, "a sign-in request");
+            close(app, w);
+            open(app, w, "/")?;
+            schedule(app, 782, 2000);
+        }
+        // ── Windows the engine makes for us: DevTools and page popups ──
+        782 => {
+            remember_windows();
+            if let Some(v) = page(app, w) {
+                ns_engine::dev_tools(v);
+            }
+            schedule(app, 783, 3000);
+        }
+        783 => {
+            let dev = devtools_windows();
+            save_windows(&dev, "783-devtools");
+            smoke.check("DevTools opens in a window of Northstar's own", dev.len() == 1 && dev[0].1 == "NorthstarDevTools", format!("{dev:?}"));
+            smoke.check("no engine window names another product", unbranded(&dev), format!("{dev:?}"));
+            let ok = dev.first().is_some_and(|d| class_icons(d.0) != (0, 0));
+            smoke.check("the DevTools window carries the app's icon", ok, format!("{:?}", dev.first().map(|d| class_icons(d.0))));
+            // Closed with its close box, as a user would.
+            if let Some(d) = dev.first() {
+                post_close(d.0);
+            }
+            schedule(app, 787, 1500);
+        }
+        787 => {
+            smoke.check("DevTools closes from its own window", devtools_windows().is_empty(), format!("{:?}", devtools_windows()));
+            if let Some(v) = page(app, w) {
+                ns_engine::dev_tools(v);
+            }
+            schedule(app, 788, 2500);
+        }
+        788 => {
+            if let Some(v) = page(app, w) {
+                ns_engine::close_dev_tools(v);
+            }
+            schedule(app, 789, 1500);
+        }
+        789 => {
+            smoke.check("DevTools closed from the page takes its window", devtools_windows().is_empty(), format!("{:?}", devtools_windows()));
+            remember_windows();
+            let base = RUN.with(|r| r.borrow().base.clone());
+            eval(app, w, &format!("window.open('{base}/?popup', 'p', 'width=520,height=420')"));
+            schedule(app, 784, 2500);
+        }
+        784 => {
+            let fresh = new_windows(app);
+            save_windows(&fresh, "784-popup");
+            smoke.check("a page popup's window names no other product", !fresh.is_empty() && unbranded(&fresh), format!("{fresh:?}"));
+            // The engine's own pages (chrome://version and the like) carry
+            // its name: the address bar never opens one (it searches for the
+            // text instead), and pages cannot link to them.
+            let typed: Vec<String> = ["chrome://version", "chrome://settings", "about:version"].iter().map(|u| app.resolve_target(u).0).collect();
+            smoke.check("the engine's own pages cannot be opened from the address bar", typed.iter().all(|u| !u.starts_with("chrome://") && !u.starts_with("about:version")), format!("{typed:?}"));
             close(app, w);
             schedule(app, next, 300);
         }

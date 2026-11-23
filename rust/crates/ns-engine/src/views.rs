@@ -1451,7 +1451,12 @@ pub fn print(id: ViewId) {
 }
 
 pub fn dev_tools(id: ViewId) {
-    if let Some(h) = browser_of(id).and_then(|b| b.host()) {
+    let Some(b) = browser_of(id) else { return };
+    // In a window of the app's own (devtools.rs), not Chromium's frame.
+    #[cfg(windows)]
+    crate::devtools::show(&b);
+    #[cfg(not(windows))]
+    if let Some(h) = b.host() {
         h.show_dev_tools(Some(&WindowInfo::default()), None, None, None);
     }
 }
