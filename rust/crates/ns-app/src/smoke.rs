@@ -285,11 +285,13 @@ pub fn seed_profile(data_dir: &std::path::Path) {
             " chrome.action.setTitle({ title: 'Seed live' }); chrome.action.setBadgeText({ tabId: sender.tab.id, text: 'T' }); }",
             " if (m === 'panel') { chrome.sidePanel.setOptions({ path: 'panel2.html' }); chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }); }",
             " if (String(m).startsWith('devtools:')) chrome.action.setTitle({ title: m });",
+            " if (m === 'tall') chrome.action.setPopup({ popup: 'tall.html' });",
             " });"
         ),
     );
     let _ = std::fs::write(ext.join("devtools.html"), "<!doctype html><script src='devtools.js'></script>");
     let _ = std::fs::write(ext.join("devtools.js"), "chrome.devtools.panels.create('Seed', '', 'panel.html', () => chrome.runtime.sendMessage('devtools:' + chrome.devtools.inspectedWindow.tabId));");
+    let _ = std::fs::write(ext.join("tall.html"), "<!doctype html><title>Tall popup</title><body style='width:300px;height:560px;margin:0'>Tall</body>");
     let _ = std::fs::write(ext.join("panel2.html"), "<!doctype html><title>Seed panel two</title><body>Set at run time</body>");
     let _ = std::fs::write(ext.join("panel.html"), "<!doctype html><title>Seed panel</title><body style=\"font: 14px sans-serif; padding: 12px\">Smoke seed side panel</body>");
     let reg = json!([{"id": null, "name": "Smoke Seed", "version": "1.0", "description": "", "path": ext.to_string_lossy(), "enabled": true}]);

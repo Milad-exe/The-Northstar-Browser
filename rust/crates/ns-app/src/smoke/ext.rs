@@ -28,6 +28,7 @@ struct Run {
     ext_tab: u32,
     store: u32,
     tries: u32,
+    bounds: Option<crate::window::Bounds>,
     id: String,
 }
 
@@ -64,6 +65,12 @@ fn from_tab(app: &mut App, target: &Target, w: u32, i: u32, channel: &str, args:
 
 fn store_url(app: &App, w: u32, i: u32) -> String {
     app.windows.get(&w).and_then(|x| x.tabs.get(&i)).and_then(|t| t.view.as_ref()).and_then(|v| v.url().ok()).unwrap_or_default()
+}
+
+/// The open action popup: its bounds and page.
+fn popup(app: &App, w: u32) -> Option<(crate::window::Bounds, String)> {
+    let o = app.windows.get(&w)?.overlays.get(crate::features::extensions::POPUP)?;
+    Some((o.bounds, o.view.url().unwrap_or_default()))
 }
 
 fn side_url(app: &App, w: u32) -> String {
@@ -124,6 +131,38 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let url = side_url(app, w);
             smoke.check("and shows the page the extension set with setOptions", url.ends_with("/panel2.html"), &url);
             layout::side_panel::close(app, w);
+            // A popup the extension sets at run time, taller than a short window.
+            if let Some(win) = app.windows.get(&w) {
+                let b = win.window.screen_bounds();
+                RUN.with(|r| r.borrow_mut().bounds = b);
+                if let Some(b) = b {
+                    win.window.set_screen_bounds(b.x, b.y, b.w, 420.0);
+                }
+            }
+            seed(app, w, "tall");
+            wait_for(app, smoke, 615, 10_000, move |app, _| live(app, w)["popup"].as_str().is_some_and(|p| p.ends_with("/tall.html")));
+        }
+        615 => {
+            let id = RUN.with(|r| r.borrow().id.clone());
+            let cw = app.windows.get(&w).map(|x| x.content_size().0).unwrap_or(0.0);
+            let anchor = json!({"x": cw - 140.0, "y": 8, "width": 28, "height": 28});
+            let opened = call(app, target, w, "crx-msg-remote", vec![json!("_self"), json!("browserAction.activate"), json!({"extensionId": id, "anchorRect": anchor})]);
+            smoke.check("the popup an extension sets at run time opens", opened == json!(true), &opened);
+            wait_for(app, smoke, 616, 10_000, move |app, _| popup(app, w).is_some_and(|(b, _)| b.h >= 500.0));
+        }
+        616 => {
+            let (cw, ch) = app.windows.get(&w).map(|x| x.content_size()).unwrap_or_default();
+            let p = popup(app, w);
+            super::shot(app, w, "61-extension-popup-tall");
+            smoke.check(
+                "a popup taller than the window keeps its size, inside the window's width",
+                p.as_ref().is_some_and(|(b, url)| url.ends_with("/tall.html") && b.h >= 560.0 && b.y + b.h > ch && b.x >= 0.0 && b.x + b.w <= cw),
+                format!("{p:?} in {cw}x{ch}"),
+            );
+            call(app, target, w, "extensions-close-action-popup", vec![]);
+            if let (Some(win), Some(b)) = (app.windows.get(&w), RUN.with(|r| r.borrow().bounds)) {
+                win.window.set_screen_bounds(b.x, b.y, b.w, b.h);
+            }
             let id = RUN.with(|r| r.borrow().id.clone());
             let n = app.create_tab(w, "about:blank", TabOpts { active: false, ..Default::default() })?;
             if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&n)).and_then(|t| t.view.as_ref()) {

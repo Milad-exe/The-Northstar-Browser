@@ -153,7 +153,7 @@ fn open_popup(app: &mut App, w: u32, id: &str, anchor: &Value) -> bool {
         .and_then(|t| t.profile.clone().or_else(|| app.space_profile.as_ref().and_then(|f| f(&t.workspace))));
     let n = |k: &str| anchor[k].as_f64().unwrap_or(0.0);
     let a = Anchor { left: n("x"), right: n("x") + n("width"), top: n("y"), bottom: n("y") + n("height") };
-    let (cw, ch) = win.content_size();
+    let (cw, ch) = popup_room(win);
     // Laid out at the largest size first, then fitted to the page (on load).
     let b = panel_bounds(cw, ch, Some(a), POPUP_MAX.0, POPUP_MAX.1, false);
     let key = ViewKey::Overlay(w, POPUP.into());
@@ -174,10 +174,20 @@ pub fn close_popup(app: &mut App, w: u32) -> bool {
     app.windows.get_mut(&w).and_then(|x| x.overlays.remove(POPUP)).is_some()
 }
 
+/// The height a popup may use: the window's, or down to the bottom of the
+/// screen when that is lower — the popup is a window of its own, so (as in
+/// Chrome) a short browser window does not cut a tall popup short.
+fn popup_room(win: &crate::window::BrowserWindow) -> (f64, f64) {
+    let (cw, ch) = win.content_size();
+    let (ox, oy) = win.window.origin();
+    let screen = ns_engine::work_areas().into_iter().find(|a| ox >= a.x && ox < a.x + a.w && oy >= a.y && oy < a.y + a.h);
+    (cw, screen.map(|a| ch.max(a.y + a.h - oy)).unwrap_or(ch))
+}
+
 /// Size the popup to its page and show it under its button.
 fn fit_popup(app: &mut App, w: u32, size: &Value) {
     let Some(win) = app.windows.get_mut(&w) else { return };
-    let (cw, ch) = win.content_size();
+    let (cw, ch) = popup_room(win);
     let Some(o) = win.overlays.get_mut(POPUP) else { return };
     let dim = |i: usize, max: f64| size[i].as_f64().unwrap_or(max).clamp(POPUP_MIN, max);
     let (pw, ph) = (dim(0, POPUP_MAX.0), dim(1, POPUP_MAX.1));
