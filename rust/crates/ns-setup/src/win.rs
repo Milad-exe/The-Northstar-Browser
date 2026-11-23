@@ -1,6 +1,6 @@
 //! Installing on Windows: files, the uninstaller, the Start menu shortcut,
-//! the "Apps & features" entry and the browser's registration — all under
-//! the current user.
+//! the "Apps & features" entry and the browser's registration — under the
+//! current user, or (`--all-users`) the machine.
 
 use std::{
     fs,
@@ -15,12 +15,15 @@ use windows::{
         System::{
             Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED},
             Registry::{
-                RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegDeleteTreeW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE,
+                RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegDeleteTreeW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WRITE,
                 REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
             },
         },
         UI::{
-            Shell::{FOLDERID_Desktop, FOLDERID_Programs, IShellLinkW, SHChangeNotify, SHGetKnownFolderPath, ShellLink, KF_FLAG_DEFAULT, SHCNE_ASSOCCHANGED, SHCNF_IDLIST},
+            Shell::{
+                FOLDERID_CommonPrograms, FOLDERID_Desktop, FOLDERID_ProgramFiles, FOLDERID_Programs, FOLDERID_PublicDesktop, IShellLinkW, SHChangeNotify, SHGetKnownFolderPath,
+                ShellLink, KF_FLAG_DEFAULT, SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
+            },
             WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK},
         },
     },
@@ -55,9 +58,21 @@ fn message_box(text: &str) {
     unsafe { MessageBoxW(Some(HWND::default()), &HSTRING::from(text), &HSTRING::from(format!("{APP} Setup")), MB_OK | MB_ICONERROR) };
 }
 
-/// Where the app goes: `--dir`, else `%LOCALAPPDATA%\Programs\Northstar`.
+/// Where the app goes: `--dir`, else `%LOCALAPPDATA%\Programs\Northstar`
+/// (for every user, `Program Files\Northstar`).
 fn install_dir(o: &Opts) -> Option<PathBuf> {
-    o.dir.clone().or_else(|| std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Programs").join(APP)))
+    o.dir.clone().or_else(|| {
+        if o.all_users {
+            known_folder(&FOLDERID_ProgramFiles).map(|d| d.join(APP))
+        } else {
+            std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Programs").join(APP))
+        }
+    })
+}
+
+/// `dir` is inside Program Files (an install for every user).
+pub fn in_program_files(dir: &Path) -> bool {
+    known_folder(&FOLDERID_ProgramFiles).is_some_and(|pf| dir.to_string_lossy().to_lowercase().starts_with(&format!("{}\\", pf.to_string_lossy().to_lowercase())))
 }
 
 fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
@@ -70,22 +85,32 @@ fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
     }
 }
 
-/// The Start menu's Programs folder (`--shortcuts` for tests).
+/// The Start menu's Programs folder, every user's for `--all-users`
+/// (`--shortcuts` for tests).
 fn shortcut_dir(o: &Opts) -> Option<PathBuf> {
-    o.shortcuts.clone().or_else(|| known_folder(&FOLDERID_Programs))
+    o.shortcuts.clone().or_else(|| known_folder(if o.all_users { &FOLDERID_CommonPrograms } else { &FOLDERID_Programs }))
 }
 
 /// The desktop (`--desktop`; with only `--shortcuts`, a folder inside it, so
 /// a test never touches the real desktop).
 fn desktop_dir(o: &Opts) -> Option<PathBuf> {
-    o.desktop.clone().or_else(|| o.shortcuts.as_ref().map(|s| s.join("Desktop"))).or_else(|| known_folder(&FOLDERID_Desktop))
+    o.desktop.clone().or_else(|| o.shortcuts.as_ref().map(|s| s.join("Desktop"))).or_else(|| known_folder(if o.all_users { &FOLDERID_PublicDesktop } else { &FOLDERID_Desktop }))
 }
 
-// ── Registry (HKCU, or HKCU\<--reg-root> for tests) ─────────────────────────
+// ── Registry (HKCU or HKLM, or HKCU\<--reg-root> for tests) ─────────────────
 
 struct Reg<'a>(&'a Opts);
 
 impl Reg<'_> {
+    /// A test's root is always under the user: a test never writes HKLM.
+    fn hive(&self) -> HKEY {
+        if self.0.all_users && self.0.reg_root.is_none() {
+            HKEY_LOCAL_MACHINE
+        } else {
+            HKEY_CURRENT_USER
+        }
+    }
+
     fn path(&self, key: &str) -> String {
         match &self.0.reg_root {
             Some(root) => format!(r"{root}\{key}"),
@@ -96,7 +121,7 @@ impl Reg<'_> {
     fn open(&self, key: &str) -> Result<HKEY, String> {
         let mut h = HKEY::default();
         // SAFETY: valid key path; the handle is closed by the caller.
-        let r = unsafe { RegCreateKeyExW(HKEY_CURRENT_USER, &HSTRING::from(self.path(key)), None, PCWSTR::null(), REG_OPTION_NON_VOLATILE, KEY_WRITE, None, &mut h, None) };
+        let r = unsafe { RegCreateKeyExW(self.hive(), &HSTRING::from(self.path(key)), None, PCWSTR::null(), REG_OPTION_NON_VOLATILE, KEY_WRITE, None, &mut h, None) };
         if r.is_err() {
             return Err(format!("registry {key}: {r:?}"));
         }
@@ -138,14 +163,14 @@ impl Reg<'_> {
     /// Remove a key and everything under it (absent is fine).
     fn remove(&self, key: &str) {
         unsafe {
-            let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(self.path(key)));
-            let _ = windows::Win32::System::Registry::RegDeleteKeyW(HKEY_CURRENT_USER, &HSTRING::from(self.path(key)));
+            let _ = RegDeleteTreeW(self.hive(), &HSTRING::from(self.path(key)));
+            let _ = windows::Win32::System::Registry::RegDeleteKeyW(self.hive(), &HSTRING::from(self.path(key)));
         }
     }
 
     fn remove_value(&self, key: &str, name: &str) {
         unsafe {
-            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(self.path(key)), &HSTRING::from(name));
+            let _ = RegDeleteKeyValueW(self.hive(), &HSTRING::from(self.path(key)), &HSTRING::from(name));
         }
     }
 }
@@ -190,6 +215,7 @@ fn unregister(o: &Opts) {
 fn add_uninstall_entry(o: &Opts, dir: &Path) -> Result<(), String> {
     let reg = Reg(o);
     let un = dir.join(UNINSTALLER);
+    let un = if o.all_users { format!("{} --all-users", quoted(&un)) } else { quoted(&un) };
     let size_kb = folder_size(dir) / 1024;
     reg.strings(
         UNINSTALL_KEY,
@@ -199,8 +225,8 @@ fn add_uninstall_entry(o: &Opts, dir: &Path) -> Result<(), String> {
             ("Publisher", APP),
             ("InstallLocation", &dir.display().to_string()),
             ("DisplayIcon", &format!("{},0", dir.join(EXE).display())),
-            ("UninstallString", &quoted(&un)),
-            ("QuietUninstallString", &format!("{} --silent", quoted(&un))),
+            ("UninstallString", &un),
+            ("QuietUninstallString", &format!("{un} --silent")),
         ],
     )?;
     reg.dword(UNINSTALL_KEY, "NoModify", 1)?;
@@ -317,16 +343,119 @@ pub fn uninstall(o: &Opts, delete_profile: bool) -> Result<PathBuf, String> {
         }
     }
     if delete_profile {
-        if let Some(profile) = std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("Northstar Native")) {
-            if let Err(e) = fs::remove_dir_all(&profile) {
-                eprintln!("setup: {}: {e}", profile.display());
-            }
-        }
+        remove_profile();
     }
     if !runs_from(&dir) {
         let _ = fs::remove_dir_all(&dir);
     }
     Ok(dir)
+}
+
+/// The user's browsing data.
+fn remove_profile() {
+    if let Some(profile) = std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("Northstar Native")) {
+        if let Err(e) = fs::remove_dir_all(&profile) {
+            eprintln!("setup: {}: {e}", profile.display());
+        }
+    }
+}
+
+/// The desktop shortcut on the user's own desktop (where the setup window
+/// puts it for an install for every user, which it makes unelevated).
+fn own_desktop(o: &Opts) -> Opts {
+    Opts { all_users: false, ..o.clone() }
+}
+
+fn remove_own_desktop_shortcut(o: &Opts) {
+    if let Some(lnk) = desktop_dir(&own_desktop(o)).map(|d| d.join(format!("{APP}.lnk"))).filter(|l| l.exists()) {
+        if let Err(e) = fs::remove_file(&lnk) {
+            eprintln!("setup: {}: {e}", lnk.display());
+        }
+    }
+}
+
+// ── Administrator rights (an install for every user) ────────────────────────
+
+fn is_elevated() -> bool {
+    use windows::Win32::{
+        Foundation::CloseHandle,
+        Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY},
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
+    };
+    // SAFETY: this process's own token, closed after one query.
+    unsafe {
+        let mut token = Default::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
+            return false;
+        }
+        let mut e = TOKEN_ELEVATION::default();
+        let mut len = 0;
+        let ok = GetTokenInformation(token, TokenElevation, Some(&mut e as *mut _ as _), std::mem::size_of::<TOKEN_ELEVATION>() as u32, &mut len).is_ok();
+        let _ = CloseHandle(token);
+        ok && e.TokenIsElevated != 0
+    }
+}
+
+/// `o` is a machine-wide install this process lacks the rights for (a test,
+/// with its own registry root, never is).
+fn needs_elevation(o: &Opts) -> bool {
+    o.all_users && o.reg_root.is_none() && !is_elevated()
+}
+
+/// The silent, machine-wide command line for this program's elevated copy.
+fn elevated_args(o: &Opts, uninstall: bool) -> String {
+    let mut a = vec!["--silent".to_string(), "--all-users".into()];
+    if uninstall {
+        a.push("--uninstall".into());
+    }
+    if let Some(d) = &o.dir {
+        a.extend(["--dir".into(), quoted(d)]);
+    }
+    if let Some(d) = &o.shortcuts {
+        a.extend(["--shortcuts".into(), quoted(d)]);
+    }
+    a.join(" ")
+}
+
+/// Run this program again with administrator rights (Windows asks the
+/// user) and wait for it: its exit code, or Err when the rights were not
+/// given.
+fn run_elevated(args: &str) -> Result<u32, String> {
+    use windows::Win32::{
+        Foundation::{CloseHandle, WAIT_OBJECT_0},
+        System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE},
+        UI::{
+            Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW},
+            WindowsAndMessaging::SW_HIDE,
+        },
+    };
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let file = HSTRING::from(me.as_os_str());
+    let params = HSTRING::from(args);
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        lpVerb: windows::core::w!("runas"),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(params.as_ptr()),
+        nShow: SW_HIDE.0,
+        ..Default::default()
+    };
+    // SAFETY: the strings outlive the call; the process handle is closed.
+    unsafe {
+        ShellExecuteExW(&mut info).map_err(|e| format!("Administrator rights were not given ({e})."))?;
+        if info.hProcess.is_invalid() {
+            return Err("The installer did not start.".into());
+        }
+        let waited = WaitForSingleObject(info.hProcess, INFINITE);
+        let mut code = 1;
+        let got = GetExitCodeProcess(info.hProcess, &mut code);
+        let _ = CloseHandle(info.hProcess);
+        if waited != WAIT_OBJECT_0 || got.is_err() {
+            return Err("Lost track of the installer.".into());
+        }
+        Ok(code)
+    }
 }
 
 fn runs_from(dir: &Path) -> bool {
@@ -340,7 +469,11 @@ fn remove_later(dir: &Path) {
     }
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let script = format!("ping 127.0.0.1 -n 3 > nul & rmdir /s /q {}", quoted(dir));
+    // Until the uninstaller can be deleted (this program and, after an
+    // elevated uninstall, the window that started it have exited), for up
+    // to two minutes.
+    let un = quoted(&dir.join(UNINSTALLER));
+    let script = format!("for /l %i in (1,1,120) do @(del /q {un} 2>nul & if not exist {un} (rmdir /s /q {} & exit) else ping 127.0.0.1 -n 2 > nul)", quoted(dir));
     // Started outside the folder: a folder that is some process's working
     // directory cannot be removed. Passed as written: cmd does not read the
     // escaped quotes Rust would put around an argument holding quotes.
@@ -366,6 +499,12 @@ fn open_window() -> Option<Ui> {
 
 pub fn run_install(o: &Opts) -> i32 {
     let Ok(me) = std::env::current_exe() else { return 1 };
+    if o.silent && needs_elevation(o) {
+        return run_elevated(&elevated_args(o, false)).map(|c| c as i32).unwrap_or_else(|e| {
+            eprintln!("setup: {e}");
+            1
+        });
+    }
     if o.silent {
         return match install(o, &me, &mut |_, _| {}) {
             Ok(dir) => {
@@ -383,21 +522,44 @@ pub fn run_install(o: &Opts) -> i32 {
         };
     }
     let Some(ui) = open_window() else { return 1 };
-    let start = Page::new(format!("Install {APP}"), "Northstar is installed for your account only, in your user folder. No administrator rights are needed.").buttons(&["Install", "Cancel"]);
-    if ui.ask(start).button != Some(0) {
-        ui.close();
-        return 2;
-    }
-    ui.show(Page::new(format!("Installing {APP}…"), "Unpacking the browser and its engine.").progress(Progress::Bar));
-    // The bar moves in half-percent steps; every write would flood the window.
-    let mut last = u64::MAX;
-    let result = install(o, &me, &mut |done, total| {
-        let step = if total == 0 { 0 } else { done * 200 / total };
-        if step != last {
-            last = step;
-            ui.progress(done, total);
+    let mut o = o.clone();
+    let result = loop {
+        let start = Page::new(format!("Install {APP}"), "Northstar is installed for your account only, in your user folder; no administrator rights are needed. Installed for all users, it goes into Program Files and Windows asks for an administrator's permission.")
+            .check("Install for all users of this computer", o.all_users)
+            .buttons(&["Install", "Cancel"]);
+        let a = ui.ask(start);
+        if a.button != Some(0) {
+            ui.close();
+            return 2;
         }
-    });
+        o.all_users = a.checks.first() == Some(&true);
+        if !needs_elevation(&o) {
+            ui.show(Page::new(format!("Installing {APP}…"), "Unpacking the browser and its engine.").progress(Progress::Bar));
+            // The bar moves in half-percent steps; every write would flood the window.
+            let mut last = u64::MAX;
+            break install(&o, &me, &mut |done, total| {
+                let step = if total == 0 { 0 } else { done * 200 / total };
+                if step != last {
+                    last = step;
+                    ui.progress(done, total);
+                }
+            });
+        }
+        // The elevated copy installs silently; the desktop shortcut below
+        // is then made here, on the user's own desktop.
+        ui.show(Page::new(format!("Installing {APP} for all users…"), "Unpacking the browser and its engine.").progress(Progress::Busy));
+        match run_elevated(&elevated_args(&o, false)) {
+            Ok(0) => {
+                let dir = install_dir(&o).ok_or_else(|| "No folder to install into.".to_string());
+                o = own_desktop(&o);
+                break dir;
+            }
+            Ok(code) => break Err(format!("The installer stopped with code {code}.")),
+            // Refused at the prompt: back to the choice.
+            Err(e) => eprintln!("setup: {e}"),
+        }
+    };
+    let o = &o;
     let code = match result {
         Ok(dir) => {
             let done = Page::new(format!("{APP} is installed"), "You'll find it in the Start menu.").check("Launch Northstar", true).check("Create a desktop shortcut", false).buttons(&["Finish"]);
@@ -430,6 +592,12 @@ pub fn run_install(o: &Opts) -> i32 {
 }
 
 pub fn run_uninstall(o: &Opts) -> i32 {
+    if o.silent && needs_elevation(o) {
+        return run_elevated(&elevated_args(o, true)).map(|c| c as i32).unwrap_or_else(|e| {
+            eprintln!("setup: {e}");
+            1
+        });
+    }
     if o.silent {
         return match uninstall(o, false) {
             Ok(dir) => {
@@ -453,7 +621,24 @@ pub fn run_uninstall(o: &Opts) -> i32 {
     }
     let delete_profile = a.checks.first() == Some(&true);
     ui.show(Page::new(format!("Removing {APP}…"), "").progress(Progress::Busy));
-    let (code, page, dir) = match uninstall(o, delete_profile) {
+    // For every user, an elevated copy removes it; the user's own browsing
+    // data and desktop shortcut are removed here, as the user.
+    let removed = if needs_elevation(o) {
+        match run_elevated(&elevated_args(o, true)) {
+            Ok(0) => {
+                remove_own_desktop_shortcut(o);
+                if delete_profile {
+                    remove_profile();
+                }
+                install_dir(o).ok_or_else(|| "No install folder.".to_string())
+            }
+            Ok(code) => Err(format!("The uninstaller stopped with code {code}.")),
+            Err(e) => Err(e),
+        }
+    } else {
+        uninstall(o, delete_profile)
+    };
+    let (code, page, dir) = match removed {
         Ok(dir) => {
             let kept = if delete_profile { "Your browsing data was deleted too." } else { "Your browsing data stays in your user folder, should you install it again." };
             (0, Page::new(format!("{APP} has been removed"), kept), Some(dir))
@@ -501,6 +686,51 @@ mod tests {
             let props: IPropertyStore = link.cast().unwrap();
             props.GetValue(&PKEY_AppUserModel_ID).unwrap().to_string()
         }
+    }
+
+    /// For every user, with the test flags: no elevation is asked for (a test
+    /// root is under HKCU, the folders are temporary), and the uninstaller
+    /// entry remembers the scope.
+    #[test]
+    fn installs_for_all_users_under_test_roots() {
+        let base = std::env::temp_dir().join(format!("ns-setup-all-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let root = format!(r"Software\NorthstarSetupTestAll-{}", std::process::id());
+        let o = Opts { silent: true, all_users: true, dir: Some(base.join("Northstar")), reg_root: Some(root.clone()), shortcuts: Some(base.join("Start")), ..Default::default() };
+        assert!(!needs_elevation(&o), "a test never asks for rights");
+        assert_eq!(needs_elevation(&Opts { reg_root: None, ..o.clone() }), !is_elevated());
+        let args = elevated_args(&o, true);
+        assert!(args.starts_with("--silent --all-users --uninstall --dir \"") && args.ends_with("Start\""), "{args}");
+        let mut z = std::io::Cursor::new(Vec::new());
+        {
+            use std::io::Write;
+            let mut w = zip::ZipWriter::new(&mut z);
+            w.start_file("northstar.exe", zip::write::SimpleFileOptions::default()).unwrap();
+            w.write_all(b"exe").unwrap();
+            w.finish().unwrap();
+        }
+        let setup = base.join("setup.exe");
+        fs::write(&setup, payload::bundle(b"PROGRAM", &z.into_inner())).unwrap();
+        let dir = install(&o, &setup, &mut |_, _| {}).unwrap();
+        assert!(base.join("Start").join("Northstar.lnk").is_file());
+        assert!(read_value(&root, UNINSTALL_KEY, "UninstallString").unwrap().ends_with("uninstall.exe\" --all-users"));
+        assert!(read_value(&root, UNINSTALL_KEY, "QuietUninstallString").unwrap().ends_with("--all-users --silent"));
+        uninstall(&o, false).unwrap();
+        assert!(!dir.exists() && read_value(&root, UNINSTALL_KEY, "DisplayName").is_none());
+        unsafe {
+            let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(root.as_str()));
+            let _ = windows::Win32::System::Registry::RegDeleteKeyW(HKEY_CURRENT_USER, &HSTRING::from(root.as_str()));
+        }
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn program_files_means_all_users() {
+        let pf = known_folder(&FOLDERID_ProgramFiles).unwrap();
+        assert!(in_program_files(&pf.join("Northstar")));
+        assert!(!in_program_files(&std::env::temp_dir().join("Northstar")));
+        assert!(!in_program_files(&PathBuf::from(format!("{}Extra", pf.display())).join("Northstar")));
     }
 
     /// The whole round trip into a temporary folder, with the registry under

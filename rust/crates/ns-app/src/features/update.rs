@@ -108,13 +108,31 @@ fn hex(bytes: &[u8]) -> String {
 
 // ── Install location ─────────────────────────────────────────────────────────
 
-/// Where the running app lives, if it can replace itself there.
+/// Where the running app lives, if it can replace itself there. An install
+/// for every user (Program Files) is not the user's to write: the update is
+/// then offered as a link to the release, whose installer asks for rights.
 pub fn install_dir() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("NORTHSTAR_UPDATE_DIR") {
         return Some(PathBuf::from(d));
     }
     let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
-    dir.join("resources").join("renderer").is_dir().then_some(dir)
+    (dir.join("resources").join("renderer").is_dir() && writable(&dir)).then_some(dir)
+}
+
+fn writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".write-test-{}", std::process::id()));
+    match fs::write(&probe, b"") {
+        Ok(()) => {
+            if let Err(e) = fs::remove_file(&probe) {
+                log::warn!("update: {}: {e}", probe.display());
+            }
+            true
+        }
+        Err(e) => {
+            log::info!("update: {} is not writable ({e}): updates link to the release", dir.display());
+            false
+        }
+    }
 }
 
 fn can_install() -> bool {
