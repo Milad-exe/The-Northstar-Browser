@@ -103,7 +103,7 @@ fn backdrop_pixel(app: &App, w: u32, i: u32) -> Result<(i32, i32, i32), String> 
 
 pub fn step(app: &mut App, _target: &Target, smoke: &mut Smoke, n: usize) -> Option<i32> {
     let w = *app.windows.keys().next()?;
-    let next = super::real_input::FIRST;
+    let next = super::brand::FIRST;
     match n {
         720 => {
             if !ns_engine::osr_enabled() {
