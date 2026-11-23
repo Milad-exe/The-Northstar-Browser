@@ -1,7 +1,8 @@
 //! Smoke steps for extensions while they run: the toolbar shows the badge
 //! and title the seed extension sets (for the page's tab, and its global
 //! ones elsewhere), the side panel follows what it sets, and its DevTools
-//! page runs in DevTools; an extension's sign-in flow returns its redirect.
+//! page runs in DevTools; an extension's sign-in flow returns its redirect;
+//! the store's own buttons reach the browser, and only from the store.
 
 use std::cell::RefCell;
 
@@ -11,6 +12,7 @@ use super::{call, schedule, wait_for, Smoke};
 use crate::{
     app::{App, TabOpts, Target},
     features::layout,
+    ipc::{Call, Kind, ViewKey},
 };
 
 pub const FIRST: usize = 600;
@@ -23,6 +25,7 @@ const PAGE: &str = "<!doctype html><title>Smoke extension page</title><script>wi
 struct Run {
     tab: u32,
     ext_tab: u32,
+    store: u32,
     id: String,
 }
 
@@ -49,6 +52,16 @@ fn seed(app: &App, w: u32, msg: &str) {
 fn live(app: &App, w: u32) -> Value {
     let id = RUN.with(|r| r.borrow().id.clone());
     crate::features::extensions::live::state_for(app, w, &id).unwrap_or_default()
+}
+
+/// An IPC call from tab `i`'s page (untrusted, as a web page's is).
+fn from_tab(app: &mut App, target: &Target, w: u32, i: u32, channel: &str, args: Vec<Value>) -> Result<Value, String> {
+    let c = Call { from: ViewKey::Tab(w, i), kind: Kind::Invoke, channel: channel.into(), args, trusted: false };
+    crate::handlers::route(app, target, &c)
+}
+
+fn store_url(app: &App, w: u32, i: u32) -> String {
+    app.windows.get(&w).and_then(|x| x.tabs.get(&i)).and_then(|t| t.view.as_ref()).and_then(|v| v.url().ok()).unwrap_or_default()
 }
 
 fn side_url(app: &App, w: u32) -> String {
@@ -146,6 +159,31 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let id = RUN.with(|r| r.borrow().id.clone());
             let r = super::probe_value(smoke, "auth").cloned().unwrap_or_default();
             smoke.check("launchWebAuthFlow hands back the redirect address", r == json!(format!("https://{id}.chromiumapp.org/done?code=42")), &r);
+            // The store's own buttons: only the store may ask.
+            let t = RUN.with(|r| r.borrow().tab);
+            let refused = from_tab(app, target, w, t, "webstore:status", vec![json!(id)]);
+            smoke.check("a page that is not the store cannot use the store's channels", refused.is_err(), format!("{refused:?}"));
+            let store = app.create_tab(w, "https://chromewebstore.google.com/category/extensions", TabOpts { active: false, ..Default::default() })?;
+            RUN.with(|r| r.borrow_mut().store = store);
+            wait_for(app, smoke, 609, 15_000, move |app, _| store_url(app, w, store).starts_with("https://chromewebstore.google.com/"));
+        }
+        609 => {
+            let (id, store) = RUN.with(|r| (r.borrow().id.clone(), r.borrow().store));
+            let mine = from_tab(app, target, w, store, "webstore:status", vec![json!(id)]);
+            let other = from_tab(app, target, w, store, "webstore:status", vec![json!("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]);
+            smoke.check("the store sees which extensions are added", mine == Ok(json!("enabled")) && other == Ok(json!("installable")), format!("{mine:?} {other:?}"));
+            let again = from_tab(app, target, w, store, "webstore:begin-install", vec![json!({"id": id, "manifest": "{}"})]);
+            smoke.check("its Add button does not add one twice", again.as_ref().is_ok_and(|v| v["ok"] == false), format!("{again:?}"));
+            super::probe_tab(app, w, store, "store-api", "[location.origin, String(chrome.webstorePrivate && chrome.webstorePrivate.beginInstallWithManifest3).includes('begin-install')]");
+            schedule(app, 610, 1500);
+        }
+        610 => {
+            let p = super::probe_value(smoke, "store-api").cloned().unwrap_or_default();
+            if p[0] == json!("https://chromewebstore.google.com") {
+                smoke.check("the store page gets the browser's install calls", p[1] == json!(true), &p);
+            } else {
+                println!("  (store page not reachable; its page script was not checked: {p})");
+            }
             schedule(app, super::real_input::FIRST, 300);
             return None;
         }

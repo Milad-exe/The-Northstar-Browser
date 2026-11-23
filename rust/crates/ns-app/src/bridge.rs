@@ -138,5 +138,7 @@ pub fn script(preload: &str) -> String {
     if preload.is_empty() {
         return SHIM.to_string();
     }
-    format!("{SHIM}\n;\n{}", wrap(preload))
+    // A web tab's page may be the extension store (the script checks).
+    let store = if preload == "preload.js" { crate::features::extensions::STORE_SCRIPT } else { "" };
+    format!("{SHIM}\n;\n{}\n;\n{store}", wrap(preload))
 }

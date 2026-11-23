@@ -19,9 +19,11 @@
 pub mod crx;
 mod com;
 pub mod live;
+mod store;
 mod toolbar;
 
 pub use toolbar::{after_event, POPUP};
+pub use store::PAGE_SCRIPT as STORE_SCRIPT;
 
 pub use com::startup_switches;
 pub use com::unpacked_id as unpacked_id_pub;
@@ -411,6 +413,9 @@ pub fn route(app: &mut App, _target: &Target, call: &Call) -> Option<Reply> {
     if let Some(r) = toolbar::route(app, call) {
         return Some(r);
     }
+    if let Some(r) = store::route(app, call) {
+        return Some(r);
+    }
     if !call.channel.starts_with("extensions-") {
         return None;
     }
@@ -467,17 +472,23 @@ pub fn route(app: &mut App, _target: &Target, call: &Call) -> Option<Reply> {
             let Some(id) = store_id(call.str(0)) else {
                 return Some(Ok(json!({"ok": false, "error": "That is not an extension id or store link."})));
             };
-            // Downloads in the background; the call is answered when it lands.
-            let op = app.next_seq();
-            let (proxy, into, url) = (app.proxy.clone(), owned_dir(app), store_download_url(&id));
-            std::thread::spawn(move || {
-                let r = install_from_store(&url, &id, &into);
-                post(&proxy, UserEvent::Feature("extensions", "store".into(), json!({"op": op, "result": r.map(|p| p.to_string_lossy().into_owned())})));
-            });
-            return Some(crate::ipc::deferred(op));
+            return Some(crate::ipc::deferred(start_store_install(app, id)));
         }
         _ => return None,
     }))
+}
+
+/// Download and install store extension `id` in the background; the
+/// returned op is answered (`{ok, id, name}` or `{ok: false, error}`) when
+/// it lands.
+fn start_store_install(app: &mut App, id: String) -> u64 {
+    let op = app.next_seq();
+    let (proxy, into, url) = (app.proxy.clone(), owned_dir(app), store_download_url(&id));
+    std::thread::spawn(move || {
+        let r = install_from_store(&url, &id, &into);
+        post(&proxy, UserEvent::Feature("extensions", "store".into(), json!({"op": op, "result": r.map(|p| p.to_string_lossy().into_owned())})));
+    });
+    op
 }
 
 fn install_from_store(url: &str, id: &str, into: &Path) -> Result<PathBuf, String> {

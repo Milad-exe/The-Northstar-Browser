@@ -23,6 +23,8 @@ const PUBLIC: &[&str] = &[
     "extensions-close-action-popup", "extensions-popup-size", "cosmetic-filter-state",
     // An extension's action state, read in its hidden page (features/extensions/live.rs).
     "extensions-live-state", "ext:devtools.tabIdSync",
+    // The store's own buttons; store.rs answers only a tab showing the store.
+    "webstore:version", "webstore:status", "webstore:begin-install", "webstore:get-all", "webstore:set-enabled", "webstore:uninstall",
 ];
 
 pub fn route(app: &mut App, target: &Target, call: &Call) -> Reply {
