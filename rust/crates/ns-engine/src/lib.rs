@@ -40,6 +40,12 @@ mod devtools;
 mod native;
 #[cfg(windows)]
 mod osr;
+#[cfg(windows)]
+mod osr_drag;
+#[cfg(windows)]
+mod osr_ime;
+#[cfg(windows)]
+mod osr_touch;
 mod info;
 mod page;
 mod scheme;
@@ -90,6 +96,14 @@ pub fn osr_popup_shown(view: ViewId) -> bool {
         let _ = view;
         false
     }
+}
+/// Off-screen pages' drag and drop, touch and IME, driven without real
+/// input (the smoke run's checks).
+#[cfg(windows)]
+pub mod osr_input {
+    pub use crate::osr_drag::{last_drag_out, offer_drop, set_probe as set_drag_probe};
+    pub use crate::osr_ime::reconversion;
+    pub use crate::osr_touch::{post_touch, TouchPhase};
 }
 pub use popup::{close_popup, create_popup, popup_active, popup_handle, window_active};
 pub use webpopup::{page_popup_key, page_popups};
