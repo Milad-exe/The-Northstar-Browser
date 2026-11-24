@@ -147,9 +147,35 @@ passes on Windows:
    the process ends with a breakpoint), and a windowless browser closed
    from inside its own `on_after_created` is torn down on the spot (crash):
    it is closed from a posted task.
-   **Not done in this mode:** screen readers do not see the page (CEF's OSR
-   accessibility tree, `CefAccessibilityHandler`, is not bridged to UI
-   Automation); drag and drop to or from other windows (tabs, other apps,
+   **Screen readers** reach the page through its input window
+   (`ns-engine/src/osr_a11y.rs`, after CEF's cefclient sample): the first
+   `WM_GETOBJECT` for `OBJID_CLIENT` switches the browser's accessibility on
+   (`SetAccessibilityState`, tree-only for a windowless browser), the
+   `CefAccessibilityHandler` updates (Chromium's `AXTreeUpdate`s and
+   location changes) are kept as a tree per page, and the window answers
+   with MSAA `IAccessible` objects (UI Automation reads them through its
+   MSAA proxy): roles, names, values (a link's is its URL), descriptions,
+   states (focusable/focused, checked, expanded, read-only, disabled, …),
+   on-screen boxes (Chromium's boxes are device pixels, offset by their
+   container less its scroll), hit testing, navigation, the focus, iframes
+   (a frame's tree hangs under its iframe), and the default action (a click
+   at the node's centre). Ignored nodes give way to their children and a
+   control's own content (a field's text, a button's label, text runs) is
+   left out, as Chromium's platform trees do. Changes are announced with
+   `NotifyWinEvent` (focus, name, value, state, reorder). The objects are
+   free-threaded (a lock around the trees, never held while calling out).
+   Smoke 850–855 read a fixture page with a UI Automation client. Not done:
+   MSAA has no heading or landmark roles (a heading is a grouping whose
+   description says its level; landmarks are groupings) — IAccessible2 or
+   a native UI Automation provider would carry them, and text ranges
+   (caret, selection, reading by word/line: IAccessibleText / the UIA Text
+   pattern) are not served, so a screen reader reads a field's value but
+   cannot follow its caret; no document-load or live-region events;
+   `accSelect` (focus/select by a client) and setting a value are not
+   implemented (CEF has no call to run an accessibility action, so only
+   the click is possible, and only on what is scrolled into view); no real
+   screen reader (NVDA, Narrator) was run.
+   **Not done in this mode:** drag and drop to or from other windows (tabs, other apps,
    files dropped in) would need OLE `DoDragDrop` / `IDropTarget`; touch and
    pen arrive only as the mouse Windows makes of them; IME reconversion and
    per-clause underlines. **Shared textures are off by default**: this
@@ -219,7 +245,7 @@ user benefit. Everything that Electron's main process did is Rust.
 
 ## Known gaps (engine-bound)
 
-- **Page card corners are clipped, not anti-aliased** (Engine: CEF, item 2) by default: Windows clips each page's window to a rounded region, a pixel mask, so the arc's edge is stepped; Windows only so far. The glance backdrop is a snapshot, so a page that animates behind it holds still while the glance is open. **Opt-in fix: off-screen pages** (`NORTHSTAR_OSR=1`, same item): anti-aliased corners and a see-through glance backdrop over the live page; not the default because screen readers do not see off-screen pages, drags stay within the page, and the GPU shared-texture path is untested (frames go through system memory).
+- **Page card corners are clipped, not anti-aliased** (Engine: CEF, item 2) by default: Windows clips each page's window to a rounded region, a pixel mask, so the arc's edge is stepped; Windows only so far. The glance backdrop is a snapshot, so a page that animates behind it holds still while the glance is open. **Opt-in fix: off-screen pages** (`NORTHSTAR_OSR=1`, same item): anti-aliased corners and a see-through glance backdrop over the live page; not the default because screen readers get a thinner tree there (MSAA from CEF's accessibility updates: no heading roles or text ranges, see item 2), drags stay within the page, and the GPU shared-texture path is untested (frames go through system memory).
 - **Extension installs and switches apply on the next launch**: the engine loads extensions at startup (`--load-extension`) and has no call that loads, enables or disables one at run time (`CefRequestContext`'s extension calls went with the Alloy runtime; `chrome.management.setEnabled` needs the `management` permission in the caller; `chrome://extensions`, whose `developerPrivate` API could, is not loadable in our views), so a notice says so when one changes. **A removal goes at once**: the extension's own page (`features/extensions/live.rs`) runs `chrome.management.uninstallSelf`, which any extension may call; its scripts, workers and pages stop without a restart (and its stored data goes, as in Chrome).
 - **The extension toolbar** is native (`features/extensions/toolbar.rs`, `assets/browser-action.js` standing in for electron-chrome-extensions' `<browser-action-list>`): action buttons, pinning, the puzzle panel, and popups — the extension's own page, with its APIs, on the active tab's profile, in a popup window sized to its content (as tall as the screen allows below a short window), closed by a click away. **What an extension sets while it runs** (`chrome.action.setBadgeText` / `setBadgeBackgroundColor` / `setTitle` / `setPopup`, globally or per tab) is read back by a hidden view per extension with an action on its own `manifest.json` — an extension page with its APIs that runs none of its code — polling the getters every 1.5 s and reporting changes over IPC (`live.rs`). Per-tab values need the extension's tab ids: Chromium numbers tabs in the order it creates browsers, as the engine numbers its browsers, so they differ by a constant the hidden page reads from its own id (`chrome.tabs.getCurrent`, `ns_engine::browser_id`); `chrome.tabs.query` lists nothing here (no browser windows of Chrome's kind). Not possible: **icons set with `setIcon`** (the API has no getter; the button keeps the manifest icon) and **`chrome.action.onClicked`** for an action without a popup: Chromium dispatches it only from its own toolbar or the `_execute_action` shortcut in its own browser windows, and `chrome.action.openPopup` fails with "Could not find an active browser window" — the click is logged and does nothing (unless the extension asked for its side panel on a click).
 - **The extension store's own "Add" button** works: on `chromewebstore.google.com` a page script (`assets/page/webstore.js`, ported from electron-chrome-web-store's preload) answers `chrome.webstorePrivate` and `chrome.management` from the browser (`features/extensions/store.rs`) — the engine's own `webstorePrivate` would need Chrome's install prompt and windows. Add asks first (naming what the extension may do), then installs through Settings' store download, applying at the next start; only a tab showing the store may use those channels; the store's buttons say Northstar.
@@ -400,6 +426,14 @@ What the numbers say, and what was done:
   opening and closing on a choice, and the see-through glance backdrop
   (they are skipped in the default mode). `cargo run -p ns-engine --example
   osr` checks the corner and prints frame timings.
+- Steps 850–855 (off-screen mode only) read a fixture page as a screen
+  reader would: a UI Automation client on its own thread
+  (`ElementFromHandle` on the page's input window) finds the heading, link,
+  button and labelled field with their roles, names and value and the
+  button's box on screen; a WinEvent hook hears the focus move to the field
+  and resolves it (`AccessibleObjectFromEvent`); the client sees the field
+  focused and presses the button by its default action.
+  `NORTHSTAR_OSR=1` with `NORTHSTAR_SMOKE_FROM=850` runs them alone.
 - `NORTHSTAR_SMOKE_REAL_INPUT=1` adds steps 530–548, driven by real OS input
   (Win32 `SendInput`, so they move the user's own mouse and are off by
   default): a click on a page's native child window gives it the keyboard,

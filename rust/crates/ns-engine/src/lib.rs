@@ -40,6 +40,8 @@ mod devtools;
 mod native;
 #[cfg(windows)]
 mod osr;
+#[cfg(windows)]
+mod osr_a11y;
 mod info;
 mod page;
 mod scheme;

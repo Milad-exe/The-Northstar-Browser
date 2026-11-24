@@ -1349,6 +1349,7 @@ dependencies = [
  "serde_json",
  "url",
  "windows",
+ "windows-core",
 ]
 
 [[package]]
