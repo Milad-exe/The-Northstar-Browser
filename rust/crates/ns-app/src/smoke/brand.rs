@@ -49,6 +49,7 @@ struct Run {
     tab: u32,
     other: u32,
     before: Vec<isize>,
+    theme: Value,
 }
 
 thread_local! {
@@ -268,6 +269,16 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             smoke.check("prompt() shows its default text", d["value"] == json!("x"), &d);
             report(app, smoke, "prompt()");
             shot(app, w, "767-prompt");
+            // The card in a light theme too (the surface follows the theme).
+            let theme = app.state.get("theme");
+            RUN.with(|r| r.borrow_mut().theme = theme);
+            super::call(app, target, w, "settings-set", vec![json!("theme"), json!("fog")]);
+            schedule(app, 790, 1200);
+        }
+        790 => {
+            shot(app, w, "767-prompt-light");
+            let theme = RUN.with(|r| r.borrow().theme.clone());
+            super::call(app, target, w, "settings-set", vec![json!("theme"), theme]);
             answer(app, target, w, true, Some("typed"));
             result_until(app, smoke, w, 768, "prompt typed");
         }
