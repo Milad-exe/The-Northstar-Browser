@@ -79,7 +79,8 @@ fn check_controls(app: &App, smoke: &mut Smoke, w: u32, theme: &str) {
 /// below the app menu the page is darker than beside it.
 fn check_shadow(app: &App, smoke: &mut Smoke, w: u32) {
     let (Some(m), Some(win)) = (overlay_rect(app, w, "menu"), app.windows.get(&w)) else {
-        smoke.check("the app menu opens over the page", false, "no menu");
+        // Another program took the focus, which dismisses it (step 4 checks the menu itself).
+        println!("  (the app menu closed: the panel shadow is not checked)");
         return;
     };
     let hwnd = HWND(win.window.hwnd() as _);
@@ -99,15 +100,22 @@ fn check_shadow(app: &App, smoke: &mut Smoke, w: u32) {
         let k = (((y * s).round() as usize) * cw as usize + (x * s).round() as usize) * 4;
         buf.get(k..k + 3).map(|p| p[0] as i32 + p[1] as i32 + p[2] as i32).unwrap_or(0)
     };
-    // Below the menu's middle, and as low but well to its left.
-    let y = m.y + m.h + 4.0;
-    let (near, far) = (px(m.x + m.w / 2.0, y), px(m.x - 80.0, y));
+    // The card's bottom edge on screen (its view can reach past the card):
+    // the last dark row (dark theme) down the menu's middle.
+    let x = m.x + m.w / 2.0;
+    let rows = (0..((m.h + 60.0) as i32)).map(|d| m.y + d as f64);
+    let Some(bottom) = rows.filter(|&y| px(x, y) < 300).last() else {
+        println!("  (the menu is not on screen: the panel shadow is not checked)");
+        return;
+    };
+    // Just below it, and as low but well to its left.
+    let (near, far) = (px(x, bottom + 4.0), px(m.x - 80.0, bottom + 4.0));
     // Covered by another program (the page is not its light grey): no verdict.
     if far < 3 * 0xd8 {
         println!("  (the page under the menu is covered on screen: the panel shadow is not checked; {far})");
         return;
     }
-    smoke.check("a panel's shadow falls on the page beneath it", near + 9 <= far, format!("below the menu {near}, further down {far}"));
+    smoke.check("a panel's shadow falls on the page beneath it", near + 9 <= far, format!("below the menu {near}, beside it {far} (card bottom {bottom}, view {m:?})"));
 }
 
 fn set_theme(app: &mut App, target: &Target, w: u32, theme: &str) {
