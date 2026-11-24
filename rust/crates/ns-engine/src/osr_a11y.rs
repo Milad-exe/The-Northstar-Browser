@@ -119,6 +119,7 @@ struct Ax {
     /// Node → the id it has in `NotifyWinEvent` (negated) and `get_accChild`.
     uids: HashMap<Ref, i32>,
     refs: HashMap<i32, Ref>,
+    last_uid: i32,
 }
 
 fn int(v: &Json) -> Option<i64> {
@@ -167,7 +168,8 @@ impl Ax {
         if let Some(&u) = self.uids.get(&r) {
             return u;
         }
-        let u = self.uids.len() as i32 + 1;
+        self.last_uid += 1;
+        let u = self.last_uid;
         self.uids.insert(r, u);
         self.refs.insert(u, r);
         u
@@ -299,6 +301,8 @@ impl Ax {
     /// Drop tree `t` and the frames under it.
     fn drop_tree(&mut self, t: u32) {
         self.trees.remove(&t);
+        self.uids.retain(|r, _| r.0 != t);
+        self.refs.retain(|_, r| r.0 != t);
         let under: Vec<u32> = self.trees.iter().filter(|(_, x)| x.parent == Some(t)).map(|(&k, _)| k).collect();
         for u in under {
             self.drop_tree(u);
@@ -314,6 +318,9 @@ impl Ax {
             }
             if let Some(n) = tree.nodes.remove(&id) {
                 stack.extend(n.children);
+                if let Some(u) = self.uids.remove(&(r.0, id)) {
+                    self.refs.remove(&u);
+                }
             }
         }
     }
@@ -371,7 +378,10 @@ impl Ax {
             if let Some(f) = int(&td["focus_id"]) {
                 tree.focus = (f > 0).then_some(f as i32);
             }
-            if parent.is_none() {
+            // A frame whose tree data names no parent is still a frame if
+            // an iframe shows it.
+            let hosted = self.trees.values().any(|x| x.nodes.values().any(|n| n.child_tree == Some(t)));
+            if parent.is_none() && !hosted {
                 if let Some(old) = self.root_tree.filter(|&o| o != t) {
                     self.drop_tree(old);
                 }
