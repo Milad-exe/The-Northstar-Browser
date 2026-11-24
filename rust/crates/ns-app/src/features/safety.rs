@@ -126,7 +126,7 @@ pub fn host_of(url: &str) -> String {
     }
 }
 
-fn web_origin(url: &str) -> Option<String> {
+pub(super) fn web_origin(url: &str) -> Option<String> {
     let u = url::Url::parse(url).ok()?;
     matches!(u.scheme(), "http" | "https").then(|| u.origin().ascii_serialization())
 }
@@ -171,7 +171,7 @@ pub fn shown_url(url: &str) -> Option<String> {
 
 // ── Tab helpers ──────────────────────────────────────────────────────────────
 
-fn tab_private(app: &App, w: u32, i: u32) -> bool {
+pub(super) fn tab_private(app: &App, w: u32, i: u32) -> bool {
     app.windows.get(&w).map(|x| x.private || x.tabs.get(&i).map(|t| t.private).unwrap_or(false)).unwrap_or(true)
 }
 

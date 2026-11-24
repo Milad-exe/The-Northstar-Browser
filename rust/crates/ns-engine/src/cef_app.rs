@@ -198,6 +198,13 @@ wrap_app! {
             if !browser {
                 return;
             }
+            // Sign-in requests come to the request handler's
+            // GetAuthCredentials only with this switch: without it CEF's
+            // Chrome runtime hands them to Chromium's own login prompt
+            // (ChromeContentBrowserClientCef::CreateLoginDelegate), which
+            // shows its "Sign in" window or, with no browser window of
+            // Chromium's to anchor to, nothing at all.
+            cl.append_switch(Some(&CefString::from("disable-chrome-login-prompt")));
             for (k, v) in SWITCHES.get().map(Vec::as_slice).unwrap_or(&[]) {
                 match v {
                     Some(v) => cl.append_switch_with_value(Some(&CefString::from(k.as_str())), Some(&CefString::from(v.as_str()))),

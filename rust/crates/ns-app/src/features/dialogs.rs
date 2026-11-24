@@ -1,7 +1,7 @@
-//! A page's alert / confirm / prompt and the leave-page question, as
-//! Northstar's own card at the top of the page (assets/js-dialog.html).
-//! The engine would otherwise show Chromium's dialog for the leave-page
-//! question and drop the others silently.
+//! A page's alert / confirm / prompt, the leave-page question and a site's
+//! or proxy's sign-in request (HTTP Basic/Digest), as Northstar's own card
+//! at the top of the page (assets/js-dialog.html). The engine would
+//! otherwise show Chromium's dialog or "Sign in" window, or drop them.
 //!
 //! Dialogs are tab-modal: each waits on its tab, and shows while that tab
 //! is the one on screen. After every event the card is matched to the active
@@ -29,6 +29,8 @@ struct Pending {
     w: u32,
     i: u32,
     id: u64,
+    /// A sign-in request (answered with ns_engine::auth_answer).
+    auth: bool,
     data: Value,
 }
 
@@ -54,18 +56,23 @@ fn asker(origin: &str) -> String {
     super::safety::host_of(origin)
 }
 
-pub fn on_event(_app: &mut App, ev: &UserEvent) {
+pub fn on_event(app: &mut App, ev: &UserEvent) {
     let UserEvent::Feature("dialogs", kind, d) = ev else { return };
     match kind.as_str() {
         "open" => {
             let (w, i, id) = (d["w"].as_u64().unwrap_or(0) as u32, d["i"].as_u64().unwrap_or(0) as u32, d["id"].as_u64().unwrap_or(0));
-            let data = json!({
-                "kind": d["kind"],
-                "host": asker(d["origin"].as_str().unwrap_or_default()),
-                "message": d["message"],
-                "value": d["default"],
-            });
-            PENDING.with(|p| p.borrow_mut().push(Pending { w, i, id, data }));
+            let auth = d["kind"] == "signin";
+            let data = if auth {
+                signin_data(app, w, i, d)
+            } else {
+                json!({
+                    "kind": d["kind"],
+                    "host": asker(d["origin"].as_str().unwrap_or_default()),
+                    "message": d["message"],
+                    "value": d["default"],
+                })
+            };
+            PENDING.with(|p| p.borrow_mut().push(Pending { w, i, id, auth, data }));
         }
         "closed" => {
             let id = d["id"].as_u64().unwrap_or(0);
@@ -75,11 +82,51 @@ pub fn on_event(_app: &mut App, ev: &UserEvent) {
     }
 }
 
-/// Answer the dialog shown in window `w`.
-fn answer(w: u32, ok: bool, text: Option<&str>) {
+/// What the sign-in card shows: who asks (the site's origin, or the proxy
+/// by name), the realm as plain text, whether the connection is private,
+/// and a saved login for the site — never in a private tab, nor for a proxy.
+fn signin_data(app: &mut App, w: u32, i: u32, d: &Value) -> Value {
+    let proxy = d["proxy"].as_bool().unwrap_or(false);
+    let origin = d["origin"].as_str().unwrap_or_default();
+    let host = d["host"].as_str().unwrap_or_default();
+    let port = d["port"].as_i64().unwrap_or(0);
+    let site = super::safety::web_origin(origin);
+    let who = match (&site, proxy) {
+        (Some(o), false) => o.clone(),
+        _ if port > 0 => format!("{host}:{port}"),
+        _ => host.to_string(),
+    };
+    let saved = match &site {
+        Some(o) if !proxy && !super::safety::tab_private(app, w, i) => app.state.store.passwords.get_for_origin(o).into_iter().next(),
+        _ => None,
+    };
+    json!({
+        "kind": "signin",
+        "host": who,
+        "proxy": proxy,
+        "realm": d["realm"],
+        "secure": !proxy && origin.starts_with("https:"),
+        "username": saved.as_ref().map(|c| c.username.clone()).unwrap_or_default(),
+        "password": saved.map(|c| c.password).unwrap_or_default(),
+    })
+}
+
+/// Answer the dialog shown in window `w`: `text` is a prompt's text or a
+/// sign-in's username, `password` a sign-in's password.
+fn answer(w: u32, ok: bool, text: Option<&str>, password: Option<&str>) {
     let Some(id) = SHOWN.with(|s| s.borrow().get(&w).map(|x| x.0)) else { return };
-    PENDING.with(|p| p.borrow_mut().retain(|x| x.id != id));
-    if !ns_engine::dialog_answer(id, ok, text) {
+    let auth = PENDING.with(|p| {
+        let mut p = p.borrow_mut();
+        let auth = p.iter().any(|x| x.id == id && x.auth);
+        p.retain(|x| x.id != id);
+        auth
+    });
+    let answered = if auth {
+        ns_engine::auth_answer(id, ok.then(|| (text.unwrap_or_default(), password.unwrap_or_default())))
+    } else {
+        ns_engine::dialog_answer(id, ok, text)
+    };
+    if !answered {
         log::debug!("dialogs: {id} was already gone");
     }
 }
@@ -94,7 +141,8 @@ pub fn route(app: &mut App, call: &Call) -> Option<Reply> {
     }
     let ok = call.args.first().and_then(Value::as_bool).unwrap_or(false);
     let text = call.args.get(1).and_then(Value::as_str);
-    answer(*w, ok, text);
+    let password = call.args.get(2).and_then(Value::as_str);
+    answer(*w, ok, text, password);
     after_event(app);
     Some(Ok(Value::Null))
 }
@@ -102,7 +150,7 @@ pub fn route(app: &mut App, call: &Call) -> Option<Reply> {
 /// Show the active tab's oldest waiting dialog in each window, or none.
 pub fn after_event(app: &mut App) {
     // Dialogs of tabs that are gone: the engine answered them as it closed
-    // the page (ns_engine drop_dialogs).
+    // the page (ns_engine drop_dialogs, drop_auths).
     PENDING.with(|p| p.borrow_mut().retain(|d| app.windows.get(&d.w).is_some_and(|x| x.tabs.contains_key(&d.i))));
     let mut wins: Vec<u32> = app.windows.keys().copied().collect();
     wins.extend(SHOWN.with(|s| s.borrow().keys().copied().collect::<Vec<_>>()));

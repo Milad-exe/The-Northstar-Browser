@@ -12,6 +12,7 @@ use crate::{
     ipc::{Call, Kind, ViewKey},
 };
 
+mod auth;
 mod behaviour;
 mod brand;
 mod notify;
@@ -1062,6 +1063,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         n @ osr::FIRST..=osr::LAST => return osr::step(app, target, smoke, n),
         n @ brand::FIRST..=brand::LAST => return brand::step(app, target, smoke, n),
         n @ notify::FIRST..=notify::LAST => return notify::step(app, target, smoke, n),
+        n @ auth::FIRST..=auth::LAST => return auth::step(app, target, smoke, n),
         n @ real_input::FIRST..=real_input::LAST => return real_input::step(app, target, smoke, n),
         n if n >= safety::FIRST => return safety::step(app, target, smoke, n),
         _ => return Some(1),
