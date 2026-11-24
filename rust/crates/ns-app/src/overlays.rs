@@ -138,14 +138,33 @@ pub fn glance_layout(page: Bounds) -> (Bounds, Bounds) {
     (bar, card)
 }
 
-/// Stacking rank: the glance trio sits lowest (backdrop, page, header), every
-/// popup above it, so a menu opened over a glance is not buried.
+/// Overlays that are see-through views in the page layer rather than popup
+/// windows: with off-screen pages (the engine composites them, with alpha)
+/// the split divider and pane handles, the drop sheet and the glance
+/// backdrop lie over the live pages as in the Electron build. Windowed
+/// pages draw opaque, so there they keep their windowed design.
+pub fn see_through(name: &str) -> bool {
+    ns_engine::osr_enabled() && (name == GLANCE_BACKDROP || name == crate::features::layout::drag::SHEET || crate::features::layout::split::CONTROLS.contains(&name))
+}
+
+/// Overlays that live in the page layer (stacked among the page views, under
+/// every popup): the glance backdrop always, the split furniture when it is
+/// see-through.
+pub fn in_page_layer(name: &str) -> bool {
+    name == GLANCE_BACKDROP || see_through(name)
+}
+
+/// Stacking rank: the split furniture over its panes, then the glance trio
+/// (backdrop, page, header), every popup above them, so a menu opened over a
+/// glance is not buried.
 pub fn stack_rank(name: &str) -> u8 {
     match name {
-        GLANCE_BACKDROP => 0,
-        GLANCE => 1,
-        GLANCE_BAR => 2,
-        _ => 3,
+        n if crate::features::layout::split::CONTROLS.contains(&n) => 0,
+        crate::features::layout::drag::SHEET => 1,
+        GLANCE_BACKDROP => 2,
+        GLANCE => 3,
+        GLANCE_BAR => 4,
+        _ => 5,
     }
 }
 
@@ -220,7 +239,7 @@ impl App {
         let b = Bounds { x: 0.0, y: 0.0, w: 10.0, h: 10.0 };
         // Pages composited by the engine (off-screen) let the backdrop be
         // see-through: the live page shows under its dim layer.
-        let url = if name == GLANCE_BACKDROP && ns_engine::osr_enabled() { format!("{}#see-through", assets::url(page)) } else { assets::url(page) };
+        let url = if name == GLANCE_BACKDROP && see_through(name) { format!("{}#see-through", assets::url(page)) } else { assets::url(page) };
         let built = Self::build_overlay(self, w, &key, &url, b, preload);
         match built {
             Ok(view) => {

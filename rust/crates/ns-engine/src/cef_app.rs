@@ -256,7 +256,7 @@ pub(crate) fn run(config: Config, make_host: impl FnOnce() -> Box<dyn Host>) -> 
     let _ = std::fs::create_dir_all(&root);
     let _ = SHARED.set(Shared { data_dir: config.data_dir.clone(), assets: config.assets.clone(), bridge: config.bridge.clone(), request_filter: config.request_filter.clone(), request_headers: config.request_headers.clone() });
     #[cfg(windows)]
-    crate::osr::enable(config.osr || std::env::var("NORTHSTAR_OSR").is_ok_and(|v| v == "1"));
+    crate::osr::enable(crate::osr::choose(config.osr, std::env::var("NORTHSTAR_OSR").ok().as_deref()));
     let settings = Settings {
         windowless_rendering_enabled: crate::osr_enabled() as i32,
         no_sandbox: sandbox.is_null() as i32,

@@ -149,7 +149,8 @@ impl WebView {
         let glance = matches!(b.key, ViewKey::Overlay(_, n) if n == crate::overlays::GLANCE);
         // The glance trio stacks over the page it floats on: backdrop, then
         // the card (both in the page layer, raised above the tab), then its bar.
-        let page_layer = b.page || matches!(b.key, ViewKey::Overlay(_, n) if n == crate::overlays::GLANCE_BACKDROP);
+        // See-through furniture (off-screen pages) sits there too.
+        let page_layer = b.page || matches!(b.key, ViewKey::Overlay(_, n) if crate::overlays::in_page_layer(n));
         let placement = if b.chrome {
             Placement::Chrome
         } else if page_layer {
@@ -176,7 +177,7 @@ impl WebView {
             // Web pages (and an extension's popup) start white, as in Chrome.
             background: if b.page || matches!(b.key, ViewKey::Overlay(_, n) if n == crate::features::extensions::POPUP) {
                 0xffff_ffff
-            } else if b.url.ends_with("#see-through") {
+            } else if matches!(b.key, ViewKey::Overlay(_, n) if crate::overlays::see_through(n)) {
                 // Transparent (an off-screen view paints with alpha).
                 0
             } else {

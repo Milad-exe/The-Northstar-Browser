@@ -77,6 +77,16 @@ pub fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }
 
+/// The mode a run uses: `NORTHSTAR_OSR` overrides the configured one either
+/// way (`1` off-screen, `0` windowed); anything else leaves it.
+pub(crate) fn choose(configured: bool, env: Option<&str>) -> bool {
+    match env {
+        Some("1") => true,
+        Some("0") => false,
+        _ => configured,
+    }
+}
+
 pub(crate) fn enable(on: bool) {
     ENABLED.store(on, Ordering::Relaxed);
     SHARED.store(std::env::var("NORTHSTAR_OSR_SHARED").is_ok_and(|v| v == "1"), Ordering::Relaxed);
@@ -1515,5 +1525,13 @@ mod tests {
         assert_eq!((r.x, r.y), (300, 250));
         let r = popup_in_view(cef::Rect { x: -5, y: 10, width: 100, height: 50 }, (400, 300));
         assert_eq!((r.x, r.y), (0, 10));
+    }
+
+    #[test]
+    fn the_environment_overrides_either_way() {
+        assert!(choose(false, Some("1")));
+        assert!(!choose(true, Some("0")));
+        assert!(choose(true, None));
+        assert!(!choose(false, Some("yes")));
     }
 }
