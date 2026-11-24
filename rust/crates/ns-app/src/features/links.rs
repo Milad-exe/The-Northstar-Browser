@@ -44,7 +44,7 @@ struct Captive {
 
 /// The window an outside link goes to: the last focused one that is not
 /// private, else any that is not.
-fn target_window(app: &App) -> Option<u32> {
+pub fn target_window(app: &App) -> Option<u32> {
     let normal = |w: &u32| app.windows.get(w).map(|x| !x.private).unwrap_or(false);
     app.ext.links.last_focused.filter(normal).or_else(|| app.windows.keys().rev().copied().find(normal))
 }

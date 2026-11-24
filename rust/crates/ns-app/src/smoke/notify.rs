@@ -109,7 +109,7 @@ fn log(smoke: &Smoke) -> Value {
 
 pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Option<i32> {
     let w = *app.windows.keys().next()?;
-    let next = super::real_input::FIRST;
+    let next = super::extflows::FIRST;
     match n {
         800 => {
             let base = serve();

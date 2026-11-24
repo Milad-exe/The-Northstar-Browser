@@ -430,6 +430,11 @@ pub fn page_popups() -> Vec<(ViewId, String)> {
     OPEN.with(|o| o.borrow().values().filter(|p| p.window.is_some() || p.hwnd.is_some()).map(|p| (p.root, p.title.clone())).collect())
 }
 
+/// The address each open page popup shows.
+pub fn page_popup_urls() -> Vec<String> {
+    OPEN.with(|o| o.borrow().values().map(|p| p.url.clone()).collect())
+}
+
 wrap_window_delegate! {
     struct Frame {
         id: ViewId,

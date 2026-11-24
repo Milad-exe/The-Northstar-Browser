@@ -20,6 +20,7 @@
 
 pub mod crx;
 mod com;
+mod flows;
 pub mod live;
 mod store;
 mod toolbar;
@@ -86,6 +87,8 @@ pub struct State {
     /// A chrome has asked for the toolbar: keep the live views running.
     toolbar_seen: bool,
     live: live::Views,
+    /// Sign-in flows and action clicks done over DevTools (flows.rs).
+    flows: flows::Flows,
     /// Hidden views removing an extension from the running engine, and
     /// when each was made.
     gone: Vec<(ViewKey, crate::view::WebView, std::time::Instant)>,
@@ -549,6 +552,8 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
                 toolbar::changed(app);
             }
         }
+        "targets" => flows::targets(app, d),
+        "auth-redirect" => flows::redirected(app, d),
         "add-failed" => log::warn!("extensions: the engine refused {}: {}", d["path"], d["error"]),
         other => log::debug!("extensions: unknown event {other}"),
     }
@@ -556,6 +561,15 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
 
 pub fn on_tick(app: &mut App) {
     live::on_tick(app);
+    flows::on_tick(app);
+}
+
+pub fn on_quit(app: &mut App) {
+    flows::on_quit(app);
+}
+
+pub fn on_window_closing(app: &mut App, w: u32) {
+    flows::window_closing(app, w);
 }
 
 /// A web view appeared: its profile gets the installed set (once per run).

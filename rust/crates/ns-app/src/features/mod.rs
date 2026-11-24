@@ -176,6 +176,7 @@ pub fn on_quit(app: &mut App) {
     library::on_quit(app);
     panels::on_quit(app);
     looks::on_quit(app);
+    extensions::on_quit(app);
     // Last: everything else has saved before files are swapped.
     update::on_quit(app);
 }

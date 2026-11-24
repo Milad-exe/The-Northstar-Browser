@@ -92,7 +92,7 @@ pub fn osr_popup_shown(view: ViewId) -> bool {
     }
 }
 pub use popup::{close_popup, create_popup, popup_active, popup_handle, window_active};
-pub use webpopup::{page_popup_key, page_popups};
+pub use webpopup::{page_popup_key, page_popup_urls, page_popups};
 
 use std::{cell::RefCell, collections::VecDeque, path::PathBuf, sync::Arc};
 
@@ -105,7 +105,7 @@ pub use scheme::browser_id;
 pub use spell::{add_dictionary_word, set_spellcheck, spellcheck_languages};
 pub use watchdog::{unresponsive_answer, HANG_AFTER};
 pub use views::{
-    activate_window, close_window, create_view, create_window, create_window_at, destroy_view, dev_tools, close_dev_tools, devtools_method, eval, eval_with_gesture,
+    activate_window, close_window, create_view, create_window, create_window_at, destroy_view, dev_tools, close_dev_tools, devtools_method, devtools_session_method, eval, eval_with_gesture,
     eval_with_result, find, focus, go_back, go_forward, is_fullscreen, is_maximized, is_minimized, load_url, maximize_toggle, minimize, move_view, native_handle,
     page_is_rounded, popup_page, print, raise, set_corner_radius, raise_window, reload, scale_factor, set_bounds, set_clip, set_fullscreen, set_icon_png, set_muted, set_view_title, set_title, set_visible, set_window_bounds, set_zoom, start_download, stop,
     stop_finding, view_bounds, view_url, window_bounds, window_origin, window_size, window_title, forget_private, forget_profile, last_focused, click, private_sessions, ShowAs,

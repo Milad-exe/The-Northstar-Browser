@@ -195,6 +195,7 @@ impl Shellhost {
             UserEvent::Smoke(n) => {
                 if let Some(code) = smoke::step(app, &target, &mut self.smoke, n) {
                     EXIT.with(|e| e.set(Some(code)));
+                    features::extensions::on_quit(app);
                     app.windows.clear();
                     ns_engine::quit();
                 }

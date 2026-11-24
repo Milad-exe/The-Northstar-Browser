@@ -103,6 +103,23 @@ pub fn cdp_on(id: ViewId, method: &str, params: Value, done: impl FnOnce(Option<
     }
 }
 
+/// [`cdp_on`] inside a session attached through view `id`'s DevTools
+/// (another target: an extension's worker, a page no view shows).
+pub fn cdp_session(id: ViewId, session: &str, method: &str, params: Value, done: impl FnOnce(Option<Value>) + 'static) {
+    let req = NEXT_REQ.with(|n| n.replace(n.get() + 1));
+    CDP.with(|c| c.borrow_mut().insert(req, Box::new(done)));
+    if !ne::devtools_session_method(id, session, method, params, req) {
+        if let Some(f) = CDP.with(|c| c.borrow_mut().remove(&req)) {
+            f(None);
+        }
+    }
+}
+
+/// Every view the shell has (with its key).
+pub fn all_views() -> Vec<(ViewId, ViewKey)> {
+    VIEWS.with(|v| v.borrow().iter().map(|(id, r)| (*id, r.key.clone())).collect())
+}
+
 pub fn key_of(id: ViewId) -> Option<ViewKey> {
     VIEWS.with(|v| v.borrow().get(&id).map(|r| r.key.clone()))
 }
