@@ -33,7 +33,20 @@ unsafe extern "system" fn destroying(code: i32, wp: windows::Win32::Foundation::
                 let n = GetClassNameW(m.hwnd, &mut c).max(0) as usize;
                 let mut t = [0u16; 128];
                 let k = GetWindowTextW(m.hwnd, &mut t).max(0) as usize;
-                eprintln!("crashwatch: destroying {:#x} {:?} {:?}", m.hwnd.0 as usize, String::from_utf16_lossy(&c[..n]), String::from_utf16_lossy(&t[..k]));
+                use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetWindow, GetWindowRect, IsWindowVisible, GA_PARENT, GW_OWNER};
+                let page = ns_engine::popup_page(m.hwnd.0 as usize);
+                let parent = GetAncestor(m.hwnd, GA_PARENT).0 as usize;
+                let owner = GetWindow(m.hwnd, GW_OWNER).map(|h| h.0 as usize).unwrap_or(0);
+                let mut r = windows::Win32::Foundation::RECT::default();
+                let _ = GetWindowRect(m.hwnd, &mut r);
+                eprintln!(
+                    "crashwatch: destroying {:#x} {:?} {:?} {page:?} parent {parent:#x} owner {owner:#x} visible {} rect {:?}",
+                    m.hwnd.0 as usize,
+                    String::from_utf16_lossy(&c[..n]),
+                    String::from_utf16_lossy(&t[..k]),
+                    IsWindowVisible(m.hwnd).as_bool(),
+                    (r.left, r.top, r.right - r.left, r.bottom - r.top)
+                );
             }
         }
     }

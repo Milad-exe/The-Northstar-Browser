@@ -94,6 +94,8 @@ thread_local! {
     /// asked to quit once they are all gone.
     static LIVE: Cell<usize> = const { Cell::new(0) };
     static QUIT_PENDING: Cell<bool> = const { Cell::new(false) };
+    /// Browsers of destroyed views still closing, and the window they were in.
+    static CLOSING_IN: RefCell<HashMap<ViewId, WinId>> = RefCell::new(HashMap::new());
     /// When each view last took the keyboard focus (a sequence number).
     static FOCUSED: RefCell<HashMap<ViewId, u64>> = RefCell::new(HashMap::new());
     static FOCUS_SEQ: Cell<u64> = const { Cell::new(0) };
@@ -319,11 +321,33 @@ pub(crate) fn handle_bits(h: sys::cef_window_handle_t) -> usize {
     h as usize
 }
 
+/// Close a window: hidden now, closed once the browsers of the views it
+/// held have closed (or after a few seconds). Closed at once, it took a
+/// page still in it down with its browser alive, which failed a check in
+/// the engine (the crash at quit, about every other run).
 pub fn close_window(win: WinId) {
-    let w = WINDOWS.with(|w| w.borrow().get(&win).map(|r| r.window.clone()));
-    if let Some(w) = w {
-        w.close();
+    let Some(w) = WINDOWS.with(|w| w.borrow().get(&win).map(|r| r.window.clone())) else { return };
+    w.hide();
+    // Its views go first, their browsers closed in order (the shell drops
+    // a window before its tabs and panels, and may hold some elsewhere; it
+    // finds them gone when it drops them).
+    let left: Vec<ViewId> = VIEWS.with(|v| v.borrow().iter().filter(|(_, r)| r.win == win).map(|(k, _)| *k).collect());
+    for id in left {
+        destroy_view(id);
     }
+    close_when_empty(w, win, std::time::Instant::now() + std::time::Duration::from_secs(3));
+}
+
+fn close_when_empty(w: Window, win: WinId, until: std::time::Instant) {
+    let busy = CLOSING_IN.with(|c| c.borrow().values().any(|x| *x == win));
+    if busy && std::time::Instant::now() < until {
+        crate::cef_app::post_fn_delayed_local(Box::new(move || close_when_empty(w, win, until)), 20);
+        return;
+    }
+    if busy {
+        log::warn!("engine: window {} closes with browsers still closing", win.0);
+    }
+    w.close();
 }
 
 pub fn minimize(win: WinId) {
@@ -800,6 +824,9 @@ fn build(id: ViewId) -> bool {
 
 pub fn destroy_view(id: ViewId) {
     let Some(rec) = VIEWS.with(|v| v.borrow_mut().remove(&id)) else { return };
+    if rec.browser.is_some() {
+        CLOSING_IN.with(|c| c.borrow_mut().insert(id, rec.win));
+    }
     log::debug!("engine: destroy view {}", id.0);
     crate::page::forget_view(id);
     // A dialog still open would hold the browser mid-close.
@@ -1374,6 +1401,12 @@ pub fn load_url(id: ViewId, url: &str) -> bool {
     run_or_queue(id, Queued::Load(url.to_string()))
 }
 
+/// The page a popup window shows, by its native handle (diagnostics).
+pub fn popup_page(handle: usize) -> Option<String> {
+    let id = VIEWS.with(|v| v.borrow().iter().find(|(_, r)| r.popup.as_ref().is_some_and(|p| handle_bits(p.window_handle()) == handle)).map(|(k, _)| *k))?;
+    Some(view_url(id).unwrap_or_else(|| format!("view {} (no page)", id.0)))
+}
+
 pub fn view_url(id: ViewId) -> Option<String> {
     browser_of(id).and_then(|b| b.main_frame()).map(|f| CefString::from(&f.url()).to_string())
 }
@@ -1796,6 +1829,7 @@ wrap_life_span_handler! {
             #[cfg(windows)]
             crate::osr::closed(self.id);
             LIVE.with(|l| l.set(l.get().saturating_sub(1)));
+            CLOSING_IN.with(|c| c.borrow_mut().remove(&self.id));
             crate::emit(Event::Closed(self.id));
             if QUIT_PENDING.with(|q| q.get()) && LIVE.with(|l| l.get()) == 0 {
                 crate::cef_app::post_fn(Box::new(cef::quit_message_loop));
