@@ -1,7 +1,7 @@
-//! Smoke runs only: once the run has reported, a fault on the way out is
-//! printed — exception, module and offset, and a backtrace — since Chromium's
-//! crash reporter is no longer connected by then and leaves nothing (the
-//! process just ends with 0xFFFF7003).
+//! Smoke runs only: a fault is printed — exception, module and offset, a
+//! backtrace and the windows being destroyed — since Chromium's crash
+//! reporter is not connected in a smoke run and leaves nothing (the process
+//! just ends with 0xFFFF7003).
 
 #[cfg(windows)]
 pub fn arm() {

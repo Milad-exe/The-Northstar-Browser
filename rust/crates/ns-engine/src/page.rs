@@ -879,6 +879,18 @@ wrap_request_handler! {
             crate::emit(Event::Crashed(self.id));
         }
 
+        /// A site or proxy asks for a username and password: cancelled, as
+        /// the Electron build did (it had no sign-in prompt). Unanswered,
+        /// Chromium shows its own "Sign in" window for an off-screen page —
+        /// its look, and closing that tab while it was up crashed the browser.
+        fn auth_credentials(&self, _browser: Option<&mut Browser>, origin_url: Option<&CefString>, _is_proxy: i32, _host: Option<&CefString>, _port: i32, _realm: Option<&CefString>, _scheme: Option<&CefString>, callback: Option<&mut AuthCallback>) -> i32 {
+            log::debug!("engine: sign-in asked by {} cancelled", origin_url.map(CefString::to_string).unwrap_or_default());
+            if let Some(cb) = callback {
+                cb.cancel();
+            }
+            1
+        }
+
         fn on_certificate_error(&self, _browser: Option<&mut Browser>, cert_error: Errorcode, request_url: Option<&CefString>, ssl_info: Option<&mut Sslinfo>, callback: Option<&mut Callback>) -> i32 {
             // CEF asks only for main-frame loads; a subresource with a bad
             // certificate is cancelled without asking.

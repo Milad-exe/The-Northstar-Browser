@@ -236,6 +236,8 @@ impl ns_engine::Host for Shellhost {
                 }
                 if self.app.smoke {
                     smoke::schedule(&self.app, smoke::first_step(), 4000);
+                    // A fault during the run is printed too (crashwatch.rs).
+                    crashwatch::arm();
                 }
                 schedule_tick();
             }
