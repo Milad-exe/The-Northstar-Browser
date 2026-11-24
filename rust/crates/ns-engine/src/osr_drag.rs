@@ -350,11 +350,19 @@ pub fn last_drag_out() -> Option<String> {
     LAST_OUT.with(|l| l.borrow().clone())
 }
 
-/// Offer a drop of `text` and `files` to view `id` at (`x`, `y`) of the
-/// page (DIPs) through its registered drop target, as OLE would: enter and
-/// over now, the drop when `drop` (a later call, once the page has said
-/// whether it takes it). Returns the effect the target answered (tests).
-pub fn offer_drop(id: crate::ViewId, x: f64, y: f64, text: &str, files: &[std::path::PathBuf], drop: bool) -> Result<u32, String> {
+/// A step of a drag from another program, as OLE makes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropPhase {
+    /// The drag enters (and moves over) the window.
+    Enter,
+    Over,
+    Drop,
+}
+
+/// Drive view `id`'s registered drop target with a drag of `text` and
+/// `files` at (`x`, `y`) of the page (DIPs), as OLE would; returns the
+/// effect it answered (tests).
+pub fn offer_drop(id: crate::ViewId, x: f64, y: f64, text: &str, files: &[std::path::PathBuf], phase: DropPhase) -> Result<u32, String> {
     let key = crate::osr::page_window(id).ok_or("not an off-screen page")? as isize;
     let target = TARGETS.with(|t| t.borrow().get(&key).cloned()).ok_or("no drop target")?;
     let scale = crate::osr::page_of(HWND(key as _)).ok_or("no browser")?.1;
@@ -365,15 +373,16 @@ pub fn offer_drop(id: crate::ViewId, x: f64, y: f64, text: &str, files: &[std::p
     let mut effect = DROPEFFECT(DROPEFFECT_COPY.0 | DROPEFFECT_LINK.0 | DROPEFFECT_MOVE.0);
     // SAFETY: calls into our own drop target, as OLE makes them.
     unsafe {
-        if drop {
-            let obj = offered(text, files).map_err(|e| e.to_string())?;
-            target.Drop(&obj, MODIFIERKEYS_FLAGS(0), pt, &mut effect).map_err(|e| e.to_string())?;
-        } else {
-            let obj = offered(text, files).map_err(|e| e.to_string())?;
-            target.DragEnter(&obj, MK_LBUTTON, pt, &mut effect).map_err(|e| e.to_string())?;
-            let mut again = DROPEFFECT(DROPEFFECT_COPY.0 | DROPEFFECT_LINK.0 | DROPEFFECT_MOVE.0);
-            target.DragOver(MK_LBUTTON, pt, &mut again).map_err(|e| e.to_string())?;
-            effect = again;
+        match phase {
+            DropPhase::Enter => {
+                let obj = offered(text, files).map_err(|e| e.to_string())?;
+                target.DragEnter(&obj, MK_LBUTTON, pt, &mut effect).map_err(|e| e.to_string())?;
+            }
+            DropPhase::Over => target.DragOver(MK_LBUTTON, pt, &mut effect).map_err(|e| e.to_string())?,
+            DropPhase::Drop => {
+                let obj = offered(text, files).map_err(|e| e.to_string())?;
+                target.Drop(&obj, MODIFIERKEYS_FLAGS(0), pt, &mut effect).map_err(|e| e.to_string())?;
+            }
         }
     }
     Ok(effect.0)

@@ -1201,7 +1201,7 @@ fn click_count(h: HWND, button: MouseButtonType, x: i32, y: i32) -> i32 {
     })
 }
 
-unsafe extern "system" fn wndproc(h: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+pub(crate) unsafe extern "system" fn wndproc(h: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     // SAFETY: the system's call into this window's procedure.
     unsafe {
         match msg {

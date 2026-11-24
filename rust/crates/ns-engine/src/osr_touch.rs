@@ -6,7 +6,10 @@
 //! a tap is not seen twice. A hovering pen is left to Windows (it moves the
 //! mouse), as is the mouse itself. CEF's touch event has no pen tilt.
 
-use std::{cell::RefCell, collections::HashMap};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, VecDeque},
+};
 
 use cef::*;
 use windows::Win32::{
@@ -18,7 +21,7 @@ use windows::Win32::{
             Pointer::{GetPointerPenInfo, GetPointerTouchInfo, GetPointerType, POINTER_FLAG_INCONTACT, POINTER_PEN_INFO, POINTER_TOUCH_INFO},
         },
         WindowsAndMessaging::{
-            PostMessageW, PEN_FLAG_ERASER, PEN_FLAG_INVERTED, PEN_MASK_PRESSURE, PEN_MASK_ROTATION, POINTER_INPUT_TYPE, PT_PEN, PT_TOUCH, TOUCH_MASK_CONTACTAREA, TOUCH_MASK_ORIENTATION,
+            PEN_FLAG_ERASER, PEN_FLAG_INVERTED, PEN_MASK_PRESSURE, PEN_MASK_ROTATION, POINTER_INPUT_TYPE, PT_PEN, PT_TOUCH, TOUCH_MASK_CONTACTAREA, TOUCH_MASK_ORIENTATION,
             TOUCH_MASK_PRESSURE, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERUP, WM_POINTERUPDATE,
         },
     },
@@ -39,8 +42,9 @@ struct Contact {
 }
 
 thread_local! {
-    /// Pointers posted by tests, which the system does not know.
-    static POSTED: RefCell<HashMap<u32, Contact>> = RefCell::new(HashMap::new());
+    /// Pointers tests send, which the system does not know: each
+    /// message's contact, in order.
+    static FAKED: RefCell<HashMap<u32, VecDeque<Contact>>> = RefCell::new(HashMap::new());
 }
 
 /// Pressure from the system's 0–1024 scale.
@@ -53,7 +57,12 @@ fn read(id: u32) -> Option<Contact> {
     // SAFETY: out-parameters for the pointer of the message being handled.
     unsafe {
         if GetPointerType(id, &mut t).is_err() {
-            return POSTED.with(|p| p.borrow().get(&id).copied());
+            return FAKED.with(|p| {
+                let mut p = p.borrow_mut();
+                let c = p.get_mut(&id)?.pop_front();
+                p.retain(|_, q| !q.is_empty());
+                c
+            });
         }
         if t == PT_TOUCH {
             let mut i = POINTER_TOUCH_INFO::default();
@@ -102,9 +111,6 @@ pub(crate) fn message(h: HWND, host: &BrowserHost, scale: f64, msg: u32, wparam:
         WM_POINTERCAPTURECHANGED => TouchEventType::CANCELLED,
         _ => return None,
     };
-    if matches!(msg, WM_POINTERUP | WM_POINTERCAPTURECHANGED) {
-        POSTED.with(|p| p.borrow_mut().remove(&id));
-    }
     if type_ == TouchEventType::PRESSED {
         // As a press of the mouse: the page takes the keyboard.
         // SAFETY: this module's caller's own window.
@@ -142,10 +148,10 @@ pub enum TouchPhase {
     Up,
 }
 
-/// Post pointer `pointer` (a touch, or a pen pressing with `pressure`) at
-/// (`x`, `y`) of view `id`'s page (DIPs) to its input window, as the system
-/// would send it; the window reads it back from here (tests).
-pub fn post_touch(id: crate::ViewId, pointer: u32, pen: bool, x: f64, y: f64, phase: TouchPhase, pressure: f32) -> bool {
+/// Hand pointer `pointer` (a touch, or a pen pressing with `pressure`) at
+/// (`x`, `y`) of view `id`'s page (DIPs) to its input window's procedure, as
+/// the system would; the window reads it back from here (tests).
+pub fn send_touch(id: crate::ViewId, pointer: u32, pen: bool, x: f64, y: f64, phase: TouchPhase, pressure: f32) -> bool {
     let Some(key) = crate::osr::page_window(id) else { return false };
     let h = HWND(key as _);
     let Some((_, scale)) = crate::osr::page_of(h) else { return false };
@@ -161,15 +167,17 @@ pub fn post_touch(id: crate::ViewId, pointer: u32, pen: bool, x: f64, y: f64, ph
         pressure,
         in_contact: phase != TouchPhase::Up,
     };
-    POSTED.with(|m| m.borrow_mut().insert(pointer, c));
+    FAKED.with(|m| m.borrow_mut().entry(pointer).or_default().push_back(c));
     let msg = match phase {
         TouchPhase::Down => WM_POINTERDOWN,
         TouchPhase::Move => WM_POINTERUPDATE,
         TouchPhase::Up => WM_POINTERUP,
     };
     let lp = LPARAM((((p.y & 0xffff) as isize) << 16) | (p.x & 0xffff) as isize);
-    // SAFETY: a message to the engine's own window on this thread's queue.
-    unsafe { PostMessageW(Some(h), msg, WPARAM(pointer as usize & 0xffff), lp).is_ok() }
+    // SAFETY: the window's own procedure, on its thread (the system takes
+    // pointer messages neither posted nor sent).
+    unsafe { crate::osr::wndproc(h, msg, WPARAM(pointer as usize & 0xffff), lp) };
+    true
 }
 
 #[cfg(test)]

@@ -101,9 +101,9 @@ pub fn osr_popup_shown(view: ViewId) -> bool {
 /// input (the smoke run's checks).
 #[cfg(windows)]
 pub mod osr_input {
-    pub use crate::osr_drag::{last_drag_out, offer_drop, set_probe as set_drag_probe};
+    pub use crate::osr_drag::{last_drag_out, offer_drop, set_probe as set_drag_probe, DropPhase};
     pub use crate::osr_ime::reconversion;
-    pub use crate::osr_touch::{post_touch, TouchPhase};
+    pub use crate::osr_touch::{send_touch, TouchPhase};
 }
 pub use popup::{close_popup, create_popup, popup_active, popup_handle, window_active};
 pub use webpopup::{page_popup_key, page_popups};
