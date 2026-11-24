@@ -831,6 +831,7 @@ pub fn destroy_view(id: ViewId) {
     crate::page::forget_view(id);
     // A dialog still open would hold the browser mid-close.
     crate::page::drop_dialogs(id);
+    crate::page::drop_auths(id);
     crate::watchdog::reset(id);
     FOCUSED.with(|f| f.borrow_mut().remove(&id));
     // A browser in a Views layout closes by leaving it: once the view is out

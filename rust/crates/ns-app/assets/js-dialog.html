@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <title>Page dialog</title>
-  <!-- A page's alert / confirm / prompt and the leave-page question, as
-       Northstar's own card (features/dialogs.rs) rather than the engine's.
+  <!-- A page's alert / confirm / prompt, the leave-page question and a
+       site's or proxy's sign-in request, as Northstar's own card (features/dialogs.rs) rather than the engine's.
        Built on the hang prompt's surface and buttons. -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
   <link rel="stylesheet" href="../renderer/styles/ui.css">
@@ -13,12 +13,16 @@
   <style>
     .dlg-msg { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 132px; overflow-y: auto; }
     .dlg-msg:empty, .hang-msg:empty { display: none; }
-    #input {
+    #input, .signin input {
       font-family: var(--font); font-size: var(--fs-body); color: var(--text);
       background: var(--hover); border: none; border-radius: var(--r-md);
       padding: 6px 10px; outline: none;
     }
-    #input:focus-visible { box-shadow: var(--focus-ring); }
+    #input:focus-visible, .signin input:focus-visible { box-shadow: var(--focus-ring); }
+    .signin { display: grid; grid-template-columns: auto 1fr; gap: var(--sp-3) var(--sp-4); align-items: center; }
+    .signin label { font-size: var(--fs-small); color: var(--text-2); }
+    .dlg-note { overflow-wrap: anywhere; }
+    .dlg-note:empty { display: none; }
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -26,7 +30,15 @@
   <div id="panel" class="surface-card" role="alertdialog" aria-labelledby="title" aria-describedby="msg">
     <div class="hang-msg" id="title"></div>
     <div class="hang-detail dlg-msg" id="msg"></div>
+    <div class="hang-detail dlg-note" id="realm"></div>
+    <div class="hang-detail dlg-note" id="insecure"></div>
     <input id="input" type="text" spellcheck="false" hidden>
+    <div class="signin" id="signin" hidden>
+      <label for="user" id="user-label"></label>
+      <input id="user" type="text" spellcheck="false" autocomplete="off">
+      <label for="pass" id="pass-label"></label>
+      <input id="pass" type="password" autocomplete="off">
+    </div>
     <div class="hang-actions">
       <button id="cancel" class="hang-btn"></button>
       <button id="ok" class="hang-btn primary"></button>
@@ -46,16 +58,19 @@
 
     const $ = (id) => document.getElementById(id);
     const card = $('panel'), title = $('title'), msg = $('msg'), input = $('input'), ok = $('ok'), cancel = $('cancel');
+    const signin = $('signin'), user = $('user'), pass = $('pass'), realm = $('realm'), insecure = $('insecure');
     let kind = 'alert';
     let done = false;
 
     const answer = (yes) => {
       if (done) return;
       done = true;
-      window.jsDialog.answer(yes, kind === 'prompt' && yes ? input.value : null);
+      if (kind === 'signin') window.jsDialog.answer(yes, yes ? user.value : null, yes ? pass.value : null);
+      else window.jsDialog.answer(yes, kind === 'prompt' && yes ? input.value : null);
     };
 
     // { kind: alert|confirm|prompt|leave|reload, host, message, value }
+    // or { kind: signin, host, proxy, realm, secure, username, password }
     window.jsDialog?.onData((d) => {
       done = false;
       kind = d.kind || 'alert';
@@ -64,6 +79,14 @@
         title.textContent = kind === 'reload' ? T('dialog.reloadTitle', 'Reload site?') : T('dialog.leaveTitle', 'Leave site?');
         msg.textContent = T('dialog.unsaved', 'Changes you made may not be saved.');
         ok.textContent = kind === 'reload' ? T('dialog.reload', 'Reload') : T('dialog.leave', 'Leave');
+      }
+      else if (kind === 'signin') {
+        title.textContent = T('dialog.signinTitle', 'Sign in');
+        msg.textContent = (d.proxy ? T('dialog.signinProxy', 'The proxy {host} requires a username and password.')
+          : T('dialog.signinSite', '{host} requires a username and password.')).replace('{host}', d.host || '');
+        // The realm is the server's own words: shown as text, quoted.
+        realm.textContent = d.realm ? T('dialog.signinRealm', 'It says: “{realm}”').replace('{realm}', d.realm) : '';
+        ok.textContent = T('dialog.signin', 'Sign in');
       }
       else {
         title.textContent = d.host ? T('dialog.says', '{host} says').replace('{host}', d.host) : '';
@@ -74,8 +97,19 @@
       cancel.hidden = kind === 'alert';
       input.hidden = kind !== 'prompt';
       input.value = d.value || '';
+      signin.hidden = kind !== 'signin';
+      if (kind !== 'signin') realm.textContent = '';
+      insecure.textContent = kind === 'signin' && !d.proxy && !d.secure ? T('dialog.signinInsecure', 'Your connection to this site is not private.') : '';
+      $('user-label').textContent = T('dialog.username', 'Username');
+      $('pass-label').textContent = T('dialog.password', 'Password');
+      user.value = kind === 'signin' ? (d.username || '') : '';
+      pass.value = kind === 'signin' ? (d.password || '') : '';
       setTimeout(() => {
-        try { if (kind === 'prompt') { input.focus(); input.select(); } else ok.focus(); } catch (e) { console.error(e); }
+        try {
+          if (kind === 'prompt') { input.focus(); input.select(); }
+          else if (kind === 'signin') { (user.value ? pass : user).focus(); }
+          else ok.focus();
+        } catch (e) { console.error(e); }
       }, 0);
     });
 

@@ -22,7 +22,8 @@ ipcRenderer.on('theme-changed', (_e, theme) => {
 });
 contextBridge.exposeInMainWorld('jsDialog', {
     onData: (fn) => ipcRenderer.on('dialog:data', (_e, d) => fn(d)),
-    answer: (ok, text) => ipcRenderer.send('dialog:answer', !!ok, text == null ? null : String(text)),
+    // A sign-in answers with its username as `text` and its password.
+    answer: (ok, text, password) => ipcRenderer.send('dialog:answer', !!ok, text == null ? null : String(text), password == null ? null : String(password)),
 });
 contextBridge.exposeInMainWorld('overlayAnim', {
     onEnter: (fn) => ipcRenderer.on('overlay:enter', () => fn()),

@@ -97,8 +97,8 @@ pub use webpopup::{page_popup_key, page_popups};
 use std::{cell::RefCell, collections::VecDeque, path::PathBuf, sync::Arc};
 
 pub use page::{
-    add_navigation_filter, cert_error_name, certificate_answer, clear_auth_credentials, context_command, context_spelling, dialog_answer, download_continue, download_op, edit_command,
-    permission_answer, set_site_permission, Certificate, DownloadState, NavFilter, Navigation, NetDecision, NetRequest, RequestFilter, Resource,
+    add_navigation_filter, auth_answer, cert_error_name, certificate_answer, clear_auth_credentials, context_command, context_spelling, dialog_answer, download_continue, download_op, edit_command,
+    permission_answer, set_site_permission, Auth, Certificate, DownloadState, NavFilter, Navigation, NetDecision, NetRequest, RequestFilter, Resource,
 };
 pub use info::{count_cookies, delete_cookies_since, has_devtools, work_areas};
 pub use scheme::browser_id;
@@ -277,6 +277,9 @@ pub enum Event {
     /// A page's dialog (`kind`: alert, confirm, prompt, or the leave-page
     /// question: leave / reload): answer with [`dialog_answer`].
     Dialog { view: ViewId, id: u64, kind: &'static str, origin: String, message: String, default: String },
+    /// A site or proxy asks for a username and password: answer with
+    /// [`auth_answer`].
+    Auth { id: u64, ask: Auth },
     /// Page dialog `id` went without an answer (the page navigated or closed).
     DialogClosed { view: ViewId, id: u64 },
     /// Something the shell posted to itself with [`wake`] (from any thread).

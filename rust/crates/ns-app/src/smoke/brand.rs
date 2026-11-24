@@ -356,20 +356,11 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             if let Some(win) = app.windows.get_mut(&w) {
                 win.remove_tab(o);
             }
-            // Off-screen pages: Chromium shows its own sign-in window (the
-            // engine's handler is not asked) and closing that tab crashes —
-            // a known gap of the opt-in mode (TODO.md), skipped here.
-            if ns_engine::osr_enabled() {
-                println!("  skipped: a sign-in request with off-screen pages (known gap)");
-                open(app, w, "/")?;
-                schedule(app, 782, 2000);
-                return None;
-            }
             remember_windows();
             open(app, w, "/auth")?;
             schedule(app, 781, 2500);
         }
-        // ── Sign-in requests ──
+        // ── Sign-in requests (smoke/auth.rs drives the card) ──
         781 => {
             report(app, smoke, "a sign-in request");
             close(app, w);

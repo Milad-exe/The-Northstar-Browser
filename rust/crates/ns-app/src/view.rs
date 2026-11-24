@@ -795,6 +795,15 @@ fn page_event(ev: ne::Event) -> Option<UserEvent> {
             };
             Some(UserEvent::Feature("dialogs", "open".into(), json!({"w": w, "i": i, "id": id, "kind": kind, "origin": origin, "message": message, "default": default})))
         }
+        E::Auth { id, ask } => {
+            let Some((w, i)) = tab_of(Some(ask.view)) else {
+                log::warn!("sign-in asked by {} outside a tab: cancelled", ask.url);
+                ne::auth_answer(id, None);
+                return None;
+            };
+            Some(UserEvent::Feature("dialogs", "open".into(), json!({"w": w, "i": i, "id": id, "kind": "signin", "origin": ask.url,
+                "proxy": ask.proxy, "host": ask.host, "port": ask.port, "realm": ask.realm, "scheme": ask.scheme})))
+        }
         E::DialogClosed { id, .. } => Some(UserEvent::Feature("dialogs", "closed".into(), json!({"id": id}))),
         E::Unresponsive { view, id } => {
             let Some((w, i)) = tab_of(Some(view)) else {

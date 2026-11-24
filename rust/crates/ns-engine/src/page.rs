@@ -468,6 +468,67 @@ pub fn context_command(id: u64, cmd: Option<i32>) {
     }
 }
 
+// ── Sign-in requests ─────────────────────────────────────────────────────────
+
+/// A site's or proxy's request for a username and password.
+#[derive(Clone, Debug)]
+pub struct Auth {
+    pub view: ViewId,
+    /// The origin asking.
+    pub url: String,
+    pub proxy: bool,
+    pub host: String,
+    pub port: i32,
+    pub realm: String,
+    /// `basic`, `digest`, …
+    pub scheme: String,
+}
+
+/// CEF's auth callback may be used from any thread; it is asked for on the
+/// IO thread and answered from the UI thread.
+struct SendAuth(AuthCallback);
+// SAFETY: CefAuthCallback is reference-counted thread-safely and its methods
+// may be called on any thread (cef_auth_callback.h).
+unsafe impl Send for SendAuth {}
+
+thread_local! {
+    static AUTHS: RefCell<HashMap<u64, (ViewId, AuthCallback)>> = RefCell::new(HashMap::new());
+}
+
+fn open_auth(ask: Auth, cb: SendAuth) {
+    let id = next_id();
+    log::debug!("engine: sign-in {id} asked by {} (proxy {})", ask.url, ask.proxy);
+    AUTHS.with(|m| m.borrow_mut().insert(id, (ask.view, cb.0)));
+    crate::emit(Event::Auth { id, ask });
+}
+
+/// Answer sign-in request `id` with a username and password, or cancel it
+/// (`None`: the page then shows the server's own 401 response). False when
+/// it was already answered or dropped.
+pub fn auth_answer(id: u64, login: Option<(&str, &str)>) -> bool {
+    let Some((_, cb)) = AUTHS.with(|m| m.borrow_mut().remove(&id)) else { return false };
+    log::debug!("engine: sign-in {id} answered ({})", if login.is_some() { "credentials" } else { "cancel" });
+    match login {
+        Some((user, pass)) => cb.cont(Some(&s(user)), Some(&s(pass))),
+        None => cb.cancel(),
+    }
+    true
+}
+
+/// A page going away or navigating elsewhere: its sign-in requests are
+/// cancelled, and their cards go (as Chrome's prompt does).
+pub(crate) fn drop_auths(view: ViewId) {
+    let gone: Vec<(u64, AuthCallback)> = AUTHS.with(|m| {
+        let mut m = m.borrow_mut();
+        let ids: Vec<u64> = m.iter().filter(|(_, (v, _))| *v == view).map(|(k, _)| *k).collect();
+        ids.into_iter().filter_map(|k| m.remove(&k).map(|(_, cb)| (k, cb))).collect()
+    });
+    for (id, cb) in gone {
+        cb.cancel();
+        crate::emit(Event::DialogClosed { view, id });
+    }
+}
+
 /// Forget HTTP authentication (Basic/Digest) in every profile, as clearing
 /// cookies does in Electron (`session.clearAuthCache`).
 pub fn clear_auth_credentials() {
@@ -840,6 +901,9 @@ wrap_request_handler! {
             if f.is_main() == 0 {
                 return 0;
             }
+            if is_redirect == 0 {
+                drop_auths(self.id);
+            }
             let current = browser.and_then(|b| b.main_frame()).map(|m| us(&m.url())).unwrap_or_default();
             let nav = Navigation { url: us(&r.url()), current, user_gesture: user_gesture != 0, redirect: is_redirect != 0 };
             navigation_cancelled(self.id, &nav) as i32
@@ -879,15 +943,16 @@ wrap_request_handler! {
             crate::emit(Event::Crashed(self.id));
         }
 
-        /// A site or proxy asks for a username and password: cancelled, as
-        /// the Electron build did (it had no sign-in prompt). Unanswered,
-        /// Chromium shows its own "Sign in" window for an off-screen page —
-        /// its look, and closing that tab while it was up crashed the browser.
-        fn auth_credentials(&self, _browser: Option<&mut Browser>, origin_url: Option<&CefString>, _is_proxy: i32, _host: Option<&CefString>, _port: i32, _realm: Option<&CefString>, _scheme: Option<&CefString>, callback: Option<&mut AuthCallback>) -> i32 {
-            log::debug!("engine: sign-in asked by {} cancelled", origin_url.map(CefString::to_string).unwrap_or_default());
-            if let Some(cb) = callback {
-                cb.cancel();
-            }
+        /// A site or proxy asks for a username and password (Basic, Digest,
+        /// NTLM…): the shell's sign-in card answers. Asked on the IO thread;
+        /// the request waits on the callback. CEF only asks here because of
+        /// `--disable-chrome-login-prompt` (cef_app.rs).
+        fn auth_credentials(&self, _browser: Option<&mut Browser>, origin_url: Option<&CefString>, is_proxy: i32, host: Option<&CefString>, port: i32, realm: Option<&CefString>, scheme: Option<&CefString>, callback: Option<&mut AuthCallback>) -> i32 {
+            let Some(cb) = callback else { return 0 };
+            let str_of = |v: Option<&CefString>| v.map(CefString::to_string).unwrap_or_default();
+            let ask = Auth { view: self.id, url: str_of(origin_url), proxy: is_proxy != 0, host: str_of(host), port, realm: str_of(realm), scheme: str_of(scheme) };
+            let cb = SendAuth(cb.clone());
+            crate::cef_app::post_fn(Box::new(move || open_auth(ask, cb)));
             1
         }
 
