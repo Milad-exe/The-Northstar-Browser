@@ -27,8 +27,31 @@ fn round(window: &Window) {
     }
 }
 
-#[cfg(not(windows))]
+/// macOS: Core Animation rounds the content view (corners.rs; untested).
+#[cfg(target_os = "macos")]
+fn round(window: &Window) {
+    crate::corners::mac::round_window(crate::views::handle_bits(window.window_handle()), RADIUS);
+}
+
+/// Linux: the shape follows the window's size ([`reshape`]).
+#[cfg(not(any(windows, target_os = "macos")))]
 fn round(_window: &Window) {}
+
+/// The corner radius off Windows, in layout pixels (Windows 11's own is 8).
+#[cfg(not(windows))]
+const RADIUS: f64 = 8.0;
+
+/// Linux (X11): shape the window to its new size, rounded (corners.rs;
+/// untested). Elsewhere the corners do not depend on the size.
+#[cfg(target_os = "linux")]
+fn reshape(window: &Window, bounds: &cef::Rect) {
+    let s = window.display().map(|d| d.device_scale_factor() as f64).unwrap_or(1.0);
+    let (w, h) = ((bounds.width as f64 * s).round() as i32, (bounds.height as f64 * s).round() as i32);
+    crate::corners::x11::shape(crate::views::handle_bits(window.window_handle()) as u64, w, h, (RADIUS * s).round() as i32);
+}
+
+#[cfg(not(target_os = "linux"))]
+fn reshape(_window: &Window, _bounds: &cef::Rect) {}
 
 /// Fade an overlay's window in as it shows (layered alpha, ~120 ms), unless
 /// Windows' "Show animations" is off. The layered style goes again at the
@@ -106,6 +129,12 @@ wrap_window_delegate! {
         fn on_window_destroyed(&self, window: Option<&mut Window>) {
             if let Some(w) = window {
                 HOSTS.with(|h| h.borrow_mut().remove(&w.id()));
+            }
+        }
+
+        fn on_window_bounds_changed(&self, window: Option<&mut Window>, new_bounds: Option<&cef::Rect>) {
+            if let (Some(w), Some(b)) = (window, new_bounds) {
+                reshape(w, b);
             }
         }
 

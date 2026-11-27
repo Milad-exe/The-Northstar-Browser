@@ -20,6 +20,7 @@ mod corners;
 mod easy;
 mod engine;
 mod ext;
+mod extflows;
 mod gaps;
 mod pages;
 mod osr;
@@ -305,7 +306,11 @@ pub fn seed_profile(data_dir: &std::path::Path) {
     let _ = std::fs::write(ext.join("tall.html"), "<!doctype html><title>Tall popup</title><body style='width:300px;height:560px;margin:0'>Tall</body>");
     let _ = std::fs::write(ext.join("panel2.html"), "<!doctype html><title>Seed panel two</title><body>Set at run time</body>");
     let _ = std::fs::write(ext.join("panel.html"), "<!doctype html><title>Seed panel</title><body style=\"font: 14px sans-serif; padding: 12px\">Smoke seed side panel</body>");
-    let reg = json!([{"id": null, "name": "Smoke Seed", "version": "1.0", "description": "", "path": ext.to_string_lossy(), "enabled": true}]);
+    let clicks = extflows::seed(data_dir);
+    let reg = json!([
+        {"id": null, "name": "Smoke Seed", "version": "1.0", "description": "", "path": ext.to_string_lossy(), "enabled": true},
+        {"id": null, "name": "Smoke Clicks", "version": "1.0", "description": "", "path": clicks.to_string_lossy(), "enabled": true},
+    ]);
     let _ = std::fs::write(data_dir.join("extensions.json"), serde_json::to_vec_pretty(&reg).unwrap_or_default());
 }
 
@@ -955,7 +960,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let listed = call(app, target, w, "extensions-list", vec![]);
             smoke.check(
                 "an unpacked extension installs and is listed",
-                r["ok"] == true && listed[0]["name"] == "Smoke Marker",
+                r["ok"] == true && listed.as_array().is_some_and(|a| a.iter().any(|e| e["name"] == "Smoke Marker")),
                 &r,
             );
             schedule(app, 48, 2500);
@@ -1070,6 +1075,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         n @ see_through::FIRST..=see_through::LAST => return see_through::step(app, target, smoke, n),
         n @ osr_a11y::FIRST..=osr_a11y::LAST => return osr_a11y::step(app, target, smoke, n),
         n @ osr_input::FIRST..=osr_input::LAST => return osr_input::step(app, target, smoke, n),
+        n @ extflows::FIRST..=extflows::LAST => return extflows::step(app, target, smoke, n),
         n @ real_input::FIRST..=real_input::LAST => return real_input::step(app, target, smoke, n),
         n if n >= safety::FIRST => return safety::step(app, target, smoke, n),
         _ => return Some(1),

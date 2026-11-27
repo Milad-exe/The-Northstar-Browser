@@ -77,7 +77,7 @@ fn pointers<'a>(v: &'a Value, event: &'a str, kind: &'a str) -> impl Iterator<It
 
 pub fn step(app: &mut App, _target: &Target, smoke: &mut Smoke, n: usize) -> Option<i32> {
     let w = *app.windows.keys().next()?;
-    let next = super::real_input::FIRST;
+    let next = super::extflows::FIRST;
     let i = TAB.with(Cell::get);
     let view = view_of(app, w, i);
     match n {

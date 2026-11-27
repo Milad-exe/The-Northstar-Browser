@@ -37,6 +37,11 @@ mod cef_app;
 #[cfg(windows)]
 mod devtools;
 #[cfg(windows)]
+mod corners;
+#[cfg(target_os = "macos")]
+mod mac_app;
+#[cfg(target_os = "macos")]
+pub use mac_app::{media_access, request_media_access, AppEvent, MediaAccess};
 mod native;
 #[cfg(windows)]
 mod osr;
@@ -108,7 +113,7 @@ pub mod osr_input {
     pub use crate::osr_touch::{send_touch, TouchPhase};
 }
 pub use popup::{close_popup, create_popup, popup_active, popup_handle, window_active};
-pub use webpopup::{page_popup_key, page_popups};
+pub use webpopup::{page_popup_key, page_popup_urls, page_popups};
 
 use std::{cell::RefCell, collections::VecDeque, path::PathBuf, sync::Arc};
 
@@ -121,7 +126,7 @@ pub use scheme::browser_id;
 pub use spell::{add_dictionary_word, set_spellcheck, spellcheck_languages};
 pub use watchdog::{unresponsive_answer, HANG_AFTER};
 pub use views::{
-    activate_window, close_window, create_view, create_window, create_window_at, destroy_view, dev_tools, close_dev_tools, devtools_method, eval, eval_with_gesture,
+    activate_window, close_window, create_view, create_window, create_window_at, destroy_view, dev_tools, close_dev_tools, devtools_method, devtools_session_method, eval, eval_with_gesture,
     eval_with_result, find, focus, go_back, go_forward, is_fullscreen, is_maximized, is_minimized, load_url, maximize_toggle, minimize, move_view, native_handle,
     page_is_rounded, popup_page, print, raise, set_corner_radius, raise_window, reload, scale_factor, set_bounds, set_clip, set_fullscreen, set_icon_png, set_muted, set_view_title, set_title, set_visible, set_window_bounds, set_zoom, start_download, stop,
     stop_finding, view_bounds, view_url, window_bounds, window_origin, window_size, window_title, forget_private, forget_profile, last_focused, click, private_sessions, ShowAs,
@@ -205,6 +210,20 @@ pub struct Key {
     pub alt: bool,
     /// Windows virtual-key code (CEF reports these on every OS).
     pub vk: u32,
+}
+
+/// Whether a key's modifiers (CEF's `EVENTFLAG_*`) hold the shortcut
+/// modifier the shell's table calls Ctrl: Ctrl itself, or on macOS
+/// Command — Ctrl there only for Ctrl+Tab, as in Chrome (untested on macOS).
+pub fn shortcut_ctrl(modifiers: u32, vk: u32, mac: bool) -> bool {
+    const CONTROL: u32 = 1 << 2;
+    const COMMAND: u32 = 1 << 7;
+    const VK_TAB: u32 = 0x09;
+    if mac {
+        modifiers & COMMAND != 0 || (vk == VK_TAB && modifiers & CONTROL != 0)
+    } else {
+        modifiers & CONTROL != 0
+    }
 }
 
 /// Where the page asked a new window to open (the link's modifiers).
@@ -457,6 +476,16 @@ pub fn post_delayed(ms: i64, f: impl FnOnce() + Send + 'static) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shortcut_modifier_per_os() {
+        use super::shortcut_ctrl;
+        assert!(shortcut_ctrl(4, b'T' as u32, false));
+        assert!(!shortcut_ctrl(128, b'T' as u32, false));
+        assert!(shortcut_ctrl(128, b'T' as u32, true));
+        assert!(!shortcut_ctrl(4, b'T' as u32, true));
+        assert!(shortcut_ctrl(4, 0x09, true));
+    }
+
     #[test]
     fn internal_urls() {
         assert!(super::is_internal("northstar://app/renderer/Browser/index.html"));

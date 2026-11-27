@@ -22,6 +22,17 @@
 #   NORTHSTAR_SIGNTOOL         signtool.exe, when it is not on PATH or in the Windows SDK
 # northstar.exe and northstar.dll are signed with the same certificate before
 # they are zipped; the setup program is signed on its own (it becomes uninstall.exe), then the whole installer is signed last.
+#
+# Widevine VMP signing (optional; only with NORTHSTAR_VMP=1):
+#   castLabs EVS signs the binaries that host the Widevine CDM, writing a
+#   `<file>.sig` beside each (northstar.exe, northstar.dll, libcef.dll) —
+#   streaming services that insist on Verified Media Path (Netflix) refuse
+#   unsigned builds. Needs Python with castLabs' tool (`pip install --upgrade
+#   castlabs-evs`) and an EVS account signed in once on this machine
+#   (`python -m castlabs_evs.account signup`, later `... account reauth`).
+#   Runs after code signing (a .sig covers the signed file), before zipping.
+#   NORTHSTAR_VMP_PYTHON       the Python to use (default: python, else py)
+#   NORTHSTAR_VMP_PERSISTENT=1 also allow persistent (offline) licences
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = Split-Path -Parent $here
 . (Join-Path $here 'cef-env.ps1')
@@ -57,6 +68,35 @@ function Invoke-Sign([string]$file) {
     if ($LASTEXITCODE -ne 0) { throw "signing $file failed" }
 }
 
+# The Python that has castLabs' EVS tool, or a clear reason why not.
+function Find-EvsPython {
+    $candidates = if ($env:NORTHSTAR_VMP_PYTHON) { @($env:NORTHSTAR_VMP_PYTHON) } else { @('python', 'py') }
+    foreach ($c in $candidates) {
+        if (-not (Get-Command $c -ErrorAction SilentlyContinue)) { continue }
+        & $c -m castlabs_evs.vmp --help *> $null
+        if ($LASTEXITCODE -eq 0) { return $c }
+    }
+    throw "NORTHSTAR_VMP=1 but castLabs' EVS tool was not found (tried: $($candidates -join ', ')). Install it with 'python -m pip install --upgrade castlabs-evs', or set NORTHSTAR_VMP_PYTHON to a Python that has it."
+}
+
+# VMP-sign the binaries that host the Widevine CDM, in $dir (after code signing).
+function Invoke-VmpSign([string]$dir) {
+    $py = Find-EvsPython
+    # The tool keeps its sign-in here; without it, it would ask for the
+    # account's password mid-build.
+    $config = if ($env:EVS_CONFIG_FILE) { $env:EVS_CONFIG_FILE } else { Join-Path $env:USERPROFILE '.config\evs\config.json' }
+    if (-not (Test-Path $config)) {
+        throw "NORTHSTAR_VMP=1 but no castLabs EVS account is signed in on this machine ($config is missing). Run '$py -m castlabs_evs.account signup' once (or '... account reauth' for an existing account), then package again."
+    }
+    $kind = if ($env:NORTHSTAR_VMP_PERSISTENT -eq '1') { '-p' } else { '-s' }
+    foreach ($f in 'northstar.exe', 'northstar.dll', 'libcef.dll') {
+        $bin = Join-Path $dir $f
+        Write-Host "VMP-signing $f"
+        & $py -m castlabs_evs.vmp sign $kind $bin "$bin.sig" 2>&1 | ForEach-Object { "$_" }
+        if ($LASTEXITCODE -ne 0) { throw "VMP signing failed for $f (castLabs EVS: see its output above; an expired sign-in needs '$py -m castlabs_evs.account reauth')." }
+    }
+}
+
 # The PE's security directory (Authenticode's certificate table): the byte
 # offset of its entry in the header, and the table's (file offset, size).
 function Get-SecurityDir([byte[]]$pe) {
@@ -88,6 +128,7 @@ try {
     }
     $notices = Join-Path $repo 'THIRD_PARTY_NOTICES.txt'
     if (Test-Path $notices) { Copy-Item $notices $out }
+    if ($env:NORTHSTAR_VMP -eq '1') { Invoke-VmpSign $out } else { Write-Host 'Not VMP-signing (set NORTHSTAR_VMP=1 to sign for Widevine VMP with castLabs EVS).' }
     Write-Host "Packaged to $out"
     # Release assets for the updater: the package and its SHA-256.
     $zip = Join-Path $here 'dist\Northstar-native-win-x64.zip'

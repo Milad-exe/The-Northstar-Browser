@@ -21,5 +21,14 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Win32_Security_Cryptography", "Win32_Foundation"] }
 
+# The key's secure store off Windows (crypto.rs secure_store; untested there).
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+# Safari's Bookmarks.plist (browser_import.rs).
+plist = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+
 [dev-dependencies]
 tempfile = "3"

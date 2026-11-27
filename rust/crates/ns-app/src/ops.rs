@@ -10,6 +10,7 @@ impl App {
     pub fn close_window(&mut self, w: u32) {
         // The session snapshot / recently-closed record needs the tabs.
         crate::features::session::on_window_closing(self, w);
+        crate::features::extensions::on_window_closing(self, w);
         if let Some(win) = self.windows.remove(&w) {
             drop(win);
         }

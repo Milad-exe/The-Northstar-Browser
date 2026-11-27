@@ -1135,7 +1135,16 @@ fn place_native(id: ViewId) {
             }
         });
     }
-    #[cfg(not(windows))]
+    // macOS: the page's own NSView gets its layer rounded (corners.rs;
+    // untested). Linux pages have no window of their own to shape.
+    #[cfg(target_os = "macos")]
+    {
+        let Some(radius) = VIEWS.with(|v| v.borrow().get(&id).filter(|r| r.placement == Placement::Page).map(|r| r.radius)) else { return };
+        if let Some(h) = browser_of(id).and_then(|b| b.host()).map(|h| handle_bits(h.window_handle())) {
+            crate::corners::mac::round_view(h, radius);
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = id;
 }
 
@@ -1385,7 +1394,7 @@ fn run_queued(b: &Browser, q: Queued) {
         Queued::Devtools(method, params, request, is_eval) => {
             let id = crate::scheme::browser_views().lock().unwrap_or_else(|e| e.into_inner()).get(&b.identifier()).copied();
             if let (Some(id), Some(h)) = (id, b.host()) {
-                send_now(&h, id, &method, params, request, is_eval);
+                send_now(&h, id, None, &method, params, request, is_eval);
             }
         }
     }
@@ -1517,19 +1526,30 @@ pub fn eval_with_result(id: ViewId, js: &str, request: u64) -> bool {
 /// [`crate::watchdog::PING_BIT`]); only sent once the browser exists.
 pub(crate) fn devtools_internal(id: ViewId, method: &str, params: Value, request: u64) {
     if let Some(host) = browser_of(id).and_then(|b| b.host()) {
-        send_now(&host, id, method, params, request, false);
+        send_now(&host, id, None, method, params, request, false);
+    }
+}
+
+/// A DevTools call into a session attached through this view's own
+/// (`Target.attachToTarget` with `flatten`): another target, such as an
+/// extension's service worker or a page no view shows. Only once the
+/// view's browser exists (a session needs an earlier call anyway).
+pub fn devtools_session_method(id: ViewId, session: &str, method: &str, params: Value, request: u64) -> bool {
+    match browser_of(id).and_then(|b| b.host()) {
+        Some(host) => send_now(&host, id, Some(session), method, params, request, false),
+        None => false,
     }
 }
 
 /// Send now, or once the view's browser exists. False when the view is gone.
 fn send_devtools(id: ViewId, method: &str, params: Value, request: u64, is_eval: bool) -> bool {
     match browser_of(id).and_then(|b| b.host()) {
-        Some(host) => send_now(&host, id, method, params, request, is_eval),
+        Some(host) => send_now(&host, id, None, method, params, request, is_eval),
         None => run_or_queue(id, Queued::Devtools(method.to_string(), params, request, is_eval)),
     }
 }
 
-fn send_now(host: &BrowserHost, id: ViewId, method: &str, params: Value, request: u64, is_eval: bool) -> bool {
+fn send_now(host: &BrowserHost, id: ViewId, session: Option<&str>, method: &str, params: Value, request: u64, is_eval: bool) -> bool {
     // One observer per view, registered on first use.
     VIEWS.with(|v| {
         let mut v = v.borrow_mut();
@@ -1542,7 +1562,11 @@ fn send_now(host: &BrowserHost, id: ViewId, method: &str, params: Value, request
     });
     let msg_id = NEXT_MSG.with(|n| n.replace(n.get() + 1));
     PENDING.with(|p| p.borrow_mut().insert((id, msg_id), (request, is_eval)));
-    let msg = json!({"id": msg_id, "method": method, "params": params}).to_string();
+    let mut msg = json!({"id": msg_id, "method": method, "params": params});
+    if let Some(s) = session {
+        msg["sessionId"] = json!(s);
+    }
+    let msg = msg.to_string();
     host.send_dev_tools_message(Some(msg.as_bytes())) != 0
 }
 
@@ -1552,6 +1576,22 @@ wrap_dev_tools_message_observer! {
     }
 
     impl DevToolsMessageObserver {
+        fn on_dev_tools_message(&self, _browser: Option<&mut Browser>, message: Option<&[u8]>) -> i32 {
+            // CEF hands a reply on to `on_dev_tools_method_result` only when the
+            // message starts with its id, which a session's reply does not
+            // (`{"sessionId":…,"id":…}` order is Chromium's to pick): those are
+            // answered here.
+            let Some(m) = message.filter(|m| m.windows(11).any(|w| w == b"\"sessionId\"")) else { return 0 };
+            let Ok(v) = serde_json::from_slice::<Value>(m) else { return 0 };
+            let Some(msg_id) = v["id"].as_i64() else { return 0 };
+            let Some((request, _)) = PENDING.with(|p| p.borrow_mut().remove(&(self.view, msg_id as i32))) else { return 1 };
+            if let Some(e) = v.get("error") {
+                log::debug!("engine: devtools session call {msg_id} failed: {e}");
+            }
+            crate::emit(Event::EvalResult(request, v.get("result").cloned()));
+            1
+        }
+
         fn on_dev_tools_method_result(&self, _browser: Option<&mut Browser>, message_id: i32, success: i32, result: Option<&[u8]>) {
             let Some((request, is_eval)) = PENDING.with(|p| p.borrow_mut().remove(&(self.view, message_id))) else { return };
             if request & crate::watchdog::PING_BIT != 0 {
@@ -1878,7 +1918,7 @@ wrap_keyboard_handler! {
                 return 0;
             }
             let m = e.modifiers;
-            let key = Key { ctrl: m & 4 != 0, shift: m & 2 != 0, alt: m & 8 != 0, vk: e.windows_key_code as u32 };
+            let key = Key { ctrl: crate::shortcut_ctrl(m, e.windows_key_code as u32, cfg!(target_os = "macos")), shift: m & 2 != 0, alt: m & 8 != 0, vk: e.windows_key_code as u32 };
             // A page popup is not the shell's: its few browser keys are the engine's.
             if crate::webpopup::is_popup(self.id) {
                 return crate::webpopup::key(self.id, &key) as i32;

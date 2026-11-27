@@ -66,7 +66,7 @@ const SCRIPT: &str = r#"(() => {
     try {
       const me = await chrome.tabs.getCurrent();
       const offset = me.id - window.__nsLiveSelf;
-      const out = { global: await read({}), tabs: {} };
+      const out = { global: await read({}), tabs: {}, offset, windowId: me.windowId };
       if (chrome.sidePanel) out.behavior = await chrome.sidePanel.getPanelBehavior();
       for (const [key, bid] of window.__nsLiveTabs || []) {
         // Not a tab (yet): which id was tried shows when the offset is off.
@@ -97,7 +97,7 @@ fn key_of(profile: &Option<String>, id: &str) -> String {
 }
 
 /// The profile a tab's extensions run in.
-fn profile_of(app: &App, t: &crate::window::Tab) -> Option<String> {
+pub(super) fn profile_of(app: &App, t: &crate::window::Tab) -> Option<String> {
     t.profile.clone().or_else(|| app.space_profile.as_ref().and_then(|f| f(&t.workspace)))
 }
 
@@ -285,6 +285,14 @@ pub fn side_panel(app: &App, w: u32, id: &str) -> Option<(Option<String>, Option
 /// The hidden view's last report as it came (smoke diagnostics).
 pub fn raw_state(app: &App, w: u32, id: &str) -> Value {
     view_for(app, w, id).map(|(l, _)| l.state.clone()).unwrap_or_default()
+}
+
+/// Extension `id`'s tab id for window `w`'s active tab (its profile's live
+/// view knows the offset), and the window id it gives its own tabs.
+pub fn tab_id(app: &App, w: u32, id: &str) -> Option<(i64, i64)> {
+    let (l, a) = view_for(app, w, id)?;
+    let bid = app.windows.get(&w)?.tabs.get(&a)?.view.as_ref().and_then(|v| ns_engine::browser_id(v.id()))?;
+    Some((i64::from(bid) + l.state["offset"].as_i64()?, l.state["windowId"].as_i64().unwrap_or(-1)))
 }
 
 pub fn state_for(app: &App, w: u32, id: &str) -> Option<Value> {

@@ -243,9 +243,12 @@ wrap_app! {
 }
 
 pub(crate) fn run(config: Config, make_host: impl FnOnce() -> Box<dyn Host>) -> i32 {
+    // macOS: the framework sits beside the app's executable, or (for the
+    // helper apps inside the bundle, run with --type=) three levels up.
     #[cfg(target_os = "macos")]
     let _loader = {
-        let l = library_loader::LibraryLoader::new(&std::env::current_exe().unwrap_or_default(), false);
+        let helper = std::env::args().any(|a| a.starts_with("--type="));
+        let l = library_loader::LibraryLoader::new(&std::env::current_exe().unwrap_or_default(), helper);
         assert!(l.load(), "could not load the Chromium Embedded Framework");
         l
     };
@@ -274,6 +277,9 @@ pub(crate) fn run(config: Config, make_host: impl FnOnce() -> Box<dyn Host>) -> 
         persist_session_cookies: 1,
         ..Default::default()
     };
+    // CEF wants its NSApplication subclass in place first (mac_app.rs).
+    #[cfg(target_os = "macos")]
+    crate::mac_app::init();
     if initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), sandbox) != 1 {
         // Another process runs on this data directory: it has been handed
         // this launch (on_already_running_app_relaunch), so this one is done.

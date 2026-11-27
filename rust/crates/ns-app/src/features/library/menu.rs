@@ -130,15 +130,10 @@ pub fn popup(app: &mut App, target: &Target, w: u32, menu: Menu) {
 /// The pointer in window content coordinates (logical px).
 fn cursor_in(app: &App, w: u32) -> (f64, f64) {
     let Some(win) = app.windows.get(&w) else { return (0.0, 0.0) };
-    let mut p = windows::Win32::Foundation::POINT::default();
-    // SAFETY: GetCursorPos only writes the POINT we pass.
-    if let Err(e) = unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p) } {
-        log::debug!("library: cursor position: {e}");
-        return (0.0, 0.0);
-    }
-    let origin = win.window.inner_position().map(|o| (o.x as f64, o.y as f64)).unwrap_or((0.0, 0.0));
-    let s = win.scale();
-    (((p.x as f64) - origin.0) / s, ((p.y as f64) - origin.1) / s)
+    crate::pointer::cursor_in(&win.window).unwrap_or_else(|| {
+        log::debug!("library: no cursor position");
+        (0.0, 0.0)
+    })
 }
 
 /// The tab a menu's "new tab" lands after: the active one.

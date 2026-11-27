@@ -44,14 +44,20 @@ struct Captive {
 
 /// The window an outside link goes to: the last focused one that is not
 /// private, else any that is not.
-fn target_window(app: &App) -> Option<u32> {
+/// The last focused window, if it is still open (pointer.rs off Windows).
+#[cfg(not(windows))]
+pub fn last_focused(app: &App) -> Option<u32> {
+    app.ext.links.last_focused.filter(|w| app.windows.contains_key(w))
+}
+
+pub fn target_window(app: &App) -> Option<u32> {
     let normal = |w: &u32| app.windows.get(w).map(|x| !x.private).unwrap_or(false);
     app.ext.links.last_focused.filter(normal).or_else(|| app.windows.keys().rev().copied().find(normal))
 }
 
 /// Open `urls` from outside: in new tabs of the target window (a new
 /// window when there is none), which comes to the front.
-fn open_from_outside(app: &mut App, target: &Target, urls: &[String]) {
+pub fn open_from_outside(app: &mut App, target: &Target, urls: &[String]) {
     match target_window(app) {
         Some(w) => {
             let ready = app.windows.get(&w).map(|x| x.chrome_ready).unwrap_or(false);

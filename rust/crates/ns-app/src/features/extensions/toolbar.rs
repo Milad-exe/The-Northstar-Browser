@@ -139,7 +139,7 @@ fn open_popup(app: &mut App, w: u32, id: &str, anchor: &Value) -> bool {
     };
     let live = super::live::state_for(app, w, id).and_then(|l| live_popup(&l, id));
     let Some(page) = live.unwrap_or_else(|| action_of(&path, &name).popup) else {
-        log::info!("extensions: {name} has no popup; its click event is not supported");
+        super::flows::click(app, w, id);
         return false;
     };
     let url = format!("chrome-extension://{id}/{page}");
