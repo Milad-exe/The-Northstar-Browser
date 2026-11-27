@@ -363,6 +363,7 @@ fn main(sandbox_info: *mut std::ffi::c_void) -> i32 {
         let gpu = s.get("hardwareAcceleration").as_bool() != Some(false);
         features::process::set_launched_with_gpu(gpu);
         features::process::startup_switches(&mut config.switches, gpu);
+        config.osr = features::process::offscreen_pages(&s.get("offscreenPages"));
     }
     if args.smoke {
         // A covered smoke window must keep painting: Chromium stops drawing

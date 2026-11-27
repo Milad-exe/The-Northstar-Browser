@@ -105,7 +105,7 @@ fn card_up(app: &App, w: u32) -> bool {
 
 pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Option<i32> {
     let w = *app.windows.keys().next()?;
-    let next = super::real_input::FIRST;
+    let next = super::see_through::FIRST;
     match n {
         830 => {
             brand::remember_windows();

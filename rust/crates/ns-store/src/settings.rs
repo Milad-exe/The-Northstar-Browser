@@ -62,7 +62,10 @@ pub fn defaults() -> Map<String, Value> {
         "language": "system",
         "newTabPage": { "shortcuts": true, "recent": true, "tiles": [], "hidden": [] },
         "autoUpdate": true,
-        "restoreAfterUpdate": false
+        "restoreAfterUpdate": false,
+        // Native build only: render pages off-screen (true), windowed
+        // (false), or as the build decides (null; ns-app process.rs).
+        "offscreenPages": null
     });
     match v {
         Value::Object(m) => m,
@@ -275,7 +278,7 @@ mod tests {
     #[test]
     fn defaults_are_complete() {
         let d = defaults();
-        assert_eq!(d.len(), 44);
+        assert_eq!(d.len(), 45);
         assert_eq!(d["historyMaxEntries"], 50000);
         assert_eq!(d["newTabPage"]["shortcuts"], true);
         assert!(d["windowBounds"].is_null());

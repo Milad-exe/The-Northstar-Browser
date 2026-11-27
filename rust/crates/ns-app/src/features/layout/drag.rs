@@ -17,8 +17,10 @@
 //! internal page (its view is guarded under its old key), a tab not loaded
 //! yet, or a tab whose space in the new window uses another profile.
 //!
-//! The drop sheet is an opaque view (views draw opaque), so it shows a
-//! snapshot of the panes beneath it, as the glance backdrop does.
+//! With off-screen pages the drop sheet is see-through (overlays::see_through):
+//! its wash and zone lie over the live panes, as in the Electron build.
+//! Windowed pages draw opaque, so there it shows a snapshot of the panes
+//! beneath it instead, as the glance backdrop does.
 
 use std::{
     collections::HashMap,
@@ -101,6 +103,16 @@ const SHOT_JS: &str = "window.__nsDropShot = window.__nsDropShot || function (i,
 pub fn place_sheet(win: &BrowserWindow, page: Bounds) {
     if let Some(o) = win.overlays.get(SHEET).filter(|o| o.visible) {
         let _ = o.view.set_bounds(page.rect());
+        round_sheet(win, &o.view, page);
+    }
+}
+
+/// A see-through sheet is a page-layer view: its wash keeps to the card's
+/// rounded corners. (A popup sheet is square; it only ever shows a snapshot.)
+fn round_sheet(win: &BrowserWindow, view: &crate::view::WebView, page: Bounds) {
+    if crate::overlays::see_through(SHEET) {
+        let radius = if win.layout.top_strip || win.layout.html_fullscreen { 0 } else { crate::window::PAGE_RADIUS };
+        crate::surface::round(view, page.w as i32, page.h as i32, radius, win.scale());
     }
 }
 
@@ -125,6 +137,15 @@ fn show_sheet(app: &mut App, w: u32, dragged: Option<u32>) {
     o.visible = true;
     o.bounds = page;
     let _ = o.view.set_bounds(page.rect());
+    if crate::overlays::see_through(SHEET) {
+        // The live panes show through; lifted over them (a tab made since
+        // the sheet was can sit above it).
+        let o = win.overlays.get(SHEET).expect("sheet");
+        round_sheet(win, &o.view, page);
+        let _ = o.view.set_visible(true);
+        crate::surface::raise(&o.view);
+        return;
+    }
     let _ = o.view.evaluate_script(SHOT_JS);
     let sheet_id = o.view.id();
     let gen = SHEET_GEN.with(|g| {
@@ -162,7 +183,7 @@ fn show_sheet(app: &mut App, w: u32, dragged: Option<u32>) {
     }
 }
 
-fn hide_sheet(app: &mut App, w: u32) {
+pub(crate) fn hide_sheet(app: &mut App, w: u32) {
     if let Some(s) = app.ext.layout.drag.sheets.get_mut(&w) {
         s.dragged = None;
         s.hint = None;
@@ -174,13 +195,16 @@ fn hide_sheet(app: &mut App, w: u32) {
     o.visible = false;
     SHEET_GEN.with(|g| g.set(g.get() + 1));
     let _ = o.view.set_visible(false);
+    if crate::overlays::see_through(SHEET) {
+        return;
+    }
     let _ = o.view.evaluate_script("window.__nsDropShot && (window.__nsDropShot(0, null), window.__nsDropShot(1, null));");
 }
 
 /// Light the edge `zone` on `w`'s sheet (hintSplitDrop): the sheet of a
 /// window the drag only visits gets no pointer events, and the source's
 /// own may not either while the drag is the chrome's.
-fn hint_sheet(app: &mut App, w: u32, zone: Option<&str>) {
+pub(crate) fn hint_sheet(app: &mut App, w: u32, zone: Option<&str>) {
     if !app.overlay_visible(w, SHEET) {
         show_sheet(app, w, app.ext.layout.drag.sheets.get(&w).and_then(|s| s.dragged));
     }

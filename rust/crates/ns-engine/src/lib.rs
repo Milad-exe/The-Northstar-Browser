@@ -315,8 +315,9 @@ pub struct Config {
     /// process (Windows); null runs every process unsandboxed.
     pub sandbox_info: *mut std::ffi::c_void,
     /// Page views render off-screen and are composited by the engine
-    /// (Windows): anti-aliased page corners. Off by default; the
-    /// `NORTHSTAR_OSR=1` environment variable turns it on too.
+    /// (Windows): anti-aliased page corners, see-through furniture. The
+    /// `NORTHSTAR_OSR` environment variable overrides it either way
+    /// (`1` on, `0` off).
     pub osr: bool,
 }
 

@@ -157,8 +157,50 @@ passes on Windows:
    for, Chromium's fallback to software drawing is fatal ("GPU process isn't
    usable. Goodbye") where the BGRA path simply draws in software — so that
    path (`on_accelerated_paint`, `OpenSharedResource1` + copy) is written
-   but untested. Split furniture, panel shadows over pages and drag sheets
-   still use the windowed design (overlays are popup windows either way).
+   but untested. **Split furniture is see-through too**
+   (`overlays::see_through`): the divider and pane handles and the drop
+   sheet become transparent page-layer views over the panes (stacked above
+   them, `overlays::stack_rank`) instead of cut-to-the-card popup windows,
+   as in the Electron build — a 14px grip centred on the gap, each handle's
+   whole 108×26 strip (pill and reposition pad drawn over the page), and the
+   sheet's wash and lit edge over the live panes, rounded to the card (no
+   snapshot). Panels stay popup windows in both modes; over off-screen pages
+   their OS shadow and rounding fall on the page as on the chrome (checked on
+   screen, smoke step 906), so nothing there needed changing.
+
+   **Which mode runs.** `features/process.rs` holds the one default
+   (`OFFSCREEN_PAGES_DEFAULT`, windowed for now); the `offscreenPages`
+   setting (true / false / null for the default; no UI yet, set through
+   `settings-set`) overrides it and is read once at launch, and the
+   `NORTHSTAR_OSR` environment variable overrides both either way (`1`
+   off-screen, `0` windowed; `ns-engine osr::choose`). **When to flip the
+   default to off-screen:** (a) screen readers see off-screen pages (CEF's
+   accessibility tree bridged to UI Automation, checked with Narrator and
+   NVDA), (b) drag and drop to and from other windows works (OLE
+   `DoDragDrop` / `IDropTarget`: links and text out, files in, tabs between
+   windows), (c) the full smoke passes in both modes and frame presentation
+   stays cheap on a full-window card (≲1 ms a frame, as measured above), and
+   (d) the shared-texture path is either tested on a machine whose GPU
+   process starts or left off (the BGRA path is the fallback either way).
+   Then set `OFFSCREEN_PAGES_DEFAULT = true`; `NORTHSTAR_OSR=0` and the
+   setting keep the windowed mode reachable.
+
+   **The windowed mode stays as it is** — looked into, nothing legitimate
+   makes it see-through or smooth: a window region (`SetWindowRgn`) is a
+   pixel mask; `DWMWA_WINDOW_CORNER_PREFERENCE` rounds only top-level
+   windows, not a child; a layered child window (`WS_EX_LAYERED`, Windows 8+)
+   gets per-pixel alpha only from `UpdateLayeredWindow` with a bitmap of its
+   own, but a windowed Chromium browser presents through its own GPU swap
+   chain, so feeding one means reading its frames back — off-screen
+   rendering by another name; hosting a child window's content in a
+   DirectComposition visual (`CreateSurfaceFromHwnd`-style redirection) is
+   not public API; and painting the arcs over the page in the chrome's
+   colour is fake rounding (rejected). A constant-alpha layered *popup*
+   (`SetLayeredWindowAttributes`) could dim a live page for the glance
+   backdrop, but popups sit above every page window, the glance card
+   included, and the split grip and drop sheet need per-pixel alpha. So the
+   glance backdrop stays a snapshot and the split furniture opaque there;
+   off-screen pages are the way to both.
 3. **Build and ship:** CEF is ~600 MB unpacked (downloaded once by the
    `cef-dll-sys` build script; `CEF_PATH` keeps it outside `target/`), its
    wrapper builds with CMake + Ninja, the runtime files sit next to the
@@ -219,7 +261,7 @@ user benefit. Everything that Electron's main process did is Rust.
 
 ## Known gaps (engine-bound)
 
-- **Page card corners are clipped, not anti-aliased** (Engine: CEF, item 2) by default: Windows clips each page's window to a rounded region, a pixel mask, so the arc's edge is stepped; Windows only so far. The glance backdrop is a snapshot, so a page that animates behind it holds still while the glance is open. **Opt-in fix: off-screen pages** (`NORTHSTAR_OSR=1`, same item): anti-aliased corners and a see-through glance backdrop over the live page; not the default because screen readers do not see off-screen pages, drags stay within the page, and the GPU shared-texture path is untested (frames go through system memory).
+- **Page card corners are clipped, not anti-aliased** (Engine: CEF, item 2) by default: Windows clips each page's window to a rounded region, a pixel mask, so the arc's edge is stepped; Windows only so far. The glance backdrop is a snapshot, so a page that animates behind it holds still while the glance is open, and the split furniture is opaque (below). No legitimate way to do better with windowed pages exists (same item, "The windowed mode stays as it is"). **Fix: off-screen pages** (`NORTHSTAR_OSR=1` or the `offscreenPages` setting, same item): anti-aliased corners, a see-through glance backdrop over the live page, see-through split furniture; not the default yet because screen readers do not see off-screen pages, drags stay within the page, and the GPU shared-texture path is untested (frames go through system memory) — the item lists when the default flips.
 - **Extension installs and switches apply on the next launch**: the engine loads extensions at startup (`--load-extension`) and has no call that loads, enables or disables one at run time (`CefRequestContext`'s extension calls went with the Alloy runtime; `chrome.management.setEnabled` needs the `management` permission in the caller; `chrome://extensions`, whose `developerPrivate` API could, is not loadable in our views), so a notice says so when one changes. **A removal goes at once**: the extension's own page (`features/extensions/live.rs`) runs `chrome.management.uninstallSelf`, which any extension may call; its scripts, workers and pages stop without a restart (and its stored data goes, as in Chrome).
 - **The extension toolbar** is native (`features/extensions/toolbar.rs`, `assets/browser-action.js` standing in for electron-chrome-extensions' `<browser-action-list>`): action buttons, pinning, the puzzle panel, and popups — the extension's own page, with its APIs, on the active tab's profile, in a popup window sized to its content (as tall as the screen allows below a short window), closed by a click away. **What an extension sets while it runs** (`chrome.action.setBadgeText` / `setBadgeBackgroundColor` / `setTitle` / `setPopup`, globally or per tab) is read back by a hidden view per extension with an action on its own `manifest.json` — an extension page with its APIs that runs none of its code — polling the getters every 1.5 s and reporting changes over IPC (`live.rs`). Per-tab values need the extension's tab ids: Chromium numbers tabs in the order it creates browsers, as the engine numbers its browsers, so they differ by a constant the hidden page reads from its own id (`chrome.tabs.getCurrent`, `ns_engine::browser_id`); `chrome.tabs.query` lists nothing here (no browser windows of Chrome's kind). Not possible: **icons set with `setIcon`** (the API has no getter; the button keeps the manifest icon) and **`chrome.action.onClicked`** for an action without a popup: Chromium dispatches it only from its own toolbar or the `_execute_action` shortcut in its own browser windows, and `chrome.action.openPopup` fails with "Could not find an active browser window" — the click is logged and does nothing (unless the extension asked for its side panel on a click).
 - **The extension store's own "Add" button** works: on `chromewebstore.google.com` a page script (`assets/page/webstore.js`, ported from electron-chrome-web-store's preload) answers `chrome.webstorePrivate` and `chrome.management` from the browser (`features/extensions/store.rs`) — the engine's own `webstorePrivate` would need Chrome's install prompt and windows. Add asks first (naming what the extension may do), then installs through Settings' store download, applying at the next start; only a tab showing the store may use those channels; the store's buttons say Northstar.
@@ -232,7 +274,7 @@ user benefit. Everything that Electron's main process did is Rust.
 - **Widevine works, without VMP**: CEF 156's runtime carries Chromium's component updater, which (with the root cache path the engine sets) fetches the Widevine CDM from Google into `<profile>/engine/WidevineCdm` about a minute after the first start; from then on `navigator.requestMediaKeySystemAccess('com.widevine.alpha', …)` resolves and `createMediaKeys()` succeeds (smoke step 684; skipped, not failed, on a machine that never fetched it, i.e. offline). Until the first fetch, Widevine content fails as on a fresh Chrome. The limit is Verified Media Path: services that insist on it (Netflix, with error M7121-1331; some others for HD) refuse playback, because CEF's standard distribution binaries carry no VMP signature (`*.sig` next to the exe and `libcef.dll`). castLabs' free EVS service signs only their own Electron for Content Security releases; a custom Chromium build such as CEF needs their commercial Widevine 3PL program or a Widevine licence from Google (castlabs/electron-releases wiki, "EVS"). Services that accept software-only (L3, no VMP) decryption play.
 - **Safari import**: macOS-only in the Electron build; offered once the macOS build runs.
 - **Tabs moving between windows keep their live page**: the engine moves the tab's browser into the other window (`move_view`), so its page, scroll, form state and history carry over, as does its history tree. Internal pages, tabs not loaded yet, and a tab arriving in a space on another profile are rebuilt at their URL with their history tree instead. (The Electron build reloaded every moved tab.) The drag is followed from the real cursor (Windows-only for now, like the sidebar drag; E4).
-- **Split and drop-sheet furniture is opaque**: the divider is exactly the gap between the panes (Electron's 14px grip would cover both pages' edges), each pane handle shows its pill and reposition pad as a small card, and the drop sheet shows a snapshot of the panes beneath it while a tab is dragged.
+- **Split and drop-sheet furniture is opaque with windowed pages**: the divider is exactly the gap between the panes (Electron's 14px grip would cover both pages' edges), each pane handle shows its pill and reposition pad as a small card, and the drop sheet shows a snapshot of the panes beneath it while a tab is dragged. With off-screen pages it is see-through as in Electron (Engine: CEF, item 2; smoke steps 900–905).
 - **Side panels** show what the extension set with `chrome.sidePanel.setOptions` (globally or for the active tab, read back like the action's state), else its `side_panel.default_path`; a toolbar click opens the panel when it asked with `setPanelBehavior`, or (until it says) when it has a side panel and no action popup. `chrome.sidePanel.open` from the extension is not seen.
 - **Spell check**: languages and on/off are profile preferences on every request context; the spelling service stays off. The engine cannot forget a dictionary word, so a removed word is gone after the next launch (each profile's `Custom Dictionary.txt` is rewritten from the stored list at startup).
 - **Page scripts run in every frame**, as Electron's session preloads did: the cosmetic ad hiding, the JS-surface alignment (`chrome-spoof.js`) and, in private tabs, fingerprint hardening are a view's *frame script* (`ViewOpts::frame_script`, `bridge::frame_script`), which the renderer runs in the page's own world of every frame before its scripts, cross-origin iframes included (tabs, the glance, and page popups from them). Only the main frame gets the bridge; a subframe's `require('electron')` is a stand-in whose `invoke` can reach one channel, `cosmetic-filter-state` (answered for the frame's own host, as in Electron), and the shell refuses every other channel from a subframe (`view.rs` `FRAME_CHANNELS`; the engine never marks a subframe trusted). `webFrame.executeJavaScript` code is handed back to the engine and run as the frame's own, so the JS-surface alignment applies under a strict CSP. Not in subframes: the live ad-blocking switch (they pick it up on their next load) and a site's own cosmetic selectors from the filter lists (the generic list applies). Private-tab hardening injects an inline `<script>` (unchanged preload), so a page whose CSP forbids inline scripts runs unhardened, as in Electron.
@@ -399,7 +441,12 @@ What the numbers say, and what was done:
   item 2); steps 720–725 then check the anti-aliased corner on screen, a
   click and typing posted to a page's input window, a `<select>` popup
   opening and closing on a choice, and the see-through glance backdrop
-  (they are skipped in the default mode). `cargo run -p ns-engine --example
+  (they are skipped in the default mode). Steps 900–906 (also off-screen
+  only) read the composited window pixel by pixel: the split divider's grip
+  and a pane handle's strip show the pane beneath (dark and light theme),
+  the drop sheet's wash shows the pane and a change the page makes under it
+  (live, not a snapshot), and on screen the app menu's OS shadow falls on
+  the page (skipped when another program covers the window). `cargo run -p ns-engine --example
   osr` checks the corner and prints frame timings.
 - `NORTHSTAR_SMOKE_REAL_INPUT=1` adds steps 530–548, driven by real OS input
   (Win32 `SendInput`, so they move the user's own mouse and are off by

@@ -8,9 +8,12 @@
 //! split; so does closing either pane.
 //!
 //! The divider sits in the gap between the panes and the pane handles at the
-//! top centre of each (renderer/SplitBar). Views draw opaque here, so the
-//! divider is exactly the gap wide (Electron's 14px grip, centred on the gap,
-//! would cover both pages' edges) and each handle shows only its pill.
+//! top centre of each (renderer/SplitBar). With off-screen pages they are
+//! see-through views over the panes (overlays::see_through), as in the
+//! Electron build: a 14px grip centred on the gap, the handle's whole strip.
+//! Windowed pages draw opaque, so there the divider is exactly the gap wide
+//! (the grip would cover both pages' edges) and each handle, a popup window,
+//! shows only its pill.
 
 use std::{
     collections::HashMap,
@@ -27,6 +30,8 @@ use crate::{
 
 /// Room between the two panes.
 pub const GAP: f64 = 6.0;
+/// The divider's grab area when it may overlap the panes (SPLIT_GRIP).
+pub const GRIP: f64 = 14.0;
 const MIN: f64 = 0.2;
 const MAX: f64 = 0.8;
 const HANDLE_W: f64 = 108.0;
@@ -61,10 +66,15 @@ impl Geom {
         }
     }
 
-    /// The divider (in the gap) and the two pane handles.
-    pub fn controls(&self, b: Bounds) -> (Bounds, [Bounds; 2]) {
+    /// The divider, `grip` thick and centred on the gap, and the two pane
+    /// handles.
+    pub fn controls(&self, b: Bounds, grip: f64) -> (Bounds, [Bounds; 2]) {
         let (a, c) = self.halves(b);
-        let divider = if self.col { Bounds { x: a.x, y: a.y + a.h, w: a.w, h: GAP } } else { Bounds { x: a.x + a.w, y: a.y, w: GAP, h: a.h } };
+        let divider = if self.col {
+            Bounds { x: a.x, y: (a.y + a.h + GAP / 2.0 - grip / 2.0).round(), w: a.w, h: grip }
+        } else {
+            Bounds { x: (a.x + a.w + GAP / 2.0 - grip / 2.0).round(), y: a.y, w: grip, h: a.h }
+        };
         let handle = |p: Bounds| {
             let w = HANDLE_W.min(p.w);
             Bounds { x: (p.x + (p.w - w) / 2.0).round(), y: p.y, w: w.max(0.0), h: HANDLE_H.min(p.h) }
@@ -88,7 +98,8 @@ pub fn place_controls(win: &BrowserWindow, page: Bounds) {
     if shown(win).is_none() {
         return;
     }
-    let (divider, handles) = win.split_geom.controls(page);
+    let grip = if crate::overlays::see_through(CONTROLS[0]) { GRIP } else { GAP };
+    let (divider, handles) = win.split_geom.controls(page, grip);
     for (name, b) in CONTROLS.iter().zip([divider, handles[0], handles[1]]) {
         if let Some(o) = win.overlays.get(*name) {
             let _ = o.view.set_bounds(b.rect());
@@ -343,9 +354,16 @@ mod tests {
     #[test]
     fn divider_fills_the_gap_and_handles_top_centre() {
         let g = Geom::default();
-        let (d, h) = g.controls(CARD);
+        let (d, h) = g.controls(CARD, GAP);
         let (a, b) = g.halves(CARD);
         assert_eq!((d.x, d.w, d.h), (a.x + a.w, GAP, a.h));
+        // The see-through grip overlaps both panes evenly.
+        let (d, _) = g.controls(CARD, GRIP);
+        assert_eq!((d.x, d.w), (a.x + a.w - (GRIP - GAP) / 2.0, GRIP));
+        let g = Geom { col: true, ratio: 0.5 };
+        let (d, _) = g.controls(CARD, GRIP);
+        let (a, _) = g.halves(CARD);
+        assert_eq!((d.y, d.h, d.w), (a.y + a.h - (GRIP - GAP) / 2.0, GRIP, a.w));
         assert_eq!((h[1].x, h[1].y, h[1].w), ((b.x + (b.w - 108.0) / 2.0).round(), b.y, 108.0));
     }
 }

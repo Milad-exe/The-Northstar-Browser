@@ -87,6 +87,17 @@ pub fn startup_switches(list: &mut Switches, hardware_acceleration: bool) {
 static LAUNCHED_WITH_GPU: AtomicBool = AtomicBool::new(true);
 
 /// What this run started with (Settings says a change needs a relaunch).
+/// Whether pages render off-screen when nothing says otherwise. The one
+/// place the default lives (ROADMAP, Engine: CEF item 2, says when it flips).
+pub const OFFSCREEN_PAGES_DEFAULT: bool = false;
+
+/// Off-screen pages for this run, from the `offscreenPages` setting (true,
+/// false, or null for the default). `NORTHSTAR_OSR` overrides it in the
+/// engine (ns-engine osr::choose). Read once at launch.
+pub fn offscreen_pages(setting: &Value) -> bool {
+    setting.as_bool().unwrap_or(OFFSCREEN_PAGES_DEFAULT)
+}
+
 pub fn set_launched_with_gpu(on: bool) {
     LAUNCHED_WITH_GPU.store(on, Ordering::SeqCst);
 }
@@ -373,6 +384,13 @@ mod tests {
 
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn offscreen_pages_follow_the_setting_or_the_default() {
+        assert!(offscreen_pages(&json!(true)));
+        assert!(!offscreen_pages(&json!(false)));
+        assert_eq!(offscreen_pages(&Value::Null), OFFSCREEN_PAGES_DEFAULT);
     }
 
     #[test]
