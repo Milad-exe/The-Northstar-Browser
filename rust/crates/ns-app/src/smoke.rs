@@ -956,7 +956,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let listed = call(app, target, w, "extensions-list", vec![]);
             smoke.check(
                 "an unpacked extension installs and is listed",
-                r["ok"] == true && listed[0]["name"] == "Smoke Marker",
+                r["ok"] == true && listed.as_array().is_some_and(|a| a.iter().any(|e| e["name"] == "Smoke Marker")),
                 &r,
             );
             schedule(app, 48, 2500);
