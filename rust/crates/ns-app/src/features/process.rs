@@ -88,8 +88,11 @@ static LAUNCHED_WITH_GPU: AtomicBool = AtomicBool::new(true);
 
 /// What this run started with (Settings says a change needs a relaunch).
 /// Whether pages render off-screen when nothing says otherwise. The one
-/// place the default lives (ROADMAP, Engine: CEF item 2, says when it flips).
-pub const OFFSCREEN_PAGES_DEFAULT: bool = false;
+/// place the default lives. On since screen readers and drag and drop with
+/// other apps work there (ROADMAP, Engine: CEF item 2): smooth page corners
+/// and see-through surfaces. `offscreenPages: false` or NORTHSTAR_OSR=0
+/// goes back to windowed pages.
+pub const OFFSCREEN_PAGES_DEFAULT: bool = true;
 
 /// Off-screen pages for this run, from the `offscreenPages` setting (true,
 /// false, or null for the default). `NORTHSTAR_OSR` overrides it in the

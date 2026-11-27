@@ -216,7 +216,7 @@ passes on Windows:
    screen, smoke step 906), so nothing there needed changing.
 
    **Which mode runs.** `features/process.rs` holds the one default
-   (`OFFSCREEN_PAGES_DEFAULT`, windowed for now); the `offscreenPages`
+   (`OFFSCREEN_PAGES_DEFAULT`, **off-screen since 2026-11-27**); the `offscreenPages`
    setting (true / false / null for the default; no UI yet, set through
    `settings-set`) overrides it and is read once at launch, and the
    `NORTHSTAR_OSR` environment variable overrides both either way (`1`
@@ -230,7 +230,14 @@ passes on Windows:
    (d) the shared-texture path is either tested on a machine whose GPU
    process starts or left off (the BGRA path is the fallback either way).
    Then set `OFFSCREEN_PAGES_DEFAULT = true`; `NORTHSTAR_OSR=0` and the
-   setting keep the windowed mode reachable.
+   setting keep the windowed mode reachable. **Flipped on 2026-11-27**
+   (decided: smooth corners and see-through surfaces are what the windowed
+   mode can't give): (a) is met by the MSAA bridge (thinner than the
+   windowed tree: no heading roles or text ranges; not yet tried with
+   Narrator or NVDA), (b) by OLE drag and drop (a real drag *out* to
+   another app not yet run by hand), (c) both full smokes pass, (d) shared
+   textures stay off. The smoke run covers the windowed mode with
+   `NORTHSTAR_OSR=0`.
 
    **The windowed mode stays as it is** — looked into, nothing legitimate
    makes it see-through or smooth: a window region (`SetWindowRgn`) is a
@@ -308,7 +315,7 @@ user benefit. Everything that Electron's main process did is Rust.
 
 ## Known gaps (engine-bound)
 
-- **Page card corners are clipped, not anti-aliased** (Engine: CEF, item 2) by default: Windows clips each page's window to a rounded region, a pixel mask, so the arc's edge is stepped; Windows only so far. The glance backdrop is a snapshot, so a page that animates behind it holds still while the glance is open, and the split furniture is opaque (below). No legitimate way to do better with windowed pages exists (same item, "The windowed mode stays as it is"). **Fix: off-screen pages** (`NORTHSTAR_OSR=1` or the `offscreenPages` setting, same item): anti-aliased corners, a see-through glance backdrop over the live page, see-through split furniture; not the default yet because screen readers get a thinner tree there (MSAA from CEF's accessibility updates: no heading roles or text ranges), and the GPU shared-texture path is untested (frames go through system memory) — the item lists when the default flips.
+- **Windowed pages (`offscreenPages: false` / `NORTHSTAR_OSR=0`) have clipped, not anti-aliased, page-card corners**: Windows clips each page's window to a rounded region, a pixel mask, so the arc's edge is stepped; the glance backdrop is a snapshot and the split furniture opaque. No legitimate way to do better with windowed pages exists (Engine: CEF item 2, "The windowed mode stays as it is"). Off-screen pages, the default since 2026-11-27, have none of this; their own gaps are in the same item (a thinner screen-reader tree, shared textures off).
 - **Extension installs and switches apply on the next launch**: the engine loads extensions at startup (`--load-extension`) and has no call that loads, enables or disables one at run time (`CefRequestContext`'s extension calls went with the Alloy runtime; `chrome.management.setEnabled` needs the `management` permission in the caller; `chrome://extensions`, whose `developerPrivate` API could, is not loadable in our views), so a notice says so when one changes. **A removal goes at once**: the extension's own page (`features/extensions/live.rs`) runs `chrome.management.uninstallSelf`, which any extension may call; its scripts, workers and pages stop without a restart (and its stored data goes, as in Chrome).
 - **The extension toolbar** is native (`features/extensions/toolbar.rs`, `assets/browser-action.js` standing in for electron-chrome-extensions' `<browser-action-list>`): action buttons, pinning, the puzzle panel, and popups — the extension's own page, with its APIs, on the active tab's profile, in a popup window sized to its content (as tall as the screen allows below a short window), closed by a click away. **What an extension sets while it runs** (`chrome.action.setBadgeText` / `setBadgeBackgroundColor` / `setTitle` / `setPopup`, globally or per tab) is read back by a hidden view per extension with an action on its own `manifest.json` — an extension page with its APIs that runs none of its code — polling the getters every 1.5 s and reporting changes over IPC (`live.rs`). Per-tab values need the extension's tab ids: Chromium numbers tabs in the order it creates browsers, as the engine numbers its browsers, so they differ by a constant the hidden page reads from its own id (`chrome.tabs.getCurrent`, `ns_engine::browser_id`); `chrome.tabs.query` lists nothing here (no browser windows of Chrome's kind). Not possible: **icons set with `setIcon`** (the API has no getter; the button keeps the manifest icon) and **`chrome.action.onClicked`** for an action without a popup: Chromium dispatches it only from its own toolbar or the `_execute_action` shortcut in its own browser windows, and `chrome.action.openPopup` fails with "Could not find an active browser window" — the click is logged and does nothing (unless the extension asked for its side panel on a click).
 - **The extension store's own "Add" button** works: on `chromewebstore.google.com` a page script (`assets/page/webstore.js`, ported from electron-chrome-web-store's preload) answers `chrome.webstorePrivate` and `chrome.management` from the browser (`features/extensions/store.rs`) — the engine's own `webstorePrivate` would need Chrome's install prompt and windows. Add asks first (naming what the extension may do), then installs through Settings' store download, applying at the next start; only a tab showing the store may use those channels; the store's buttons say Northstar.
