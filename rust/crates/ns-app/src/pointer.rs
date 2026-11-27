@@ -118,9 +118,18 @@ pub fn window_under_cursor(app: &App) -> Option<u32> {
 #[cfg(target_os = "macos")]
 mod mac {
     use core_graphics::{
-        event::{CGEvent, CGMouseButton},
+        event::CGEvent,
         event_source::{CGEventSource, CGEventSourceStateID},
     };
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        /// `CGEventSourceButtonState` (not wrapped by core-graphics).
+        fn CGEventSourceButtonState(state: CGEventSourceStateID, button: u32) -> bool;
+    }
+
+    /// kCGMouseButtonLeft.
+    const LEFT: u32 = 0;
 
     /// The cursor, in points from the main display's top-left.
     pub fn cursor() -> Option<(f64, f64)> {
@@ -130,7 +139,8 @@ mod mac {
     }
 
     pub fn left_down() -> bool {
-        CGEventSource::button_state(CGEventSourceStateID::CombinedSessionState, CGMouseButton::Left)
+        // SAFETY: a plain query of input state.
+        unsafe { CGEventSourceButtonState(CGEventSourceStateID::CombinedSessionState, LEFT) }
     }
 }
 

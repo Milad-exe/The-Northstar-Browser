@@ -1134,7 +1134,16 @@ fn place_native(id: ViewId) {
             }
         });
     }
-    #[cfg(not(windows))]
+    // macOS: the page's own NSView gets its layer rounded (corners.rs;
+    // untested). Linux pages have no window of their own to shape.
+    #[cfg(target_os = "macos")]
+    {
+        let Some(radius) = VIEWS.with(|v| v.borrow().get(&id).filter(|r| r.placement == Placement::Page).map(|r| r.radius)) else { return };
+        if let Some(h) = browser_of(id).and_then(|b| b.host()).map(|h| handle_bits(h.window_handle())) {
+            crate::corners::mac::round_view(h, radius);
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = id;
 }
 

@@ -1769,10 +1769,12 @@ version = "1.2.2"
 dependencies = [
  "cef",
  "log",
+ "objc2",
  "png",
  "serde_json",
  "url",
  "windows",
+ "x11-dl",
 ]
 
 [[package]]

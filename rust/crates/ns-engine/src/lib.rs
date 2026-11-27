@@ -37,6 +37,7 @@ mod cef_app;
 #[cfg(windows)]
 mod devtools;
 #[cfg(windows)]
+mod corners;
 mod native;
 #[cfg(windows)]
 mod osr;
