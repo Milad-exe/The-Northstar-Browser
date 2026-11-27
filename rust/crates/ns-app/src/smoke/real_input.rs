@@ -1,8 +1,9 @@
 //! Smoke steps driven by real OS input (Win32 `SendInput`), opt-in with
 //! `NORTHSTAR_SMOKE_REAL_INPUT=1` because they move the user's own mouse:
 //! focus moving between the chrome and a page's native child window by
-//! clicks, typing into the omnibox and the page, and dragging the sidebar's
-//! edge and the split divider. The other steps reach these features through
+//! clicks, typing into the omnibox and the page, dragging the sidebar's
+//! edge and the split divider, and a link dragged out of one page into
+//! another through the system's drag and drop. The other steps reach these features through
 //! their IPC entry points; these go through the OS the way a user does.
 //!
 //! Every input first checks that the smoke window is in the foreground and
@@ -49,6 +50,9 @@ const PAGE: &str = "<!doctype html><title>Smoke input page</title><style>html,bo
 /// The page and the chrome log the input events that reach them.
 const CHROME_LOG: &str = "window.__ri = []; ['mousedown', 'focusin', 'focusout', 'keydown', 'input'].forEach(t => addEventListener(t, e => __ri.push(t + ':' + (e.target.id || e.target.tagName)), true)); ['blur', 'focus'].forEach(t => window.addEventListener(t, e => { if (e.target === window) __ri.push('window-' + t); }));";
 const PAGE_TITLE: &str = "Smoke input page";
+/// A link to drag, and a page that notes what is dropped on it.
+const DRAG_SRC: &str = "<!doctype html><title>Smoke drag source</title><a id=\"l\" href=\"https://example.com/dragged\" style=\"display:inline-block;font-size:40px;padding:40px\">drag me</a>";
+const DROP_DST: &str = "<!doctype html><title>Smoke drop</title><style>html,body{margin:0;height:100%}</style><div id=\"z\" style=\"position:fixed;inset:0\"></div><script>window.got='';z.addEventListener('dragover',e=>e.preventDefault());z.addEventListener('drop',e=>{e.preventDefault();got=e.dataTransfer.getData('text/uri-list')||e.dataTransfer.getData('text/plain');});</script>";
 const OMNIBOX: &str = "searchBar";
 
 /// A gesture's progress, shared with the thread that plays it.
@@ -81,6 +85,8 @@ struct Run {
     ratio: f64,
     /// A title-bar drag point on the screen, away from the menu.
     caption: (i32, i32),
+    /// The drag source and drop target tabs.
+    drag: (u32, u32),
 }
 
 thread_local! {
@@ -472,6 +478,49 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         547 => wait_for(app, smoke, 548, 3000, move |app, _| !app.overlay_visible(w, "ctxmenu")),
         548 => {
             smoke.check("a real click on the drag region closes it", !app.overlay_visible(w, "ctxmenu"), "still open");
+            // ── A link dragged out of one page into another ──────────────────
+            // Through the system's drag and drop: the source page starts a
+            // real OLE drag (off-screen pages hand it to DoDragDrop) and the
+            // other page's window takes the drop.
+            let a = app.create_tab(w, &serve_page(DRAG_SRC), TabOpts { active: true, ..Default::default() })?;
+            let b = app.create_tab(w, &serve_page(DROP_DST), TabOpts { active: true, ..Default::default() })?;
+            call(app, target, w, "tab:split", vec![json!(a), json!("right")]);
+            after_event(app);
+            RUN.with(|r| r.borrow_mut().drag = (a, b));
+            wait_for(app, smoke, 549, 15_000, move |app, _| {
+                layout::split::is_split(app, w).is_some() && page_ready(app, w, a, "Smoke drag source") && page_ready(app, w, b, "Smoke drop")
+            });
+        }
+        549 => {
+            let (a, _) = RUN.with(|r| r.borrow().drag);
+            let ask = move |app: &App| probe_tab(app, w, a, "ri-link", "(r => [r.left + r.width / 2, r.top + r.height / 2])(document.getElementById('l').getBoundingClientRect())");
+            probe_until(app, smoke, 550, 5000, "ri-link", ask, |v| v.is_array());
+        }
+        550 => {
+            let (a, b) = RUN.with(|r| r.borrow().drag);
+            let (Some((lx, ly)), ra, rb) = (point(probe_value(smoke, "ri-link")), super::view_rect(app, w, a), super::view_rect(app, w, b)) else {
+                smoke.check("the link to drag is on screen", false, "no rect");
+                return done(smoke);
+            };
+            let from = screen(app, w, ra.x + lx, ra.y + ly);
+            let to = screen(app, w, rb.x + rb.w / 2.0, rb.y + rb.h / 2.0);
+            gesture(app, smoke, w, 551, drag(from, to));
+        }
+        551 => {
+            let (_, b) = RUN.with(|r| r.borrow().drag);
+            let ask = move |app: &App| probe_tab(app, w, b, "ri-drop", "window.got");
+            probe_until(app, smoke, 552, 5000, "ri-drop", ask, |v| v.as_str().is_some_and(|s| !s.is_empty()));
+        }
+        552 => {
+            let got = probe_value(smoke, "ri-drop").cloned().unwrap_or(Value::Null);
+            let mode = if ns_engine::osr_enabled() { "off-screen" } else { "windowed" };
+            smoke.check(
+                &format!("a real drag carries a link out of one page into another ({mode} pages)"),
+                got == json!("https://example.com/dragged"),
+                &got,
+            );
+            call(app, target, w, "tab:closeSplit", vec![]);
+            after_event(app);
             return done(smoke);
         }
         _ => return Some(1),
