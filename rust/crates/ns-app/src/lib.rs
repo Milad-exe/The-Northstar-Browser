@@ -24,6 +24,7 @@ mod netfilter;
 mod ops;
 mod os;
 mod overlays;
+mod pointer;
 mod shortcuts;
 mod smoke;
 mod state;

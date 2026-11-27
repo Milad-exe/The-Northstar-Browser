@@ -213,22 +213,8 @@ pub fn end(app: &mut App, w: u32, reason: &str, relayout: bool) {
 
 /// Is the real cursor over the docked sidebar (or the edge strip)?
 fn pointer_inside(app: &App, w: u32) -> Option<bool> {
-    use windows::Win32::{
-        Foundation::{HWND, POINT},
-        Graphics::Gdi::ClientToScreen,
-        UI::WindowsAndMessaging::GetCursorPos,
-    };
     let win = app.windows.get(&w)?;
-    let hwnd = HWND(win.window.hwnd() as _);
-    let (mut cur, mut origin) = (POINT::default(), POINT::default());
-    unsafe {
-        GetCursorPos(&mut cur).ok()?;
-        if !ClientToScreen(hwnd, &mut origin).as_bool() {
-            return None;
-        }
-    }
-    let s = win.scale();
-    let (x, y) = ((cur.x - origin.x) as f64 / s, (cur.y - origin.y) as f64 / s);
+    let (x, y) = crate::pointer::cursor_in(&win.window)?;
     let (cw, ch) = win.content_size();
     Some(inside(x, y, cw, ch, win.layout.sidebar_width))
 }

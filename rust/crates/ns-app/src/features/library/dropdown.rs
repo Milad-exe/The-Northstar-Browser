@@ -253,14 +253,8 @@ pub fn drag_poll(app: &mut App, data: &Value) {
         stop_drag(app);
         return;
     };
-    let mut p = windows::Win32::Foundation::POINT::default();
-    // SAFETY: GetCursorPos only writes the POINT we pass.
-    if unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p) }.is_err() {
-        return;
-    }
-    let Ok(o) = win.window.inner_position() else { return };
-    let s = win.scale();
-    let (x, y) = (((p.x - o.x) as f64 / s).round(), ((p.y - o.y) as f64 / s).round());
+    let Some((x, y)) = crate::pointer::cursor_in(&win.window) else { return };
+    let (x, y) = (x.round(), y.round());
     win.emit("extern-bookmark-drag-position", &[json!(x), json!(y)]);
 }
 

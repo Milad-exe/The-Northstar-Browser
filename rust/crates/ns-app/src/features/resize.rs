@@ -67,32 +67,12 @@ fn start(app: &mut App, w: u32) {
 
 /// The primary button is still held (honouring swapped buttons).
 fn button_down() -> Option<bool> {
-    use windows::Win32::UI::{
-        Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON},
-        WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON},
-    };
-    unsafe {
-        let key = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
-        Some(GetAsyncKeyState(key.0 as i32) as u16 & 0x8000 != 0)
-    }
+    crate::pointer::button_down()
 }
 
 /// The cursor's x within window `w`'s content, in layout pixels.
 fn cursor_x(app: &App, w: u32) -> Option<f64> {
-    use windows::Win32::{
-        Foundation::{HWND, POINT},
-        Graphics::Gdi::ClientToScreen,
-        UI::WindowsAndMessaging::GetCursorPos,
-    };
-    let win = app.windows.get(&w)?;
-    let (mut cur, mut origin) = (POINT::default(), POINT::default());
-    unsafe {
-        GetCursorPos(&mut cur).ok()?;
-        if !ClientToScreen(HWND(win.window.hwnd() as _), &mut origin).as_bool() {
-            return None;
-        }
-    }
-    Some((cur.x - origin.x) as f64 / win.scale())
+    crate::pointer::cursor_in(&app.windows.get(&w)?.window).map(|(x, _)| x)
 }
 
 fn tick(app: &mut App, w: u32) {

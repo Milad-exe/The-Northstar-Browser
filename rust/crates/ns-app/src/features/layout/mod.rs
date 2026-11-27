@@ -103,32 +103,12 @@ fn ticker(proxy: &Proxy, kind: &'static str, w: u32, ms: u64) -> Arc<AtomicBool>
 
 /// The primary button is held (honouring swapped buttons).
 fn button_down() -> bool {
-    use windows::Win32::UI::{
-        Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON},
-        WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON},
-    };
-    unsafe {
-        let key = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
-        GetAsyncKeyState(key.0 as i32) as u16 & 0x8000 != 0
-    }
+    crate::pointer::button_down().unwrap_or(false)
 }
 
 /// The cursor within `win`'s client area, in its layout pixels.
 fn cursor_in(win: &BrowserWindow) -> Option<(f64, f64)> {
-    use windows::Win32::{
-        Foundation::{HWND, POINT},
-        Graphics::Gdi::ClientToScreen,
-        UI::WindowsAndMessaging::GetCursorPos,
-    };
-    let (mut cur, mut origin) = (POINT::default(), POINT::default());
-    unsafe {
-        GetCursorPos(&mut cur).ok()?;
-        if !ClientToScreen(HWND(win.window.hwnd() as _), &mut origin).as_bool() {
-            return None;
-        }
-    }
-    let s = win.scale();
-    Some(((cur.x - origin.x) as f64 / s, (cur.y - origin.y) as f64 / s))
+    crate::pointer::cursor_in(&win.window)
 }
 
 /// The cursor on screen, in `win`'s layout pixels.
@@ -140,14 +120,5 @@ fn cursor_screen(win: &BrowserWindow) -> Option<(f64, f64)> {
 
 /// The browser window drawn under the cursor (the OS knows the stacking).
 fn window_under_cursor(app: &App) -> Option<u32> {
-    use windows::Win32::{
-        Foundation::POINT,
-        UI::WindowsAndMessaging::{GetAncestor, GetCursorPos, WindowFromPoint, GA_ROOT},
-    };
-    let mut cur = POINT::default();
-    let root = unsafe {
-        GetCursorPos(&mut cur).ok()?;
-        GetAncestor(WindowFromPoint(cur), GA_ROOT)
-    };
-    app.windows.iter().find(|(_, x)| x.window.hwnd() == root.0 as isize).map(|(k, _)| *k)
+    crate::pointer::window_under_cursor(app)
 }

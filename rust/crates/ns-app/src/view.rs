@@ -424,12 +424,6 @@ impl Drop for Window {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct Position {
-    pub x: i32,
-    pub y: i32,
-}
-
 impl Window {
     pub fn new(w: f64, h: f64, title: &str) -> Window {
         let id = ne::create_window(w, h, title);
@@ -505,12 +499,6 @@ impl Window {
     }
 
 
-    /// The client area's top-left on screen, in device pixels.
-    pub fn inner_position(&self) -> Result<Position> {
-        let (x, y) = ne::window_origin(self.id);
-        let s = self.scale_factor();
-        Ok(Position { x: (x * s).round() as i32, y: (y * s).round() as i32 })
-    }
 
     /// The client area's top-left on screen, in layout pixels.
     pub fn origin(&self) -> (f64, f64) {
