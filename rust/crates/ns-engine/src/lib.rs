@@ -38,6 +38,10 @@ mod cef_app;
 mod devtools;
 #[cfg(windows)]
 mod corners;
+#[cfg(target_os = "macos")]
+mod mac_app;
+#[cfg(target_os = "macos")]
+pub use mac_app::{media_access, request_media_access, AppEvent, MediaAccess};
 mod native;
 #[cfg(windows)]
 mod osr;
@@ -190,6 +194,20 @@ pub struct Key {
     pub alt: bool,
     /// Windows virtual-key code (CEF reports these on every OS).
     pub vk: u32,
+}
+
+/// Whether a key's modifiers (CEF's `EVENTFLAG_*`) hold the shortcut
+/// modifier the shell's table calls Ctrl: Ctrl itself, or on macOS
+/// Command — Ctrl there only for Ctrl+Tab, as in Chrome (untested on macOS).
+pub fn shortcut_ctrl(modifiers: u32, vk: u32, mac: bool) -> bool {
+    const CONTROL: u32 = 1 << 2;
+    const COMMAND: u32 = 1 << 7;
+    const VK_TAB: u32 = 0x09;
+    if mac {
+        modifiers & COMMAND != 0 || (vk == VK_TAB && modifiers & CONTROL != 0)
+    } else {
+        modifiers & CONTROL != 0
+    }
 }
 
 /// Where the page asked a new window to open (the link's modifiers).
@@ -438,6 +456,16 @@ pub fn post_delayed(ms: i64, f: impl FnOnce() + Send + 'static) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shortcut_modifier_per_os() {
+        use super::shortcut_ctrl;
+        assert!(shortcut_ctrl(4, b'T' as u32, false));
+        assert!(!shortcut_ctrl(128, b'T' as u32, false));
+        assert!(shortcut_ctrl(128, b'T' as u32, true));
+        assert!(!shortcut_ctrl(4, b'T' as u32, true));
+        assert!(shortcut_ctrl(4, 0x09, true));
+    }
+
     #[test]
     fn internal_urls() {
         assert!(super::is_internal("northstar://app/renderer/Browser/index.html"));

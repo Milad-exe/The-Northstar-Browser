@@ -1768,6 +1768,7 @@ dependencies = [
 name = "ns-engine"
 version = "1.2.2"
 dependencies = [
+ "block2",
  "cef",
  "log",
  "objc2",

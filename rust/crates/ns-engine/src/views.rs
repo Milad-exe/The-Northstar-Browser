@@ -1917,7 +1917,7 @@ wrap_keyboard_handler! {
                 return 0;
             }
             let m = e.modifiers;
-            let key = Key { ctrl: m & 4 != 0, shift: m & 2 != 0, alt: m & 8 != 0, vk: e.windows_key_code as u32 };
+            let key = Key { ctrl: crate::shortcut_ctrl(m, e.windows_key_code as u32, cfg!(target_os = "macos")), shift: m & 2 != 0, alt: m & 8 != 0, vk: e.windows_key_code as u32 };
             // A page popup is not the shell's: its few browser keys are the engine's.
             if crate::webpopup::is_popup(self.id) {
                 return crate::webpopup::key(self.id, &key) as i32;

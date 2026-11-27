@@ -73,11 +73,22 @@ pub fn parse_args(args: impl Iterator<Item = String>) -> Args {
     }
     // The native build keeps its own profile; it never writes into the
     // Electron build's folder.
-    let data_dir = data_dir.unwrap_or_else(|| {
-        let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-        base.join("Northstar Native")
-    });
+    let data_dir = data_dir.unwrap_or_else(default_data_dir);
     Args { smoke, data_dir, urls }
+}
+
+/// The profile folder: %APPDATA%\Northstar Native on Windows,
+/// ~/Library/Application Support/Northstar Native on macOS,
+/// $XDG_CONFIG_HOME/northstar-native (~/.config) on Linux.
+fn default_data_dir() -> PathBuf {
+    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    if cfg!(windows) {
+        var("APPDATA").unwrap_or_else(std::env::temp_dir).join("Northstar Native")
+    } else if cfg!(target_os = "macos") {
+        var("HOME").map(|h| h.join("Library").join("Application Support")).unwrap_or_else(std::env::temp_dir).join("Northstar Native")
+    } else {
+        var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|h| h.join(".config"))).unwrap_or_else(std::env::temp_dir).join("northstar-native")
+    }
 }
 
 /// One browser process per data directory (Electron's single-instance
@@ -146,6 +157,11 @@ struct Shellhost {
 
 impl Shellhost {
     fn quit_if_empty(&mut self) {
+        // macOS apps keep running with no window (the Dock icon brings one
+        // back, Cmd+Q quits); the smoke run still ends.
+        if cfg!(target_os = "macos") && !self.app.smoke {
+            return;
+        }
         if self.app.windows.is_empty() && !self.quitting {
             self.quitting = true;
             features::on_quit(&mut self.app);
@@ -169,6 +185,33 @@ impl Shellhost {
         features::process::mark_saved();
         self.app.windows.clear();
         ns_engine::quit();
+    }
+
+    /// The macOS application's requests (ns-engine mac_app.rs; untested).
+    #[cfg(target_os = "macos")]
+    fn mac_event(&mut self, e: ns_engine::AppEvent) {
+        use ns_engine::AppEvent;
+        let target = Target;
+        match e {
+            AppEvent::Quit => self.quit_all(),
+            AppEvent::Reopen => {
+                if self.app.windows.is_empty() {
+                    self.app.open_window(&target, false);
+                }
+            }
+            AppEvent::Open(urls) => {
+                if self.app.windows.is_empty() {
+                    self.app.open_window(&target, false);
+                }
+                features::links::open_from_outside(&mut self.app, &target, &urls);
+            }
+            AppEvent::Swipe(back) => {
+                if let Some(w) = features::links::last_focused(&self.app) {
+                    handlers::run_action(&mut self.app, &target, w, if back { "back" } else { "forward" });
+                }
+            }
+        }
+        features::after_event(&mut self.app);
     }
 
     fn window_of(&self, id: ns_engine::WinId) -> Option<u32> {
@@ -229,6 +272,11 @@ impl ns_engine::Host for Shellhost {
             }
             if b.is::<features::process::QuitSignal>() {
                 self.quit_all();
+                return;
+            }
+            #[cfg(target_os = "macos")]
+            if let Some(e) = b.downcast_ref::<ns_engine::AppEvent>() {
+                self.mac_event(e.clone());
                 return;
             }
         }
@@ -318,6 +366,13 @@ pub extern "C" fn RunConsoleMain(_argc: i32, _argv: *mut *mut std::ffi::c_char, 
     main(sandbox_info)
 }
 
+/// The entry point off Windows (src/bin/northstar-main.rs): no bootstrap,
+/// no sandbox handed in (untested there).
+#[cfg(not(windows))]
+pub fn run() -> i32 {
+    main(std::ptr::null_mut())
+}
+
 fn main(sandbox_info: *mut std::ffi::c_void) -> i32 {
     features::process::note_launch();
     // The engine's helper processes (renderer, GPU, …) run this same binary.
@@ -356,6 +411,11 @@ fn main(sandbox_info: *mut std::ffi::c_void) -> i32 {
     config.request_headers = netfilter::READ_HEADERS.iter().map(|h| h.to_string()).collect();
     if args.smoke {
         smoke::seed_profile(&data_dir);
+        // The smoke run never touches the user's keychain: the store's key
+        // stays a file, and Chromium's own (cookies, passwords) a stand-in.
+        if !cfg!(windows) {
+            std::env::set_var("NORTHSTAR_SECURE_STORE", "off");
+        }
     }
     let shipped = !cfg!(debug_assertions);
     let argv: Vec<String> = std::env::args().collect();
@@ -379,6 +439,9 @@ fn main(sandbox_info: *mut std::ffi::c_void) -> i32 {
         // and held up the frame each shot waits for.
         features::process::push_switch(&mut config.switches, "disable-features", Some("CalculateNativeWinOcclusion"));
         features::process::push_switch(&mut config.switches, "disable-backgrounding-occluded-windows", None);
+        if cfg!(target_os = "macos") {
+            features::process::push_switch(&mut config.switches, "use-mock-keychain", None);
+        }
     }
     // Extra engine switches for diagnosis, e.g. `disable-gpu,enable-logging`.
     if let Ok(extra) = std::env::var("NORTHSTAR_ENGINE_SWITCHES") {

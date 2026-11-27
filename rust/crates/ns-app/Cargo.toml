@@ -9,7 +9,8 @@ description = "Northstar native shell"
 [lib]
 name = "northstar"
 path = "src/lib.rs"
-crate-type = ["cdylib"]
+# rlib too: off Windows, src/bin/northstar-main.rs is the executable.
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 ns-engine = { path = "../ns-engine" }

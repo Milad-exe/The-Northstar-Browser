@@ -169,6 +169,23 @@ pub fn set_decision(app: &mut App, origin: &str, name: &str, value: &str, privat
     clear_temp_origin(app, origin);
 }
 
+/// macOS also asks the user itself, once per app, before any page gets the
+/// camera or microphone: ask it now (its prompt shows beside ours), or say
+/// why the page will get nothing (untested; no macOS build yet).
+#[cfg(target_os = "macos")]
+fn system_media_access(kind: &str, both: bool) {
+    for (video, wanted) in [(true, both || kind == "camera"), (false, both || kind == "microphone")] {
+        if !wanted {
+            continue;
+        }
+        match ns_engine::media_access(video) {
+            ns_engine::MediaAccess::Undetermined => ns_engine::request_media_access(video),
+            ns_engine::MediaAccess::Denied => log::warn!("permission: macOS denies Northstar the {} (System Settings › Privacy & Security)", if video { "camera" } else { "microphone" }),
+            ns_engine::MediaAccess::Granted => {}
+        }
+    }
+}
+
 /// A request from a tab (com.rs `perm-request`).
 pub fn on_request(app: &mut App, d: &Value) {
     let id = d["id"].as_u64().unwrap_or(0);
@@ -181,6 +198,8 @@ pub fn on_request(app: &mut App, d: &Value) {
     };
     let persist = !(win.private || win.tabs.get(&i).map(|t| t.private).unwrap_or(false));
     let both = ["camera", "microphone"].iter().all(|k| d["kinds"].as_array().is_some_and(|a| a.iter().any(|v| v == k)));
+    #[cfg(target_os = "macos")]
+    system_media_access(kind, both);
     let class = if both { Class::Managed(CAMERA_AND_MIC) } else { classify(kind) };
     let (name, action, icon, once) = match class {
         Class::Allow => {

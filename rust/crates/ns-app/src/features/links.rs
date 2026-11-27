@@ -57,7 +57,7 @@ pub fn target_window(app: &App) -> Option<u32> {
 
 /// Open `urls` from outside: in new tabs of the target window (a new
 /// window when there is none), which comes to the front.
-fn open_from_outside(app: &mut App, target: &Target, urls: &[String]) {
+pub fn open_from_outside(app: &mut App, target: &Target, urls: &[String]) {
     match target_window(app) {
         Some(w) => {
             let ready = app.windows.get(&w).map(|x| x.chrome_ready).unwrap_or(false);

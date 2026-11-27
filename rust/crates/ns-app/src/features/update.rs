@@ -48,9 +48,24 @@ use crate::{
 };
 
 pub const REPO: &str = "Milad-exe/The-Northstar-Browser";
+/// This OS's release asset (package.ps1, package-linux.sh, package-mac.sh)
+/// and its per-file manifest. Off Windows untested.
+#[cfg(windows)]
 pub const ASSET: &str = "Northstar-native-win-x64.zip";
-/// The per-file manifest (package.ps1).
+#[cfg(windows)]
 pub const MANIFEST: &str = "Northstar-native-win-x64.files.json";
+#[cfg(target_os = "linux")]
+pub const ASSET: &str = "Northstar-native-linux-x64.zip";
+#[cfg(target_os = "linux")]
+pub const MANIFEST: &str = "Northstar-native-linux-x64.files.json";
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const ASSET: &str = "Northstar-native-mac-arm64.zip";
+#[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
+pub const ASSET: &str = "Northstar-native-mac-x64.zip";
+/// macOS has no per-file updates (see [`install_dir`]); the name only
+/// keeps the release reading the same.
+#[cfg(target_os = "macos")]
+pub const MANIFEST: &str = "Northstar-native-mac.files.json";
 const FIRST_CHECK: Duration = Duration::from_secs(15);
 const CHECK_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
 const TIMEOUT: Duration = Duration::from_secs(8);
@@ -237,9 +252,16 @@ fn hex(bytes: &[u8]) -> String {
 /// Where the running app lives, if it can replace itself there. An install
 /// for every user (Program Files) is not the user's to write: the update is
 /// then offered as a link to the release, whose installer asks for rights.
+///
+/// macOS: never in place — files swapped inside a signed `.app` break its
+/// signature (Gatekeeper then refuses it), so the update is offered as a link
+/// to the release's `.dmg` until a whole-bundle swap exists.
 pub fn install_dir() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("NORTHSTAR_UPDATE_DIR") {
         return Some(PathBuf::from(d));
+    }
+    if cfg!(target_os = "macos") {
+        return None;
     }
     let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
     (dir.join("resources").join("renderer").is_dir() && writable(&dir)).then_some(dir)
