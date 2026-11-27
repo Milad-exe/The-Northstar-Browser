@@ -1,4 +1,4 @@
-﻿# Native build — to do
+# Native build — to do
 
 What is left between the native (Rust/CEF) build and the Electron build, what
 it does worse, and what could be better than either. Sizes: **S** an hour or
