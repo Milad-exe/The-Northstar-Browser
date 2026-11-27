@@ -1,8 +1,11 @@
 //! Clearing browsing data in the engine (ipc/settings.js
 //! `clear-browsing-data`; the history half is the looks area's).
 //!
-//! The engine's cache and storage clears take no time range: the cache
-//! always goes whole (Electron's did too). Cookies and site data ("all
+//! The engine's own cache and storage clears take no time range, so a
+//! ranged cache clear goes through our helper extension's
+//! `chrome.browsingData.removeCache({since})` (extensions/helper.rs), per
+//! profile; without it (not loaded yet, a private window, or it failed) the
+//! cache goes whole, as Electron's always did. Cookies and site data ("all
 //! time") go whole — every cookie, and the storage (local storage, IndexedDB,
 //! service workers, cache storage, …) of every site in history — with the
 //! saved HTTP logins, as Electron did. For a shorter range, as in Chrome, the
@@ -18,8 +21,9 @@ use crate::{
     app::{App, Target},
     handlers,
     ipc::{Call, Kind, ViewKey},
-    view::WebView,
+    view::cdp_on,
 };
+use ns_engine::ViewId;
 
 /// The web origins in the spaces' history at or after `since` (0 = all).
 pub fn visited_origins(app: &mut App, spaces: &[String], since: i64) -> Vec<String> {
@@ -52,23 +56,38 @@ pub fn downloads(app: &mut App) {
 }
 
 /// One view per profile: the chrome (the default profile) and the first live
-/// tab of each space, private ones apart.
-fn profile_views(app: &App) -> Vec<&WebView> {
+/// tab of each space, private ones apart — with the profile its extensions
+/// run in (`None` for a private one).
+fn profile_views(app: &App) -> Vec<(Option<Option<String>>, ViewId)> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for win in app.windows.values() {
         if seen.insert(String::new()) {
-            out.push(&win.chrome);
+            out.push((Some(None), win.chrome.id()));
         }
         for t in win.tabs.values() {
             if let Some(v) = &t.view {
                 if seen.insert(format!("{}:{}", t.workspace, t.private)) {
-                    out.push(v);
+                    let p = (!t.private && !win.private).then(|| crate::features::extensions::live::profile_of(app, t));
+                    out.push((p, v.id()));
                 }
             }
         }
     }
     out
+}
+
+/// Clear the whole cache of profile `profile` (a ranged clear that failed).
+pub fn whole_cache(app: &mut App, profile: &Option<String>) {
+    let views: Vec<ViewId> = profile_views(app).into_iter().filter(|(p, _)| p.as_ref() == Some(profile)).map(|(_, v)| v).collect();
+    for v in views {
+        app.ext.extensions.helper.whole_cache += 1;
+        cdp_on(v, "Network.clearBrowserCache", json!({}), |r| {
+            if r.is_none() {
+                log::warn!("clear: clearing the cache failed");
+            }
+        });
+    }
 }
 
 /// What a ranged clear takes from a visited site: its storage, not its
@@ -78,7 +97,7 @@ const SITE_STORAGE: &str = "file_systems,indexeddb,local_storage,websql,service_
 /// Clear the cache and/or cookies and site data made at or after `since`
 /// (Unix ms; 0 = all time). All time: every cookie and `sites`' storage;
 /// otherwise the cookies made since then and `sites`' storage.
-pub fn engine_data(app: &App, cache: bool, cookies: bool, since: i64, sites: &[String]) {
+pub fn engine_data(app: &mut App, cache: bool, cookies: bool, since: i64, sites: &[String]) {
     let all = since == 0;
     if !cache && !cookies {
         return;
@@ -88,21 +107,30 @@ pub fn engine_data(app: &App, cache: bool, cookies: bool, since: i64, sites: &[S
             log::warn!("clear: clearing browsing data failed");
         }
     };
-    for v in profile_views(app) {
+    let mut ranged = HashSet::new();
+    for (p, v) in profile_views(app) {
         if cache {
-            v.cdp("Network.clearBrowserCache", json!({}), done);
+            // From `since` on, by the helper (once per profile); else whole.
+            let by_helper = !all && p.as_ref().is_some_and(|p| ranged.contains(p) || (crate::features::extensions::helper::remove_cache(app, p, since) && ranged.insert(p.clone())));
+            if !by_helper {
+                // (Counted where the helper could have done it.)
+                if p.is_some() {
+                    app.ext.extensions.helper.whole_cache += 1;
+                }
+                cdp_on(v, "Network.clearBrowserCache", json!({}), done);
+            }
         }
         if !cookies {
             continue;
         }
         if all {
-            v.cdp("Network.clearBrowserCookies", json!({}), done);
-        } else if !ns_engine::delete_cookies_since(v.id(), since) {
+            cdp_on(v, "Network.clearBrowserCookies", json!({}), done);
+        } else if !ns_engine::delete_cookies_since(v, since) {
             log::warn!("clear: could not read a cookie jar");
         }
         let storage = if all { "all" } else { SITE_STORAGE };
         for origin in sites {
-            v.cdp("Storage.clearDataForOrigin", json!({"origin": origin, "storageTypes": storage}), done);
+            cdp_on(v, "Storage.clearDataForOrigin", json!({"origin": origin, "storageTypes": storage}), done);
         }
     }
     if cookies && all {

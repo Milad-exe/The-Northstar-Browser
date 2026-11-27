@@ -425,6 +425,7 @@ fn main(sandbox_info: *mut std::ffi::c_void) -> i32 {
     }
     // Before any window exists.
     features::process::set_app_user_model_id();
+    features::extensions::install_helper(&data_dir);
     config.switches = features::extensions::startup_switches(&data_dir);
     let mut state = Some(State::open(data_dir.clone()));
     log::info!("startup: profile open {:.0} ms after launch", features::process::since_launch());

@@ -69,11 +69,21 @@ fn panels(app: &App, w: u32) -> Vec<(String, String, String, bool)> {
 
 /// Dock extension `ext`'s panel in window `w` (side-panel.js open).
 pub fn open(app: &mut App, w: u32, ext: &str) -> Result<(), String> {
+    open_page(app, w, ext, None)
+}
+
+/// Dock extension `ext`'s panel showing `page` (what it asked for in
+/// `chrome.sidePanel.open`), else the page it set or declared.
+pub fn open_page(app: &mut App, w: u32, ext: &str, page: Option<&str>) -> Result<(), String> {
     let win = app.windows.get(&w).ok_or("no window")?;
     if win.private {
         return Err("Side panels are not available in private windows".into());
     }
-    let (id, name, path, _) = panels(app, w).into_iter().find(|p| p.0 == ext).ok_or("No side panel path set for this extension")?;
+    let (id, name, path) = match page {
+        Some(p) => (ext.to_string(), crate::features::extensions::name_of(app, ext), p.trim_start_matches('/').to_string()),
+        None => panels(app, w).into_iter().find(|p| p.0 == ext).map(|p| (p.0, p.1, p.2)).ok_or("No side panel path set for this extension")?,
+    };
+    let win = app.windows.get(&w).ok_or("no window")?;
     let url = format!("chrome-extension://{id}/{path}");
     // The page runs in the profile its extension is loaded into.
     let profile = app.space_profile.as_ref().and_then(|f| f(&win.workspace));

@@ -1,10 +1,12 @@
 //! The engine side of extensions.
 //!
-//! The engine loads extensions once, at startup (`--load-extension`), and
-//! nothing else: every other extension — including ones another browser
-//! registered on this machine — stays off (`--disable-extensions-except`).
-//! So an install, removal or switch takes effect on the next launch; the
-//! registry is written at once and read here then.
+//! The engine loads extensions once, at startup (`--load-extension`): the
+//! helper (helper.rs) first, then every installed one, switched-off ones
+//! too (the helper switches them at run time), and nothing else — every
+//! other extension, including ones another browser registered on this
+//! machine, stays off (`--disable-extensions-except`). So an install takes
+//! effect on the next launch; the registry is written at once and read
+//! here then.
 
 use std::path::Path;
 
@@ -50,11 +52,18 @@ pub fn apply(_view: &WebView, wanted: Vec<Wanted>, _removed: Vec<String>, proxy:
     }
 }
 
-/// The engine switches for the registry in `data_dir`: load the enabled
-/// extensions, and only those.
+/// The engine switches for the registry in `data_dir`: load the helper and
+/// the installed extensions (on or off), and only those. Without the helper
+/// a switched-off one is not loaded.
 pub fn startup_switches(data_dir: &Path) -> Vec<(String, Option<String>)> {
     let list: Vec<super::Ext> = std::fs::read_to_string(data_dir.join("extensions.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    let paths: Vec<String> = list.iter().filter(|e| e.enabled && Path::new(&e.path).join("manifest.json").is_file()).map(|e| e.path.clone()).collect();
+    let helper = super::helper::dir(data_dir);
+    let helper = helper.join("manifest.json").is_file().then(|| helper.to_string_lossy().into_owned());
+    let paths: Vec<String> = helper
+        .iter()
+        .cloned()
+        .chain(list.iter().filter(|e| (e.enabled || helper.is_some()) && Path::new(&e.path).join("manifest.json").is_file()).map(|e| e.path.clone()))
+        .collect();
     if paths.is_empty() {
         // (A list naming a missing folder would raise the engine's
         // load-error dialog; built-in parts such as the PDF viewer stay on.)
