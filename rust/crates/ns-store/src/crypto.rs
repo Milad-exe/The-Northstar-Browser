@@ -7,7 +7,8 @@
 //! - `.key.enc` — the key wrapped by the OS secure store. In the native build
 //!   that is Windows DPAPI (current user) over the base64 text of the key,
 //!   matching what Electron's `safeStorage.encryptString(key.toString('base64'))`
-//!   protected, just without Chromium's extra OSCrypt layer.
+//!   protected, just without Chromium's extra OSCrypt layer; on macOS and
+//!   Linux a reference to a Keychain / Secret Service item ([`secure_store`]).
 //! - `.key` — raw 32 bytes; the fallback when no secure store is available.
 //!   An existing raw key is adopted and migrated into `.key.enc`.
 //!
@@ -36,6 +37,9 @@ pub enum CryptoError {
     Auth,
     /// The OS secure store refused to wrap/unwrap.
     SecureStore(String),
+    /// The OS secure store holds the key but cannot be reached now (a
+    /// locked keychain, no Secret Service): never a reason to start over.
+    StoreUnavailable(String),
 }
 
 impl fmt::Display for CryptoError {
@@ -45,6 +49,7 @@ impl fmt::Display for CryptoError {
             CryptoError::Format(s) => write!(f, "format: {s}"),
             CryptoError::Auth => write!(f, "authentication failed"),
             CryptoError::SecureStore(s) => write!(f, "secure store: {s}"),
+            CryptoError::StoreUnavailable(s) => write!(f, "secure store unavailable: {s}"),
         }
     }
 }
@@ -145,6 +150,7 @@ impl Crypto {
                 Ok(key) => {
                     return Ok(Crypto { key, protection: KeyProtection::OsKeychain, dir: Some(dir.into()) })
                 }
+                Err(e @ CryptoError::StoreUnavailable(_)) => return Err(e),
                 Err(e) => {
                     log::error!(target: "encryption", "wrapped key unreadable — set aside, starting a new one: {e}");
                     quarantine(&wrapped);
@@ -345,15 +351,32 @@ pub(crate) fn gcm_open(key: &[u8], nonce: &[u8], ct_and_tag: &[u8]) -> Result<Ve
     cipher.decrypt(Nonce::from_slice(nonce), ct_and_tag).map_err(|_| CryptoError::Auth)
 }
 
-/// The OS secure store: DPAPI on Windows, absent elsewhere.
+/// The OS secure store: DPAPI on Windows, the login Keychain on macOS, the
+/// Secret Service (GNOME Keyring, KWallet) on Linux.
+///
+/// DPAPI wraps the key itself, so `.key.enc` holds DPAPI's blob. The
+/// Keychain and the Secret Service keep secrets themselves: `protect` stores
+/// the key text there under a fresh account name and returns a marker
+/// (`ns-keyring:v1:<account>`) for `.key.enc`; `unprotect` reads it back.
+/// The macOS and Linux paths are written but untested (no build there yet).
+/// `NORTHSTAR_SECURE_STORE=off` turns the store off (the key stays a file),
+/// for test runs that must not touch the user's keychain.
 pub mod secure_store {
     use super::CryptoError;
 
+    fn switched_off() -> bool {
+        std::env::var("NORTHSTAR_SECURE_STORE").is_ok_and(|v| v == "off")
+    }
+
     #[cfg(windows)]
     pub fn available() -> bool {
-        true
+        !switched_off()
     }
-    #[cfg(not(windows))]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub fn available() -> bool {
+        !switched_off() && keyring_store::reachable()
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     pub fn available() -> bool {
         false
     }
@@ -366,13 +389,94 @@ pub mod secure_store {
     pub fn unprotect(data: &[u8]) -> Result<Vec<u8>, CryptoError> {
         dpapi::unprotect(data)
     }
-    #[cfg(not(windows))]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub fn protect(data: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        keyring_store::protect(data)
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub fn unprotect(data: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        keyring_store::unprotect(data)
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     pub fn protect(_data: &[u8]) -> Result<Vec<u8>, CryptoError> {
         Err(CryptoError::SecureStore("no OS secure store on this platform".into()))
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     pub fn unprotect(_data: &[u8]) -> Result<Vec<u8>, CryptoError> {
         Err(CryptoError::SecureStore("no OS secure store on this platform".into()))
+    }
+
+    /// The marker `.key.enc` holds for a key kept by the Keychain / Secret
+    /// Service, and back.
+    #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+    const MARKER: &str = "ns-keyring:v1:";
+
+    #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+    fn marker_account(data: &[u8]) -> Result<&str, CryptoError> {
+        std::str::from_utf8(data)
+            .ok()
+            .and_then(|s| s.strip_prefix(MARKER))
+            .filter(|a| !a.is_empty() && a.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+            .ok_or_else(|| CryptoError::SecureStore("not a keychain reference".into()))
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    mod keyring_store {
+        use super::{marker_account, CryptoError, MARKER};
+
+        /// The keychain item's service name (Chromium's is "<App> Safe Storage").
+        const SERVICE: &str = "Northstar Safe Storage";
+
+        /// A missing item is gone for good; anything else (locked, denied,
+        /// no service) may pass, so the key is not set aside for it.
+        fn err(e: keyring::Error) -> CryptoError {
+            match e {
+                keyring::Error::NoEntry => CryptoError::SecureStore("the keychain item is gone".into()),
+                e => CryptoError::StoreUnavailable(e.to_string()),
+            }
+        }
+
+        /// The store answers at all. On Linux the Secret Service may be
+        /// missing (no desktop session); a missing entry still means it
+        /// answered. The Keychain is always there on macOS.
+        pub fn reachable() -> bool {
+            if cfg!(target_os = "macos") {
+                return true;
+            }
+            match keyring::Entry::new(SERVICE, "probe").and_then(|e| e.get_password()) {
+                Ok(_) | Err(keyring::Error::NoEntry) => true,
+                Err(e) => {
+                    log::warn!(target: "encryption", "no Secret Service: {e}");
+                    false
+                }
+            }
+        }
+
+        pub fn protect(data: &[u8]) -> Result<Vec<u8>, CryptoError> {
+            let text = std::str::from_utf8(data).map_err(|e| CryptoError::Format(e.to_string()))?;
+            // A new account per key: profiles (and a key set aside as
+            // broken) never share an item.
+            let account = uuid::Uuid::new_v4().to_string();
+            keyring::Entry::new(SERVICE, &account).and_then(|e| e.set_password(text)).map_err(err)?;
+            Ok(format!("{MARKER}{account}").into_bytes())
+        }
+
+        pub fn unprotect(data: &[u8]) -> Result<Vec<u8>, CryptoError> {
+            let account = marker_account(data)?;
+            let text = keyring::Entry::new(SERVICE, account).and_then(|e| e.get_password()).map_err(err)?;
+            Ok(text.into_bytes())
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn keychain_markers() {
+            assert_eq!(super::marker_account(b"ns-keyring:v1:0b1e-77aa").unwrap(), "0b1e-77aa");
+            assert!(super::marker_account(b"ns-keyring:v1:").is_err());
+            assert!(super::marker_account(b"ns-keyring:v1:a/../b").is_err());
+            assert!(super::marker_account(b"\x01\x00\x00\x00DPAPI blob").is_err());
+        }
     }
 
     #[cfg(windows)]

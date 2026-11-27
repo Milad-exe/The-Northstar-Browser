@@ -1,11 +1,16 @@
 //! Import from another browser — detection and readers (features/import.js).
 //!
-//! Covers the browsers an import page is expected to find on Windows:
+//! Covers the browsers an import page is expected to find (each OS's own
+//! folders: [`chromium_table`], [`firefox_bases`]; macOS and Linux written
+//! but untested — no build there yet):
 //! - **Chromium family** — Chrome (+ Beta/Dev/Canary), Edge (+ Beta/Dev),
 //!   Brave (+ Beta), Vivaldi, Chromium, Opera, Opera GX. Every profile is
 //!   listed with its display name from the browser's `Local State`.
 //! - **Firefox** — every profile in `profiles.ini`, the active one first;
 //!   bookmarks and history both come from `places.sqlite`.
+//! - **Safari** (macOS) — `~/Library/Safari/Bookmarks.plist` and
+//!   `History.db`. macOS shows that folder only to an app the user gave Full
+//!   Disk Access; without it Safari is simply not listed.
 //!
 //! Bookmarks, history and (Chromium) user-added search engines are read off
 //! disk. Passwords are deliberately not decrypted: every browser wraps them
@@ -26,35 +31,88 @@ use serde_json::{json, Value};
 
 use crate::{bookmarks::ImportNode, history::ImportVisit};
 
+/// Whose folder layout to look in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Os {
+    Windows,
+    MacOs,
+    Linux,
+}
+
+impl Os {
+    pub const CURRENT: Os = if cfg!(windows) {
+        Os::Windows
+    } else if cfg!(target_os = "macos") {
+        Os::MacOs
+    } else {
+        Os::Linux
+    };
+}
+
 /// Where browsers keep their data. `from_env` for the real machine; tests
 /// point it at a temp folder.
 #[derive(Clone, Debug)]
 pub struct Roots {
-    /// %LOCALAPPDATA%
+    /// Windows: %LOCALAPPDATA%; macOS: ~/Library/Application Support;
+    /// Linux: $XDG_CONFIG_HOME (~/.config).
     pub local: PathBuf,
-    /// %APPDATA%
+    /// Windows: %APPDATA%; macOS and Linux: the home folder.
     pub roaming: PathBuf,
+    pub os: Os,
 }
 
 impl Roots {
     pub fn from_env() -> Roots {
+        let os = Os::CURRENT;
         // A stand-in machine for tests and the smoke run, so they never read
         // the real browsers' data.
         if let Some(root) = std::env::var_os("NORTHSTAR_IMPORT_ROOT").map(PathBuf::from) {
-            return Roots { local: root.join("local"), roaming: root.join("roaming") };
+            // Laid out as on Windows, whatever the OS: the fixtures are.
+            return Roots { local: root.join("local"), roaming: root.join("roaming"), os: Os::Windows };
         }
-        let home = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default();
-        Roots {
-            local: std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| home.join("AppData").join("Local")),
-            roaming: std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| home.join("AppData").join("Roaming")),
+        let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+        match os {
+            Os::Windows => {
+                let home = var("USERPROFILE").unwrap_or_default();
+                Roots {
+                    local: var("LOCALAPPDATA").unwrap_or_else(|| home.join("AppData").join("Local")),
+                    roaming: var("APPDATA").unwrap_or_else(|| home.join("AppData").join("Roaming")),
+                    os,
+                }
+            }
+            Os::MacOs => {
+                let home = var("HOME").unwrap_or_default();
+                Roots { local: home.join("Library").join("Application Support"), roaming: home, os }
+            }
+            Os::Linux => {
+                let home = var("HOME").unwrap_or_default();
+                Roots { local: var("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config")), roaming: home, os }
+            }
         }
     }
+
+    fn at(&self, base: Base, rel: &[&str]) -> PathBuf {
+        let start = match base {
+            Base::Local => self.local.clone(),
+            Base::Roaming => self.roaming.clone(),
+        };
+        rel.iter().fold(start, |a, s| a.join(s))
+    }
+}
+
+/// Which of [`Roots`]' folders a path starts from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Base {
+    Local,
+    Roaming,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     Chromium { bookmarks: Option<PathBuf>, history: Option<PathBuf>, web_data: Option<PathBuf> },
     Firefox { places: PathBuf },
+    /// macOS only: `Bookmarks.plist` and `History.db` in ~/Library/Safari.
+    Safari { bookmarks: Option<PathBuf>, history: Option<PathBuf> },
 }
 
 /// One importable profile of one browser.
@@ -75,7 +133,7 @@ impl Source {
     pub fn public(&self) -> Value {
         json!({
             "id": self.id,
-            "kind": match self.kind { Kind::Chromium { .. } => "chromium", Kind::Firefox { .. } => "firefox" },
+            "kind": match self.kind { Kind::Chromium { .. } => "chromium", Kind::Firefox { .. } => "firefox", Kind::Safari { .. } => "safari" },
             "browser": self.browser,
             "profile": self.profile,
             "bookmarks": self.bookmarks,
@@ -136,27 +194,91 @@ fn with_sqlite_copy<T>(db: &Path, f: impl FnOnce(&Connection) -> rusqlite::Resul
 
 // ── Chromium family ──────────────────────────────────────────────────────────
 
+type Place = (&'static str, Base, &'static [&'static str]);
+
+/// Each Chromium-family browser's "User Data" folder on `os` (several
+/// places when packagings differ: snaps and Flatpaks on Linux).
+pub fn chromium_table(os: Os) -> &'static [Place] {
+    use Base::{Local as L, Roaming as R};
+    match os {
+        Os::Windows => &[
+            ("Google Chrome", L, &["Google", "Chrome", "User Data"]),
+            ("Chrome Beta", L, &["Google", "Chrome Beta", "User Data"]),
+            ("Chrome Dev", L, &["Google", "Chrome Dev", "User Data"]),
+            ("Chrome Canary", L, &["Google", "Chrome SxS", "User Data"]),
+            ("Microsoft Edge", L, &["Microsoft", "Edge", "User Data"]),
+            ("Edge Beta", L, &["Microsoft", "Edge Beta", "User Data"]),
+            ("Edge Dev", L, &["Microsoft", "Edge Dev", "User Data"]),
+            ("Brave", L, &["BraveSoftware", "Brave-Browser", "User Data"]),
+            ("Brave Beta", L, &["BraveSoftware", "Brave-Browser-Beta", "User Data"]),
+            ("Vivaldi", L, &["Vivaldi", "User Data"]),
+            ("Chromium", L, &["Chromium", "User Data"]),
+            ("Opera", R, &["Opera Software", "Opera Stable"]),
+            ("Opera GX", R, &["Opera Software", "Opera GX Stable"]),
+        ],
+        // ~/Library/Application Support/…
+        Os::MacOs => &[
+            ("Google Chrome", L, &["Google", "Chrome"]),
+            ("Chrome Beta", L, &["Google", "Chrome Beta"]),
+            ("Chrome Dev", L, &["Google", "Chrome Dev"]),
+            ("Chrome Canary", L, &["Google", "Chrome Canary"]),
+            ("Microsoft Edge", L, &["Microsoft Edge"]),
+            ("Edge Beta", L, &["Microsoft Edge Beta"]),
+            ("Edge Dev", L, &["Microsoft Edge Dev"]),
+            ("Brave", L, &["BraveSoftware", "Brave-Browser"]),
+            ("Brave Beta", L, &["BraveSoftware", "Brave-Browser-Beta"]),
+            ("Vivaldi", L, &["Vivaldi"]),
+            ("Chromium", L, &["Chromium"]),
+            ("Opera", L, &["com.operasoftware.Opera"]),
+            ("Opera GX", L, &["com.operasoftware.OperaGX"]),
+        ],
+        // ~/.config/…, then the snap's and Flatpak's own homes.
+        Os::Linux => &[
+            ("Google Chrome", L, &["google-chrome"]),
+            ("Google Chrome", R, &[".var", "app", "com.google.Chrome", "config", "google-chrome"]),
+            ("Chrome Beta", L, &["google-chrome-beta"]),
+            ("Chrome Dev", L, &["google-chrome-unstable"]),
+            ("Microsoft Edge", L, &["microsoft-edge"]),
+            ("Microsoft Edge", R, &[".var", "app", "com.microsoft.Edge", "config", "microsoft-edge"]),
+            ("Edge Beta", L, &["microsoft-edge-beta"]),
+            ("Edge Dev", L, &["microsoft-edge-dev"]),
+            ("Brave", L, &["BraveSoftware", "Brave-Browser"]),
+            ("Brave", R, &["snap", "brave", "current", ".config", "BraveSoftware", "Brave-Browser"]),
+            ("Brave", R, &[".var", "app", "com.brave.Browser", "config", "BraveSoftware", "Brave-Browser"]),
+            ("Brave Beta", L, &["BraveSoftware", "Brave-Browser-Beta"]),
+            ("Vivaldi", L, &["vivaldi"]),
+            ("Chromium", L, &["chromium"]),
+            ("Chromium", R, &["snap", "chromium", "common", "chromium"]),
+            ("Chromium", R, &[".var", "app", "org.chromium.Chromium", "config", "chromium"]),
+            ("Opera", L, &["opera"]),
+        ],
+    }
+}
+
+/// Where Firefox keeps `profiles.ini` on `os`.
+pub fn firefox_bases(os: Os) -> &'static [(Base, &'static [&'static str])] {
+    match os {
+        Os::Windows => &[(Base::Roaming, &["Mozilla", "Firefox"])],
+        Os::MacOs => &[(Base::Local, &["Firefox"])],
+        Os::Linux => &[
+            (Base::Roaming, &[".mozilla", "firefox"]),
+            (Base::Roaming, &["snap", "firefox", "common", ".mozilla", "firefox"]),
+            (Base::Roaming, &[".var", "app", "org.mozilla.firefox", ".mozilla", "firefox"]),
+        ],
+    }
+}
+
+/// The Chromium-family folders present here; a browser found in two
+/// packagings is listed for the first.
 fn chromium_browsers(r: &Roots) -> Vec<(&'static str, PathBuf)> {
-    let l = |p: &[&str]| p.iter().fold(r.local.clone(), |a, s| a.join(s));
-    let ro = |p: &[&str]| p.iter().fold(r.roaming.clone(), |a, s| a.join(s));
-    vec![
-        ("Google Chrome", l(&["Google", "Chrome", "User Data"])),
-        ("Chrome Beta", l(&["Google", "Chrome Beta", "User Data"])),
-        ("Chrome Dev", l(&["Google", "Chrome Dev", "User Data"])),
-        ("Chrome Canary", l(&["Google", "Chrome SxS", "User Data"])),
-        ("Microsoft Edge", l(&["Microsoft", "Edge", "User Data"])),
-        ("Edge Beta", l(&["Microsoft", "Edge Beta", "User Data"])),
-        ("Edge Dev", l(&["Microsoft", "Edge Dev", "User Data"])),
-        ("Brave", l(&["BraveSoftware", "Brave-Browser", "User Data"])),
-        ("Brave Beta", l(&["BraveSoftware", "Brave-Browser-Beta", "User Data"])),
-        ("Vivaldi", l(&["Vivaldi", "User Data"])),
-        ("Chromium", l(&["Chromium", "User Data"])),
-        ("Opera", ro(&["Opera Software", "Opera Stable"])),
-        ("Opera GX", ro(&["Opera Software", "Opera GX Stable"])),
-    ]
-    .into_iter()
-    .filter(|(_, p)| p.is_dir())
-    .collect()
+    let mut out: Vec<(&'static str, PathBuf)> = Vec::new();
+    for (name, base, rel) in chromium_table(r.os) {
+        let p = r.at(*base, rel);
+        if p.is_dir() && !out.iter().any(|(n, _)| n == name) {
+            out.push((name, p));
+        }
+    }
+    out
 }
 
 /// The profiles in one Chromium "User Data" folder: (folder, display name).
@@ -319,7 +441,7 @@ pub fn parse_ini(text: &str) -> BTreeMap<String, HashMap<String, String>> {
 
 /// Firefox profiles: (folder, name), the active one first.
 fn firefox_profiles(r: &Roots) -> Vec<(PathBuf, String)> {
-    let base = r.roaming.join("Mozilla").join("Firefox");
+    let Some(base) = firefox_bases(r.os).iter().map(|(b, rel)| r.at(*b, rel)).find(|p| p.join("profiles.ini").is_file()) else { return Vec::new() };
     let Ok(text) = fs::read_to_string(base.join("profiles.ini")) else { return Vec::new() };
     let cfg = parse_ini(&text);
     // The genuinely active profile is the one named in [InstallXXXX] Default.
@@ -330,7 +452,13 @@ fn firefox_profiles(r: &Roots) -> Vec<(PathBuf, String)> {
         .map(|(_, v)| {
             let p = &v["Path"];
             let relative = v.get("IsRelative").map(|x| x == "1").unwrap_or(true);
-            let dir = if relative { base.join(p.replace('/', "\\")) } else { PathBuf::from(p) };
+            let dir = if !relative {
+                PathBuf::from(p)
+            } else if r.os == Os::Windows {
+                base.join(p.replace('/', "\\"))
+            } else {
+                base.join(p)
+            };
             let default = match &installed {
                 Some(d) => d == p,
                 None => v.get("Default").map(|x| x == "1").unwrap_or(false),
@@ -416,6 +544,109 @@ pub fn read_firefox_history(places: &Path, limit: usize) -> Result<Vec<ImportVis
     })
 }
 
+// ── Safari (macOS) ───────────────────────────────────────────────────────────
+
+/// Seconds from 1970 to 2001-01-01, Safari's (Core Data's) epoch.
+const SAFARI_EPOCH_S: f64 = 978_307_200.0;
+
+/// Safari's `Bookmarks.plist`, already turned into JSON, → an import tree:
+/// the Favourites bar at the top level, the menu and the Reading List as
+/// folders. `WebBookmarkTypeProxy` entries (History) are left out.
+pub fn safari_tree(root: &Value) -> Vec<ImportNode> {
+    fn conv(n: &Value) -> Option<ImportNode> {
+        match n["WebBookmarkType"].as_str()? {
+            "WebBookmarkTypeLeaf" => {
+                let url = n["URLString"].as_str().filter(|u| is_web(u))?;
+                let title = n["URIDictionary"]["title"].as_str().filter(|t| !t.is_empty()).unwrap_or(url);
+                Some(ImportNode::Bookmark { title: title.to_string(), url: url.to_string() })
+            }
+            "WebBookmarkTypeList" => Some(ImportNode::Folder { title: n["Title"].as_str().unwrap_or("Folder").to_string(), children: kids(n) }),
+            _ => None,
+        }
+    }
+    fn kids(n: &Value) -> Vec<ImportNode> {
+        n["Children"].as_array().map(|c| c.iter().filter_map(conv).collect()).unwrap_or_default()
+    }
+    let mut tree = Vec::new();
+    let mut folders = Vec::new();
+    for c in root["Children"].as_array().into_iter().flatten() {
+        match (c["WebBookmarkType"].as_str(), c["Title"].as_str()) {
+            (Some("WebBookmarkTypeList"), Some("BookmarksBar")) => tree.extend(kids(c)),
+            (Some("WebBookmarkTypeList"), Some("BookmarksMenu")) => folders.push(("Bookmarks menu", kids(c))),
+            (Some("WebBookmarkTypeList"), Some("com.apple.ReadingList")) => folders.push(("Reading List", kids(c))),
+            _ => tree.extend(conv(c)),
+        }
+    }
+    tree.extend(folders.into_iter().filter(|(_, k)| !k.is_empty()).map(|(t, k)| ImportNode::Folder { title: t.into(), children: k }));
+    tree
+}
+
+/// A plist value as JSON (dates and data, which bookmarks do not need, as null).
+#[cfg(target_os = "macos")]
+fn plist_json(v: &plist::Value) -> Value {
+    match v {
+        plist::Value::Dictionary(d) => Value::Object(d.iter().map(|(k, v)| (k.clone(), plist_json(v))).collect()),
+        plist::Value::Array(a) => Value::Array(a.iter().map(plist_json).collect()),
+        plist::Value::String(s) => Value::String(s.clone()),
+        plist::Value::Boolean(b) => Value::Bool(*b),
+        plist::Value::Integer(i) => i.as_signed().map(Value::from).unwrap_or(Value::Null),
+        plist::Value::Real(r) => serde_json::Number::from_f64(*r).map(Value::Number).unwrap_or(Value::Null),
+        _ => Value::Null,
+    }
+}
+
+pub fn read_safari_bookmarks(path: &Path) -> Result<Vec<ImportNode>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let v = plist::Value::from_file(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(safari_tree(&plist_json(&v)))
+    }
+    #[cfg(not(target_os = "macos"))]
+    Err(format!("{}: Safari's bookmarks are read on macOS only", path.display()))
+}
+
+/// Safari's `History.db`: each page's last visit (`visit_time` is seconds
+/// since 2001) with the title it had then.
+pub fn read_safari_history(path: &Path, limit: usize) -> Result<Vec<ImportVisit>, String> {
+    with_sqlite_copy(path, |db| {
+        let mut st = db.prepare(
+            "SELECT i.url, v.title, MAX(v.visit_time) AS t FROM history_items i JOIN history_visits v ON v.history_item = i.id \
+             WHERE i.url LIKE 'http://%' OR i.url LIKE 'https://%' GROUP BY i.id ORDER BY t DESC LIMIT ?1",
+        )?;
+        let rows = st.query_map([limit as i64], |r| {
+            Ok(ImportVisit {
+                url: r.get(0)?,
+                title: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                last_visit: ((r.get::<_, Option<f64>>(2)?.unwrap_or(0.0) + SAFARI_EPOCH_S) * 1000.0) as i64,
+            })
+        })?;
+        rows.collect()
+    })
+}
+
+fn safari_source(r: &Roots) -> Option<Source> {
+    if r.os != Os::MacOs {
+        return None;
+    }
+    let dir = r.at(Base::Roaming, &["Library", "Safari"]);
+    let bookmarks = opt(dir.join("Bookmarks.plist"));
+    let history = opt(dir.join("History.db"));
+    let count = bookmarks.as_deref().and_then(|b| read_safari_bookmarks(b).map_err(|e| log::debug!("import: safari: {e}")).ok()).map(|t| count_bookmarks(&t)).unwrap_or(0);
+    if count == 0 && history.is_none() {
+        return None;
+    }
+    Some(Source {
+        id: "safari|default".into(),
+        browser: "Safari".into(),
+        profile: "Default".into(),
+        bookmarks: count,
+        history: history.is_some(),
+        passwords: false,
+        engines: false,
+        kind: Kind::Safari { bookmarks, history },
+    })
+}
+
 // ── Detection ────────────────────────────────────────────────────────────────
 
 pub fn count_bookmarks(tree: &[ImportNode]) -> usize {
@@ -473,6 +704,7 @@ pub fn detect(r: &Roots) -> Vec<Source> {
             kind: Kind::Firefox { places },
         });
     }
+    out.extend(safari_source(r));
     out
 }
 
@@ -503,6 +735,8 @@ pub fn bookmarks_of(s: &Source) -> Result<Vec<ImportNode>, String> {
         Kind::Chromium { bookmarks: Some(p), .. } => read_chromium_bookmarks(p),
         Kind::Chromium { .. } => Ok(Vec::new()),
         Kind::Firefox { places } => read_firefox_bookmarks(places),
+        Kind::Safari { bookmarks: Some(p), .. } => read_safari_bookmarks(p),
+        Kind::Safari { .. } => Ok(Vec::new()),
     }
 }
 
@@ -511,6 +745,8 @@ pub fn history_of(s: &Source, limit: usize) -> Result<Vec<ImportVisit>, String> 
         Kind::Chromium { history: Some(p), .. } => read_chromium_history(p, limit),
         Kind::Chromium { .. } => Ok(Vec::new()),
         Kind::Firefox { places } => read_firefox_history(places, limit),
+        Kind::Safari { history: Some(p), .. } => read_safari_history(p, limit),
+        Kind::Safari { .. } => Ok(Vec::new()),
     }
 }
 
@@ -547,6 +783,67 @@ pub fn browser_exe(browser: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_os_has_the_main_browsers() {
+        for os in [Os::Windows, Os::MacOs, Os::Linux] {
+            let names: Vec<&str> = chromium_table(os).iter().map(|(n, _, _)| *n).collect();
+            for b in ["Google Chrome", "Microsoft Edge", "Brave", "Chromium"] {
+                assert!(names.contains(&b), "{os:?} lacks {b}");
+            }
+            assert!(!firefox_bases(os).is_empty());
+        }
+    }
+
+    #[test]
+    fn linux_finds_a_snap_chromium_and_firefox() {
+        let d = tempfile::tempdir().unwrap();
+        let roots = Roots { local: d.path().join(".config"), roaming: d.path().to_path_buf(), os: Os::Linux };
+        let chromium = d.path().join("snap/chromium/common/chromium/Default");
+        fs::create_dir_all(&chromium).unwrap();
+        fs::write(chromium.join("Bookmarks"), r#"{"roots":{"bookmark_bar":{"children":[{"type":"url","name":"A","url":"https://a.example/"}]}}}"#).unwrap();
+        let ff = d.path().join(".mozilla/firefox");
+        fs::create_dir_all(ff.join("abc.default")).unwrap();
+        fs::write(ff.join("profiles.ini"), "[Profile0]\nName=default\nIsRelative=1\nPath=abc.default\nDefault=1\n").unwrap();
+        assert_eq!(chromium_browsers(&roots).iter().map(|(n, _)| *n).collect::<Vec<_>>(), ["Chromium"]);
+        assert_eq!(firefox_profiles(&roots), vec![(ff.join("abc.default"), "default".to_string())]);
+    }
+
+    #[test]
+    fn safari_bookmarks_tree() {
+        let plist = json!({"Children": [
+            {"WebBookmarkType": "WebBookmarkTypeProxy", "Title": "History"},
+            {"WebBookmarkType": "WebBookmarkTypeList", "Title": "BookmarksBar", "Children": [
+                {"WebBookmarkType": "WebBookmarkTypeLeaf", "URLString": "https://a.example/", "URIDictionary": {"title": "A"}},
+                {"WebBookmarkType": "WebBookmarkTypeList", "Title": "Work", "Children": [
+                    {"WebBookmarkType": "WebBookmarkTypeLeaf", "URLString": "javascript:void(0)", "URIDictionary": {"title": "JS"}}]}]},
+            {"WebBookmarkType": "WebBookmarkTypeList", "Title": "BookmarksMenu", "Children": [
+                {"WebBookmarkType": "WebBookmarkTypeLeaf", "URLString": "https://m.example/", "URIDictionary": {}}]},
+            {"WebBookmarkType": "WebBookmarkTypeList", "Title": "com.apple.ReadingList", "Children": []}]});
+        let tree = safari_tree(&plist);
+        assert_eq!(tree.len(), 3);
+        assert!(matches!(&tree[0], ImportNode::Bookmark { title, url } if title == "A" && url == "https://a.example/"));
+        assert!(matches!(&tree[1], ImportNode::Folder { title, children } if title == "Work" && children.is_empty()));
+        assert!(matches!(&tree[2], ImportNode::Folder { title, children } if title == "Bookmarks menu" && matches!(&children[0], ImportNode::Bookmark { title, .. } if title == "https://m.example/")));
+    }
+
+    #[test]
+    fn safari_history_reads_the_last_visit() {
+        let d = tempfile::tempdir().unwrap();
+        let db = d.path().join("History.db");
+        let c = Connection::open(&db).unwrap();
+        c.execute_batch(
+            "CREATE TABLE history_items (id INTEGER PRIMARY KEY, url TEXT);
+             CREATE TABLE history_visits (id INTEGER PRIMARY KEY, history_item INTEGER, visit_time REAL, title TEXT);
+             INSERT INTO history_items VALUES (1, 'https://a.example/'), (2, 'file:///x');
+             INSERT INTO history_visits VALUES (1, 1, 700000000.0, 'Old'), (2, 1, 700000100.0, 'New'), (3, 2, 1.0, 'F');",
+        )
+        .unwrap();
+        drop(c);
+        let v = read_safari_history(&db, 10).unwrap();
+        assert_eq!(v.len(), 1);
+        assert_eq!((v[0].url.as_str(), v[0].title.as_str(), v[0].last_visit), ("https://a.example/", "New", 1_678_307_300_000));
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("ns-import-test-{name}-{}", std::process::id()));
@@ -626,7 +923,7 @@ mod tests {
     #[test]
     fn detects_and_reads_chromium() {
         let d = tmp("chromium");
-        let roots = Roots { local: d.join("local"), roaming: d.join("roaming") };
+        let roots = Roots { local: d.join("local"), roaming: d.join("roaming"), os: Os::Windows };
         chrome_profile(&roots);
         let found = detect(&roots);
         assert_eq!(found.len(), 1, "the empty Profile 1 is skipped");
@@ -650,7 +947,7 @@ mod tests {
     #[test]
     fn detects_and_reads_firefox() {
         let d = tmp("firefox");
-        let roots = Roots { local: d.join("local"), roaming: d.join("roaming") };
+        let roots = Roots { local: d.join("local"), roaming: d.join("roaming"), os: Os::Windows };
         firefox_profile(&roots);
         let found = detect(&roots);
         assert_eq!(found.len(), 1, "a profile without places.sqlite is skipped");
