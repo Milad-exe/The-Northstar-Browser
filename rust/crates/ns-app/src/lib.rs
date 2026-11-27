@@ -13,7 +13,14 @@
 mod app;
 mod assets;
 mod bridge;
+#[cfg(windows)]
 mod capture;
+// The same calls off Windows (its pure parts are unit-tested here too).
+#[cfg(any(not(windows), test))]
+#[cfg_attr(windows, allow(dead_code))]
+mod capture_unix;
+#[cfg(not(windows))]
+use capture_unix as capture;
 mod crashwatch;
 mod event;
 mod features;

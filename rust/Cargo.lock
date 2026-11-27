@@ -1725,6 +1725,7 @@ dependencies = [
  "ns-shield",
  "ns-store",
  "ns-theme",
+ "objc2",
  "p256",
  "png",
  "raw-window-handle",
