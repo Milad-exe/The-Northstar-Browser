@@ -11,9 +11,9 @@
 //!
 //! Being windowless, the browser gets no input of its own: the host window
 //! forwards the mouse, keyboard, focus, IME and its drags to it, and shows
-//! its cursor, tooltips and `<select>` popups. Screen readers do not see the
-//! page (CEF's OSR accessibility tree is not bridged to UI Automation), and
-//! drags leave or enter the page only within it (see ROADMAP).
+//! its cursor, tooltips and `<select>` popups. Screen readers reach the page
+//! through the input window too (osr_a11y.rs); drags leave or enter the page
+//! only within it (see ROADMAP).
 
 use std::{
     cell::RefCell,
@@ -740,6 +740,7 @@ pub(crate) fn closed(id: ViewId) {
 fn forget(id: ViewId) {
     let Some(key) = BY_VIEW.with(|v| v.borrow_mut().remove(&id)) else { return };
     hide(key);
+    crate::osr_a11y::forget(key);
     let page = PAGES.with(|p| p.borrow_mut().remove(&key));
     if let Some(t) = page.as_ref().and_then(|p| p.tooltip) {
         // SAFETY: a window this module made.
@@ -1011,6 +1012,10 @@ wrap_render_handler! {
                     p.drag = Some(operation);
                 }
             });
+        }
+
+        fn accessibility_handler(&self) -> Option<AccessibilityHandler> {
+            key_of(self.id).map(crate::osr_a11y::handler)
         }
 
         fn on_ime_composition_range_changed(&self, _browser: Option<&mut Browser>, _selected_range: Option<&cef::Range>, character_bounds: Option<&[cef::Rect]>) {
@@ -1339,6 +1344,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         }
         let Some((b, scale)) = page_of(h) else { return DefWindowProcW(h, msg, wparam, lparam) };
         let Some(host) = b.host() else { return DefWindowProcW(h, msg, wparam, lparam) };
+        if let Some(r) = crate::osr_a11y::message(h, msg, wparam, lparam, &host) {
+            return r;
+        }
         match msg {
             WM_MOUSEMOVE => {
                 let (_, _, e) = mouse_at(lparam, scale);

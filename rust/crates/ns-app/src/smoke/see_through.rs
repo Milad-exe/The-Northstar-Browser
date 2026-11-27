@@ -125,7 +125,7 @@ fn set_theme(app: &mut App, target: &Target, w: u32, theme: &str) {
 
 pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Option<i32> {
     let w = *app.windows.keys().next()?;
-    let next = super::real_input::FIRST;
+    let next = super::osr_a11y::FIRST;
     match n {
         900 => {
             if !crate::overlays::see_through(drag::SHEET) {
