@@ -181,7 +181,7 @@ fn find<'a>(seen: &'a [Seen], name: &str) -> Option<&'a Seen> {
 
 pub fn step(app: &mut App, _target: &Target, smoke: &mut Smoke, n: usize) -> Option<i32> {
     let w = *app.windows.keys().next()?;
-    let next = super::real_input::FIRST;
+    let next = super::osr_input::FIRST;
     match n {
         850 => {
             if !ns_engine::osr_enabled() {

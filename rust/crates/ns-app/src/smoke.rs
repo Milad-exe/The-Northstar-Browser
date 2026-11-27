@@ -24,6 +24,7 @@ mod gaps;
 mod pages;
 mod osr;
 mod osr_a11y;
+mod osr_input;
 mod real_input;
 mod see_through;
 pub(crate) mod links;
@@ -1068,6 +1069,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         n @ auth::FIRST..=auth::LAST => return auth::step(app, target, smoke, n),
         n @ see_through::FIRST..=see_through::LAST => return see_through::step(app, target, smoke, n),
         n @ osr_a11y::FIRST..=osr_a11y::LAST => return osr_a11y::step(app, target, smoke, n),
+        n @ osr_input::FIRST..=osr_input::LAST => return osr_input::step(app, target, smoke, n),
         n @ real_input::FIRST..=real_input::LAST => return real_input::step(app, target, smoke, n),
         n if n >= safety::FIRST => return safety::step(app, target, smoke, n),
         _ => return Some(1),

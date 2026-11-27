@@ -10,10 +10,10 @@
 //! arc's part-transparent pixels.
 //!
 //! Being windowless, the browser gets no input of its own: the host window
-//! forwards the mouse, keyboard, focus, IME and its drags to it, and shows
-//! its cursor, tooltips and `<select>` popups. Screen readers reach the page
-//! through the input window too (osr_a11y.rs); drags leave or enter the page
-//! only within it (see ROADMAP).
+//! forwards the mouse, keyboard, focus, touch and pen (`osr_touch`), the
+//! IME (`osr_ime`) and drag and drop with other windows (`osr_drag`) to it,
+//! and shows its cursor, tooltips and `<select>` popups. Screen readers reach
+//! the page through the input window too (`osr_a11y`).
 
 use std::{
     cell::RefCell,
@@ -46,11 +46,8 @@ use windows::{
         UI::{
             HiDpi::GetDpiForWindow,
             Input::{
-                Ime::{
-                    ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext, ImmSetCandidateWindow, CANDIDATEFORM, CFS_EXCLUDE, GCS_COMPATTR, GCS_COMPSTR, GCS_CURSORPOS,
-                    GCS_RESULTSTR, IME_COMPOSITION_STRING, ISC_SHOWUICOMPOSITIONWINDOW,
-                },
-                KeyboardAndMouse::{GetDoubleClickTime, GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_CAPITAL, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_MBUTTON, VK_MENU, VK_NUMLOCK, VK_RBUTTON, VK_SHIFT},
+                Ime::ISC_SHOWUICOMPOSITIONWINDOW,
+                KeyboardAndMouse::{GetDoubleClickTime, GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_CAPITAL, VK_CONTROL, VK_LBUTTON, VK_MBUTTON, VK_MENU, VK_NUMLOCK, VK_RBUTTON, VK_SHIFT},
             },
             WindowsAndMessaging::*,
         },
@@ -183,11 +180,6 @@ struct Page {
     tracking: bool,
     /// The last press: button, time, where (px), and its click count.
     last_press: Option<(MouseButtonType, u32, i32, i32, i32)>,
-    /// A drag the page started, the operation it last allowed.
-    drag: Option<DragOperationsMask>,
-    composing: bool,
-    /// Character boxes of the IME composition (view DIPs).
-    ime_bounds: Vec<cef::Rect>,
     tooltip: Option<HWND>,
     tooltip_text: String,
 }
@@ -394,9 +386,6 @@ pub(crate) fn create(
                 cursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
                 tracking: false,
                 last_press: None,
-                drag: None,
-                composing: false,
-                ime_bounds: Vec::new(),
                 tooltip: None,
                 tooltip_text: String::new(),
             })
@@ -415,6 +404,7 @@ pub(crate) fn create(
     };
     let key = host.0 as isize;
     PAGES.with(|p| p.borrow_mut().insert(key, page));
+    crate::osr_drag::register(key);
     BY_VIEW.with(|b| b.borrow_mut().insert(id, key));
     osr_views().lock().unwrap_or_else(|e| e.into_inner()).insert(id);
 
@@ -741,6 +731,8 @@ fn forget(id: ViewId) {
     let Some(key) = BY_VIEW.with(|v| v.borrow_mut().remove(&id)) else { return };
     hide(key);
     crate::osr_a11y::forget(key);
+    crate::osr_drag::revoke(key);
+    crate::osr_ime::forget(key);
     let page = PAGES.with(|p| p.borrow_mut().remove(&key));
     if let Some(t) = page.as_ref().and_then(|p| p.tooltip) {
         // SAFETY: a window this module made.
@@ -990,28 +982,17 @@ wrap_render_handler! {
             }
         }
 
-        fn start_dragging(&self, browser: Option<&mut Browser>, drag_data: Option<&mut DragData>, allowed_ops: DragOperationsMask, x: i32, y: i32) -> i32 {
-            // Drags stay inside the page: the page is its own drop target
-            // while the button is held (no OLE drag to other windows).
-            let (Some(b), Some(data)) = (browser, drag_data) else { return 0 };
+        fn start_dragging(&self, browser: Option<&mut Browser>, drag_data: Option<&mut DragData>, allowed_ops: DragOperationsMask, _x: i32, _y: i32) -> i32 {
+            let (Some(b), Some(data), Some(key)) = (browser, drag_data, key_of(self.id)) else { return 0 };
             let Some(h) = b.host() else { return 0 };
-            // SAFETY: reads the live button state.
-            if unsafe { GetKeyState(VK_LBUTTON.0 as i32) } >= 0 {
-                return 0;
-            }
-            with_page_mut(self.id, |p| p.drag = Some(allowed_ops));
-            let e = MouseEvent { x, y, modifiers: mouse_modifiers() };
-            let mut d = ImplDragData::clone(data).unwrap_or_else(|| Clone::clone(&*data));
-            h.drag_target_drag_enter(Some(&mut d), Some(&e), allowed_ops);
-            1
+            let scale = with_page(self.id, |p| p.scale).unwrap_or(1.0);
+            crate::osr_drag::start(key, &h, scale, data, allowed_ops)
         }
 
         fn update_drag_cursor(&self, _browser: Option<&mut Browser>, operation: DragOperationsMask) {
-            with_page_mut(self.id, |p| {
-                if p.drag.is_some() {
-                    p.drag = Some(operation);
-                }
-            });
+            if let Some(key) = key_of(self.id) {
+                crate::osr_drag::set_op(key, operation);
+            }
         }
 
         fn accessibility_handler(&self) -> Option<AccessibilityHandler> {
@@ -1019,10 +1000,14 @@ wrap_render_handler! {
         }
 
         fn on_ime_composition_range_changed(&self, _browser: Option<&mut Browser>, _selected_range: Option<&cef::Range>, character_bounds: Option<&[cef::Rect]>) {
-            let bounds = character_bounds.map(|b| b.to_vec()).unwrap_or_default();
             if let Some(key) = key_of(self.id) {
-                with_page_mut(self.id, |p| p.ime_bounds = bounds);
-                place_candidates(key);
+                crate::osr_ime::range_changed(key, character_bounds);
+            }
+        }
+
+        fn on_text_selection_changed(&self, _browser: Option<&mut Browser>, selected_text: Option<&CefString>, _selected_range: Option<&cef::Range>) {
+            if let Some(key) = key_of(self.id) {
+                crate::osr_ime::selection_changed(key, &selected_text.map(|t| t.to_string()).unwrap_or_default());
             }
         }
     }
@@ -1168,6 +1153,11 @@ fn mouse_modifiers() -> u32 {
     m
 }
 
+/// The held keys' flags (no buttons), for touch.
+pub(crate) fn key_flags_now() -> u32 {
+    mouse_modifiers() & !(16 | 32 | 64)
+}
+
 /// The modifiers of a key message: the held keys, the keypad, which side,
 /// and auto-repeat.
 fn key_modifiers(vk: usize, lparam: isize) -> u32 {
@@ -1190,14 +1180,22 @@ fn key_modifiers(vk: usize, lparam: isize) -> u32 {
     m
 }
 
-fn page_of(h: HWND) -> Option<(Browser, f64)> {
+pub(crate) fn page_of(h: HWND) -> Option<(Browser, f64)> {
     PAGES.with(|p| p.try_borrow().ok().and_then(|p| p.get(&(h.0 as isize)).and_then(|x| x.browser.clone().map(|b| (b, x.scale)))))
 }
 
-fn mouse_at(lparam: LPARAM, scale: f64) -> (i32, i32, MouseEvent) {
+/// A mouse message's place and flags: the buttons, Shift and Ctrl as the
+/// message has them (`MK_*`), the rest as the keyboard is now.
+fn mouse_at(wparam: WPARAM, lparam: LPARAM, scale: f64) -> (i32, i32, MouseEvent) {
     let x = (lparam.0 & 0xffff) as i16 as i32;
     let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
-    (x, y, MouseEvent { x: (x as f64 / scale).floor() as i32, y: (y as f64 / scale).floor() as i32, modifiers: mouse_modifiers() })
+    let mut m = mouse_modifiers() & !(2 | 4 | 16 | 32 | 64);
+    for (mk, flag) in [(0x4, 2), (0x8, 4), (0x1, 16), (0x10, 32), (0x2, 64)] {
+        if wparam.0 & mk != 0 {
+            m |= flag;
+        }
+    }
+    (x, y, MouseEvent { x: (x as f64 / scale).floor() as i32, y: (y as f64 / scale).floor() as i32, modifiers: m })
 }
 
 /// The click count of a press: one more than the last if it is the same
@@ -1217,115 +1215,7 @@ fn click_count(h: HWND, button: MouseButtonType, x: i32, y: i32) -> i32 {
     })
 }
 
-fn finish_drag(h: HWND, host: &BrowserHost, e: &MouseEvent, drop: bool) -> bool {
-    let Some(op) = PAGES.with(|p| p.borrow_mut().get_mut(&(h.0 as isize)).and_then(|x| x.drag.take())) else { return false };
-    if drop {
-        host.drag_target_drop(Some(e));
-    } else {
-        host.drag_target_drag_leave();
-    }
-    let op = if drop { op } else { DragOperationsMask::from(sys::cef_drag_operations_mask_t::DRAG_OPERATION_NONE) };
-    host.drag_source_ended_at(e.x, e.y, op);
-    host.drag_source_system_drag_ended();
-    true
-}
-
-fn dragging(h: HWND) -> Option<DragOperationsMask> {
-    PAGES.with(|p| p.borrow().get(&(h.0 as isize)).and_then(|x| x.drag))
-}
-
-fn place_candidates(key: isize) {
-    let h = HWND(key as _);
-    let Some((r, s)) = PAGES.with(|p| p.borrow().get(&key).and_then(|x| x.ime_bounds.last().cloned().map(|r| (r, x.scale)))) else { return };
-    let px = |v: i32| (v as f64 * s).round() as i32;
-    let form = CANDIDATEFORM {
-        dwIndex: 0,
-        dwStyle: CFS_EXCLUDE,
-        ptCurrentPos: POINT { x: px(r.x), y: px(r.y + r.height) },
-        rcArea: RECT { left: px(r.x), top: px(r.y), right: px(r.x + r.width), bottom: px(r.y + r.height) },
-    };
-    // SAFETY: the window's own input context, released here.
-    unsafe {
-        let imc = ImmGetContext(h);
-        if !imc.is_invalid() {
-            let _ = ImmSetCandidateWindow(imc, &form);
-            let _ = ImmReleaseContext(h, imc);
-        }
-    }
-}
-
-fn ime_string(h: HWND, which: IME_COMPOSITION_STRING) -> Option<String> {
-    // SAFETY: the window's own input context; the buffer is sized by the
-    // first call.
-    unsafe {
-        let imc = ImmGetContext(h);
-        if imc.is_invalid() {
-            return None;
-        }
-        let n = ImmGetCompositionStringW(imc, which, None, 0);
-        let out = if n > 0 {
-            let mut buf = vec![0u16; n as usize / 2];
-            ImmGetCompositionStringW(imc, which, Some(buf.as_mut_ptr().cast()), n as u32);
-            Some(String::from_utf16_lossy(&buf))
-        } else {
-            None
-        };
-        let _ = ImmReleaseContext(h, imc);
-        out
-    }
-}
-
-fn ime_cursor(h: HWND) -> i32 {
-    // SAFETY: as ime_string.
-    unsafe {
-        let imc = ImmGetContext(h);
-        if imc.is_invalid() {
-            return -1;
-        }
-        let n = ImmGetCompositionStringW(imc, GCS_CURSORPOS, None, 0);
-        let _ = ImmReleaseContext(h, imc);
-        n & 0xffff
-    }
-}
-
-fn composition(h: HWND, host: &BrowserHost, lparam: LPARAM) {
-    let flags = lparam.0 as u32;
-    if flags & GCS_RESULTSTR.0 != 0 {
-        if let Some(text) = ime_string(h, GCS_RESULTSTR) {
-            let none = cef::Range { from: u32::MAX, to: u32::MAX };
-            host.ime_commit_text(Some(&CefString::from(text.as_str())), Some(&none), 0);
-            PAGES.with(|p| {
-                if let Some(x) = p.borrow_mut().get_mut(&(h.0 as isize)) {
-                    x.composing = false;
-                }
-            });
-        }
-    }
-    if flags & (GCS_COMPSTR.0 | GCS_COMPATTR.0) != 0 {
-        let text = ime_string(h, GCS_COMPSTR).unwrap_or_default();
-        let len = text.encode_utf16().count() as u32;
-        let cursor = if flags & GCS_CURSORPOS.0 != 0 { ime_cursor(h).max(0) as u32 } else { len };
-        let underline = CompositionUnderline {
-            range: cef::Range { from: 0, to: len },
-            color: 0xff000000,
-            background_color: 0,
-            thick: 0,
-            style: CompositionUnderlineStyle::SOLID,
-            ..Default::default()
-        };
-        let none = cef::Range { from: u32::MAX, to: u32::MAX };
-        let sel = cef::Range { from: cursor.min(len), to: cursor.min(len) };
-        host.ime_set_composition(Some(&CefString::from(text.as_str())), Some(&[underline]), Some(&none), Some(&sel));
-        PAGES.with(|p| {
-            if let Some(x) = p.borrow_mut().get_mut(&(h.0 as isize)) {
-                x.composing = len > 0;
-            }
-        });
-        place_candidates(h.0 as isize);
-    }
-}
-
-unsafe extern "system" fn wndproc(h: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+pub(crate) unsafe extern "system" fn wndproc(h: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     // SAFETY: the system's call into this window's procedure.
     unsafe {
         match msg {
@@ -1349,11 +1239,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         }
         match msg {
             WM_MOUSEMOVE => {
-                let (_, _, e) = mouse_at(lparam, scale);
-                if let Some(ops) = dragging(h) {
-                    host.drag_target_drag_over(Some(&e), ops);
-                    return LRESULT(0);
-                }
+                let (_, _, e) = mouse_at(wparam, lparam, scale);
                 let tracking = PAGES.with(|p| p.borrow_mut().get_mut(&(h.0 as isize)).map(|x| std::mem::replace(&mut x.tracking, true)).unwrap_or(true));
                 if !tracking {
                     let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
@@ -1382,12 +1268,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                     _ => MouseButtonType::MIDDLE,
                 };
                 let up = matches!(msg, WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP);
-                let (x, y, e) = mouse_at(lparam, scale);
+                let (x, y, e) = mouse_at(wparam, lparam, scale);
                 if up {
-                    if button == MouseButtonType::LEFT && finish_drag(h, &host, &e, true) {
-                        let _ = ReleaseCapture();
-                        return LRESULT(0);
-                    }
                     let n = PAGES.with(|p| p.borrow().get(&(h.0 as isize)).and_then(|x| x.last_press.map(|l| l.4))).unwrap_or(1);
                     host.send_mouse_click_event(Some(&e), button, 1, n);
                     let _ = ReleaseCapture();
@@ -1405,10 +1287,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             }
             WM_CAPTURECHANGED => {
                 if lparam.0 != h.0 as isize {
-                    let (_, _, e) = mouse_at(LPARAM(0), scale);
-                    if !finish_drag(h, &host, &e, false) {
-                        host.send_capture_lost_event();
-                    }
+                    host.send_capture_lost_event();
                 }
                 LRESULT(0)
             }
@@ -1430,24 +1309,18 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             }
             WM_SETFOCUS => {
                 host.set_focus(1);
+                crate::osr_ime::focus(h, &host, true);
                 LRESULT(0)
             }
             WM_KILLFOCUS => {
-                let composing = PAGES.with(|p| p.borrow_mut().get_mut(&(h.0 as isize)).map(|x| std::mem::replace(&mut x.composing, false)).unwrap_or(false));
-                if composing {
-                    host.ime_cancel_composition();
-                }
+                crate::osr_ime::focus(h, &host, false);
                 host.set_focus(0);
                 LRESULT(0)
             }
+            WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP | WM_POINTERCAPTURECHANGED => {
+                crate::osr_touch::message(h, &host, scale, msg, wparam).unwrap_or_else(|| DefWindowProcW(h, msg, wparam, lparam))
+            }
             WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP | WM_CHAR | WM_SYSCHAR => {
-                if msg == WM_KEYDOWN && wparam.0 == VK_ESCAPE.0 as usize {
-                    let (_, _, e) = mouse_at(LPARAM(0), scale);
-                    if finish_drag(h, &host, &e, false) {
-                        let _ = ReleaseCapture();
-                        return LRESULT(0);
-                    }
-                }
                 let type_ = match msg {
                     WM_KEYDOWN | WM_SYSKEYDOWN => KeyEventType::RAWKEYDOWN,
                     WM_KEYUP | WM_SYSKEYUP => KeyEventType::KEYUP,
@@ -1474,20 +1347,18 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 DefWindowProcW(h, msg, wparam, lp)
             }
             WM_IME_STARTCOMPOSITION => {
-                place_candidates(h.0 as isize);
+                crate::osr_ime::start(h);
                 LRESULT(0)
             }
             WM_IME_COMPOSITION => {
-                composition(h, &host, lparam);
+                crate::osr_ime::composition(h, &host, lparam);
                 LRESULT(0)
             }
             WM_IME_ENDCOMPOSITION => {
-                let composing = PAGES.with(|p| p.borrow_mut().get_mut(&(h.0 as isize)).map(|x| std::mem::replace(&mut x.composing, false)).unwrap_or(false));
-                if composing {
-                    host.ime_cancel_composition();
-                }
+                crate::osr_ime::end(h, &host);
                 DefWindowProcW(h, msg, wparam, lparam)
             }
+            WM_IME_REQUEST => crate::osr_ime::request(h, wparam, lparam).unwrap_or_else(|| DefWindowProcW(h, msg, wparam, lparam)),
             WM_DPICHANGED_AFTERPARENT => {
                 host.notify_screen_info_changed();
                 host.was_resized();

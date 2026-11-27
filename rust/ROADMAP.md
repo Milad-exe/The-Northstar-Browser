@@ -125,15 +125,36 @@ passes on Windows:
    wheel and tilt, Shift+wheel sideways), the keyboard (raw key down / up /
    char with Chromium's modifier flags; Alt+F4 still closes the window),
    focus (a press or the shell's focus call takes it; the chrome takes it
-   back as for a native page, `native::pressed`), the IME (composition with
-   one underline and the cursor, commit, cancel; the candidate window placed
-   at the composition's last character), and shows the page's cursor
+   back as for a native page, `native::pressed`), touch and pen
+   (`osr_touch.rs`: `WM_POINTER*` → `SendTouchEvent` with the contact's
+   size, angle and pressure, a pen as `PEN` or `ERASER`; Chromium's gesture
+   detector makes taps, scrolling and pinch zoom of them; handling the
+   messages keeps Windows from also making mouse messages, while a hovering
+   pen is left to Windows' mouse; CEF's touch event has no tilt), the IME
+   (`osr_ime.rs`, after Chromium's `ime_input.cc`: one underline per clause
+   from `GCS_COMPCLAUSE`, the clause being converted thick from
+   `GCS_COMPATTR`, the IME's cursor, commit, cancel; the candidate window
+   at the cursor's character as a candidate position and an exclusion box,
+   with a system caret there for IMEs that follow it; `IMR_RECONVERTSTRING`
+   reconverts the page's selection and `IMR_QUERYCHARPOSITION` answers from
+   the composition's character boxes), and shows the page's cursor
    (`on_cursor_change`), its tooltips (a Win32 tooltip control) and its
    `<select>` popups (`on_popup_show` / `on_popup_size` and `PET_POPUP`
    paints, a second visual kept inside the view). Our context menu works
-   unchanged (the page's menu handler). Drags started in the page drop
-   within the page (`start_dragging` drives the page as its own drop
-   target while the button is held; Esc cancels). With off-screen pages the
+   unchanged (the page's menu handler). **Drag and drop with other windows**
+   (`osr_drag.rs`, after cefclient's `osr_dragdrop_win.cc`): each input
+   window is an OLE drop target, so files, text, links and HTML dragged from
+   Explorer or another program become a `CefDragData` for the page
+   (`DragTargetDragEnter/Over/Leave/Drop`, the page's answer —
+   `UpdateDragCursor` — given back as the drop effect, and the shell's drag
+   image shown over the page); a drag the page starts (`StartDragging`) is a
+   system drag (`DoDragDrop`) carrying its text, link, HTML and file paths
+   in a shell data object with Chromium's drag image, droppable on other
+   programs, other pages or the page itself, its end reported back
+   (`DragSourceEndedAt`, `DragSourceSystemDragEnded`). A dragged image's
+   file contents (`CefDragData::GetFileContents`) are not offered as a
+   virtual file, so dropping an image on Explorer gives its link, not the
+   file. With off-screen pages the
    **glance backdrop is see-through**: a transparent view whose dim layer
    lies over the live page, which keeps animating (no snapshot).
    Measured on the development machine (150 % scale): `cargo run -p ns-engine --example
@@ -175,10 +196,10 @@ passes on Windows:
    implemented (CEF has no call to run an accessibility action, so only
    the click is possible, and only on what is scrolled into view); no real
    screen reader (NVDA, Narrator) was run.
-   **Not done in this mode:** drag and drop to or from other windows (tabs, other apps,
-   files dropped in) would need OLE `DoDragDrop` / `IDropTarget`; touch and
-   pen arrive only as the mouse Windows makes of them; IME reconversion and
-   per-clause underlines. **Shared textures are off by default**: this
+   **Not done in this mode:** IME reconversion of the text around a bare caret (CEF
+   tells a windowless browser's handler only the selected text,
+   `CefRenderHandler::OnTextSelectionChanged`, and Chromium reports it only
+   for selections the user makes, not a script's). **Shared textures are off by default**: this
    machine's GPU process does not start, and when shared textures are asked
    for, Chromium's fallback to software drawing is fatal ("GPU process isn't
    usable. Goodbye") where the BGRA path simply draws in software — so that
@@ -287,7 +308,7 @@ user benefit. Everything that Electron's main process did is Rust.
 
 ## Known gaps (engine-bound)
 
-- **Page card corners are clipped, not anti-aliased** (Engine: CEF, item 2) by default: Windows clips each page's window to a rounded region, a pixel mask, so the arc's edge is stepped; Windows only so far. The glance backdrop is a snapshot, so a page that animates behind it holds still while the glance is open, and the split furniture is opaque (below). No legitimate way to do better with windowed pages exists (same item, "The windowed mode stays as it is"). **Fix: off-screen pages** (`NORTHSTAR_OSR=1` or the `offscreenPages` setting, same item): anti-aliased corners, a see-through glance backdrop over the live page, see-through split furniture; not the default yet because screen readers get a thinner tree there (MSAA from CEF's accessibility updates: no heading roles or text ranges), drags stay within the page, and the GPU shared-texture path is untested (frames go through system memory) — the item lists when the default flips.
+- **Page card corners are clipped, not anti-aliased** (Engine: CEF, item 2) by default: Windows clips each page's window to a rounded region, a pixel mask, so the arc's edge is stepped; Windows only so far. The glance backdrop is a snapshot, so a page that animates behind it holds still while the glance is open, and the split furniture is opaque (below). No legitimate way to do better with windowed pages exists (same item, "The windowed mode stays as it is"). **Fix: off-screen pages** (`NORTHSTAR_OSR=1` or the `offscreenPages` setting, same item): anti-aliased corners, a see-through glance backdrop over the live page, see-through split furniture; not the default yet because screen readers get a thinner tree there (MSAA from CEF's accessibility updates: no heading roles or text ranges), and the GPU shared-texture path is untested (frames go through system memory) — the item lists when the default flips.
 - **Extension installs and switches apply on the next launch**: the engine loads extensions at startup (`--load-extension`) and has no call that loads, enables or disables one at run time (`CefRequestContext`'s extension calls went with the Alloy runtime; `chrome.management.setEnabled` needs the `management` permission in the caller; `chrome://extensions`, whose `developerPrivate` API could, is not loadable in our views), so a notice says so when one changes. **A removal goes at once**: the extension's own page (`features/extensions/live.rs`) runs `chrome.management.uninstallSelf`, which any extension may call; its scripts, workers and pages stop without a restart (and its stored data goes, as in Chrome).
 - **The extension toolbar** is native (`features/extensions/toolbar.rs`, `assets/browser-action.js` standing in for electron-chrome-extensions' `<browser-action-list>`): action buttons, pinning, the puzzle panel, and popups — the extension's own page, with its APIs, on the active tab's profile, in a popup window sized to its content (as tall as the screen allows below a short window), closed by a click away. **What an extension sets while it runs** (`chrome.action.setBadgeText` / `setBadgeBackgroundColor` / `setTitle` / `setPopup`, globally or per tab) is read back by a hidden view per extension with an action on its own `manifest.json` — an extension page with its APIs that runs none of its code — polling the getters every 1.5 s and reporting changes over IPC (`live.rs`). Per-tab values need the extension's tab ids: Chromium numbers tabs in the order it creates browsers, as the engine numbers its browsers, so they differ by a constant the hidden page reads from its own id (`chrome.tabs.getCurrent`, `ns_engine::browser_id`); `chrome.tabs.query` lists nothing here (no browser windows of Chrome's kind). Not possible: **icons set with `setIcon`** (the API has no getter; the button keeps the manifest icon) and **`chrome.action.onClicked`** for an action without a popup: Chromium dispatches it only from its own toolbar or the `_execute_action` shortcut in its own browser windows, and `chrome.action.openPopup` fails with "Could not find an active browser window" — the click is logged and does nothing (unless the extension asked for its side panel on a click).
 - **The extension store's own "Add" button** works: on `chromewebstore.google.com` a page script (`assets/page/webstore.js`, ported from electron-chrome-web-store's preload) answers `chrome.webstorePrivate` and `chrome.management` from the browser (`features/extensions/store.rs`) — the engine's own `webstorePrivate` would need Chrome's install prompt and windows. Add asks first (naming what the extension may do), then installs through Settings' store download, applying at the next start; only a tab showing the store may use those channels; the store's buttons say Northstar.
@@ -467,7 +488,12 @@ What the numbers say, and what was done:
   item 2); steps 720–725 then check the anti-aliased corner on screen, a
   click and typing posted to a page's input window, a `<select>` popup
   opening and closing on a choice, and the see-through glance backdrop
-  (they are skipped in the default mode). Steps 900–906 (also off-screen
+  (they are skipped in the default mode). Steps 870–876 check drag and
+  drop, touch and the IME there: text and a file dropped through the input
+  window's OLE drop target reach the page's `drop` handler, a drag the page
+  starts puts its text in the system drag's data object (built, not run),
+  touch and pen reach the page as `touch`/`pen` pointer events, and an IME
+  reconversion request gets a double-clicked word. Steps 900–906 (also off-screen
   only) read the composited window pixel by pixel: the split divider's grip
   and a pane handle's strip show the pane beneath (dark and light theme),
   the drop sheet's wash shows the pane and a change the page makes under it
