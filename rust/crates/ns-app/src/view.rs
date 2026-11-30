@@ -715,7 +715,7 @@ fn page_event(ev: ne::Event) -> Option<UserEvent> {
             Some(UserEvent::Feature("library", "popup-visit".into(), json!({"w": w, "i": i, "url": url, "title": title})))
         }
         E::CopyText(text) => {
-            if !crate::os::clipboard_write(&text) {
+            if !crate::platform::clipboard::write_text(&text) {
                 log::warn!("view: the address was not copied");
             }
             None

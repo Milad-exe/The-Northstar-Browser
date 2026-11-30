@@ -13,16 +13,7 @@
 mod app;
 mod assets;
 mod bridge;
-#[cfg(windows)]
-mod capture;
-// The same calls off Windows (its pure parts are unit-tested here too).
-#[cfg(any(not(windows), test))]
-#[cfg_attr(windows, allow(dead_code))]
-mod capture_unix;
-#[cfg(not(windows))]
-use capture_unix as capture;
 mod codec;
-mod crashwatch;
 mod event;
 mod features;
 mod handlers;
@@ -31,9 +22,8 @@ mod logging;
 mod net;
 mod netfilter;
 mod ops;
-mod os;
 mod overlays;
-mod pointer;
+mod platform;
 mod shortcuts;
 mod smoke;
 mod state;
@@ -295,8 +285,8 @@ impl ns_engine::Host for Shellhost {
                 }
                 if self.app.smoke {
                     smoke::schedule(&self.app, smoke::first_step(), 4000);
-                    // A fault during the run is printed too (crashwatch.rs).
-                    crashwatch::arm();
+                    // A fault during the run is printed too (platform/crashwatch.rs).
+                    platform::crashwatch::arm();
                 }
                 schedule_tick();
             }

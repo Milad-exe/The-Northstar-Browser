@@ -58,7 +58,7 @@ fn corner_blend(app: &App, w: u32, i: u32) -> Result<(usize, usize, String), Str
     let win = app.windows.get(&w).ok_or("no window")?;
     let b = win.tabs.get(&i).and_then(|t| t.view.as_ref()).and_then(|v| v.bounds().ok()).ok_or("no page view")?;
     let hwnd = HWND(win.window.hwnd() as _);
-    let (cw, _, buf) = crate::capture::screen_rgba(hwnd)?;
+    let (cw, _, buf) = crate::platform::capture::screen_rgba(hwnd)?;
     let s = win.scale();
     let mut o = POINT::default();
     // SAFETY: writes only the point.
@@ -94,7 +94,7 @@ fn corner_blend(app: &App, w: u32, i: u32) -> Result<(usize, usize, String), Str
 fn backdrop_pixel(app: &App, w: u32, i: u32) -> Result<(i32, i32, i32), String> {
     let win = app.windows.get(&w).ok_or("no window")?;
     let b = win.tabs.get(&i).and_then(|t| t.view.as_ref()).and_then(|v| v.bounds().ok()).ok_or("no page view")?;
-    let (cw, _, buf) = crate::capture::window_rgba(HWND(win.window.hwnd() as _))?;
+    let (cw, _, buf) = crate::platform::capture::window_rgba(HWND(win.window.hwnd() as _))?;
     let s = win.scale();
     let (x, y) = (((b.x + 20.0) * s).round() as usize, ((b.y + b.h / 2.0) * s).round() as usize);
     let k = (y * cw as usize + x) * 4;

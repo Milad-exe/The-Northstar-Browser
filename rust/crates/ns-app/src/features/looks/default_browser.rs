@@ -26,8 +26,8 @@ fn probe() -> (bool, Option<String>) {
     if let Ok(v) = std::env::var(STAND_IN) {
         return (true, Some(v));
     }
-    let supported = installed() && crate::os::registered_browser("Northstar");
-    (supported, if supported { crate::os::https_handler() } else { None })
+    let supported = installed() && crate::platform::shell::registered_browser("Northstar");
+    (supported, if supported { crate::platform::shell::https_handler() } else { None })
 }
 
 /// The UI is the packaged copy beside the exe (not a source checkout).
@@ -59,7 +59,7 @@ pub fn make_default() -> Value {
         st["uri"] = json!(SETTINGS_URI);
         true
     } else {
-        crate::os::open_path(std::path::Path::new(SETTINGS_URI))
+        crate::platform::shell::open_path(std::path::Path::new(SETTINGS_URI))
     };
     st["openedSettings"] = json!(opened);
     st

@@ -196,7 +196,7 @@ fn shot(app: &App, w: u32, name: &str) {
     let hwnd = windows::Win32::Foundation::HWND(win.window.hwnd() as _);
     let path = std::path::Path::new(&dir).join(format!("{name}.png"));
     let on_screen = std::env::var("NORTHSTAR_SHOTS_SCREEN").is_ok_and(|v| v == "1");
-    let taken = if on_screen { crate::capture::screen_png(hwnd, &path) } else { crate::capture::window_png(hwnd, &path) };
+    let taken = if on_screen { crate::platform::capture::screen_png(hwnd, &path) } else { crate::platform::capture::window_png(hwnd, &path) };
     match taken {
         Ok(()) => println!("  shot {}", path.display()),
         Err(e) => println!("  shot {name} failed: {e}"),
@@ -459,7 +459,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         4 => {
             shot(app, w, "3-app-menu");
             smoke.check("app menu overlay opens", app.overlay_visible(w, "menu"), "hidden");
-            let popups = app.windows.get(&w).map(|x| crate::capture::visible_popups(windows::Win32::Foundation::HWND(x.window.hwnd() as _)).len()).unwrap_or(0);
+            let popups = app.windows.get(&w).map(|x| crate::platform::capture::visible_popups(windows::Win32::Foundation::HWND(x.window.hwnd() as _)).len()).unwrap_or(0);
             smoke.check("the menu is a popup window of its own", popups >= 1, popups);
             let loaded = app.windows.get(&w).and_then(|x| x.overlays.get("menu")).map(|o| o.loaded).unwrap_or(false);
             smoke.check("app menu page loaded", loaded, "not loaded");
@@ -1091,7 +1091,7 @@ fn popup_fitted(app: &App, w: u32) -> bool {
 
 fn finish(smoke: &Smoke) -> Option<i32> {
     println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
-    crate::crashwatch::arm();
+    crate::platform::crashwatch::arm();
     Some(if smoke.failures.is_empty() { 0 } else { 1 })
 }
 

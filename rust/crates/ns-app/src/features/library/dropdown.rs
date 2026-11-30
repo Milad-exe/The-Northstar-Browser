@@ -253,7 +253,7 @@ pub fn drag_poll(app: &mut App, data: &Value) {
         stop_drag(app);
         return;
     };
-    let Some((x, y)) = crate::pointer::cursor_in(&win.window) else { return };
+    let Some((x, y)) = crate::platform::pointer::cursor_in(&win.window) else { return };
     let (x, y) = (x.round(), y.round());
     win.emit("extern-bookmark-drag-position", &[json!(x), json!(y)]);
 }

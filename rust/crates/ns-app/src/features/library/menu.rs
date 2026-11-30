@@ -130,7 +130,7 @@ pub fn popup(app: &mut App, target: &Target, w: u32, menu: Menu) {
 /// The pointer in window content coordinates (logical px).
 fn cursor_in(app: &App, w: u32) -> (f64, f64) {
     let Some(win) = app.windows.get(&w) else { return (0.0, 0.0) };
-    crate::pointer::cursor_in(&win.window).unwrap_or_else(|| {
+    crate::platform::pointer::cursor_in(&win.window).unwrap_or_else(|| {
         log::debug!("library: no cursor position");
         (0.0, 0.0)
     })

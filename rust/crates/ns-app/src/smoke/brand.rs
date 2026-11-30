@@ -96,7 +96,7 @@ pub(super) fn new_windows(app: &App) -> Vec<(isize, String, String)> {
     let ours: Vec<isize> = app
         .windows
         .values()
-        .flat_map(|x| crate::capture::visible_popups(windows::Win32::Foundation::HWND(x.window.hwnd() as _)))
+        .flat_map(|x| crate::platform::capture::visible_popups(windows::Win32::Foundation::HWND(x.window.hwnd() as _)))
         .map(|h| h.0 as isize)
         .collect();
     windows_of_process().into_iter().filter(|w| !before.contains(&w.0) && !ours.contains(&w.0)).collect()
@@ -208,7 +208,7 @@ fn save_windows(list: &[(isize, String, String)], name: &str) {
     for (k, (h, class, title)) in list.iter().enumerate() {
         println!("  {name}: window {class:?} {title:?}");
         let path = std::path::Path::new(&dir).join(format!("{name}-{k}.png"));
-        match crate::capture::window_png(windows::Win32::Foundation::HWND(*h as _), &path) {
+        match crate::platform::capture::window_png(windows::Win32::Foundation::HWND(*h as _), &path) {
             Ok(()) => println!("  shot {}", path.display()),
             Err(e) => println!("  shot {name} failed: {e}"),
         }

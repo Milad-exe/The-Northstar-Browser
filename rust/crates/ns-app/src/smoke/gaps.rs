@@ -389,7 +389,7 @@ pub fn step(app: &mut App, _target: &Target, smoke: &mut Smoke, n: usize) -> Opt
             schedule(app, 697, 400);
         }
         697 => {
-            let layered = crate::capture::visible_popups(windows::Win32::Foundation::HWND(win.window.hwnd() as _)).iter().any(|h| {
+            let layered = crate::platform::capture::visible_popups(windows::Win32::Foundation::HWND(win.window.hwnd() as _)).iter().any(|h| {
                 use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWL_EXSTYLE, WS_EX_LAYERED};
                 // SAFETY: reads a window's style.
                 let ex = unsafe { GetWindowLongPtrW(*h, GWL_EXSTYLE) };

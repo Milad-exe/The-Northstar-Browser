@@ -188,14 +188,14 @@ pub fn clear_site_data(view: &WebView, origin: &str) -> bool {
 // ── OS helpers ───────────────────────────────────────────────────────────────
 
 pub fn clipboard_write(text: &str) -> bool {
-    crate::os::clipboard_write(text)
+    crate::platform::clipboard::write_text(text)
 }
 
 /// Open a file or folder with its default handler.
 pub fn open_path(path: &Path) -> bool {
-    crate::os::open_path(path)
+    crate::platform::shell::open_path(path)
 }
 
 pub fn show_in_folder(path: &Path) {
-    crate::os::show_in_folder(path)
+    crate::platform::shell::show_in_folder(path)
 }

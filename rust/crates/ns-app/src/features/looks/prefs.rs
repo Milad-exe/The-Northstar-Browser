@@ -216,7 +216,7 @@ fn import_sources() -> Value {
         .map(|s| {
             let icon = icons
                 .entry(s.browser.clone())
-                .or_insert_with(|| ns_store::browser_import::browser_exe(&s.browser).map(|p| crate::capture::exe_icon_data_url(&p)).unwrap_or_default())
+                .or_insert_with(|| ns_store::browser_import::browser_exe(&s.browser).map(|p| crate::platform::capture::exe_icon_data_url(&p)).unwrap_or_default())
                 .clone();
             let mut v = s.public();
             v["icon"] = json!(icon);
