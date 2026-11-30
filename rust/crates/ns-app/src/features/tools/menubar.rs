@@ -162,6 +162,8 @@ pub struct State {
     pub open: std::collections::HashMap<u32, Open>,
 }
 
+// Thread-locals: `key` runs in view.rs `translate`, which decides at once
+// whether the engine's key is handled and has no app.
 thread_local! {
     /// Windows whose bar is showing (`menubar:state`), read while a key waits.
     static BAR: RefCell<HashSet<u32>> = RefCell::new(HashSet::new());

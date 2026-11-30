@@ -92,6 +92,15 @@ pub fn route(app: &mut App, _target: &Target, call: &Call) -> Option<Reply> {
     Some(Ok(serde_json::Value::Null))
 }
 
+/// This area's hooks (features/mod.rs `AREAS`).
+pub struct Area;
+
+impl super::Feature for Area {
+    fn route(&self, app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
+        route(app, target, call)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

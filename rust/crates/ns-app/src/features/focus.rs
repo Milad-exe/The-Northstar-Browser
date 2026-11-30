@@ -96,6 +96,11 @@ fn shortform_on(app: &mut App) -> bool {
     app.ext.focus.shortform.unwrap_or(false)
 }
 
+/// Whether short-form blocking is on as the tabs were last given it (smoke).
+pub fn shortform_applied(app: &App) -> Option<bool> {
+    app.ext.focus.shortform
+}
+
 pub fn is_active(app: &App, w: u32) -> bool {
     app.ext.focus.active.contains(&w)
 }
@@ -254,14 +259,6 @@ pub fn route(app: &mut App, _target: &Target, call: &Call) -> Option<Reply> {
             restore(app, w);
             Ok(Value::Null)
         }
-        // Observed only: the shell stores the value.
-        "settings-set" if call.str(0) == "blockShortform" => {
-            let on = call.arg(1).as_bool().unwrap_or(false);
-            if shortform_on(app) != on {
-                set_shortform(app, on);
-            }
-            return None;
-        }
         _ => return None,
     })
 }
@@ -278,6 +275,19 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
             set_active(app, w, on);
         }
         _ => {}
+    }
+}
+
+/// Settings → `blockShortform` changed. Compared with what the tabs were
+/// given (the store already holds the new value); before any tab has asked,
+/// the tabs are brought in line either way.
+pub fn on_setting(app: &mut App, key: &str, value: &Value) {
+    if key != "blockShortform" {
+        return;
+    }
+    let on = value.as_bool().unwrap_or(false);
+    if app.ext.focus.shortform != Some(on) {
+        set_shortform(app, on);
     }
 }
 
@@ -303,6 +313,27 @@ pub fn after_event(app: &mut App) {
         f.active.retain(|w| app.windows.contains_key(w));
         f.hidden.retain(|w, _| app.windows.contains_key(w));
         f.reload.retain(|(w, _)| app.windows.contains_key(w));
+    }
+}
+
+/// This area's hooks (features/mod.rs `AREAS`).
+pub struct Area;
+
+impl super::Feature for Area {
+    fn route(&self, app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
+        route(app, target, call)
+    }
+
+    fn on_event(&self, app: &mut App, target: &Target, ev: &UserEvent) {
+        on_event(app, target, ev)
+    }
+
+    fn after_event(&self, app: &mut App) {
+        after_event(app)
+    }
+
+    fn on_setting(&self, app: &mut App, key: &str, value: &Value) {
+        on_setting(app, key, value)
     }
 }
 

@@ -83,7 +83,8 @@ pub struct State {
 
 thread_local! {
     /// Bumped whenever a sheet is shown or hidden, so a snapshot that lands
-    /// after its sheet has gone is dropped.
+    /// after its sheet has gone is dropped. A thread-local: the snapshot's
+    /// DevTools callback has no app to read state from.
     static SHEET_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 

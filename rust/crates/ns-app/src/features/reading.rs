@@ -173,7 +173,8 @@ pub fn open_glance(app: &mut App, w: u32, url: &str) {
 
 thread_local! {
     /// Bumped on every glance open and close, so a snapshot that arrives
-    /// after its glance has gone is dropped.
+    /// after its glance has gone is dropped. A thread-local: the snapshot's
+    /// DevTools callback has no app to read state from.
     static GLANCE_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
@@ -601,6 +602,31 @@ pub fn after_event(app: &mut App) {
         s.meta.retain(|w, _| app.windows.contains_key(w));
         s.reader.retain(|(w, _), _| app.windows.contains_key(w));
         s.readerable.retain(|(w, _), _| app.windows.contains_key(w));
+    }
+}
+
+/// This area's hooks (features/mod.rs `AREAS`).
+pub struct Area;
+
+impl super::Feature for Area {
+    fn route(&self, app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
+        route(app, target, call)
+    }
+
+    fn on_event(&self, app: &mut App, target: &Target, ev: &UserEvent) {
+        on_event(app, target, ev)
+    }
+
+    fn after_event(&self, app: &mut App) {
+        after_event(app)
+    }
+
+    fn on_view_created(&self, app: &mut App, key: &ViewKey) {
+        on_view_created(app, key)
+    }
+
+    fn on_tick(&self, app: &mut App, target: &Target) {
+        on_tick(app, target)
     }
 }
 

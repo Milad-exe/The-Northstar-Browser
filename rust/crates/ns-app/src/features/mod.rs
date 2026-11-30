@@ -48,6 +48,8 @@ pub mod update;
 pub mod winstate;
 pub mod zoom;
 
+use serde_json::Value;
+
 use crate::{
     app::{App, Target},
     event::UserEvent,
@@ -75,108 +77,115 @@ pub struct Ext {
     pub links: links::State,
     pub process: process::State,
     pub notify: notify::State,
+    pub dialogs: dialogs::State,
 }
 
+/// One feature area's hooks into the shell. Every hook defaults to doing
+/// nothing, so an area implements only the ones it uses.
+pub trait Feature: Sync {
+    /// Answer an IPC call, or `None` to let the next area (and then the
+    /// shell's own table) try.
+    fn route(&self, _app: &mut App, _target: &Target, _call: &Call) -> Option<Reply> {
+        None
+    }
+    /// Every non-IPC event, just before the shell handles it.
+    fn on_event(&self, _app: &mut App, _target: &Target, _ev: &UserEvent) {}
+    /// After the shell has handled any event or IPC call.
+    fn after_event(&self, _app: &mut App) {}
+    /// A view was just built (tab, chrome or overlay).
+    fn on_view_created(&self, _app: &mut App, _key: &ViewKey) {}
+    /// A window's chrome finished loading (before its first tab is made).
+    fn on_window_ready(&self, _app: &mut App, _target: &Target, _w: u32) {}
+    /// Roughly once a second, on the UI thread.
+    fn on_tick(&self, _app: &mut App, _target: &Target) {}
+    /// The app is quitting: flush anything pending.
+    fn on_quit(&self, _app: &mut App) {}
+    /// A setting was stored (`settings-set`); the value is already readable.
+    fn on_setting(&self, _app: &mut App, _key: &str, _value: &Value) {}
+}
+
+/// Every area, in the order each hook visits them. Order matters in three
+/// places only:
+/// - `route`: some channels are claimed by more than one area, the first
+///   asked wins — tools takes picks of the menu bar's own menus before
+///   library, panels and session see `ctxmenu:*`; tools, panels, then reading
+///   for `content-view-click`; library before looks for
+///   `settings-clear-history`; looks before session for `profiles:update`;
+///   panels before session for `switchTab`. Session must also see the
+///   channels in its `SAVE_ON` before the area answering them (reading).
+/// - `on_window_ready`: layout first — a tab detached into a new window is
+///   that window's first tab, before session restores into it.
+/// - `on_quit`: update last — everything else has saved before files are
+///   swapped.
+/// Elsewhere the areas touch only their own state.
+const AREAS: &[&dyn Feature] = &[
+    &layout::Area,
+    &tools::Area,
+    &peek::Area,
+    &resize::Area,
+    &extensions::Area,
+    &focus::Area,
+    &mini::Area,
+    &nav::Area,
+    &safety::Area,
+    &dialogs::Area,
+    &library::Area,
+    &panels::Area,
+    &looks::Area,
+    &session::Area,
+    &reading::Area,
+    &preconnect::Area,
+    &links::Area,
+    &zoom::Area,
+    &process::Area,
+    &notify::Area,
+    &update::Area,
+];
+
 pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
-    // Layout, tools, focus and mini go first: they observe `settings-set`
-    // without answering it, and tools takes picks of the menu bar's own menus.
-    layout::route(app, target, call)
-        .or_else(|| tools::route(app, target, call))
-        .or_else(|| peek::route(app, target, call))
-        .or_else(|| resize::route(app, target, call))
-        .or_else(|| extensions::route(app, target, call))
-        .or_else(|| focus::route(app, target, call))
-        .or_else(|| mini::route(app, target, call))
-        .or_else(|| update::route(app, target, call))
-        .or_else(|| nav::route(app, target, call))
-        .or_else(|| safety::route(app, target, call))
-        .or_else(|| dialogs::route(app, call))
-        .or_else(|| library::route(app, target, call))
-        .or_else(|| panels::route(app, target, call))
-        .or_else(|| looks::route(app, target, call))
-        .or_else(|| session::route(app, target, call))
-        .or_else(|| reading::route(app, target, call))
-        .or_else(|| preconnect::route(app, target, call))
-        .or_else(|| notify::route(app, target, call))
+    AREAS.iter().find_map(|a| a.route(app, target, call))
 }
 
 pub fn on_event(app: &mut App, target: &Target, ev: &UserEvent) {
-    library::on_event(app, target, ev);
-    panels::on_event(app, target, ev);
-    looks::on_event(app, target, ev);
-    session::on_event(app, target, ev);
-    reading::on_event(app, target, ev);
-    focus::on_event(app, target, ev);
-    mini::on_event(app, target, ev);
-    update::on_event(app, target, ev);
-    nav::on_event(app, target, ev);
-    peek::on_event(app, target, ev);
-    resize::on_event(app, target, ev);
-    extensions::on_event(app, target, ev);
-    layout::on_event(app, target, ev);
-    tools::on_event(app, target, ev);
-    safety::on_event(app, target, ev);
-    dialogs::on_event(app, ev);
-    links::on_event(app, target, ev);
-    zoom::on_event(app, target, ev);
-    process::on_event(app, target, ev);
-    notify::on_event(app, target, ev);
+    for a in AREAS {
+        a.on_event(app, target, ev);
+    }
 }
 
 /// After the shell has handled any event or IPC call.
 pub fn after_event(app: &mut App) {
-    reading::after_event(app);
-    focus::after_event(app);
-    mini::after_event(app);
-    nav::after_event(app);
-    extensions::after_event(app);
-    layout::after_event(app);
-    safety::after_event(app);
-    dialogs::after_event(app);
+    for a in AREAS {
+        a.after_event(app);
+    }
 }
 
 pub fn on_view_created(app: &mut App, key: &ViewKey) {
-    library::on_view_created(app, key);
-    panels::on_view_created(app, key);
-    looks::on_view_created(app, key);
-    session::on_view_created(app, key);
-    nav::on_view_created(app, key);
-    reading::on_view_created(app, key);
-    extensions::on_view_created(app, key);
+    for a in AREAS {
+        a.on_view_created(app, key);
+    }
 }
 
 pub fn on_window_ready(app: &mut App, target: &Target, w: u32) {
-    // First: a tab detached into this window is its first tab.
-    layout::on_window_ready(app, w);
-    session::on_window_ready(app, target, w);
-    looks::on_window_ready(app, target, w);
-    library::on_window_ready(app, target, w);
-    panels::on_window_ready(app, target, w);
-    tools::on_window_ready(app, target, w);
-    links::on_window_ready(app, w);
-
+    for a in AREAS {
+        a.on_window_ready(app, target, w);
+    }
 }
 
 pub fn on_tick(app: &mut App, target: &Target) {
-    library::on_tick(app, target);
-    panels::on_tick(app, target);
-    looks::on_tick(app, target);
-    session::on_tick(app, target);
-    mini::on_tick(app, target);
-    update::on_tick(app, target);
-    reading::on_tick(app, target);
-    tools::on_tick(app, target);
-    process::on_tick(app, target);
-    notify::on_tick(app, target);
-    extensions::on_tick(app);
+    for a in AREAS {
+        a.on_tick(app, target);
+    }
 }
 
 pub fn on_quit(app: &mut App) {
-    session::on_quit(app);
-    library::on_quit(app);
-    panels::on_quit(app);
-    looks::on_quit(app);
-    extensions::on_quit(app);
-    // Last: everything else has saved before files are swapped.
-    update::on_quit(app);
+    for a in AREAS {
+        a.on_quit(app);
+    }
+}
+
+/// A setting was stored: every area hears of it (handlers' `settings-set`).
+pub fn on_setting(app: &mut App, key: &str, value: &Value) {
+    for a in AREAS {
+        a.on_setting(app, key, value);
+    }
 }

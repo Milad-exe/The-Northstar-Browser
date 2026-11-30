@@ -89,7 +89,7 @@ pub struct State {
 const SAVE_ON: &[&str] = &[
     "addTab", "addPrivateTab", "addTabLazy", "removeTab", "switchTab", "loadUrl", "navigate-active-tab", "pinTab",
     "reorderTabs", "open-url-in-new-tab", "tabs:new-page", "menu-new-tab", "glance:open", "glance:from-page", "glance:bar-promote",
-    "open-history-tab", "open-bookmarks-tab", "open-settings-tab", "settings-set", "tabs:search-done",
+    "open-history-tab", "open-bookmarks-tab", "open-settings-tab", "tabs:search-done",
 ];
 
 pub(crate) fn now_ms() -> u64 {
@@ -187,9 +187,6 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
     }
     sync(app);
 }
-
-/// A view was just built (tab, chrome or overlay) — attach WebView2 hooks here.
-pub fn on_view_created(_app: &mut App, _key: &ViewKey) {}
 
 /// A window's chrome finished loading (before its first tab is made).
 pub fn on_window_ready(app: &mut App, target: &Target, w: u32) {
@@ -540,6 +537,36 @@ fn folder_route(app: &mut App, call: &Call, w: u32) -> Option<Reply> {
         app.emit_folders(w);
     }
     Some(Ok(reply))
+}
+
+/// This area's hooks (features/mod.rs `AREAS`).
+pub struct Area;
+
+impl super::Feature for Area {
+    fn route(&self, app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
+        route(app, target, call)
+    }
+
+    fn on_event(&self, app: &mut App, target: &Target, ev: &UserEvent) {
+        on_event(app, target, ev)
+    }
+
+    fn on_window_ready(&self, app: &mut App, target: &Target, w: u32) {
+        on_window_ready(app, target, w)
+    }
+
+    fn on_tick(&self, app: &mut App, target: &Target) {
+        on_tick(app, target)
+    }
+
+    fn on_quit(&self, app: &mut App) {
+        on_quit(app)
+    }
+
+    /// A snapshot depends on settings (`persistAllTabs`): save after any.
+    fn on_setting(&self, app: &mut App, _key: &str, _value: &Value) {
+        app.ext.session.dirty = true;
+    }
 }
 
 #[cfg(test)]

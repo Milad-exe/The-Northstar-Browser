@@ -152,7 +152,7 @@ fn result(smoke: &Smoke) -> Value {
 
 /// Wait for a dialog of `kind` on screen, then run step `n`.
 fn dialog_until(app: &App, smoke: &mut Smoke, w: u32, n: usize, kind: &'static str) {
-    wait_for(app, smoke, n, 5_000, move |_, _| dialogs::shown(w).is_some_and(|d| d["kind"] == json!(kind)));
+    wait_for(app, smoke, n, 5_000, move |app, _| dialogs::shown(app, w).is_some_and(|d| d["kind"] == json!(kind)));
 }
 
 fn card_up(app: &App, w: u32) -> bool {
@@ -241,7 +241,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             dialog_until(app, smoke, w, 763, "alert");
         }
         763 => {
-            let d = dialogs::shown(w).unwrap_or_default();
+            let d = dialogs::shown(app, w).unwrap_or_default();
             let host = RUN.with(|r| r.borrow().base.trim_start_matches("http://").to_string());
             smoke.check("alert() shows Northstar's dialog, naming the site", card_up(app, w) && d["message"] == json!("smoke alert") && d["host"] == json!(host), &d);
             report(app, smoke, "alert()");
@@ -265,7 +265,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             dialog_until(app, smoke, w, 767, "prompt");
         }
         767 => {
-            let d = dialogs::shown(w).unwrap_or_default();
+            let d = dialogs::shown(app, w).unwrap_or_default();
             smoke.check("prompt() shows its default text", d["value"] == json!("x"), &d);
             report(app, smoke, "prompt()");
             shot(app, w, "767-prompt");
@@ -295,13 +295,13 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             schedule(app, 770, 600);
         }
         770 => {
-            smoke.check("another tab hides the dialog (it belongs to its tab)", !card_up(app, w) && dialogs::shown(w).is_none(), card_up(app, w));
+            smoke.check("another tab hides the dialog (it belongs to its tab)", !card_up(app, w) && dialogs::shown(app, w).is_none(), card_up(app, w));
             let t = RUN.with(|r| r.borrow().tab);
             app.activate(w, t);
             schedule(app, 771, 600);
         }
         771 => {
-            smoke.check("back on its tab the dialog shows again", card_up(app, w) && dialogs::shown(w).is_some_and(|d| d["message"] == json!("waits")), card_up(app, w));
+            smoke.check("back on its tab the dialog shows again", card_up(app, w) && dialogs::shown(app, w).is_some_and(|d| d["message"] == json!("waits")), card_up(app, w));
             answer(app, target, w, true, None);
             result_until(app, smoke, w, 772, "waited");
         }
@@ -351,7 +351,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             schedule(app, 780, 1500);
         }
         780 => {
-            smoke.check("closing a tab with its dialog open takes the dialog with it", !card_up(app, w) && dialogs::shown(w).is_none(), card_up(app, w));
+            smoke.check("closing a tab with its dialog open takes the dialog with it", !card_up(app, w) && dialogs::shown(app, w).is_none(), card_up(app, w));
             let o = RUN.with(|r| r.borrow().other);
             if let Some(win) = app.windows.get_mut(&w) {
                 win.remove_tab(o);

@@ -8,7 +8,7 @@
 //! there are any, they are added to the same stylesheet, so the preload's
 //! live switch (`adblock-set-enabled`) removes them with it.
 
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::{
     app::App,
@@ -21,21 +21,24 @@ const STYLE_ID: &str = "__northstar-adblock";
 pub fn route(app: &mut App, call: &Call) -> Option<Reply> {
     match call.channel.as_str() {
         "cosmetic-filter-state" => Some(Ok(json!(state(app, &call.from, call.str(0))))),
-        // Electron sends the live switch to every page; the looks area tells
-        // the app's own surfaces, this tells the web tabs.
-        "settings-set" if call.str(0) == "adBlockEnabled" => {
-            let on = ns_store::settings::truthy(call.arg(1));
-            let script = crate::ipc::emit_script("adblock-set-enabled", &[json!(on)]);
-            for win in app.windows.values() {
-                for t in win.tabs.values().filter(|t| !t.ui) {
-                    if let Some(v) = &t.view {
-                        let _ = v.evaluate_script(&script);
-                    }
-                }
-            }
-            None
-        }
         _ => None,
+    }
+}
+
+/// Electron sends the live switch to every page; the looks area tells the
+/// app's own surfaces, this tells the web tabs.
+pub fn on_setting(app: &mut App, key: &str, value: &Value) {
+    if key != "adBlockEnabled" {
+        return;
+    }
+    let on = ns_store::settings::truthy(value);
+    let script = crate::ipc::emit_script("adblock-set-enabled", &[json!(on)]);
+    for win in app.windows.values() {
+        for t in win.tabs.values().filter(|t| !t.ui) {
+            if let Some(v) = &t.view {
+                let _ = v.evaluate_script(&script);
+            }
+        }
     }
 }
 

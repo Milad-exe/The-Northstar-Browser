@@ -32,6 +32,7 @@ pub struct State {
     menu: HashMap<u32, ctx::Owner>,
     hover: HashMap<u32, popups::Hover>,
     thumbs: popups::Thumbs,
+    com: com::Com,
 }
 
 /// The next download from tab (w, i) asks where to save.
@@ -64,7 +65,7 @@ pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
 pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
     match ev {
         UserEvent::Feature("panels", kind, d) => match kind.as_str() {
-            "engine-download" => com::engine_download(d, &app.proxy),
+            "engine-download" => com::engine_download(&mut app.ext.panels.com, d, &app.proxy),
             "dl-start" | "dl-progress" | "dl-state" => downloads::on_feature(app, kind, d),
             "find-result" | "find-js" => find::on_feature(app, kind, d),
             "site-cookies" => siteinfo::on_cookies(app, d),
@@ -89,7 +90,7 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
                 // The smoke run cannot click a system dialog: it "chooses" a
                 // file in its own data folder.
                 let chosen = if app.smoke { Some(app.state.data_dir.join("saved-as.html")) } else { dlg.save_file() };
-                com::save_as_answer(d["key"].as_u64().unwrap_or(0), chosen, &app.proxy);
+                com::save_as_answer(&mut app.ext.panels.com, d["key"].as_u64().unwrap_or(0), chosen, &app.proxy);
             }
             other => log::debug!("panels: unknown event {other}"),
         },
@@ -110,9 +111,6 @@ pub fn on_view_created(app: &mut App, key: &ViewKey) {
         }
     }
 }
-
-/// A window's chrome finished loading (before its first tab is made).
-pub fn on_window_ready(_app: &mut App, _target: &Target, _w: u32) {}
 
 /// The permission request the doorhanger in window `w` shows (0 = none).
 pub fn pending_permission(app: &App, w: u32) -> u64 {
@@ -152,5 +150,30 @@ pub fn on_quit(app: &mut App) {
     perms::on_quit(app);
     if app.ext.panels.downloads.has_active() {
         log::info!("panels: quitting with downloads in progress");
+    }
+}
+
+/// This area's hooks (features/mod.rs `AREAS`).
+pub struct Area;
+
+impl super::Feature for Area {
+    fn route(&self, app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
+        route(app, target, call)
+    }
+
+    fn on_event(&self, app: &mut App, target: &Target, ev: &UserEvent) {
+        on_event(app, target, ev)
+    }
+
+    fn on_view_created(&self, app: &mut App, key: &ViewKey) {
+        on_view_created(app, key)
+    }
+
+    fn on_tick(&self, app: &mut App, target: &Target) {
+        on_tick(app, target)
+    }
+
+    fn on_quit(&self, app: &mut App) {
+        on_quit(app)
     }
 }
