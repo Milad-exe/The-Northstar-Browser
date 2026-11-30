@@ -48,11 +48,17 @@ mod osr;
 #[cfg(windows)]
 mod osr_a11y;
 #[cfg(windows)]
+mod osr_act;
+#[cfg(windows)]
 mod osr_drag;
 #[cfg(windows)]
 mod osr_ime;
 #[cfg(windows)]
+mod osr_text;
+#[cfg(windows)]
 mod osr_touch;
+#[cfg(windows)]
+mod osr_uia;
 mod info;
 mod page;
 mod scheme;
