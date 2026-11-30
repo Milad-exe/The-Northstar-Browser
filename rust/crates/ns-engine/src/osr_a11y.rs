@@ -58,6 +58,8 @@ use windows::{
 /// Posted to a page's input window: run the page's queued actions (on the
 /// UI thread, where the browser takes input).
 const WM_AX_RUN: u32 = WM_APP + 0x41;
+/// Posted to a page's input window: read the selection's focus.
+const WM_AX_SELECTION: u32 = WM_APP + 0x42;
 
 /// A node: (tree, node id). Trees are numbered as they are first seen.
 pub(crate) type Ref = (u32, i32);
@@ -158,6 +160,17 @@ pub(crate) struct Tree {
     pub sel: Option<[i32; 4]>,
 }
 
+impl Tree {
+    /// The selection, its focus as the page has it (`Ax::sel_focus`).
+    pub(crate) fn selection(&self, fix: Option<([i32; 4], i32, i32)>) -> Option<[i32; 4]> {
+        let s = self.sel?;
+        Some(match fix {
+            Some((was, id, off)) if was == s => [s[0], s[1], id, off],
+            _ => s,
+        })
+    }
+}
+
 /// One page's accessibility.
 #[derive(Default)]
 pub(crate) struct Ax {
@@ -179,6 +192,9 @@ pub(crate) struct Ax {
     pub texts: HashMap<Ref, Arc<Text>>,
     /// Actions waiting for the UI thread.
     pub actions: Vec<Act>,
+    /// The main frame's selection as CEF reported it, and its real focus
+    /// (node, offset) read from the page.
+    pub sel_focus: Option<([i32; 4], i32, i32)>,
 }
 
 /// A UI Automation property value, as kept for a change event.
@@ -204,6 +220,9 @@ pub(crate) enum Ev {
 pub(crate) struct Changes {
     pub win: Vec<(u32, i32)>,
     pub uia: Vec<Ev>,
+    /// The main frame's selection moved and reads as collapsed: ask the
+    /// page where its focus is (osr_act.rs `ask_selection`).
+    pub ask_selection: bool,
 }
 
 fn int(v: &Json) -> Option<i64> {
@@ -518,13 +537,15 @@ impl Ax {
                 uia.push(Ev::Loaded(r));
             }
         }
+        let main_sel = self.root_tree.and_then(|r| self.trees.get(&r)).and_then(|x| x.sel);
+        let ask_selection = sel_moved && main_sel.is_some_and(|s| s[0] == s[2] && s[1] == s[3]);
         let mut seen = Vec::new();
         uia.retain(|e| {
             let keep = !seen.contains(e);
             seen.push(e.clone());
             keep
         });
-        Changes { win: events, uia }
+        Changes { win: events, uia, ask_selection }
     }
 
     fn apply(&mut self, t: u32, u: &Json, changed: &mut Vec<(u32, Ref)>, uia: &mut Vec<Ev>) {
@@ -854,6 +875,24 @@ pub(crate) fn forget(key: isize) {
     }
 }
 
+/// The page says the main frame's selection ends at node `id`, offset
+/// `off`: keep it while CEF's report stays the same, and tell clients.
+pub(crate) fn selection_focus(key: isize, id: i32, off: i32) {
+    let owner = {
+        let mut p = pages();
+        let Some(ax) = p.get_mut(&key) else { return };
+        let Some(sel) = ax.root_tree.and_then(|r| ax.trees.get(&r)).and_then(|x| x.sel) else { return };
+        if ax.sel_focus == Some((sel, id, off)) || (sel[2] == id && sel[3] == off) {
+            return;
+        }
+        ax.sel_focus = Some((sel, id, off));
+        ax.selection_owner()
+    };
+    if let Some(o) = owner {
+        crate::osr_uia::raise(key, vec![Ev::TextSelection(o)]);
+    }
+}
+
 /// Run `act` on the page in window `key` (from any thread).
 pub(crate) fn queue(key: isize, act: Act) -> Result<()> {
     pages().get_mut(&key).ok_or_else(gone)?.actions.push(act);
@@ -904,6 +943,12 @@ wrap_accessibility_handler! {
             let changes = pages().entry(self.key).or_default().update(&v);
             raise(self.key, changes.win);
             crate::osr_uia::raise(self.key, changes.uia);
+            if changes.ask_selection && pages().get(&self.key).is_some_and(|ax| ax.uia) {
+                // SAFETY: posts to the page's input window, which asks.
+                if let Err(e) = unsafe { PostMessageW(Some(HWND(self.key as _)), WM_AX_SELECTION, WPARAM(0), LPARAM(0)) } {
+                    log::warn!("engine: asking for a page's selection failed: {e}");
+                }
+            }
         }
 
         fn on_accessibility_location_change(&self, value: Option<&mut Value>) {
@@ -945,6 +990,10 @@ pub(crate) fn message(h: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, host: &
         WM_GETOBJECT if lparam.0 as i32 == UiaRootObjectId => {
             enable(key, host, true);
             Some(crate::osr_uia::provide(key, wparam, lparam))
+        }
+        WM_AX_SELECTION => {
+            crate::osr_act::ask_selection(key, host);
+            Some(LRESULT(0))
         }
         WM_AX_RUN => {
             let s = scale(key);

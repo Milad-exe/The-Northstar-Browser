@@ -138,6 +138,10 @@ enum Wait {
     Resolve(Rc<RefCell<Run>>, usize),
     Call(Rc<RefCell<Run>>),
     Release,
+    /// The selection's focus: its offset, then its node, then that node's id.
+    SelOffset(isize),
+    SelNode(isize, i32),
+    SelAx(isize, i32),
 }
 
 thread_local! {
@@ -157,6 +161,7 @@ pub(crate) fn forget(key: isize) {
         w.borrow_mut().retain(|_, x| match x {
             Wait::Tree(r) | Wait::Resolve(r, _) | Wait::Call(r) => r.borrow().key != key,
             Wait::Release => true,
+            Wait::SelOffset(k) | Wait::SelNode(k, _) | Wait::SelAx(k, _) => *k != key,
         })
     });
 }
@@ -166,15 +171,27 @@ pub(crate) fn run(key: isize, host: &BrowserHost, job: Job) {
         stand_in(host, &job, "no script for it");
         return;
     }
+    observe(key, host);
+    let n = job.nodes.len();
+    let run = Rc::new(RefCell::new(Run { key, job, objects: vec![None; n], left: n, failed: false }));
+    send(host, "Accessibility.getFullAXTree", json!({}), Wait::Tree(run));
+}
+
+/// Read the selection's focus from the page: CEF hands over the tree data's
+/// selection with the anchor's offset as the focus offset too, so a
+/// selection reads as collapsed at its anchor.
+pub(crate) fn ask_selection(key: isize, host: &BrowserHost) {
+    observe(key, host);
+    send(host, "Runtime.evaluate", json!({ "expression": "getSelection().rangeCount ? getSelection().focusOffset : null", "returnByValue": true }), Wait::SelOffset(key));
+}
+
+fn observe(key: isize, host: &BrowserHost) {
     OBSERVERS.with(|o| {
         o.borrow_mut().entry(key).or_insert_with(|| {
             let mut obs = Results::new();
             host.add_dev_tools_message_observer(Some(&mut obs))
         });
     });
-    let n = job.nodes.len();
-    let run = Rc::new(RefCell::new(Run { key, job, objects: vec![None; n], left: n, failed: false }));
-    send(host, "Accessibility.getFullAXTree", json!({}), Wait::Tree(run));
 }
 
 fn send(host: &BrowserHost, method: &str, params: Json, wait: Wait) {
@@ -182,7 +199,7 @@ fn send(host: &BrowserHost, method: &str, params: Json, wait: Wait) {
     let msg = json!({ "id": id, "method": method, "params": params }).to_string();
     let run = match &wait {
         Wait::Tree(r) | Wait::Resolve(r, _) | Wait::Call(r) => Some(r.clone()),
-        Wait::Release => None,
+        _ => None,
     };
     WAITING.with(|w| w.borrow_mut().insert(id, wait));
     if host.send_dev_tools_message(Some(msg.as_bytes())) == 0 {
@@ -272,6 +289,22 @@ fn result(host: &BrowserHost, id: i32, ok: bool, body: &[u8]) {
                 fail(host, &run, &format!("the script failed: {v}"));
             }
             send(host, "Runtime.releaseObjectGroup", json!({ "objectGroup": GROUP }), Wait::Release);
+        }
+        Wait::SelOffset(key) => match v["result"]["value"].as_i64().filter(|_| ok) {
+            Some(off) => send(host, "Runtime.evaluate", json!({ "expression": "getSelection().focusNode", "objectGroup": GROUP }), Wait::SelNode(key, off as i32)),
+            None => log::debug!("engine: no selection to read: {v}"),
+        },
+        Wait::SelNode(key, off) => match v["result"]["objectId"].as_str().filter(|_| ok) {
+            Some(object) => send(host, "Accessibility.getPartialAXTree", json!({ "objectId": object, "fetchRelatives": false }), Wait::SelAx(key, off)),
+            None => log::debug!("engine: the selection has no focus node: {v}"),
+        },
+        Wait::SelAx(key, off) => {
+            send(host, "Runtime.releaseObjectGroup", json!({ "objectGroup": GROUP }), Wait::Release);
+            let id = v["nodes"][0]["nodeId"].as_str().and_then(|s| s.parse().ok()).filter(|_| ok);
+            match id {
+                Some(id) => crate::osr_a11y::selection_focus(key, id, off),
+                None => log::debug!("engine: the selection's focus has no accessible node: {v}"),
+            }
         }
         Wait::Release => {
             if !ok {

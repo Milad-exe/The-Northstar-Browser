@@ -648,7 +648,8 @@ impl ITextProvider_Impl for Elem_Impl {
                 return Some((t.anchor(t.pos((scope, a))), t.anchor(t.pos((scope, b)))));
             }
             let tree = ax.focused_tree()?;
-            let [an, ao, fnode, fo] = ax.trees.get(&tree)?.sel?;
+            let fix = ax.sel_focus.filter(|_| Some(tree) == ax.root_tree);
+            let [an, ao, fnode, fo] = ax.trees.get(&tree)?.selection(fix)?;
             let a = t.locate(ax, (tree, an), ao.max(0) as usize)?;
             let b = t.locate(ax, (tree, fnode), fo.max(0) as usize)?;
             Some((t.anchor(a.min(b)), t.anchor(a.max(b))))
