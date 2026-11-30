@@ -72,6 +72,17 @@ What makes change harder than it should be:
   omnibox,misc}.rs`) behind the same `route` entry point; the engine's
   `views.rs` split into `views/{window,view,placement,focus,client}.rs`;
   `smoke.rs` keeps the runner and moves its steps to `smoke/main_steps.rs`.
+  *Done for the engine and the smoke run:* `views/` holds `mod.rs` (the
+  registry the modules share, re-exporting each) and `window`, `view`,
+  `context` (profiles' request contexts), `placement`, `focus`, `commands`
+  (queued view commands), `devtools_calls` and `client` (the CEF client and
+  its per-view handlers). `page.rs` became `page/` the same way
+  (`downloads`, `permissions`, `dialogs`, `menu`, `auth`, `find`,
+  `certificates`, `requests`), each module keeping its own pending
+  callbacks. The smoke run's steps 0–52 are in `smoke/main_steps.rs`, 60–99
+  in `smoke/layout.rs`, 100–119 in `smoke/tools.rs`. `osr.rs` stays one
+  file: its input, IME, drag, touch, text and accessibility parts are
+  already `osr_*` modules, and what is left shares the compositor's state.
 - **Facades for vendors** — the rest of the code depends on our own small
   interfaces, not on the library:
   - `platform` (ns-app): every Windows call the shell makes (window capture,
