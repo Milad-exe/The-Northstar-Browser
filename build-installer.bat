@@ -8,10 +8,12 @@ rem The first build downloads CEF (~600 MB) once into %LOCALAPPDATA%\cef-dist.
 rem Result: rust\dist\Northstar-Setup-x64.exe (plus the portable zip).
 setlocal
 cd /d "%~dp0"
+set "rc=0"
 
 where cargo >nul 2>nul
 if errorlevel 1 if not exist "%USERPROFILE%\.cargo\bin\cargo.exe" (
     echo Rust is not installed. Get it from https://rustup.rs, then run this again.
+    set "rc=1"
     goto :end
 )
 
@@ -20,6 +22,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0rust\package.ps1"
 if errorlevel 1 (
     echo.
     echo The build failed: see the messages above.
+    set "rc=1"
     goto :end
 )
 
@@ -30,4 +33,5 @@ echo Done: %~dp0rust\dist\Northstar-Setup-x64.exe
 rem Keep the window open when the file was double-clicked (not when a
 rem script such as `npm run native:dist` ran it).
 if not defined NORTHSTAR_NO_PAUSE echo %cmdcmdline% | find /i "%~nx0" >nul && pause
-endlocal
+rem A failed build exits 1, for whatever ran this.
+endlocal & exit /b %rc%
