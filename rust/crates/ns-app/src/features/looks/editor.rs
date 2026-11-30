@@ -39,12 +39,6 @@ pub fn route(app: &mut App, call: &Call) -> Option<Reply> {
         }
         "theme-save" => Ok(save(app, w, call.arg(0))),
         "theme-delete" => Ok(delete(app, call.str(0))),
-        "settings-set" if call.str(0) == "theme" => {
-            let id = call.arg(1).as_str().unwrap_or("default").to_string();
-            app.state.set("theme", json!(id));
-            theme::repaint_all(app);
-            Ok(json!(true))
-        }
         "profiles:update" => Ok(update_profile(app, call.str(0), call.arg(1))),
         "theme-panel-toggle" => Ok(toggle(app, w, call.arg(0), call.arg(1))),
         "theme-panel-close" => Ok(json!(close(app, w))),
@@ -59,6 +53,18 @@ pub fn route(app: &mut App, call: &Call) -> Option<Reply> {
         }
         _ => return None,
     })
+}
+
+/// Settings → the theme changed: every surface repaints. A value that is not
+/// a theme id stores as the default theme.
+pub fn on_setting(app: &mut App, key: &str, value: &Value) {
+    if key != "theme" {
+        return;
+    }
+    if !value.is_string() {
+        app.state.set("theme", json!("default"));
+    }
+    theme::repaint_all(app);
 }
 
 /// theme-preview: the palette and contrast numbers, without saving.

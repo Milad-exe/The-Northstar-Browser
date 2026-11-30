@@ -146,29 +146,21 @@ pub fn route(app: &mut App, call: &Call) -> Option<Reply> {
         // ── Import from another browser ──────────────────────────────────────
         "import-wizard:sources" => Ok(import_sources()),
         "import-wizard:run" => Ok(import_run(app, w, call.str(0), call.arg(1))),
-
-        // ── Settings with side effects here ──────────────────────────────────
-        "settings-set" => {
-            let key = call.str(0);
-            match key {
-                "historyDays" | "historyMaxEntries" => {
-                    app.state.set(key, call.arg(1).clone());
-                    apply_retention(app);
-                    Ok(json!(true))
-                }
-                "adBlockEnabled" => {
-                    let v = call.arg(1).clone();
-                    app.state.set(key, v.clone());
-                    for win in app.windows.values() {
-                        win.emit_all("adblock-set-enabled", &[json!(ns_store::settings::truthy(&v))]);
-                    }
-                    Ok(json!(true))
-                }
-                _ => return None,
-            }
-        }
         _ => return None,
     })
+}
+
+/// Settings with side effects here (the shell has stored the value).
+pub fn on_setting(app: &mut App, key: &str, value: &Value) {
+    match key {
+        "historyDays" | "historyMaxEntries" => apply_retention(app),
+        "adBlockEnabled" => {
+            for win in app.windows.values() {
+                win.emit_all("adblock-set-enabled", &[json!(ns_store::settings::truthy(value))]);
+            }
+        }
+        _ => {}
+    }
 }
 
 // ── Engines ──────────────────────────────────────────────────────────────────

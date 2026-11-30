@@ -210,14 +210,17 @@ pub fn route(app: &mut App, _target: &Target, call: &Call) -> Option<Reply> {
             act(app, call.from.window(), call.str(0), call.arg(1));
             Some(Ok(json!(true)))
         }
-        "settings-set" if call.str(0) == "miniPlayerEnabled" && call.arg(1).as_bool() == Some(false) => {
-            let ws: Vec<u32> = app.windows.keys().copied().collect();
-            for w in ws {
-                hide(app, w);
-            }
-            None
-        }
         _ => None,
+    }
+}
+
+/// Settings → General turned the player off: it goes from every window.
+pub fn on_setting(app: &mut App, key: &str, value: &Value) {
+    if key == "miniPlayerEnabled" && value.as_bool() == Some(false) {
+        let ws: Vec<u32> = app.windows.keys().copied().collect();
+        for w in ws {
+            hide(app, w);
+        }
     }
 }
 
@@ -320,6 +323,10 @@ impl super::Feature for Area {
 
     fn on_tick(&self, app: &mut App, target: &Target) {
         on_tick(app, target)
+    }
+
+    fn on_setting(&self, app: &mut App, key: &str, value: &Value) {
+        on_setting(app, key, value)
     }
 }
 

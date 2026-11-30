@@ -146,7 +146,7 @@ fn now_ms() -> i64 {
 
 pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Option<i32> {
     let w = *app.windows.keys().next()?;
-    let next = super::real_input::FIRST;
+    let next = super::settings::FIRST;
     match n {
         970 => {
             let dir = |n: &str| extensions::unpacked_id_pub(&app.state.data_dir.join(n).to_string_lossy());

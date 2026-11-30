@@ -133,4 +133,8 @@ impl super::Feature for Area {
     fn on_tick(&self, app: &mut App, target: &Target) {
         on_tick(app, target)
     }
+
+    fn on_setting(&self, app: &mut App, key: &str, value: &Value) {
+        cosmetic::on_setting(app, key, value)
+    }
 }

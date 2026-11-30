@@ -89,7 +89,7 @@ pub struct State {
 const SAVE_ON: &[&str] = &[
     "addTab", "addPrivateTab", "addTabLazy", "removeTab", "switchTab", "loadUrl", "navigate-active-tab", "pinTab",
     "reorderTabs", "open-url-in-new-tab", "tabs:new-page", "menu-new-tab", "glance:open", "glance:from-page", "glance:bar-promote",
-    "open-history-tab", "open-bookmarks-tab", "open-settings-tab", "settings-set", "tabs:search-done",
+    "open-history-tab", "open-bookmarks-tab", "open-settings-tab", "tabs:search-done",
 ];
 
 pub(crate) fn now_ms() -> u64 {
@@ -561,6 +561,11 @@ impl super::Feature for Area {
 
     fn on_quit(&self, app: &mut App) {
         on_quit(app)
+    }
+
+    /// A snapshot depends on settings (`persistAllTabs`): save after any.
+    fn on_setting(&self, app: &mut App, _key: &str, _value: &Value) {
+        app.ext.session.dirty = true;
     }
 }
 

@@ -63,6 +63,7 @@ fn route_inner(app: &mut App, target: &Target, call: &Call) -> Reply {
             let val = call.arg(1).clone();
             app.state.set(&key, val.clone());
             settings_side_effects(app, &key, &val);
+            crate::features::on_setting(app, &key, &val);
             Ok(json!(true))
         }
         "is-private-window-sync" | "isPrivateWindow" => Ok(json!(app.windows.get(&w).map(|x| x.private).unwrap_or(false))),
@@ -584,7 +585,6 @@ fn settings_side_effects(app: &mut App, key: &str, val: &Value) {
                 win.relayout();
                 win.emit("tabbar-side-changed", &[val.clone()]);
             }
-            "theme" => win.emit_all("theme-changed", &[val.clone()]),
             "utilityBar" => win.emit("utility-bar-changed", &[val.clone()]),
             "searchSuggestions" => win.emit("search-suggestions-changed", &[val.clone()]),
             _ => {}

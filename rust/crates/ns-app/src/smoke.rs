@@ -29,6 +29,7 @@ mod osr_a11y;
 mod osr_input;
 mod real_input;
 mod see_through;
+mod settings;
 mod uia;
 pub(crate) mod links;
 pub(crate) mod safety;
@@ -1083,6 +1084,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         n @ extflows::FIRST..=extflows::LAST => return extflows::step(app, target, smoke, n),
         n @ uia::FIRST..=uia::LAST => return uia::step(app, target, smoke, n),
         n @ ext_live::FIRST..=ext_live::LAST => return ext_live::step(app, target, smoke, n),
+        n @ settings::FIRST..=settings::LAST => return settings::step(app, target, smoke, n),
         n @ real_input::FIRST..=real_input::LAST => return real_input::step(app, target, smoke, n),
         n if n >= safety::FIRST => return safety::step(app, target, smoke, n),
         _ => return Some(1),

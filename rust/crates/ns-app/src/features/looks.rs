@@ -134,4 +134,9 @@ impl super::Feature for Area {
     fn on_tick(&self, app: &mut App, target: &Target) {
         on_tick(app, target)
     }
+
+    fn on_setting(&self, app: &mut App, key: &str, value: &serde_json::Value) {
+        editor::on_setting(app, key, value);
+        prefs::on_setting(app, key, value);
+    }
 }
