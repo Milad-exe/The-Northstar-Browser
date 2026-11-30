@@ -573,6 +573,7 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
             }
         }
         "targets" => flows::targets(app, d),
+        "own-target" => flows::own_target(app, d),
         "click-calls" => flows::click_calls(app, d),
         "auth-redirect" => flows::redirected(app, d),
         "add-failed" => log::warn!("extensions: the engine refused {}: {}", d["path"], d["error"]),

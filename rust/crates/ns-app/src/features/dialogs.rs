@@ -72,10 +72,12 @@ pub fn on_event(app: &mut App, ev: &UserEvent) {
                     "value": d["default"],
                 })
             };
+            log::debug!("dialogs: {id} waits on tab {w}:{i} ({})", d["kind"]);
             PENDING.with(|p| p.borrow_mut().push(Pending { w, i, id, auth, data }));
         }
         "closed" => {
             let id = d["id"].as_u64().unwrap_or(0);
+            log::debug!("dialogs: {id} went unanswered");
             PENDING.with(|p| p.borrow_mut().retain(|x| x.id != id));
         }
         _ => {}

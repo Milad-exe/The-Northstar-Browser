@@ -7,8 +7,10 @@
 //! user, waits for a browser window to show it in. That page is a DevTools
 //! target no view of ours has: while an extension that may sign in is
 //! installed, the targets are looked at each second, and a page target that
-//! is nobody's (no opener, not any view's or page popup's address, seen
-//! twice) is taken for a waiting flow. Its address opens in a tab (as
+//! is nobody's (no opener, not any view's own target — each view's session
+//! names its target, `Target.getTargetInfo` — nor a page popup's address,
+//! seen twice) is taken for a waiting flow. (Matching views by address
+//! took a tab still loading — one waiting on a sign-in, say — for a flow.) Its address opens in a tab (as
 //! Chrome does, after the active one, on the profile whose pages share its
 //! browser context); when that tab heads for `https://<id>.chromiumapp.org/…`
 //! the navigation is cancelled and the hidden page is sent there instead —
@@ -47,7 +49,11 @@ use ns_engine::ViewId;
 
 #[derive(Default)]
 pub struct Flows {
-    /// Targets once seen at one of our views' addresses.
+    /// Each view's own target, as its DevTools session names it.
+    own: HashMap<u64, String>,
+    /// Views asked for their target, not answered yet.
+    naming: HashSet<u64>,
+    /// Targets once seen at a page popup's address.
     ours: HashSet<String>,
     /// Unclaimed page targets: polls seen in a row.
     seen: HashMap<String, u32>,
@@ -127,6 +133,22 @@ pub fn on_tick(app: &mut App) {
         return;
     }
     let Some(v) = via(app) else { return };
+    // Every view names its own target once (a view's target lives as long as it).
+    let views = crate::view::all_views();
+    let live: HashSet<u64> = views.iter().map(|(id, _)| id.0).collect();
+    let flows = &mut app.ext.extensions.flows;
+    flows.own.retain(|v, _| live.contains(v));
+    flows.naming.retain(|v| live.contains(v));
+    for (id, _) in views {
+        if flows.own.contains_key(&id.0) || !flows.naming.insert(id.0) {
+            continue;
+        }
+        let proxy = app.proxy.clone();
+        cdp_on(id, "Target.getTargetInfo", json!({}), move |r| {
+            let target = r.as_ref().and_then(|r| r["targetInfo"]["targetId"].as_str()).map(str::to_string);
+            post(&proxy, UserEvent::Feature(AREA, "own-target".into(), json!({"view": id.0, "target": target})));
+        });
+    }
     app.ext.extensions.flows.asking = true;
     let proxy = app.proxy.clone();
     cdp_on(v, "Target.getTargets", json!({}), move |r| {
@@ -134,31 +156,42 @@ pub fn on_tick(app: &mut App) {
     });
 }
 
+/// A view named its own target (`Target.getTargetInfo` in its session).
+pub fn own_target(app: &mut App, d: &Value) {
+    let view = d["view"].as_u64().unwrap_or(0);
+    let flows = &mut app.ext.extensions.flows;
+    flows.naming.remove(&view);
+    match d["target"].as_str() {
+        Some(t) => {
+            flows.own.insert(view, t.to_string());
+        }
+        // Not ready (no page yet): asked again on a later tick.
+        None => log::debug!("extensions: view {view} has no target yet"),
+    }
+}
+
 /// The DevTools targets now (`Target.getTargets`).
 pub fn targets(app: &mut App, d: &Value) {
     app.ext.extensions.flows.asking = false;
     let Some(list) = d["list"].as_array() else { return };
     let via = ViewId(d["via"].as_u64().unwrap_or(0) as _);
-    // What our own views and page popups show now.
-    let mut shown: HashMap<String, Option<ViewKey>> = HashMap::new();
-    for (id, key) in crate::view::all_views() {
-        if let Some(u) = ns_engine::view_url(id) {
-            shown.insert(u, Some(key));
-        }
-    }
-    for u in ns_engine::page_popup_urls() {
-        shown.entry(u).or_insert(None);
-    }
+    // Our own views, by their targets; page popups (no view) by address.
+    let views = crate::view::all_views();
+    let mine: HashMap<String, ViewKey> = views.iter().filter_map(|(id, key)| app.ext.extensions.flows.own.get(&id.0).map(|t| (t.clone(), key.clone()))).collect();
+    // A view not named yet could be any target: nothing is a flow until all are.
+    let all_named = views.iter().all(|(id, _)| app.ext.extensions.flows.own.contains_key(&id.0));
+    let popups: HashSet<String> = ns_engine::page_popup_urls().into_iter().collect();
     let mut now = HashSet::new();
     let mut found = Vec::new();
     for t in list {
         let (id, url) = (t["targetId"].as_str().unwrap_or("").to_string(), t["url"].as_str().unwrap_or(""));
         now.insert(id.clone());
         let flows = &mut app.ext.extensions.flows;
-        if let Some(key) = shown.get(url) {
+        let key = mine.get(&id).cloned();
+        if key.is_some() || popups.contains(url) {
             flows.ours.insert(id.clone());
             flows.seen.remove(&id);
-            if let Some(ViewKey::Tab(w, i)) = key {
+            if let Some(ViewKey::Tab(w, i)) = &key {
                 let profile = app.windows.get(w).and_then(|x| x.tabs.get(i)).map(|tab| super::live::profile_of(app, tab));
                 if let (Some(p), Some(ctx)) = (profile, t["browserContextId"].as_str()) {
                     app.ext.extensions.flows.profiles.insert(ctx.to_string(), p);
@@ -166,7 +199,7 @@ pub fn targets(app: &mut App, d: &Value) {
             }
             continue;
         }
-        if flows.ours.contains(&id) || flows.auth.contains_key(&id) || !may_be_flow(t) {
+        if flows.ours.contains(&id) || flows.auth.contains_key(&id) || !may_be_flow(t) || !all_named {
             continue;
         }
         let n = flows.seen.entry(id.clone()).or_insert(0);

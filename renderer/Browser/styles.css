@@ -2263,6 +2263,9 @@ html[data-tabbar="side"] .tab-button.multi-selected { box-shadow: inset 0 0 0 1.
   color: var(--text-2);
 }
 .notice-actions { display: flex; align-items: center; gap: var(--sp-2); flex: none; }
+/* [hidden] loses to .btn's display: a notice without an action showed an
+   empty primary button. */
+.notice-actions .btn[hidden] { display: none; }
 .notice-bar .btn-sm { height: 26px; padding: 0 10px; font-size: var(--fs-small); }
 
 /* ── Hover label (ui-polish U1-7) ─────────────────────────────────────────────

@@ -2007,7 +2007,10 @@
                 }
                 const _b = tabs.get(data.index);
                 if (_b && data.icon !== undefined) _b.dataset.customIcon = data.icon || '';
-                updateTabTitle(data.index, data.title || data.url, data.favicon);
+                // A page with no title yet (loading, or waiting on a sign-in)
+                // shows where it is, not its raw address (ui-polish §4).
+                const shownUrl = window.Northstar?.displayUrl ? window.Northstar.displayUrl(data.url) : data.url;
+                updateTabTitle(data.index, data.title || shownUrl, data.favicon);
                 if (_b) _b.dataset.customLabel = data.hasCustomLabel ? '1' : '';
             });
             window.tab.onNavigationUpdated((_e, data) => {
