@@ -21,3 +21,5 @@ pub mod shell;
 pub mod system;
 #[cfg(windows)]
 pub mod toast;
+#[cfg(windows)]
+pub mod window;

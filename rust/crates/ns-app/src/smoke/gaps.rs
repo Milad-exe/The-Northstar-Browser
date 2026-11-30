@@ -74,56 +74,10 @@ const NAMED: &str = "<!doctype html><title>Smoke named page</title><p>Named.</p>
 /// CEF's browser-window class) and of the windows it owns (its panels).
 #[cfg(windows)]
 fn window_names(top: isize) -> (Vec<String>, Vec<String>) {
-    use windows::{
-        core::BOOL,
-        Win32::{
-            Foundation::{HWND, LPARAM},
-            UI::WindowsAndMessaging::{EnumChildWindows, EnumWindows, GetClassNameW, GetWindow, GetWindowTextW, GW_OWNER},
-        },
-    };
-    fn text(h: HWND) -> String {
-        let mut buf = [0u16; 256];
-        // SAFETY: a window handle and a buffer of the length passed.
-        let n = unsafe { GetWindowTextW(h, &mut buf) };
-        String::from_utf16_lossy(&buf[..n.max(0) as usize])
-    }
-    struct Found {
-        top: HWND,
-        pages: Vec<String>,
-        popups: Vec<String>,
-    }
-    unsafe extern "system" fn child(h: HWND, lp: LPARAM) -> BOOL {
-        // SAFETY: lp is the Found this enumeration was started with.
-        let f = unsafe { &mut *(lp.0 as *mut Found) };
-        let mut class = [0u16; 64];
-        // SAFETY: a window handle and a buffer of the length passed.
-        let n = unsafe { GetClassNameW(h, &mut class) };
-        // A native page's window, or an off-screen page's input window.
-        if matches!(String::from_utf16_lossy(&class[..n.max(0) as usize]).as_str(), "CefBrowserWindow" | "NorthstarOsrPage") {
-            f.pages.push(text(h));
-        }
-        BOOL(1)
-    }
-    unsafe extern "system" fn owned(h: HWND, lp: LPARAM) -> BOOL {
-        // SAFETY: as above.
-        let f = unsafe { &mut *(lp.0 as *mut Found) };
-        // SAFETY: a window handle.
-        if unsafe { GetWindow(h, GW_OWNER) }.is_ok_and(|o| o == f.top) {
-            f.popups.push(text(h));
-        }
-        BOOL(1)
-    }
-    let mut f = Found { top: HWND(top as _), pages: Vec::new(), popups: Vec::new() };
-    let lp = LPARAM(&mut f as *mut Found as isize);
-    // SAFETY: the callbacks only read windows and write `f`, which outlives
-    // both (synchronous) enumerations.
-    unsafe {
-        let _ = EnumChildWindows(Some(f.top), Some(child), lp);
-        if let Err(e) = EnumWindows(Some(owned), lp) {
-            log::warn!("smoke: listing windows: {e}");
-        }
-    }
-    (f.pages, f.popups)
+    use crate::platform::window;
+    // A native page's window, or an off-screen page's input window.
+    let pages = window::children(top).into_iter().filter(|(class, _)| matches!(class.as_str(), "CefBrowserWindow" | "NorthstarOsrPage")).map(|(_, title)| title).collect();
+    (pages, window::owned_titles(top))
 }
 
 /// A page with some weight: a long styled document and a drawn canvas.
@@ -389,12 +343,7 @@ pub fn step(app: &mut App, _target: &Target, smoke: &mut Smoke, n: usize) -> Opt
             schedule(app, 697, 400);
         }
         697 => {
-            let layered = crate::platform::capture::visible_popups(windows::Win32::Foundation::HWND(win.window.hwnd() as _)).iter().any(|h| {
-                use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWL_EXSTYLE, WS_EX_LAYERED};
-                // SAFETY: reads a window's style.
-                let ex = unsafe { GetWindowLongPtrW(*h, GWL_EXSTYLE) };
-                ex & WS_EX_LAYERED.0 as isize != 0
-            });
+            let layered = crate::platform::capture::visible_popups(win.window.hwnd()).into_iter().any(crate::platform::window::is_layered);
             smoke.check("a shown panel's fade has finished (not left layered)", !layered, "still layered");
             app.dismiss_popups(w, None);
             if let Some(x) = app.windows.get_mut(&w) {
