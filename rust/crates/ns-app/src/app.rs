@@ -201,7 +201,8 @@ impl App {
         };
         let layout = Layout {
             top_strip: self.state.get("tabBarSide").as_str() == Some("top"),
-            sidebar_width: self.state.get("sidebarWidth").as_f64().unwrap_or(256.0),
+            // As the chrome snaps it when it starts (renderer.js initTabBarSide).
+            sidebar_width: crate::handlers::clamp_sidebar(self.state.get("sidebarWidth").as_f64().unwrap_or(256.0), w),
             compact: false,
             peek: false,
             chrome_extra_h: 0.0,
@@ -242,6 +243,14 @@ impl App {
             return;
         }
         win.chrome_ready = true;
+        // One sidebar width for the page's place and the chrome's drawing:
+        // the chrome snaps the saved width to the window it starts in, which
+        // may have been resized (maximized) since this window's layout was
+        // made, so the width is settled now and handed to it.
+        let width = crate::handlers::clamp_sidebar(self.state.get("sidebarWidth").as_f64().unwrap_or(256.0), win.window.content_size().0);
+        win.layout.sidebar_width = width;
+        win.relayout();
+        win.emit("sidebar-width-changed", &[json!(width)]);
         crate::features::process::on_chrome_loaded(self, w);
         let Some(win) = self.windows.get_mut(&w) else { return };
         if win.private {

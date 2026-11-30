@@ -405,7 +405,8 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
                 return done(smoke);
             };
             // The width follows the cursor's x, not the distance moved.
-            RUN.with(|r| r.borrow_mut().width = crate::handlers::clamp_sidebar(x + 60.0));
+            let win_w = app.windows.get(&w).map(|x| x.window.content_size().0).unwrap_or(0.0);
+            RUN.with(|r| r.borrow_mut().width = crate::handlers::clamp_sidebar(x + 60.0, win_w));
             let from = screen(app, w, x, y);
             let to = screen(app, w, x + 60.0, y);
             gesture(app, smoke, w, 540, drag(from, to));

@@ -49,7 +49,8 @@ pub(super) fn route(app: &mut App, target: &Target, call: &Call, w: u32) -> Opti
             })
         }
         "sidebar:resize" | "sidebar:resize-commit" => {
-            let width = clamp_sidebar(call.arg(0).as_f64().unwrap_or(256.0));
+            let win_w = app.windows.get(&w).map(|x| x.window.content_size().0).unwrap_or(0.0);
+            let width = clamp_sidebar(call.arg(0).as_f64().unwrap_or(256.0), win_w);
             let commit = ch == "sidebar:resize-commit";
             if let Err(e) = with_win(app, w, |win| {
                 win.layout.sidebar_width = width;
@@ -115,7 +116,29 @@ pub(super) fn maximize_changed(app: &mut App, w: u32) {
     }
 }
 
-/// renderer/lib/util.js clampSidebarWidth.
-pub fn clamp_sidebar(w: f64) -> f64 {
-    w.round().clamp(200.0, 480.0)
+/// renderer/lib/util.js clampSidebarWidth: the sidebar's width for `px` in
+/// a window `win_w` CSS pixels wide. The chrome draws its sidebar by this
+/// rule, so the page is placed by it too — a fixed 200–480 here put the page
+/// over the sidebar's edge in a wide window (the chrome's minimum is a share
+/// of the window's width).
+pub fn clamp_sidebar(px: f64, win_w: f64) -> f64 {
+    let (min, max) = if win_w > 0.0 { (178f64.max((win_w * 0.105).round()), 320f64.max((win_w * 0.296).round())) } else { (180.0, 460.0) };
+    let w = if px.is_finite() && px > 0.0 { px.round() } else { min };
+    w.clamp(min, max)
+}
+
+#[cfg(test)]
+mod clamp_tests {
+    use super::clamp_sidebar;
+
+    #[test]
+    fn follows_the_chromes_rule() {
+        // util.js sidebarLimits: min max(178, 10.5%), max max(320, 29.6%).
+        assert_eq!(clamp_sidebar(256.0, 1280.0), 256.0);
+        assert_eq!(clamp_sidebar(256.0, 2560.0), 269.0);
+        assert_eq!(clamp_sidebar(900.0, 2560.0), 758.0);
+        assert_eq!(clamp_sidebar(100.0, 800.0), 178.0);
+        assert_eq!(clamp_sidebar(500.0, 800.0), 320.0);
+        assert_eq!(clamp_sidebar(f64::NAN, 0.0), 180.0);
+    }
 }

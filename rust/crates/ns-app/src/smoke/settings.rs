@@ -1,9 +1,11 @@
 //! Smoke steps 990–999: a stored setting reaches the areas that act on it
-//! (features/mod.rs `on_setting`), through the shell's `settings-set`.
+//! (features/mod.rs `on_setting`), through the shell's `settings-set`; and
+//! a new window's page sits beside its sidebar, not over it (the layout
+//! and the chrome snap a stored width by one rule).
 
 use serde_json::json;
 
-use super::{call, page_ready, probe_tab, probe_value, schedule, serve_page, wait_for, Smoke};
+use super::{call, page_ready, probe, probe_tab, probe_until, probe_value, schedule, serve_page, wait_for, Smoke};
 use crate::app::{App, TabOpts, Target};
 use crate::features::{focus, mini};
 
@@ -17,6 +19,8 @@ const HOOK: &str = "(() => { window.__ab = []; const o = window.__nsEmit; window
 
 thread_local! {
     static TAB: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// The window opened for the sidebar check, and the width it replaced.
+    static WIN: std::cell::Cell<(u32, f64)> = const { std::cell::Cell::new((0, 256.0)) };
 }
 
 pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Option<i32> {
@@ -64,7 +68,27 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             if let Some(win) = app.windows.get_mut(&w) {
                 win.remove_tab(t);
             }
-            schedule(app, next, 200);
+            // A stored width under the chrome's minimum (178 px in a window
+            // under 1,700 px): the chrome draws 178, the page must start there.
+            let prev = app.state.get("sidebarWidth").as_f64().unwrap_or(256.0);
+            app.state.set("sidebarWidth", json!(150));
+            let nw = app.open_window(target, false)?;
+            WIN.with(|c| c.set((nw, prev)));
+            wait_for(app, smoke, 994, 10_000, move |app, _| app.windows.get(&nw).is_some_and(|x| x.chrome_ready));
+        }
+        994 => {
+            let (nw, _) = WIN.with(|c| c.get());
+            let ask = move |app: &App| probe(app, nw, "sidebar-w", "getComputedStyle(document.documentElement).getPropertyValue('--sidebar-w').trim()");
+            probe_until(app, smoke, 995, 5000, "sidebar-w", ask, |v| v.as_str().is_some_and(|s| s.ends_with("px")));
+        }
+        995 => {
+            let (nw, prev) = WIN.with(|c| c.get());
+            let drawn = probe_value(smoke, "sidebar-w").and_then(|v| v.as_str()).and_then(|s| s.trim_end_matches("px").parse::<f64>().ok()).unwrap_or(-1.0);
+            let placed = app.windows.get(&nw).map(|x| x.layout.sidebar_width).unwrap_or(0.0);
+            smoke.check("a new window's page starts where its chrome's sidebar ends", (drawn - placed).abs() < 0.5 && drawn >= 178.0, format!("chrome {drawn}, page at {placed}"));
+            app.close_window(nw);
+            app.state.set("sidebarWidth", json!(prev));
+            schedule(app, next, 500);
         }
         _ => return Some(1),
     }

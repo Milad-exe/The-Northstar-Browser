@@ -82,8 +82,8 @@ fn tick(app: &mut App, w: u32) {
         return;
     }
     let Some(x) = cursor_x(app, w) else { return };
-    let width = clamp_sidebar(x);
     let Some(win) = app.windows.get_mut(&w) else { return };
+    let width = clamp_sidebar(x, win.window.content_size().0);
     if (win.layout.sidebar_width - width).abs() >= 1.0 {
         // The page is hidden: only the chrome's sidebar follows.
         win.layout.sidebar_width = width;
@@ -99,10 +99,11 @@ pub fn end(app: &mut App, w: u32) -> f64 {
         return app.windows.get(&w).map(|x| x.layout.sidebar_width).unwrap_or(256.0);
     };
     d.alive.store(false, Ordering::Relaxed);
-    let width = clamp_sidebar(app.windows.get(&w).map(|x| x.layout.sidebar_width).unwrap_or(256.0));
+    let width = app.windows.get(&w).map(|x| clamp_sidebar(x.layout.sidebar_width, x.window.content_size().0)).unwrap_or(256.0);
     app.state.set("sidebarWidth", json!(width));
     for win in app.windows.values_mut() {
-        win.layout.sidebar_width = width;
+        // Each window by its own width, as its chrome does.
+        win.layout.sidebar_width = clamp_sidebar(width, win.window.content_size().0);
         win.relayout();
         win.emit("sidebar-width-changed", &[json!(width)]);
         // The release may have landed on the page: the chrome's pointerup

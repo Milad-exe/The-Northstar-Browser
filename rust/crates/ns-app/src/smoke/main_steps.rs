@@ -407,7 +407,8 @@ pub(super) fn step(app: &mut App, target: &Target, smoke: &mut Smoke, w: u32, n:
             shot(app, w, "11-back-list");
             let pick = Call { from: ViewKey::Overlay(w, "ctxmenu".into()), kind: Kind::Invoke, channel: "ctxmenu:pick".into(), args: vec![json!([1])], trusted: true };
             handlers::route(app, target, &pick).ok();
-            schedule(app, 35, 1500);
+            // Until the tab is there (a fixed wait flaked under load).
+            wait_for(app, smoke, 35, 8000, move |app, _| app.windows.get(&w).and_then(|x| x.active.and_then(|a| x.tabs.get(&a))).is_some_and(|t| t.url == fixture()));
         }
         35 => {
             let a = app.windows.get(&w).and_then(|x| x.active)?;
