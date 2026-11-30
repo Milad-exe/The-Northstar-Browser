@@ -62,7 +62,7 @@ pub fn seed(data_dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathB
             " const say = (t) => chrome.action.setTitle({ title: t });",
             " globalThis.clicks = (globalThis.clicks || 0) + 1;",
             " if (globalThis.clicks === 1) chrome.sidePanel.open({ tabId: tab.id }).then(() => say('panel ok'), (e) => say('panel err ' + e.message));",
-            " else chrome.action.setPopup({ tabId: tab.id, popup: 'pop.html' }).then(() => chrome.action.openPopup()).then(() => say('popup ok'), (e) => say('popup err ' + e.message));",
+            " else chrome.action.setPopup({ popup: 'pop.html' }).then(() => chrome.action.openPopup()).then(() => say('popup ok'), (e) => say('popup err ' + e.message));",
             "});"
         ),
     );
