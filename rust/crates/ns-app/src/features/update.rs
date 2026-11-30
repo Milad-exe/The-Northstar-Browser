@@ -668,6 +668,27 @@ pub fn on_quit(app: &mut App) {
     }
 }
 
+/// This area's hooks (features/mod.rs `AREAS`).
+pub struct Area;
+
+impl super::Feature for Area {
+    fn route(&self, app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
+        route(app, target, call)
+    }
+
+    fn on_event(&self, app: &mut App, target: &Target, ev: &UserEvent) {
+        on_event(app, target, ev)
+    }
+
+    fn on_tick(&self, app: &mut App, target: &Target) {
+        on_tick(app, target)
+    }
+
+    fn on_quit(&self, app: &mut App) {
+        on_quit(app)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

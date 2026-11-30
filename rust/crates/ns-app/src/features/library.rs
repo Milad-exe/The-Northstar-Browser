@@ -80,12 +80,6 @@ pub fn on_event(app: &mut App, target: &Target, ev: &UserEvent) {
     let _ = target;
 }
 
-/// A view was just built (tab, chrome or overlay) — attach WebView2 hooks here.
-pub fn on_view_created(_app: &mut App, _key: &ViewKey) {}
-
-/// A window's chrome finished loading (before its first tab is made).
-pub fn on_window_ready(_app: &mut App, _target: &Target, _w: u32) {}
-
 /// Roughly once a second, on the UI thread. The stores' write-behind runs
 /// from `State::tick` in the loop already; this drops state for closed windows.
 pub fn on_tick(app: &mut App, _target: &Target) {
@@ -153,6 +147,27 @@ fn is_private(app: &App, from: &ViewKey) -> bool {
         _ => win.active,
     };
     tab.and_then(|i| win.tabs.get(&i)).map(|t| t.private).unwrap_or(false)
+}
+
+/// This area's hooks (features/mod.rs `AREAS`).
+pub struct Area;
+
+impl super::Feature for Area {
+    fn route(&self, app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
+        route(app, target, call)
+    }
+
+    fn on_event(&self, app: &mut App, target: &Target, ev: &UserEvent) {
+        on_event(app, target, ev)
+    }
+
+    fn on_tick(&self, app: &mut App, target: &Target) {
+        on_tick(app, target)
+    }
+
+    fn on_quit(&self, app: &mut App) {
+        on_quit(app)
+    }
 }
 
 #[cfg(test)]

@@ -111,5 +111,27 @@ pub fn on_tick(app: &mut App, _target: &Target) {
     theme::prune(app);
 }
 
-/// The app is quitting: flush anything pending.
-pub fn on_quit(_app: &mut App) {}
+/// This area's hooks (features/mod.rs `AREAS`).
+pub struct Area;
+
+impl super::Feature for Area {
+    fn route(&self, app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
+        route(app, target, call)
+    }
+
+    fn on_event(&self, app: &mut App, target: &Target, ev: &UserEvent) {
+        on_event(app, target, ev)
+    }
+
+    fn on_view_created(&self, app: &mut App, key: &ViewKey) {
+        on_view_created(app, key)
+    }
+
+    fn on_window_ready(&self, app: &mut App, target: &Target, w: u32) {
+        on_window_ready(app, target, w)
+    }
+
+    fn on_tick(&self, app: &mut App, target: &Target) {
+        on_tick(app, target)
+    }
+}

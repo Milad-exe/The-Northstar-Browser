@@ -207,3 +207,20 @@ fn refocus(app: &App, w: u32) {
         log::warn!("dialogs: refocusing: {e}");
     }
 }
+
+/// This area's hooks (features/mod.rs `AREAS`).
+pub struct Area;
+
+impl super::Feature for Area {
+    fn route(&self, app: &mut App, _target: &crate::app::Target, call: &Call) -> Option<Reply> {
+        route(app, call)
+    }
+
+    fn on_event(&self, app: &mut App, _target: &crate::app::Target, ev: &UserEvent) {
+        on_event(app, ev)
+    }
+
+    fn after_event(&self, app: &mut App) {
+        after_event(app)
+    }
+}

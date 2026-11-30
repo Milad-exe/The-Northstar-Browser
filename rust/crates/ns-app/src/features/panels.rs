@@ -111,9 +111,6 @@ pub fn on_view_created(app: &mut App, key: &ViewKey) {
     }
 }
 
-/// A window's chrome finished loading (before its first tab is made).
-pub fn on_window_ready(_app: &mut App, _target: &Target, _w: u32) {}
-
 /// The permission request the doorhanger in window `w` shows (0 = none).
 pub fn pending_permission(app: &App, w: u32) -> u64 {
     app.ext.panels.perms.showing.get(&w).map(|s| s.0).unwrap_or(0)
@@ -152,5 +149,30 @@ pub fn on_quit(app: &mut App) {
     perms::on_quit(app);
     if app.ext.panels.downloads.has_active() {
         log::info!("panels: quitting with downloads in progress");
+    }
+}
+
+/// This area's hooks (features/mod.rs `AREAS`).
+pub struct Area;
+
+impl super::Feature for Area {
+    fn route(&self, app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
+        route(app, target, call)
+    }
+
+    fn on_event(&self, app: &mut App, target: &Target, ev: &UserEvent) {
+        on_event(app, target, ev)
+    }
+
+    fn on_view_created(&self, app: &mut App, key: &ViewKey) {
+        on_view_created(app, key)
+    }
+
+    fn on_tick(&self, app: &mut App, target: &Target) {
+        on_tick(app, target)
+    }
+
+    fn on_quit(&self, app: &mut App) {
+        on_quit(app)
     }
 }

@@ -378,6 +378,27 @@ pub fn after_event(app: &mut App) {
     }
 }
 
+/// This area's hooks (features/mod.rs `AREAS`).
+pub struct Area;
+
+impl super::Feature for Area {
+    fn route(&self, app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
+        route(app, target, call)
+    }
+
+    fn on_event(&self, app: &mut App, target: &Target, ev: &UserEvent) {
+        on_event(app, target, ev)
+    }
+
+    fn after_event(&self, app: &mut App) {
+        after_event(app)
+    }
+
+    fn on_view_created(&self, app: &mut App, key: &ViewKey) {
+        on_view_created(app, key)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

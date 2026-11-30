@@ -381,6 +381,19 @@ pub fn on_tick(app: &mut App, _target: &Target) {
     }
 }
 
+/// This area's hooks (features/mod.rs `AREAS`).
+pub struct Area;
+
+impl super::Feature for Area {
+    fn on_event(&self, app: &mut App, target: &Target, ev: &UserEvent) {
+        on_event(app, target, ev)
+    }
+
+    fn on_tick(&self, app: &mut App, target: &Target) {
+        on_tick(app, target)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

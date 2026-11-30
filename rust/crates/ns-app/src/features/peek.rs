@@ -303,6 +303,19 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
     }
 }
 
+/// This area's hooks (features/mod.rs `AREAS`).
+pub struct Area;
+
+impl super::Feature for Area {
+    fn route(&self, app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
+        route(app, target, call)
+    }
+
+    fn on_event(&self, app: &mut App, target: &Target, ev: &UserEvent) {
+        on_event(app, target, ev)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
