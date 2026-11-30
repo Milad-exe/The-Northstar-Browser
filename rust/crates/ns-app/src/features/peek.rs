@@ -214,7 +214,7 @@ pub fn end(app: &mut App, w: u32, reason: &str, relayout: bool) {
 /// Is the real cursor over the docked sidebar (or the edge strip)?
 fn pointer_inside(app: &App, w: u32) -> Option<bool> {
     let win = app.windows.get(&w)?;
-    let (x, y) = crate::pointer::cursor_in(&win.window)?;
+    let (x, y) = crate::platform::pointer::cursor_in(&win.window)?;
     let (cw, ch) = win.content_size();
     Some(inside(x, y, cw, ch, win.layout.sidebar_width))
 }

@@ -235,20 +235,19 @@ pub fn unpack_package(bytes: &[u8], into: &Path, expect_id: Option<&str>) -> Res
         let _ = fs::remove_dir_all(&dest);
         e
     };
-    let mut z = zip::ZipArchive::new(std::io::Cursor::new(&bytes[verdict.zip_offset()..])).map_err(|e| fail(format!("Could not unpack: {e}")))?;
-    for n in 0..z.len() {
-        let mut f = z.by_index(n).map_err(|e| fail(e.to_string()))?;
-        let Some(rel) = f.enclosed_name() else { return Err(fail(format!("unsafe path in package: {}", f.name()))) };
+    let mut z = crate::codec::Archive::open(&bytes[verdict.zip_offset()..]).map_err(|e| fail(format!("Could not unpack: {e}")))?;
+    for n in 0..z.count() {
+        let f = z.entry(n).map_err(fail)?;
+        let Some(rel) = f.path else { return Err(fail(format!("unsafe path in package: {}", f.name))) };
         let out = dest.join(rel);
-        if f.is_dir() {
+        if f.is_dir {
             fs::create_dir_all(&out).map_err(|e| fail(e.to_string()))?;
             continue;
         }
         if let Some(p) = out.parent() {
             fs::create_dir_all(p).map_err(|e| fail(e.to_string()))?;
         }
-        let mut buf = Vec::new();
-        std::io::Read::read_to_end(&mut f, &mut buf).map_err(|e| fail(e.to_string()))?;
+        let buf = z.read(n).map_err(fail)?;
         fs::write(&out, buf).map_err(|e| fail(e.to_string()))?;
     }
     let root = manifest_root(&dest).ok_or_else(|| fail("No manifest.json in the package".into()))?;
@@ -527,9 +526,8 @@ fn start_store_install(app: &mut App, id: String) -> u64 {
 }
 
 fn install_from_store(url: &str, id: &str, into: &Path) -> Result<PathBuf, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(120))).build().into();
-    let mut res = agent.get(url).call().map_err(|e| format!("Could not reach the store: {e}"))?;
-    let bytes = res.body_mut().with_config().limit(256 * 1024 * 1024).read_to_vec().map_err(|e| format!("Download failed: {e}"))?;
+    let res = crate::net::get(url, std::time::Duration::from_secs(120)).send().map_err(|e| format!("Could not reach the store: {e}"))?;
+    let bytes = res.bytes(256 * 1024 * 1024).map_err(|e| format!("Download failed: {e}"))?;
     if bytes.len() < 16 {
         return Err("The store has no package for that id.".into());
     }
@@ -647,19 +645,6 @@ mod tests {
         d
     }
 
-    fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut out = std::io::Cursor::new(Vec::new());
-        {
-            let mut z = zip::ZipWriter::new(&mut out);
-            for (n, d) in files {
-                z.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap();
-                std::io::Write::write_all(&mut z, d).unwrap();
-            }
-            z.finish().unwrap();
-        }
-        out.into_inner()
-    }
-
     /// Network: a real store package (RSA-signed CRX3), downloaded, verified
     /// and unpacked. Run with `cargo test -- --ignored store_download`.
     #[test]
@@ -705,7 +690,7 @@ mod tests {
     #[test]
     fn a_signed_package_unpacks_with_its_key_bound() {
         let d = tmp("package");
-        let zip = zip_of(&[("manifest.json", br#"{"manifest_version": 3, "name": "Signed", "version": "1"}"#)]);
+        let zip = crate::codec::zip_of(&[("manifest.json", br#"{"manifest_version": 3, "name": "Signed", "version": "1"}"#)]);
         let (crx_bytes, id) = crx::tests::make_crx(&zip, false);
         let root = unpack_package(&crx_bytes, &d, Some(&id)).unwrap();
         let e = describe(&root, true).unwrap();

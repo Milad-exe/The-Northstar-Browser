@@ -8,7 +8,6 @@
 use std::cell::Cell;
 
 use serde_json::json;
-use windows::Win32::Foundation::HWND;
 
 use super::{page_ready, schedule, serve_page, shot, wait_for, Smoke};
 use crate::{
@@ -34,7 +33,7 @@ type Rgb = (i32, i32, i32);
 /// The composited window's pixel at (`x`, `y`) layout pixels.
 fn pixel(app: &App, w: u32, (x, y): (f64, f64)) -> Result<Rgb, String> {
     let win = app.windows.get(&w).ok_or("no window")?;
-    let (cw, _, buf) = crate::capture::window_rgba(HWND(win.window.hwnd() as _))?;
+    let (cw, _, buf) = crate::platform::capture::window_rgba(win.window.hwnd())?;
     let s = win.scale();
     let (x, y) = ((x * s).round() as usize, (y * s).round() as usize);
     let k = (y * cw as usize + x) * 4;
@@ -83,14 +82,14 @@ fn check_shadow(app: &App, smoke: &mut Smoke, w: u32) {
         println!("  (the app menu closed: the panel shadow is not checked)");
         return;
     };
-    let hwnd = HWND(win.window.hwnd() as _);
-    let Ok((cw, _, buf)) = crate::capture::screen_rgba(hwnd) else {
+    let hwnd = win.window.hwnd();
+    let Ok((cw, _, buf)) = crate::platform::capture::screen_rgba(hwnd) else {
         println!("  (no screen capture: the panel shadow is not checked)");
         return;
     };
     if let Ok(dir) = std::env::var("NORTHSTAR_SHOTS") {
         let path = std::path::Path::new(&dir).join("906-see-through-panel-shadow-screen.png");
-        match crate::capture::screen_png(hwnd, &path) {
+        match crate::platform::capture::screen_png(hwnd, &path) {
             Ok(()) => println!("  shot {}", path.display()),
             Err(e) => println!("  shot 906 failed: {e}"),
         }

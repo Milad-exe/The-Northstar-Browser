@@ -267,7 +267,7 @@ fn action(app: &mut App, name: &str, id: u64, confirmed: bool) {
             }
         }
         "show-all" => {
-            com::open_path(&com::downloads_dir());
+            com::open_path(&crate::platform::shell::downloads_dir());
         }
         other => log::debug!("downloads: unknown action {other}"),
     }

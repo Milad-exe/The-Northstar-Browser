@@ -2,7 +2,8 @@
 //! composited window — chrome, page views, and the overlays' popup windows
 //! over it — as PNG. (Popups come out square and the page card's corner
 //! caps are left out: the OS composes those on screen. `screen_png` takes
-//! what is on screen instead.)
+//! what is on screen instead.) Windows are named by their raw handle
+//! (`Window::hwnd`).
 
 use std::path::Path;
 
@@ -19,7 +20,7 @@ use windows::Win32::{
 /// PW_RENDERFULLCONTENT: include DirectComposition content (the webviews).
 const PW_RENDERFULLCONTENT: u32 = 2;
 
-pub fn window_png(hwnd: HWND, out: &Path) -> Result<(), String> {
+pub fn window_png(hwnd: isize, out: &Path) -> Result<(), String> {
     let (w, h, buf) = window_rgba(hwnd)?;
     save_png(&buf, w, h, out)
 }
@@ -28,13 +29,14 @@ pub fn window_png(hwnd: HWND, out: &Path) -> Result<(), String> {
 /// included (the page card's corner caps, the popups as the OS rounds
 /// them). The window is lifted above other programs' windows for the
 /// capture. `NORTHSTAR_SHOTS_SCREEN=1` makes the smoke run's shots use this.
-pub fn screen_png(hwnd: HWND, out: &Path) -> Result<(), String> {
+pub fn screen_png(hwnd: isize, out: &Path) -> Result<(), String> {
     let (w, h, buf) = screen_rgba(hwnd)?;
     save_png(&buf, w, h, out)
 }
 
 /// [`screen_png`]'s pixels as RGBA.
-pub fn screen_rgba(hwnd: HWND) -> Result<(u32, u32, Vec<u8>), String> {
+pub fn screen_rgba(hwnd: isize) -> Result<(u32, u32, Vec<u8>), String> {
+    let hwnd = HWND(hwnd as _);
     use windows::Win32::{
         Foundation::POINT,
         Graphics::Gdi::{BitBlt, ClientToScreen, SRCCOPY},
@@ -71,7 +73,8 @@ pub fn screen_rgba(hwnd: HWND) -> Result<(u32, u32, Vec<u8>), String> {
 }
 
 /// The composited window (PrintWindow, popups drawn over it) as RGBA.
-pub fn window_rgba(hwnd: HWND) -> Result<(u32, u32, Vec<u8>), String> {
+pub fn window_rgba(hwnd: isize) -> Result<(u32, u32, Vec<u8>), String> {
+    let hwnd = HWND(hwnd as _);
     unsafe {
         let (w, h) = client_size(hwnd)?;
         let screen = GetDC(Some(hwnd));
@@ -138,7 +141,11 @@ fn save_png(buf: &[u8], w: u32, h: u32, out: &Path) -> Result<(), String> {
 
 /// The overlays' popup windows `owner` shows now, top first (not the page
 /// card's corner caps: those are click-through).
-pub fn visible_popups(owner: HWND) -> Vec<HWND> {
+pub fn visible_popups(owner: isize) -> Vec<isize> {
+    owned_popups(HWND(owner as _)).into_iter().map(|h| h.0 as isize).collect()
+}
+
+fn owned_popups(owner: HWND) -> Vec<HWND> {
     use windows::{core::BOOL, Win32::Foundation::LPARAM};
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
         let list = &mut *(l.0 as *mut (HWND, Vec<HWND>));
@@ -166,7 +173,7 @@ unsafe fn draw_popups(owner: HWND, dc: windows::Win32::Graphics::Gdi::HDC) {
     let mut origin = POINT::default();
     let _ = ClientToScreen(owner, &mut origin);
     // Listed top first: paint bottom-up.
-    for popup in visible_popups(owner).into_iter().rev() {
+    for popup in owned_popups(owner).into_iter().rev() {
         let mut r = RECT::default();
         if GetWindowRect(popup, &mut r).is_err() {
             continue;

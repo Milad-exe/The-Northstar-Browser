@@ -56,6 +56,7 @@ What makes change harder than it should be:
    handlers, …) besides the two platform modules (`os.rs`, `pointer.rs`);
    `ureq` from four, `sha2` from five, `zip` from two, `rsa`/`p256` from
    one. Each is a place a platform port or a library change has to visit.
+   *(Done: see the facades in the target shape.)*
 
 ## Target shape
 
@@ -98,15 +99,34 @@ What makes change harder than it should be:
   in `smoke/layout.rs`, 100–119 in `smoke/tools.rs`. `osr.rs` stays one
   file: its input, IME, drag, touch, text and accessibility parts are
   already `osr_*` modules, and what is left shares the compositor's state.
-- **Facades for vendors** — the rest of the code depends on our own small
-  interfaces, not on the library:
-  - `platform` (ns-app): every Windows call the shell makes (window capture,
-    toasts, cursor, processes and memory, file replacement), with
-    `#[cfg]` per OS inside it; nothing else in `ns-app` names `windows::`.
-  - `net`: an HTTP client (`get`, `get_to_file`, timeouts, user agent) over
-    `ureq`.
-  - `codec`: hashing (SHA-256), signature checks (RSA/ECDSA for updates and
-    extension packages) and zip reading over `sha2`/`rsa`/`p256`/`zip`.
+- **Facades for vendors** (done) — the rest of the code depends on our own
+  small interfaces, not on the library:
+  - `platform` (ns-app `src/platform/`): every Windows call the shell makes,
+    one file per capability — `capture` (the smoke run's window shots),
+    `clipboard`, `crashwatch`, `pointer` (the real cursor), `shell` (open,
+    show in folder, the Downloads folder, the default-browser registry, the
+    app id and its registry name), `system` (memory load, screen reader,
+    console signals, child integrity levels), `toast`, `window` (the smoke
+    run's window queries) — with the macOS/Linux branches behind `#[cfg]`
+    inside the same functions. Nothing else in `ns-app` names `windows::`
+    except the smoke run's input and UI Automation harnesses
+    (`smoke/real_input.rs`, `uia.rs`, `osr.rs`, `osr_input.rs`,
+    `osr_a11y.rs`): they drive Windows as a user or an assistive tool would,
+    which is the test, not the browser. The updater's file replacement is
+    plain `std::fs` (renames), so it needed no platform call.
+  - `net` (ns-app `src/net.rs`): `net::get(url, timeout)` with headers and a
+    user agent, then the body under a size cap (with progress if wanted),
+    over `ureq` and its rustls TLS. No `get_to_file`: no caller writes a
+    download straight to disk (updates are checked in memory first).
+  - `codec` (ns-app `src/codec.rs`): SHA-256 (bytes, files, hex), signature
+    checks (RSA PKCS#1 v1.5 / ECDSA P-256 over SHA-256, the CRX2 RSA/SHA-1),
+    zip reading (escaping names flagged) and the fixtures' zip writer and
+    P-256 key, over `sha2`/`rsa`/`p256`/`zip`.
+  - The other crates keep their own small door where they use a vendor:
+    `ns-shield` (`captive::probe_url`, `lists::download` over `ureq`),
+    `ns-setup` (`payload::unpack` over `zip`; `win.rs` is its Windows
+    module), `ns-store` (`crypto.rs` over DPAPI and AES). No crate depends
+    on `ns-app`'s facades.
   - The engine stays the facade for CEF.
 
 ## Where new code goes

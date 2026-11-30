@@ -7,28 +7,18 @@
 use std::path::Path;
 
 use serde_json::json;
-use windows::{
-    core::HSTRING,
-    Data::Xml::Dom::XmlDocument,
-    Foundation::TypedEventHandler,
-    UI::Notifications::{ToastDismissalReason, ToastDismissedEventArgs, ToastFailedEventArgs, ToastNotification, ToastNotificationManager, ToastNotifier},
-};
 
 use super::Toast;
 use crate::{
     app::{post, Proxy},
     event::UserEvent,
     features::process::APP_USER_MODEL_ID,
+    platform::toast::Outcome,
 };
+pub use crate::platform::toast::{hide, Shown};
 
 /// All of the browser's toasts share one group; each has its own tag.
 const GROUP: &str = "web";
-
-/// A toast on screen (or in the notification centre).
-pub struct Shown {
-    notifier: ToastNotifier,
-    toast: ToastNotification,
-}
 
 fn escape(s: &str) -> String {
     s.chars()
@@ -76,44 +66,17 @@ fn tell(proxy: &Proxy, kind: &str, key: u64, reason: &str) {
 
 /// Show toast `t`; what becomes of it is posted back as a "notify" feature
 /// event for `key`.
-pub fn show(t: &Toast, key: u64, proxy: Proxy) -> windows::core::Result<Shown> {
-    let doc = XmlDocument::new()?;
-    doc.LoadXml(&HSTRING::from(xml(t)))?;
-    let toast = ToastNotification::CreateToastNotification(&doc)?;
-    toast.SetTag(&HSTRING::from(t.tag.as_str()))?;
-    toast.SetGroup(&HSTRING::from(GROUP))?;
-    let p = proxy.clone();
-    toast.Activated(&TypedEventHandler::<ToastNotification, windows::core::IInspectable>::new(move |_, _| {
-        tell(&p, "activated", key, "");
-        Ok(())
-    }))?;
-    let p = proxy.clone();
-    toast.Dismissed(&TypedEventHandler::<ToastNotification, ToastDismissedEventArgs>::new(move |_, args| {
-        let reason = match args.as_ref().and_then(|a| a.Reason().ok()) {
-            Some(ToastDismissalReason::ApplicationHidden) => "app",
-            Some(ToastDismissalReason::TimedOut) => "timeout",
-            _ => "user",
+pub fn show(t: &Toast, key: u64, proxy: Proxy) -> Result<Shown, String> {
+    crate::platform::toast::show(&xml(t), &t.tag, GROUP, APP_USER_MODEL_ID, move |o| {
+        let (kind, reason) = match o {
+            Outcome::Activated => ("activated", ""),
+            Outcome::HiddenByApp => ("dismissed", "app"),
+            Outcome::TimedOut => ("dismissed", "timeout"),
+            Outcome::Dismissed => ("dismissed", "user"),
+            Outcome::Failed => ("failed", ""),
         };
-        tell(&p, "dismissed", key, reason);
-        Ok(())
-    }))?;
-    toast.Failed(&TypedEventHandler::<ToastNotification, ToastFailedEventArgs>::new(move |_, args| {
-        let code = args.as_ref().and_then(|a| a.ErrorCode().ok());
-        log::warn!("notify: the toast failed: {code:?}");
-        tell(&proxy, "failed", key, "");
-        Ok(())
-    }))?;
-    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_USER_MODEL_ID))?;
-    notifier.Show(&toast)?;
-    Ok(Shown { notifier, toast })
-}
-
-/// Take a toast off the screen and out of the notification centre.
-pub fn hide(s: &Shown) {
-    if let Err(e) = s.notifier.Hide(&s.toast) {
-        // Already gone (clicked, or cleared from the notification centre).
-        log::debug!("notify: hide: {e}");
-    }
+        tell(&proxy, kind, key, reason);
+    })
 }
 
 /// Name the app's id for Windows (`HKCU\Software\Classes\AppUserModelId\<id>`:
@@ -121,7 +84,6 @@ pub fn hide(s: &Shown) {
 /// Start menu shortcut show as Northstar's too. The icon is written to `dir`.
 /// The uninstaller removes the key (ns-setup win.rs).
 pub fn register(dir: &Path) {
-    use windows::Win32::System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ};
     let icon = dir.join("northstar.png");
     match crate::app::window_icon() {
         Some(png) => {
@@ -131,15 +93,7 @@ pub fn register(dir: &Path) {
         }
         None => log::warn!("notify: no app icon for the notification id"),
     }
-    let key = HSTRING::from(format!(r"Software\Classes\AppUserModelId\{APP_USER_MODEL_ID}"));
-    for (name, value) in [("DisplayName", "Northstar".to_string()), ("IconUri", icon.to_string_lossy().into_owned())] {
-        let wide: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
-        // SAFETY: a NUL-terminated UTF-16 string, its length in bytes.
-        let r = unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &key, &HSTRING::from(name), REG_SZ.0, Some(wide.as_ptr() as *const _), (wide.len() * 2) as u32) };
-        if r.is_err() {
-            log::warn!("notify: registry {name}: {r:?}");
-        }
-    }
+    crate::platform::shell::register_app_id(APP_USER_MODEL_ID, "Northstar", &icon);
 }
 
 #[cfg(test)]
@@ -163,10 +117,6 @@ mod tests {
     #[test]
     fn windows_takes_the_content() {
         let t = Toast { title: "T & <b>".into(), body: "b".into(), site: "s".into(), image: Some(std::env::temp_dir().join("x.png")), tag: "t1".into(), silent: true, long: true };
-        let doc = XmlDocument::new().unwrap();
-        doc.LoadXml(&HSTRING::from(xml(&t))).unwrap();
-        let toast = ToastNotification::CreateToastNotification(&doc).unwrap();
-        toast.SetTag(&HSTRING::from(t.tag.as_str())).unwrap();
-        toast.SetGroup(&HSTRING::from(GROUP)).unwrap();
+        crate::platform::toast::accepts(&xml(&t), &t.tag, GROUP).unwrap();
     }
 }

@@ -103,12 +103,12 @@ fn ticker(proxy: &Proxy, kind: &'static str, w: u32, ms: u64) -> Arc<AtomicBool>
 
 /// The primary button is held (honouring swapped buttons).
 fn button_down() -> bool {
-    crate::pointer::button_down().unwrap_or(false)
+    crate::platform::pointer::button_down().unwrap_or(false)
 }
 
 /// The cursor within `win`'s client area, in its layout pixels.
 fn cursor_in(win: &BrowserWindow) -> Option<(f64, f64)> {
-    crate::pointer::cursor_in(&win.window)
+    crate::platform::pointer::cursor_in(&win.window)
 }
 
 /// The cursor on screen, in `win`'s layout pixels.
@@ -120,7 +120,7 @@ fn cursor_screen(win: &BrowserWindow) -> Option<(f64, f64)> {
 
 /// The browser window drawn under the cursor (the OS knows the stacking).
 fn window_under_cursor(app: &App) -> Option<u32> {
-    crate::pointer::window_under_cursor(app)
+    crate::platform::pointer::window_under_cursor(app)
 }
 
 /// This area's hooks (features/mod.rs `AREAS`).

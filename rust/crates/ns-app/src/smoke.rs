@@ -168,19 +168,12 @@ fn fresh_frame(app: &App, smoke: &mut Smoke, n: usize) -> bool {
     if std::env::var_os("NORTHSTAR_SHOTS").is_none() || smoke.framed == Some(n) {
         return true;
     }
-    use windows::Win32::UI::WindowsAndMessaging::{IsIconic, ShowWindow, SW_SHOWNOACTIVATE};
     smoke.framed = Some(n);
     smoke.frame_token += 1;
     let token = smoke.frame_token;
     let mut names = Vec::new();
     for (id, win) in &app.windows {
-        let hwnd = windows::Win32::Foundation::HWND(win.window.hwnd() as _);
-        // SAFETY: plain window-state calls on our own top-level window.
-        unsafe {
-            if IsIconic(hwnd).as_bool() {
-                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            }
-        }
+        crate::platform::window::restore_if_minimized(win.window.hwnd());
         let name = format!("frame-{id}");
         let js = format!("requestAnimationFrame(() => requestAnimationFrame(() => window.__nsBridge.ipcRenderer.send('__ns:smoke', '{name}', {token})));");
         if let Err(e) = win.chrome.evaluate_script(&js) {
@@ -197,10 +190,10 @@ fn fresh_frame(app: &App, smoke: &mut Smoke, n: usize) -> bool {
 fn shot(app: &App, w: u32, name: &str) {
     let Ok(dir) = std::env::var("NORTHSTAR_SHOTS") else { return };
     let Some(win) = app.windows.get(&w) else { return };
-    let hwnd = windows::Win32::Foundation::HWND(win.window.hwnd() as _);
+    let hwnd = win.window.hwnd();
     let path = std::path::Path::new(&dir).join(format!("{name}.png"));
     let on_screen = std::env::var("NORTHSTAR_SHOTS_SCREEN").is_ok_and(|v| v == "1");
-    let taken = if on_screen { crate::capture::screen_png(hwnd, &path) } else { crate::capture::window_png(hwnd, &path) };
+    let taken = if on_screen { crate::platform::capture::screen_png(hwnd, &path) } else { crate::platform::capture::window_png(hwnd, &path) };
     match taken {
         Ok(()) => println!("  shot {}", path.display()),
         Err(e) => println!("  shot {name} failed: {e}"),
@@ -210,21 +203,11 @@ fn shot(app: &App, w: u32, name: &str) {
 /// Serve a stand-in GitHub release (feed JSON, package, hash) on a local
 /// port; returns the feed URL.
 fn serve_update_feed() -> String {
-    use sha2::Digest;
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let base = format!("http://{}", listener.local_addr().unwrap());
-    let mut pkg = std::io::Cursor::new(Vec::new());
-    {
-        let mut z = zip::ZipWriter::new(&mut pkg);
-        for (name, data) in [("Northstar/northstar.exe", &b"new build"[..]), ("Northstar/resources/renderer/ui.txt", &b"ui"[..]), ("Northstar/locales/en-US.pak", &b"new locale"[..])] {
-            z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
-            z.write_all(data).unwrap();
-        }
-        z.finish().unwrap();
-    }
-    let pkg = pkg.into_inner();
-    let hash: String = sha2::Sha256::digest(&pkg).iter().map(|b| format!("{b:02x}")).collect();
+    let pkg = crate::codec::zip_of(&[("Northstar/northstar.exe", &b"new build"[..]), ("Northstar/resources/renderer/ui.txt", b"ui"), ("Northstar/locales/en-US.pak", b"new locale")]);
+    let hash = crate::codec::sha256_hex(&pkg);
     let asset = crate::features::update::ASSET;
     let feed = json!({"tag_name": "v99.0.0", "html_url": format!("{base}/release"), "body": "Smoke release", "assets": [
         {"name": asset, "browser_download_url": format!("{base}/pkg.zip")},
@@ -451,7 +434,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
 
 fn finish(smoke: &Smoke) -> Option<i32> {
     println!("smoke: {} passed, {} failed", smoke.passes, smoke.failures.len());
-    crate::crashwatch::arm();
+    crate::platform::crashwatch::arm();
     Some(if smoke.failures.is_empty() { 0 } else { 1 })
 }
 

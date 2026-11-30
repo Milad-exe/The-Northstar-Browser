@@ -38,7 +38,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 [target.'cfg(unix)'.dependencies]
 signal-hook = "0.3"
 
-# The real cursor (pointer.rs) off Windows; untested there.
+# The real cursor (platform/pointer.rs) off Windows; untested there.
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = "0.24"
 objc2 = "0.6"

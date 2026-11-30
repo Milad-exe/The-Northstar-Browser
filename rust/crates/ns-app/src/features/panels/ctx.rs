@@ -290,7 +290,7 @@ fn frame_ready(app: &mut App, w: u32, b64: &str, save: bool) {
         }
     };
     if !save {
-        crate::os::clipboard_write_png(&png);
+        crate::platform::clipboard::write_png(&png);
         return;
     }
     // The smoke run cannot click a system dialog: it "chooses" a file in its own data folder.

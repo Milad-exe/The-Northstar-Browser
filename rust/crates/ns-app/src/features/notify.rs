@@ -19,7 +19,6 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 use crate::{
     app::{post, App, Target},
@@ -165,7 +164,7 @@ fn clip(s: &str, max: usize) -> String {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)[..8].iter().map(|b| format!("{b:02x}")).collect()
+    crate::codec::hex(&crate::codec::sha256(bytes)[..8])
 }
 
 /// The host a toast names as its sender.
@@ -256,9 +255,8 @@ fn image_file(dir: &Path, src: &str) -> Option<String> {
         use base64::Engine;
         base64::engine::general_purpose::STANDARD.decode(data.trim()).map_err(|e| log::debug!("notify: icon data: {e}")).ok()?
     } else {
-        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(6))).build().into();
-        let mut res = agent.get(src).call().map_err(|e| log::debug!("notify: icon {src}: {e}")).ok()?;
-        res.body_mut().with_config().limit(IMAGE_CAP as u64).read_to_vec().map_err(|e| log::debug!("notify: icon {src}: {e}")).ok()?
+        let res = crate::net::get(src, std::time::Duration::from_secs(6)).send().map_err(|e| log::debug!("notify: icon {src}: {e}")).ok()?;
+        res.bytes(IMAGE_CAP as u64).map_err(|e| log::debug!("notify: icon {src}: {e}")).ok()?
     };
     let ext = image_kind(&bytes)?;
     if bytes.len() > IMAGE_CAP {
@@ -332,7 +330,7 @@ fn present(app: &mut App, key: u64, t: &Toast) -> Result<(), String> {
         app.ext.notify.registered = true;
         toast::register(&app.state.data_dir.join("notifications"));
     }
-    let shown = toast::show(t, key, app.proxy.clone()).map_err(|e| e.to_string())?;
+    let shown = toast::show(t, key, app.proxy.clone())?;
     if let Some(n) = app.ext.notify.notes.iter_mut().find(|n| n.key == key) {
         n.shown = Some(shown);
     }

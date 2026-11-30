@@ -126,30 +126,14 @@ pub fn env_switches(list: &mut Switches, value: &str, shipped: bool) {
 
 /// Before any window: tie the process to the installed shortcut.
 pub fn set_app_user_model_id() {
-    #[cfg(windows)]
-    {
-        use windows::{core::HSTRING, Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID};
-        // SAFETY: a plain call with an owned string.
-        if let Err(e) = unsafe { SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(APP_USER_MODEL_ID)) } {
-            log::warn!("process: could not set the app id: {e}");
-        }
+    if let Err(e) = crate::platform::shell::set_app_id(APP_USER_MODEL_ID) {
+        log::warn!("process: could not set the app id: {e}");
     }
 }
 
 /// The id the process runs under (None when unset or not on Windows).
 pub fn app_user_model_id() -> Option<String> {
-    #[cfg(windows)]
-    {
-        // SAFETY: the returned string is the caller's to free.
-        unsafe {
-            let p = windows::Win32::UI::Shell::GetCurrentProcessExplicitAppUserModelID().ok()?;
-            let s = p.to_string().ok();
-            windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as _));
-            s
-        }
-    }
-    #[cfg(not(windows))]
-    None
+    crate::platform::shell::app_id()
 }
 
 // ── Quit on a signal ─────────────────────────────────────────────────────────
@@ -179,8 +163,8 @@ pub fn console_event(kind: u32) -> Option<bool> {
 }
 
 #[cfg(windows)]
-unsafe extern "system" fn on_console(kind: u32) -> windows::core::BOOL {
-    let Some(ends) = console_event(kind) else { return false.into() };
+fn on_console(kind: u32) -> bool {
+    let Some(ends) = console_event(kind) else { return false };
     // A second signal mid-quit must not start the teardown again.
     if !SIGNALLED.swap(true, Ordering::SeqCst) {
         log::info!("process: console event {kind}: quitting");
@@ -193,15 +177,15 @@ unsafe extern "system" fn on_console(kind: u32) -> windows::core::BOOL {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
-    true.into()
+    true
 }
 
 /// Route console signals through a normal quit (main.js's SIGINT/SIGTERM/SIGHUP).
 pub fn install_quit_signals() {
     #[cfg(windows)]
     {
-        // SAFETY: the handler is a plain function that only posts to the loop.
-        if let Err(e) = unsafe { windows::Win32::System::Console::SetConsoleCtrlHandler(Some(on_console), true) } {
+        // The handler only posts to the loop (and waits for the save).
+        if let Err(e) = crate::platform::system::on_console_event(on_console) {
             log::warn!("process: no console signal handler: {e}");
         }
     }

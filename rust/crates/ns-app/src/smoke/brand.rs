@@ -14,6 +14,7 @@ use crate::{
     features::dialogs,
     handlers,
     ipc::{Call, Kind, ViewKey},
+    platform::window::{class_icons, post_close, process_windows as windows_of_process},
 };
 
 pub const FIRST: usize = 760;
@@ -56,34 +57,6 @@ thread_local! {
     static RUN: RefCell<Run> = RefCell::new(Run::default());
 }
 
-/// This process's visible top-level windows: (handle, class, title).
-fn windows_of_process() -> Vec<(isize, String, String)> {
-    use windows::{
-        core::BOOL,
-        Win32::{
-            Foundation::{HWND, LPARAM},
-            UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible},
-        },
-    };
-    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
-        let list = &mut *(l.0 as *mut Vec<(isize, String, String)>);
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(h, Some(&mut pid));
-        if pid == std::process::id() && IsWindowVisible(h).as_bool() {
-            let mut c = [0u16; 128];
-            let n = GetClassNameW(h, &mut c).max(0) as usize;
-            let mut t = [0u16; 256];
-            let m = GetWindowTextW(h, &mut t).max(0) as usize;
-            list.push((h.0 as isize, String::from_utf16_lossy(&c[..n]), String::from_utf16_lossy(&t[..m])));
-        }
-        BOOL(1)
-    }
-    let mut list = Vec::new();
-    // SAFETY: the callback only reads window state and pushes to `list`.
-    let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut list as *mut _ as isize)) };
-    list
-}
-
 pub(super) fn remember_windows() {
     let now = windows_of_process().into_iter().map(|w| w.0).collect();
     RUN.with(|r| r.borrow_mut().before = now);
@@ -96,8 +69,7 @@ pub(super) fn new_windows(app: &App) -> Vec<(isize, String, String)> {
     let ours: Vec<isize> = app
         .windows
         .values()
-        .flat_map(|x| crate::capture::visible_popups(windows::Win32::Foundation::HWND(x.window.hwnd() as _)))
-        .map(|h| h.0 as isize)
+        .flat_map(|x| crate::platform::capture::visible_popups(x.window.hwnd()))
         .collect();
     windows_of_process().into_iter().filter(|w| !before.contains(&w.0) && !ours.contains(&w.0)).collect()
 }
@@ -168,27 +140,6 @@ fn devtools_windows() -> Vec<(isize, String, String)> {
     windows_of_process().into_iter().filter(|w| w.2.starts_with("DevTools")).collect()
 }
 
-/// A window's class icons (big, small): its title bar and taskbar show them.
-fn class_icons(h: isize) -> (usize, usize) {
-    use windows::Win32::{
-        Foundation::HWND,
-        UI::WindowsAndMessaging::{GetClassLongPtrW, GCLP_HICON, GCLP_HICONSM},
-    };
-    // SAFETY: a window handle of this process.
-    unsafe { (GetClassLongPtrW(HWND(h as _), GCLP_HICON), GetClassLongPtrW(HWND(h as _), GCLP_HICONSM)) }
-}
-
-fn post_close(h: isize) {
-    use windows::Win32::{
-        Foundation::{HWND, LPARAM, WPARAM},
-        UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE},
-    };
-    // SAFETY: a window handle of this process.
-    if let Err(e) = unsafe { PostMessageW(Some(HWND(h as _)), WM_CLOSE, WPARAM(0), LPARAM(0)) } {
-        println!("  closing a window failed: {e}");
-    }
-}
-
 fn page(app: &App, w: u32) -> Option<ns_engine::ViewId> {
     let t = RUN.with(|r| r.borrow().tab);
     app.windows.get(&w).and_then(|x| x.tabs.get(&t)).and_then(|t| t.view.as_ref()).map(|v| v.id())
@@ -208,7 +159,7 @@ fn save_windows(list: &[(isize, String, String)], name: &str) {
     for (k, (h, class, title)) in list.iter().enumerate() {
         println!("  {name}: window {class:?} {title:?}");
         let path = std::path::Path::new(&dir).join(format!("{name}-{k}.png"));
-        match crate::capture::window_png(windows::Win32::Foundation::HWND(*h as _), &path) {
+        match crate::platform::capture::window_png(*h, &path) {
             Ok(()) => println!("  shot {}", path.display()),
             Err(e) => println!("  shot {name} failed: {e}"),
         }
@@ -383,8 +334,8 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             let ok = dev.first().is_some_and(|d| class_icons(d.0) != (0, 0));
             smoke.check("the DevTools window carries the app's icon", ok, format!("{:?}", dev.first().map(|d| class_icons(d.0))));
             // Closed with its close box, as a user would.
-            if let Some(d) = dev.first() {
-                post_close(d.0);
+            if let Some(Err(e)) = dev.first().map(|d| post_close(d.0)) {
+                println!("  closing a window failed: {e}");
             }
             schedule(app, 787, 1500);
         }

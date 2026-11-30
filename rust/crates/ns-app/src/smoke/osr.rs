@@ -8,8 +8,7 @@
 use std::cell::Cell;
 
 use windows::Win32::{
-    Foundation::{HWND, LPARAM, POINT, WPARAM},
-    Graphics::Gdi::ClientToScreen,
+    Foundation::{HWND, LPARAM, WPARAM},
     UI::WindowsAndMessaging::{PostMessageW, WM_CHAR, WM_LBUTTONDOWN, WM_LBUTTONUP},
 };
 
@@ -57,14 +56,9 @@ fn type_text(app: &App, w: u32, i: u32, text: &str) -> bool {
 fn corner_blend(app: &App, w: u32, i: u32) -> Result<(usize, usize, String), String> {
     let win = app.windows.get(&w).ok_or("no window")?;
     let b = win.tabs.get(&i).and_then(|t| t.view.as_ref()).and_then(|v| v.bounds().ok()).ok_or("no page view")?;
-    let hwnd = HWND(win.window.hwnd() as _);
-    let (cw, _, buf) = crate::capture::screen_rgba(hwnd)?;
+    let hwnd = win.window.hwnd();
+    let (cw, _, buf) = crate::platform::capture::screen_rgba(hwnd)?;
     let s = win.scale();
-    let mut o = POINT::default();
-    // SAFETY: writes only the point.
-    unsafe {
-        let _ = ClientToScreen(hwnd, &mut o);
-    }
     let (x0, y0, r) = ((b.x * s).round() as i64, (b.y * s).round() as i64, (RADIUS * s).round() as i64);
     let px = |x: i64, y: i64| {
         let k = (((y0 + y) * cw as i64 + x0 + x) * 4) as usize;
@@ -94,7 +88,7 @@ fn corner_blend(app: &App, w: u32, i: u32) -> Result<(usize, usize, String), Str
 fn backdrop_pixel(app: &App, w: u32, i: u32) -> Result<(i32, i32, i32), String> {
     let win = app.windows.get(&w).ok_or("no window")?;
     let b = win.tabs.get(&i).and_then(|t| t.view.as_ref()).and_then(|v| v.bounds().ok()).ok_or("no page view")?;
-    let (cw, _, buf) = crate::capture::window_rgba(HWND(win.window.hwnd() as _))?;
+    let (cw, _, buf) = crate::platform::capture::window_rgba(win.window.hwnd())?;
     let s = win.scale();
     let (x, y) = (((b.x + 20.0) * s).round() as usize, ((b.y + b.h / 2.0) * s).round() as usize);
     let k = (y * cw as usize + x) * 4;

@@ -67,12 +67,12 @@ fn start(app: &mut App, w: u32) {
 
 /// The primary button is still held (honouring swapped buttons).
 fn button_down() -> Option<bool> {
-    crate::pointer::button_down()
+    crate::platform::pointer::button_down()
 }
 
 /// The cursor's x within window `w`'s content, in layout pixels.
 fn cursor_x(app: &App, w: u32) -> Option<f64> {
-    crate::pointer::cursor_in(&app.windows.get(&w)?.window).map(|(x, _)| x)
+    crate::platform::pointer::cursor_in(&app.windows.get(&w)?.window).map(|(x, _)| x)
 }
 
 fn tick(app: &mut App, w: u32) {

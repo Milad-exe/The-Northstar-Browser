@@ -44,7 +44,7 @@ struct Captive {
 
 /// The window an outside link goes to: the last focused one that is not
 /// private, else any that is not.
-/// The last focused window, if it is still open (pointer.rs off Windows).
+/// The last focused window, if it is still open (platform/pointer.rs off Windows).
 #[cfg(not(windows))]
 pub fn last_focused(app: &App) -> Option<u32> {
     app.ext.links.last_focused.filter(|w| app.windows.contains_key(w))
