@@ -7,8 +7,11 @@
 //! is kept per page and served as MSAA `IAccessible` objects from the
 //! page's input window (`WM_GETOBJECT`, `OBJID_CLIENT`); UI Automation
 //! clients read them through its MSAA proxy. Changes are announced with
-//! `NotifyWinEvent` (focus, name, value, state, reorder), and a node's
-//! default action is a click at its centre.
+//! `NotifyWinEvent` (focus, name, value, state, reorder). The same tree is
+//! served natively to UI Automation clients (osr_uia.rs, `UiaRootObjectId`),
+//! which get what MSAA cannot say: headings, landmarks, text ranges, live
+//! regions. Actions (default action, focus, select, set value) run through
+//! osr_act.rs.
 //!
 //! Accessibility is switched on for a page the first time something asks
 //! its window for its client object (as Chromium does for its own windows),
@@ -19,11 +22,16 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Mutex, MutexGuard, OnceLock},
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
 };
 
 use cef::*;
 use serde_json::Value as Json;
+
+use crate::{
+    osr_act::{Act, Job},
+    osr_text::Text,
+};
 use windows::{
     core::{implement, Error, Interface, Result, BSTR, GUID, PCWSTR},
     Win32::{
@@ -47,47 +55,91 @@ use windows::{
     },
 };
 
-/// Posted to a page's input window: run node `wparam`'s default action (on
-/// the UI thread, where the browser takes input).
-const WM_AX_ACTION: u32 = WM_APP + 0x41;
+/// Posted to a page's input window: run the page's queued actions (on the
+/// UI thread, where the browser takes input).
+const WM_AX_RUN: u32 = WM_APP + 0x41;
+/// Posted to a page's input window: read the selection's focus.
+const WM_AX_SELECTION: u32 = WM_APP + 0x42;
 
 /// A node: (tree, node id). Trees are numbered as they are first seen.
-type Ref = (u32, i32);
+pub(crate) type Ref = (u32, i32);
 
 #[derive(Default, Clone, PartialEq)]
-struct Node {
-    role: String,
-    states: Vec<String>,
-    name: String,
-    value: String,
-    description: String,
-    url: String,
+pub(crate) struct Node {
+    pub role: String,
+    pub states: Vec<String>,
+    pub name: String,
+    pub value: String,
+    pub description: String,
+    pub url: String,
     /// What its default action does ("click", "jump", "press", …).
-    verb: String,
-    checked: String,
-    restriction: String,
-    level: i64,
-    selected: Option<bool>,
-    busy: bool,
-    children: Vec<i32>,
-    parent: Option<i32>,
+    pub verb: String,
+    pub checked: String,
+    pub restriction: String,
+    pub level: i64,
+    pub selected: Option<bool>,
+    pub busy: bool,
+    pub children: Vec<i32>,
+    pub parent: Option<i32>,
     /// x, y, width, height (device pixels: Chromium lays out zoomed for
     /// the screen's scale), relative to `container`.
-    bounds: [f64; 4],
-    container: Option<i32>,
-    scroll: (f64, f64),
+    pub bounds: [f64; 4],
+    pub container: Option<i32>,
+    pub scroll: (f64, f64),
+    /// Scroll limits: x min, x max, y min, y max.
+    pub scroll_range: [f64; 4],
+    pub scrollable: bool,
     /// An iframe's document.
-    child_tree: Option<u32>,
+    pub child_tree: Option<u32>,
+    /// The element's `id`.
+    pub html_id: String,
+    /// `aria-live` of a live region's root, and of every node in one.
+    pub live: String,
+    pub in_live: String,
+    /// It starts and ends a line of text (a block).
+    pub breaks: bool,
+    /// An inline text box's right edge after each character (from its left).
+    pub char_ends: Vec<f64>,
+    /// A field's text selection (start, end).
+    pub text_sel: Option<(i64, i64)>,
+    pub pos_in_set: i64,
+    pub set_size: i64,
 }
 
 impl Node {
-    fn has(&self, state: &str) -> bool {
+    pub(crate) fn has(&self, state: &str) -> bool {
         self.states.iter().any(|s| s == state)
+    }
+
+    /// A plain text field: its text is its value.
+    pub(crate) fn field(&self) -> bool {
+        matches!(self.role.as_str(), "textField" | "searchBox" | "textFieldWithComboBox") && !self.has("richlyEditable")
+    }
+
+    /// UIA's toggle state: off, on, indeterminate (none: not a toggle).
+    pub(crate) fn toggle(&self) -> Option<i32> {
+        match self.checked.as_str() {
+            "false" => Some(0),
+            "true" => Some(1),
+            "mixed" => Some(2),
+            _ => None,
+        }
+    }
+
+    /// UIA's expand state: collapsed, expanded, or a leaf.
+    pub(crate) fn expand(&self) -> i32 {
+        if self.has("expanded") {
+            1
+        } else if self.has("collapsed") {
+            0
+        } else {
+            3
+        }
     }
 
     /// Its children are its own content (text runs, a field's text, a
     /// button's label), which platform trees leave out.
-    fn leaf(&self) -> bool {
+    pub(crate) fn leaf(&self) -> bool {
         match self.role.as_str() {
             "textField" | "searchBox" | "textFieldWithComboBox" => !self.has("richlyEditable"),
             "staticText" | "inlineTextBox" | "button" | "toggleButton" | "popUpButton" | "checkBox" | "radioButton" | "switch" | "image" | "meter"
@@ -98,28 +150,79 @@ impl Node {
 }
 
 #[derive(Default)]
-struct Tree {
-    root: Option<i32>,
+pub(crate) struct Tree {
+    pub root: Option<i32>,
     /// The tree of the frame that hosts this one (an iframe's document).
-    parent: Option<u32>,
-    focus: Option<i32>,
-    nodes: HashMap<i32, Node>,
+    pub parent: Option<u32>,
+    pub focus: Option<i32>,
+    pub nodes: HashMap<i32, Node>,
+    /// The text selection: anchor node and offset, focus node and offset.
+    pub sel: Option<[i32; 4]>,
+}
+
+impl Tree {
+    /// The selection, its focus as the page has it (`Ax::sel_focus`).
+    pub(crate) fn selection(&self, fix: Option<([i32; 4], i32, i32)>) -> Option<[i32; 4]> {
+        let s = self.sel?;
+        Some(match fix {
+            Some((was, id, off)) if was == s => [s[0], s[1], id, off],
+            _ => s,
+        })
+    }
 }
 
 /// One page's accessibility.
 #[derive(Default)]
-struct Ax {
+pub(crate) struct Ax {
     enabled: bool,
+    /// A UI Automation client has asked for the page's provider.
+    pub uia: bool,
     ids: HashMap<String, u32>,
-    trees: HashMap<u32, Tree>,
+    pub trees: HashMap<u32, Tree>,
     /// The main frame's tree.
-    root_tree: Option<u32>,
+    pub root_tree: Option<u32>,
     /// The tree that holds the focus (the main frame's tree data says).
     focused_tree: Option<u32>,
-    /// Node → the id it has in `NotifyWinEvent` (negated) and `get_accChild`.
+    /// Node → the id it has in `NotifyWinEvent` (negated), `get_accChild`
+    /// and UIA runtime ids.
     uids: HashMap<Ref, i32>,
-    refs: HashMap<i32, Ref>,
+    pub refs: HashMap<i32, Ref>,
     last_uid: i32,
+    /// Text as the Text pattern reads it, per scope (dropped on change).
+    pub texts: HashMap<Ref, Arc<Text>>,
+    /// Actions waiting for the UI thread.
+    pub actions: Vec<Act>,
+    /// The main frame's selection as CEF reported it, and its real focus
+    /// (node, offset) read from the page.
+    pub sel_focus: Option<([i32; 4], i32, i32)>,
+}
+
+/// A UI Automation property value, as kept for a change event.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Prop {
+    Str(String),
+    Int(i32),
+}
+
+/// What UI Automation clients are told after an update.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Ev {
+    Focus(Ref),
+    Changed(Ref, UIA_PROPERTY_ID, Prop, Prop),
+    Live(Ref),
+    TextSelection(Ref),
+    Loaded(Ref),
+    Children(Ref),
+}
+
+/// An update's announcements: WinEvents (event, child id) and UIA events.
+#[derive(Default)]
+pub(crate) struct Changes {
+    pub win: Vec<(u32, i32)>,
+    pub uia: Vec<Ev>,
+    /// The main frame's selection moved and reads as collapsed: ask the
+    /// page where its focus is (osr_act.rs `ask_selection`).
+    pub ask_selection: bool,
 }
 
 fn int(v: &Json) -> Option<i64> {
@@ -149,22 +252,22 @@ impl Ax {
         *self.ids.entry(id.to_string()).or_insert(n)
     }
 
-    fn node(&self, r: Ref) -> Option<&Node> {
+    pub(crate) fn node(&self, r: Ref) -> Option<&Node> {
         self.trees.get(&r.0)?.nodes.get(&r.1)
     }
 
-    fn root(&self) -> Option<Ref> {
+    pub(crate) fn root(&self) -> Option<Ref> {
         let t = self.root_tree?;
         Some((t, self.trees.get(&t)?.root?))
     }
 
-    fn focus(&self) -> Option<Ref> {
+    pub(crate) fn focus(&self) -> Option<Ref> {
         let t = self.focused_tree.filter(|t| self.trees.contains_key(t)).or(self.root_tree)?;
         let id = self.trees.get(&t)?.focus?;
         self.node((t, id)).map(|_| (t, id))
     }
 
-    fn uid(&mut self, r: Ref) -> i32 {
+    pub(crate) fn uid(&mut self, r: Ref) -> i32 {
         if let Some(&u) = self.uids.get(&r) {
             return u;
         }
@@ -176,7 +279,7 @@ impl Ax {
     }
 
     /// The child id a client resolves on the client object to reach `r`.
-    fn child_id(&mut self, r: Ref) -> i32 {
+    pub(crate) fn child_id(&mut self, r: Ref) -> i32 {
         if Some(r) == self.root() {
             CHILDID_SELF as i32
         } else {
@@ -185,12 +288,12 @@ impl Ax {
     }
 
     /// Nodes Chromium keeps for structure only; platform trees skip them.
-    fn ignored(&self, r: Ref) -> bool {
+    pub(crate) fn ignored(&self, r: Ref) -> bool {
         self.node(r).is_none_or(|n| n.has("ignored") || n.role == "none" || n.role == "ignored")
     }
 
     /// The node in the parent tree whose iframe shows tree `t`.
-    fn host_of(&self, t: u32) -> Option<Ref> {
+    pub(crate) fn host_of(&self, t: u32) -> Option<Ref> {
         let parent = self.trees.get(&t)?.parent?;
         let tree = self.trees.get(&parent)?;
         tree.nodes.iter().find(|(_, n)| n.child_tree == Some(t)).map(|(&id, _)| (parent, id))
@@ -198,7 +301,7 @@ impl Ax {
 
     /// The children a client sees: ignored nodes give way to theirs, an
     /// iframe's document hangs under the iframe.
-    fn children(&self, r: Ref) -> Vec<Ref> {
+    pub(crate) fn children(&self, r: Ref) -> Vec<Ref> {
         let mut out = Vec::new();
         self.collect(r, &mut out, 0);
         out
@@ -222,7 +325,7 @@ impl Ax {
         }
     }
 
-    fn parent(&self, r: Ref) -> Option<Ref> {
+    pub(crate) fn parent(&self, r: Ref) -> Option<Ref> {
         let mut cur = r;
         for _ in 0..256 {
             let n = self.node(cur)?;
@@ -238,7 +341,7 @@ impl Ax {
         None
     }
 
-    fn is_within(&self, r: Ref, ancestor: Ref) -> bool {
+    pub(crate) fn is_within(&self, r: Ref, ancestor: Ref) -> bool {
         let mut cur = Some(r);
         while let Some(c) = cur {
             if c == ancestor {
@@ -251,7 +354,7 @@ impl Ax {
 
     /// The node's box in the view (device pixels): offset by its container (less the
     /// container's scroll), or for a frame's nodes, by the iframe.
-    fn bounds(&self, r: Ref) -> [f64; 4] {
+    pub(crate) fn bounds(&self, r: Ref) -> [f64; 4] {
         self.bounds_at(r, 0)
     }
 
@@ -276,7 +379,7 @@ impl Ax {
     }
 
     /// The deepest node under `from` whose box holds the point (view pixels).
-    fn hit(&self, from: Ref, x: f64, y: f64) -> Option<Ref> {
+    pub(crate) fn hit(&self, from: Ref, x: f64, y: f64) -> Option<Ref> {
         let inside = |r: Ref| {
             let b = self.bounds(r);
             x >= b[0] && y >= b[1] && x < b[0] + b[2] && y < b[1] + b[3]
@@ -325,17 +428,71 @@ impl Ax {
         }
     }
 
-    /// Apply an `OnAccessibilityTreeChange` value; returns the WinEvents to
-    /// raise (event, child id).
-    fn update(&mut self, v: &Json) -> Vec<(u32, i32)> {
-        let Some(tid) = v["ax_tree_id"].as_str() else { return Vec::new() };
+    /// The node's parent in the raw tree (ignored nodes included; a frame's
+    /// root hangs under its iframe).
+    pub(crate) fn raw_parent(&self, r: Ref) -> Option<Ref> {
+        match self.node(r)?.parent {
+            Some(p) => Some((r.0, p)),
+            None => self.host_of(r.0),
+        }
+    }
+
+    /// `r` is `ancestor` or under it in the raw tree.
+    pub(crate) fn raw_within(&self, r: Ref, ancestor: Ref) -> bool {
+        let mut cur = Some(r);
+        for _ in 0..512 {
+            match cur {
+                Some(c) if c == ancestor => return true,
+                Some(c) => cur = self.raw_parent(c),
+                None => return false,
+            }
+        }
+        false
+    }
+
+    /// The root of the live region `r` is in, if any.
+    fn live_root(&self, r: Ref) -> Option<Ref> {
+        let live = |s: &str| s == "polite" || s == "assertive";
+        if !self.node(r).is_some_and(|n| live(&n.in_live) || live(&n.live)) {
+            return None;
+        }
+        let mut cur = Some(r);
+        for _ in 0..512 {
+            let c = cur?;
+            if self.node(c).is_some_and(|n| live(&n.live)) {
+                return Some(c);
+            }
+            cur = self.raw_parent(c);
+        }
+        None
+    }
+
+    /// The node whose Text pattern holds the selection: the focused field,
+    /// else the document.
+    pub(crate) fn selection_owner(&self) -> Option<Ref> {
+        self.focus().filter(|&f| self.node(f).is_some_and(Node::field)).or_else(|| self.root())
+    }
+
+    /// The tree that holds the focus, and so the selection.
+    pub(crate) fn focused_tree(&self) -> Option<u32> {
+        self.focused_tree.filter(|t| self.trees.contains_key(t)).or(self.root_tree)
+    }
+
+    /// Apply an `OnAccessibilityTreeChange` value; returns what to announce.
+    pub(crate) fn update(&mut self, v: &Json) -> Changes {
+        let Some(tid) = v["ax_tree_id"].as_str() else { return Changes::default() };
         let t = self.intern(tid);
+        self.texts.clear();
         let focus_before = self.focus();
         let root_before = self.root();
+        let sel_before: Vec<(u32, Option<[i32; 4]>)> = self.trees.iter().map(|(&k, x)| (k, x.sel)).collect();
+        let field_sel_before = focus_before.and_then(|f| self.node(f)).map(|n| n.text_sel);
         let mut changed: Vec<(u32, Ref)> = Vec::new();
+        let mut uia: Vec<Ev> = Vec::new();
         for u in v["updates"].as_array().into_iter().flatten() {
-            self.apply(t, u, &mut changed);
+            self.apply(t, u, &mut changed, &mut uia);
         }
+        let mut loaded = false;
         for e in v["events"].as_array().into_iter().flatten() {
             if e["event_type"] == "focus" {
                 let et = e["ax_tree_id"].as_str().filter(|s| real_tree(s)).map(|s| self.intern(s)).unwrap_or(t);
@@ -344,11 +501,13 @@ impl Ax {
                     self.focused_tree = Some(et);
                 }
             }
+            loaded |= e["event_type"] == "loadComplete" && Some(t) == self.root_tree;
         }
         let mut events = Vec::new();
         if self.root() != root_before {
             if let Some(r) = self.root() {
                 events.push((EVENT_OBJECT_REORDER, self.child_id(r)));
+                uia.push(Ev::Children(r));
             }
         }
         for (e, r) in changed {
@@ -363,12 +522,33 @@ impl Ax {
         if focus != focus_before {
             if let Some(f) = focus {
                 events.push((EVENT_OBJECT_FOCUS, self.child_id(f)));
+                uia.push(Ev::Focus(f));
             }
         }
-        events
+        let sel_moved = self.trees.iter().any(|(k, x)| sel_before.iter().find(|(b, _)| b == k).map_or(x.sel.is_some(), |(_, s)| *s != x.sel));
+        let field_sel_moved = focus == focus_before && focus.and_then(|f| self.node(f)).map(|n| n.text_sel) != field_sel_before;
+        if sel_moved || field_sel_moved {
+            if let Some(o) = self.selection_owner() {
+                uia.push(Ev::TextSelection(o));
+            }
+        }
+        if loaded {
+            if let Some(r) = self.root() {
+                uia.push(Ev::Loaded(r));
+            }
+        }
+        let main_sel = self.root_tree.and_then(|r| self.trees.get(&r)).and_then(|x| x.sel);
+        let ask_selection = sel_moved && main_sel.is_some_and(|s| s[0] == s[2] && s[1] == s[3]);
+        let mut seen = Vec::new();
+        uia.retain(|e| {
+            let keep = !seen.contains(e);
+            seen.push(e.clone());
+            keep
+        });
+        Changes { win: events, uia, ask_selection }
     }
 
-    fn apply(&mut self, t: u32, u: &Json, changed: &mut Vec<(u32, Ref)>) {
+    fn apply(&mut self, t: u32, u: &Json, changed: &mut Vec<(u32, Ref)>, uia: &mut Vec<Ev>) {
         if u["has_tree_data"] == true {
             let td = &u["tree_data"];
             let parent = td["parent_tree_id"].as_str().filter(|s| real_tree(s)).map(|s| self.intern(s));
@@ -378,6 +558,12 @@ impl Ax {
             if let Some(f) = int(&td["focus_id"]) {
                 tree.focus = (f > 0).then_some(f as i32);
             }
+            tree.sel = match (int(&td["sel_anchor_object_id"]), int(&td["sel_focus_object_id"])) {
+                (Some(a), Some(f)) if a > 0 && f > 0 => {
+                    Some([a as i32, int(&td["sel_anchor_offset"]).unwrap_or(0) as i32, f as i32, int(&td["sel_focus_offset"]).unwrap_or(0) as i32])
+                }
+                _ => None,
+            };
             // A frame whose tree data names no parent is still a frame if
             // an iframe shows it.
             let hosted = self.trees.values().any(|x| x.nodes.values().any(|n| n.child_tree == Some(t)));
@@ -392,6 +578,7 @@ impl Ax {
             }
         }
         let tree = self.trees.entry(t).or_default();
+        let existed = !tree.nodes.is_empty();
         if let Some(clear) = int(&u["node_id_to_clear"]).filter(|&c| c > 0) {
             let kids = tree.nodes.get(&(clear as i32)).map(|n| n.children.clone()).unwrap_or_default();
             for k in kids {
@@ -405,6 +592,8 @@ impl Ax {
         let nodes: Vec<&Json> = u["nodes"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
         let parented: HashSet<i32> = nodes.iter().flat_map(|n| n["child_ids"].as_array().into_iter().flatten().filter_map(int).map(|c| c as i32)).collect();
         let mut orphans = Vec::new();
+        // Nodes whose text or content changed: a live region's, if any, speaks.
+        let mut touched = Vec::new();
         for n in nodes {
             let Some(id) = int(&n["id"]).map(|i| i as i32) else { continue };
             let mut node = self.parse(n);
@@ -412,23 +601,43 @@ impl Ax {
             if tree.root.is_none() {
                 tree.root = Some(id);
             }
+            let r = (t, id);
             match tree.nodes.get(&id) {
                 Some(old) => {
                     node.parent = old.parent;
                     if old.name != node.name {
-                        changed.push((EVENT_OBJECT_NAMECHANGE, (t, id)));
+                        changed.push((EVENT_OBJECT_NAMECHANGE, r));
+                        uia.push(Ev::Changed(r, UIA_NamePropertyId, Prop::Str(old.name.clone()), Prop::Str(node.name.clone())));
+                        touched.push(id);
                     }
                     if old.value != node.value {
-                        changed.push((EVENT_OBJECT_VALUECHANGE, (t, id)));
+                        changed.push((EVENT_OBJECT_VALUECHANGE, r));
+                        uia.push(Ev::Changed(r, UIA_ValueValuePropertyId, Prop::Str(old.value.clone()), Prop::Str(node.value.clone())));
+                        touched.push(id);
                     }
                     if old.states != node.states || old.checked != node.checked || old.selected != node.selected || old.restriction != node.restriction {
-                        changed.push((EVENT_OBJECT_STATECHANGE, (t, id)));
+                        changed.push((EVENT_OBJECT_STATECHANGE, r));
+                    }
+                    if let (Some(a), Some(b)) = (old.toggle(), node.toggle()) {
+                        if a != b {
+                            uia.push(Ev::Changed(r, UIA_ToggleToggleStatePropertyId, Prop::Int(a), Prop::Int(b)));
+                        }
+                    }
+                    if old.expand() != node.expand() {
+                        uia.push(Ev::Changed(r, UIA_ExpandCollapseExpandCollapseStatePropertyId, Prop::Int(old.expand()), Prop::Int(node.expand())));
+                    }
+                    if old.selected != node.selected {
+                        let on = |s: Option<bool>| Prop::Int((s == Some(true)) as i32);
+                        uia.push(Ev::Changed(r, UIA_SelectionItemIsSelectedPropertyId, on(old.selected), on(node.selected)));
                     }
                     if old.children != node.children {
-                        changed.push((EVENT_OBJECT_REORDER, (t, id)));
+                        changed.push((EVENT_OBJECT_REORDER, r));
+                        uia.push(Ev::Children(r));
                         orphans.extend(old.children.iter().filter(|c| !parented.contains(c)).copied());
+                        touched.push(id);
                     }
                 }
+                None if existed => touched.push(id),
                 None => {}
             }
             for &c in &node.children {
@@ -449,6 +658,11 @@ impl Ax {
         }
         for o in orphans {
             self.drop_subtree((t, o), &parented);
+        }
+        for id in touched {
+            if let Some(live) = self.live_root((t, id)) {
+                uia.push(Ev::Live(live));
+            }
         }
     }
 
@@ -474,12 +688,23 @@ impl Ax {
             bounds: [num(&loc["x"]), num(&loc["y"]), num(&loc["width"]), num(&loc["height"])],
             container: int(&n["offset_container_id"]).filter(|&c| c > 0).map(|c| c as i32),
             scroll: (num(&a["scrollX"]), num(&a["scrollY"])),
+            scroll_range: [num(&a["scrollXMin"]), num(&a["scrollXMax"]), num(&a["scrollYMin"]), num(&a["scrollYMax"])],
+            scrollable: a["scrollable"] == true,
             child_tree: child_tree.map(|s| self.intern(&s)),
+            html_id: text(&a["htmlId"]),
+            live: text(&a["liveStatus"]),
+            in_live: text(&a["containerLiveStatus"]),
+            breaks: a["isLineBreakingObject"] == true,
+            char_ends: a["characterOffsets"].as_array().map(|o| o.iter().map(num).collect()).unwrap_or_default(),
+            text_sel: int(&a["textSelStart"]).zip(int(&a["textSelEnd"])),
+            pos_in_set: int(&a["posInSet"]).unwrap_or(0),
+            set_size: int(&a["setSize"]).unwrap_or(0),
         }
     }
 
     /// Apply an `OnAccessibilityLocationChange` value.
     fn relocate(&mut self, v: &Json) {
+        self.texts.clear();
         for c in v.as_array().into_iter().flatten() {
             let (Some(tid), Some(id)) = (c["ax_tree_id"].as_str(), int(&c["id"])) else { continue };
             let t = self.intern(tid);
@@ -495,7 +720,7 @@ impl Ax {
         }
     }
 
-    fn role(&self, r: Ref) -> u32 {
+    pub(crate) fn role(&self, r: Ref) -> u32 {
         let Some(n) = self.node(r) else { return ROLE_SYSTEM_CLIENT };
         match n.role.as_str() {
             "rootWebArea" | "webArea" => ROLE_SYSTEM_DOCUMENT,
@@ -537,7 +762,7 @@ impl Ax {
         }
     }
 
-    fn state(&self, r: Ref) -> u32 {
+    pub(crate) fn state(&self, r: Ref) -> u32 {
         let Some(n) = self.node(r) else { return STATE_SYSTEM_UNAVAILABLE.0 };
         let mut s = 0;
         for (state, flag) in [
@@ -581,7 +806,7 @@ impl Ax {
         s
     }
 
-    fn value(&self, r: Ref) -> String {
+    pub(crate) fn value(&self, r: Ref) -> String {
         let Some(n) = self.node(r) else { return String::new() };
         if n.value.is_empty() && n.role == "link" {
             n.url.clone()
@@ -592,7 +817,7 @@ impl Ax {
 
     /// MSAA has no heading role (they are groupings), so the level is told
     /// in the description.
-    fn description(&self, r: Ref) -> String {
+    pub(crate) fn description(&self, r: Ref) -> String {
         let Some(n) = self.node(r) else { return String::new() };
         if n.description.is_empty() && n.role == "heading" {
             if n.level > 0 { format!("heading level {}", n.level) } else { "heading".into() }
@@ -601,7 +826,7 @@ impl Ax {
         }
     }
 
-    fn action(&self, r: Ref) -> String {
+    pub(crate) fn action(&self, r: Ref) -> String {
         let Some(n) = self.node(r) else { return String::new() };
         let verb = match n.verb.as_str() {
             "" | "none" => return String::new(),
@@ -613,14 +838,66 @@ impl Ax {
     }
 }
 
-fn pages() -> MutexGuard<'static, HashMap<isize, Ax>> {
+impl Ax {
+    /// What running `act` takes: the main frame's node ids for DevTools
+    /// (an inline text box runs on its text), and where to click instead
+    /// (DIPs, `scale` device pixels each).
+    fn job(&self, act: Act, scale: f64) -> Job {
+        let (nodes, func, args) = act.parts();
+        let dom = |r: Ref| -> Option<i32> {
+            let n = self.node(r)?;
+            let r = if n.role == "inlineTextBox" { self.raw_parent(r)? } else { r };
+            (Some(r.0) == self.root_tree).then_some(r.1)
+        };
+        let click = act.clicks().then(|| nodes.first().map(|&r| self.bounds(r))).flatten().filter(|b| b[2] > 0.0 && b[3] > 0.0);
+        let ids: Option<Vec<i32>> = if func.is_empty() { Some(Vec::new()) } else { nodes.iter().map(|&r| dom(r)).collect() };
+        Job {
+            nodes: ids.unwrap_or_default(),
+            func: if nodes.is_empty() || func.is_empty() { "" } else { func },
+            args,
+            click: click.map(|[x, y, w, h]| (((x + w / 2.0) / scale) as i32, ((y + h / 2.0) / scale) as i32)),
+            typed: act.typed(),
+        }
+    }
+}
+
+pub(crate) fn pages() -> MutexGuard<'static, HashMap<isize, Ax>> {
     static P: OnceLock<Mutex<HashMap<isize, Ax>>> = OnceLock::new();
     P.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// A page's window is gone.
 pub(crate) fn forget(key: isize) {
-    pages().remove(&key);
+    let uia = pages().remove(&key).is_some_and(|ax| ax.uia);
+    crate::osr_act::forget(key);
+    if uia {
+        crate::osr_uia::disconnect(key);
+    }
+}
+
+/// The page says the main frame's selection ends at node `id`, offset
+/// `off`: keep it while CEF's report stays the same, and tell clients.
+pub(crate) fn selection_focus(key: isize, id: i32, off: i32) {
+    let owner = {
+        let mut p = pages();
+        let Some(ax) = p.get_mut(&key) else { return };
+        let Some(sel) = ax.root_tree.and_then(|r| ax.trees.get(&r)).and_then(|x| x.sel) else { return };
+        if ax.sel_focus == Some((sel, id, off)) || (sel[2] == id && sel[3] == off) {
+            return;
+        }
+        ax.sel_focus = Some((sel, id, off));
+        ax.selection_owner()
+    };
+    if let Some(o) = owner {
+        crate::osr_uia::raise(key, vec![Ev::TextSelection(o)]);
+    }
+}
+
+/// Run `act` on the page in window `key` (from any thread).
+pub(crate) fn queue(key: isize, act: Act) -> Result<()> {
+    pages().get_mut(&key).ok_or_else(gone)?.actions.push(act);
+    // SAFETY: posts to the page's input window, which runs it.
+    unsafe { PostMessageW(Some(HWND(key as _)), WM_AX_RUN, WPARAM(0), LPARAM(0)) }
 }
 
 /// Lowest-common JSON of a CEF value (the accessibility updates are small
@@ -663,8 +940,15 @@ wrap_accessibility_handler! {
     impl AccessibilityHandler {
         fn on_accessibility_tree_change(&self, value: Option<&mut Value>) {
             let Some(v) = value.map(|v| json(v)) else { return };
-            let events = pages().entry(self.key).or_default().update(&v);
-            raise(self.key, events);
+            let changes = pages().entry(self.key).or_default().update(&v);
+            raise(self.key, changes.win);
+            crate::osr_uia::raise(self.key, changes.uia);
+            if changes.ask_selection && pages().get(&self.key).is_some_and(|ax| ax.uia) {
+                // SAFETY: posts to the page's input window, which asks.
+                if let Err(e) = unsafe { PostMessageW(Some(HWND(self.key as _)), WM_AX_SELECTION, WPARAM(0), LPARAM(0)) } {
+                    log::warn!("engine: asking for a page's selection failed: {e}");
+                }
+            }
         }
 
         fn on_accessibility_location_change(&self, value: Option<&mut Value>) {
@@ -679,31 +963,47 @@ pub(crate) fn handler(key: isize) -> AccessibilityHandler {
     Handler::new(key)
 }
 
+/// Switch the page's accessibility on the first time a client asks.
+fn enable(key: isize, host: &BrowserHost, uia: bool) {
+    let first = {
+        let mut p = pages();
+        let ax = p.entry(key).or_default();
+        ax.uia |= uia;
+        !std::mem::replace(&mut ax.enabled, true)
+    };
+    if first {
+        log::debug!("engine: accessibility on for an off-screen page");
+        host.set_accessibility_state(State::ENABLED);
+    }
+}
+
 /// The input window's messages this module answers.
 pub(crate) fn message(h: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, host: &BrowserHost) -> Option<LRESULT> {
     let key = h.0 as isize;
     match msg {
         WM_GETOBJECT if lparam.0 as i32 == OBJID_CLIENT.0 => {
-            let first = !std::mem::replace(&mut pages().entry(key).or_default().enabled, true);
-            if first {
-                log::debug!("engine: accessibility on for an off-screen page");
-                host.set_accessibility_state(State::ENABLED);
-            }
+            enable(key, host, false);
             let acc: IAccessible = Acc { key, node: None }.into();
             // SAFETY: hands the client object to the asking client.
             Some(unsafe { LresultFromObject(&IAccessible::IID, wparam, &acc) })
         }
-        WM_AX_ACTION => {
-            let at = {
-                let p = pages();
-                p.get(&key).and_then(|ax| ax.refs.get(&(wparam.0 as i32)).map(|&r| ax.bounds(r)))
+        WM_GETOBJECT if lparam.0 as i32 == UiaRootObjectId => {
+            enable(key, host, true);
+            Some(crate::osr_uia::provide(key, wparam, lparam))
+        }
+        WM_AX_SELECTION => {
+            crate::osr_act::ask_selection(key, host);
+            Some(LRESULT(0))
+        }
+        WM_AX_RUN => {
+            let s = scale(key);
+            let jobs: Vec<Job> = {
+                let mut p = pages();
+                let Some(ax) = p.get_mut(&key) else { return Some(LRESULT(0)) };
+                std::mem::take(&mut ax.actions).into_iter().map(|a| ax.job(a, s)).collect()
             };
-            if let Some([x, y, w, hh]) = at {
-                let s = scale(key);
-                let e = MouseEvent { x: ((x + w / 2.0) / s) as i32, y: ((y + hh / 2.0) / s) as i32, modifiers: 0 };
-                host.send_mouse_move_event(Some(&e), 0);
-                host.send_mouse_click_event(Some(&e), MouseButtonType::LEFT, 0, 1);
-                host.send_mouse_click_event(Some(&e), MouseButtonType::LEFT, 1, 1);
+            for j in jobs {
+                crate::osr_act::run(key, host, j);
             }
             Some(LRESULT(0))
         }
@@ -712,7 +1012,7 @@ pub(crate) fn message(h: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, host: &
 }
 
 /// The view's origin on screen (device pixels).
-fn origin(key: isize) -> POINT {
+pub(crate) fn origin(key: isize) -> POINT {
     let mut o = POINT::default();
     // SAFETY: a window handle (a dead one leaves 0s) and an out-point.
     let _ = unsafe { ClientToScreen(HWND(key as _), &mut o) };
@@ -726,7 +1026,7 @@ fn scale(key: isize) -> f64 {
     if dpi == 0 { 1.0 } else { dpi as f64 / 96.0 }
 }
 
-fn gone() -> Error {
+pub(crate) fn gone() -> Error {
     Error::from(E_FAIL)
 }
 
@@ -737,9 +1037,9 @@ fn var_int(i: i32) -> VARIANT {
 /// A node as an MSAA object; `node: None` is the page's client object (the
 /// main frame's document, whichever it is now).
 #[implement(IAccessible)]
-struct Acc {
-    key: isize,
-    node: Option<Ref>,
+pub(crate) struct Acc {
+    pub key: isize,
+    pub node: Option<Ref>,
 }
 
 impl Acc {
@@ -870,8 +1170,15 @@ impl IAccessible_Impl for Acc_Impl {
         self.with(child, |ax, r| BSTR::from(ax.action(r)))
     }
 
-    fn accSelect(&self, _: i32, _: &VARIANT) -> Result<()> {
-        Err(E_NOTIMPL.into())
+    fn accSelect(&self, flags: i32, child: &VARIANT) -> Result<()> {
+        let r = self.with(child, |_, r| r)?;
+        if flags & SELFLAG_TAKEFOCUS as i32 != 0 {
+            queue(self.key, Act::Focus(r))?;
+        }
+        if flags & SELFLAG_TAKESELECTION as i32 != 0 {
+            queue(self.key, Act::Activate(r))?;
+        }
+        Ok(())
     }
 
     fn accLocation(&self, left: *mut i32, top: *mut i32, width: *mut i32, height: *mut i32, child: &VARIANT) -> Result<()> {
@@ -921,22 +1228,17 @@ impl IAccessible_Impl for Acc_Impl {
     }
 
     fn accDoDefaultAction(&self, child: &VARIANT) -> Result<()> {
-        let uid = {
-            let mut p = pages();
-            let ax = p.get_mut(&self.key).ok_or_else(gone)?;
-            let r = self.target(ax, child)?;
-            ax.uid(r)
-        };
-        // SAFETY: posts to the page's input window, which runs it.
-        unsafe { PostMessageW(Some(HWND(self.key as _)), WM_AX_ACTION, WPARAM(uid as usize), LPARAM(0)) }
+        let r = self.with(child, |_, r| r)?;
+        queue(self.key, Act::Activate(r))
     }
 
     fn put_accName(&self, _: &VARIANT, _: &BSTR) -> Result<()> {
         Err(E_NOTIMPL.into())
     }
 
-    fn put_accValue(&self, _: &VARIANT, _: &BSTR) -> Result<()> {
-        Err(E_NOTIMPL.into())
+    fn put_accValue(&self, child: &VARIANT, value: &BSTR) -> Result<()> {
+        let r = self.with(child, |_, r| r)?;
+        queue(self.key, Act::SetValue(r, value.to_string()))
     }
 }
 
@@ -997,9 +1299,41 @@ mod tests {
             "events": [{ "event_type": "focus", "id": 3 }]
         }));
         let uid = -ax.uids[&(0, 3)];
-        assert!(ev.contains(&(EVENT_OBJECT_NAMECHANGE, uid)));
-        assert!(ev.contains(&(EVENT_OBJECT_FOCUS, uid)));
+        assert!(ev.win.contains(&(EVENT_OBJECT_NAMECHANGE, uid)));
+        assert!(ev.win.contains(&(EVENT_OBJECT_FOCUS, uid)));
+        assert!(ev.uia.contains(&Ev::Focus((0, 3))));
+        assert!(ev.uia.contains(&Ev::Changed((0, 3), UIA_NamePropertyId, Prop::Str("Go".into()), Prop::Str("Went".into()))));
         assert_ne!(ax.state((0, 3)) & STATE_SYSTEM_FOCUSED, 0);
+    }
+
+    #[test]
+    fn live_regions_checkboxes_and_the_selection_are_announced() {
+        let mut ax = page();
+        ax.update(&json!({
+            "ax_tree_id": "T",
+            "updates": [{ "nodes": [
+                { "id": 1, "role": "rootWebArea", "child_ids": [2, 3, 5, 7] },
+                { "id": 5, "role": "genericContainer", "child_ids": [6], "attributes": { "liveStatus": "polite", "containerLiveStatus": "polite" } },
+                { "id": 6, "role": "staticText", "attributes": { "name": "calm", "containerLiveStatus": "polite" } },
+                { "id": 7, "role": "checkBox", "attributes": { "checkedState": "false" } }
+            ] }]
+        }));
+        let ev = ax.update(&json!({
+            "ax_tree_id": "T",
+            "updates": [{
+                "has_tree_data": true,
+                "tree_data": { "focus_id": 1, "sel_anchor_object_id": 6, "sel_anchor_offset": 0, "sel_focus_object_id": 6, "sel_focus_offset": 2 },
+                "nodes": [
+                    { "id": 6, "role": "staticText", "attributes": { "name": "stormy", "containerLiveStatus": "polite" } },
+                    { "id": 7, "role": "checkBox", "attributes": { "checkedState": "true" } }
+                ]
+            }],
+            "events": [{ "event_type": "loadComplete", "id": 1 }]
+        }));
+        assert!(ev.uia.contains(&Ev::Live((0, 5))), "{:?}", ev.uia);
+        assert!(ev.uia.contains(&Ev::Changed((0, 7), UIA_ToggleToggleStatePropertyId, Prop::Int(0), Prop::Int(1))));
+        assert!(ev.uia.contains(&Ev::TextSelection((0, 1))));
+        assert!(ev.uia.contains(&Ev::Loaded((0, 1))));
     }
 
     #[test]

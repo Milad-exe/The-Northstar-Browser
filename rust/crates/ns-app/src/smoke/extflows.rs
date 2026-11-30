@@ -100,7 +100,7 @@ fn click(app: &mut App, target: &Target, w: u32) -> Value {
 
 pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Option<i32> {
     let w = *app.windows.keys().next()?;
-    let next = super::real_input::FIRST;
+    let next = super::uia::FIRST;
     match n {
         920 => {
             let dir = app.state.data_dir.join("smoke-clicks-ext");

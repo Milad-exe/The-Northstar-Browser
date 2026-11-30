@@ -185,17 +185,63 @@ passes on Windows:
    left out, as Chromium's platform trees do. Changes are announced with
    `NotifyWinEvent` (focus, name, value, state, reorder). The objects are
    free-threaded (a lock around the trees, never held while calling out).
-   Smoke 850–855 read a fixture page with a UI Automation client. Not done:
-   MSAA has no heading or landmark roles (a heading is a grouping whose
-   description says its level; landmarks are groupings) — IAccessible2 or
-   a native UI Automation provider would carry them, and text ranges
-   (caret, selection, reading by word/line: IAccessibleText / the UIA Text
-   pattern) are not served, so a screen reader reads a field's value but
-   cannot follow its caret; no document-load or live-region events;
-   `accSelect` (focus/select by a client) and setting a value are not
-   implemented (CEF has no call to run an accessibility action, so only
-   the click is possible, and only on what is scrolled into view); no real
-   screen reader (NVDA, Narrator) was run.
+   Smoke 850–855 read a fixture page with a UI Automation client.
+   **A native UI Automation provider** serves the same tree
+   (`ns-engine/src/osr_uia.rs`): `WM_GETOBJECT` with `UiaRootObjectId` gets
+   a fragment root (`UiaReturnRawElementProvider`, the window's host
+   provider underneath), `OBJID_CLIENT` still gets the MSAA objects for
+   MSAA-only clients. Elements carry UIA control types, names,
+   `AutomationId` (the element's id), help text, keyboard focusability and
+   focus, enabled/off-screen/password/required, boxes in device pixels,
+   `HeadingLevel` (a heading is a Text element at its level), landmarks
+   (`LandmarkType`: main, navigation, search, form; banner, content
+   information, complementary and region as custom ones with
+   `LocalizedLandmarkType`), `LiveSetting`, position in set; patterns
+   Invoke, Toggle, ExpandCollapse, Value (get and set), SelectionItem and
+   Selection, Scroll and ScrollItem, LegacyIAccessible (MSAA's view of the
+   node), and **Text** on the document and on plain fields
+   (`ns-engine/src/osr_text.rs`): the text runs and field values in reading
+   order with a line break between blocks (`isLineBreakingObject`), in
+   UTF-16 units; ranges move and expand by character, word (letters and the
+   spaces after them; punctuation alone), line (blocks, line breaks, and a
+   wrap where the next inline text box starts lower), paragraph and
+   document; `GetSelection` (the tree data's selection, or a field's
+   `textSelStart/End`), `RangeFromPoint`, `RangeFromChild`,
+   `GetVisibleRanges`, `FindText`, `GetEnclosingElement`, bounding
+   rectangles from the inline text boxes' character offsets, `Select` and
+   `ScrollIntoView`. Events: focus, property changes (name, value, toggle,
+   expand/collapse, selected), `LiveRegionChanged` (a change under an
+   `aria-live` root), `Text_TextSelectionChanged`, `AsyncContentLoaded`
+   (load complete) and structure changes. **Actions** (osr_act.rs): CEF 156
+   has no call to run an accessibility action (`CefAccessibilityHandler` only
+   reports), so they go through DevTools — `Accessibility.getFullAXTree`
+   carries the same node ids as CEF's tree with each node's DOM node, which
+   `DOM.resolveNode` turns into a script object, and the action runs as a
+   function on it: focus, click (an `<option>` is chosen), scroll into view,
+   scroll by steps or to a percentage, select text, and set a value by
+   editing it as typing would (select all, then the `insertText` editing
+   command, so the page sees `input` events; the value setter if the field
+   refuses). MSAA's `accSelect` and `put_accValue` use the same actions.
+   Where the script cannot run (a node inside a frame: DevTools' tree is
+   the main frame's) a click at the node's centre stands in, and setting a
+   value clicks, sends Ctrl+A and commits the text as an input method
+   would. **CEF reports a selection's focus offset as its anchor's**
+   (the tree data of a backward selection 11→6 arrives as 11/11), so a
+   selection reads collapsed; when one moves, the page is asked where its
+   focus is (`getSelection().focusOffset`, its `focusNode` through
+   `Accessibility.getPartialAXTree`) and that is used while CEF's report
+   stays the same. Smoke 950–955 (off-screen only; windowed pages are
+   Chromium's own UIA) check with a UIA client: a level 2 heading, a
+   navigation landmark, reading a paragraph and moving by word, Toggle and
+   SetValue (checked in the page), the selection range following a
+   selection made in the page, and LiveRegionChanged and
+   TextSelectionChanged heard by event handlers. Not done: text attributes
+   (`GetAttributeValue` answers "not supported"; fonts, colours and styles
+   are in the tree but not mapped), embedded objects in ranges
+   (`GetChildren` is empty), DOM offsets in collapsed whitespace can differ
+   from the tree's when a range is selected, right-to-left text boxes are
+   measured left to right, frames' selections are read from CEF's report
+   only, and no real screen reader (NVDA, Narrator) was run.
    **Not done in this mode:** IME reconversion of the text around a bare caret (CEF
    tells a windowless browser's handler only the selected text,
    `CefRenderHandler::OnTextSelectionChanged`, and Chromium reports it only
@@ -232,9 +278,9 @@ passes on Windows:
    Then set `OFFSCREEN_PAGES_DEFAULT = true`; `NORTHSTAR_OSR=0` and the
    setting keep the windowed mode reachable. **Flipped on 2026-11-27**
    (decided: smooth corners and see-through surfaces are what the windowed
-   mode can't give): (a) is met by the MSAA bridge (thinner than the
-   windowed tree: no heading roles or text ranges; not yet tried with
-   Narrator or NVDA), (b) by OLE drag and drop (a real drag *out* to
+   mode can't give): (a) is met by the MSAA bridge and the native
+   UI Automation provider (headings, landmarks, text ranges, live regions;
+   not yet tried with Narrator or NVDA), (b) by OLE drag and drop (a real drag *out* to
    another app not yet run by hand), (c) both full smokes pass, (d) shared
    textures stay off. The smoke run covers the windowed mode with
    `NORTHSTAR_OSR=0`.
