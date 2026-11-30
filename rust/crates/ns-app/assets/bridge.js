@@ -23,8 +23,37 @@
     if (TRUST) msg.trust = TRUST;
     return JSON.stringify(msg);
   }
+  // Send and invoke go as process messages (`__nsNative`, put here by the
+  // engine): a site's Content Security Policy blocks a fetch to nsipc://
+  // (connect-src / default-src) but not those. An answer comes back to
+  // __nsReply. The fetch stays as the fallback where there is no native door.
+  const native = typeof window.__nsNative === 'function' ? window.__nsNative : null;
+  const answers = new Map();
+  let nextCall = 1;
+  if (native) {
+    Object.defineProperty(window, '__nsReply', {
+      value(id, text) {
+        const done = answers.get(id);
+        if (!done) return;
+        answers.delete(id);
+        done(text);
+      },
+    });
+  }
   function post(kind, channel, args) {
-    return fetch(IPC + kind, { method: 'POST', body: encode(channel, args), headers: { 'Content-Type': 'text/plain' } });
+    const body = encode(channel, args);
+    if (native) {
+      if (kind === 'send') {
+        native('send', body, 0);
+        return Promise.resolve({ text: () => Promise.resolve('') });
+      }
+      const id = nextCall++;
+      return new Promise((resolve) => {
+        answers.set(id, (text) => resolve({ text: () => Promise.resolve(text) }));
+        native(kind, body, id);
+      });
+    }
+    return fetch(IPC + kind, { method: 'POST', body, headers: { 'Content-Type': 'text/plain' } });
   }
   async function unwrap(res) {
     const text = await res.text();

@@ -75,11 +75,21 @@ fn parked() -> &'static Mutex<HashMap<u64, Arc<Mutex<Parked>>>> {
 static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) fn reply(token: u64, result: Result<Value, String>) {
-    let Some(slot) = parked().lock().unwrap_or_else(|e| e.into_inner()).remove(&token) else { return };
     let body = match result {
         Ok(v) => json!({ "value": v }),
         Err(e) => json!({ "__error": e }),
     };
+    // Asked by a process message: the answer goes back the same way.
+    if let Some((frame, id)) = TO_FRAMES.with(|m| m.borrow_mut().remove(&token)) {
+        let Some(mut msg) = process_message_create(Some(&CefString::from(crate::cef_app::IPC_REPLY))) else { return };
+        if let Some(list) = msg.argument_list() {
+            list.set_int(0, id);
+            list.set_string(1, Some(&CefString::from(body.to_string().as_str())));
+        }
+        frame.send_process_message(ProcessId::RENDERER, Some(&mut msg));
+        return;
+    }
+    let Some(slot) = parked().lock().unwrap_or_else(|e| e.into_inner()).remove(&token) else { return };
     let mut p = slot.lock().unwrap_or_else(|e| e.into_inner());
     if p.cancelled {
         return;
@@ -186,20 +196,8 @@ wrap_scheme_handler_factory! {
             let request = request?;
             let url = CefString::from(&request.url()).to_string();
             if let Some(kind) = url.strip_prefix(crate::IPC_BASE) {
-                let kind = kind.split(['?', '#']).next().unwrap_or("");
-                let kind = match kind {
-                    "send" => IpcKind::Send,
-                    "sync" => IpcKind::Sync,
-                    _ => IpcKind::Invoke,
-                };
-                let view = browser.and_then(|b| browser_views().lock().unwrap_or_else(|e| e.into_inner()).get(&b.identifier()).copied());
-                let msg: Value = serde_json::from_slice(&post_body(request)).unwrap_or(Value::Null);
-                let channel = msg["channel"].as_str().unwrap_or("").to_string();
-                let args = msg["args"].as_array().cloned().unwrap_or_default();
-                let key = view.and_then(|v| trust_keys().lock().unwrap_or_else(|e| e.into_inner()).get(&v).cloned());
-                let proven = matches!((&key, msg["trust"].as_str()), (Some(k), Some(t)) if k == t);
-                let main_frame = frame.as_deref().is_some_and(|f| f.is_main() != 0);
-                let is_trusted = main_frame && (proven || trusted(frame));
+                let kind = ipc_kind(kind.split(['?', '#']).next().unwrap_or(""));
+                let body = post_body(request);
                 let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
                 let slot = Arc::new(Mutex::new(Parked::default()));
                 if kind == IpcKind::Send {
@@ -207,11 +205,7 @@ wrap_scheme_handler_factory! {
                 } else {
                     parked().lock().unwrap_or_else(|e| e.into_inner()).insert(token, slot.clone());
                 }
-                match view {
-                    Some(view) => crate::post(move || crate::emit(Event::Ipc { view, kind, channel, args, trusted: is_trusted, main_frame, token })),
-                    // Not one of ours (a DevTools page, a popup in flight).
-                    None => reply(token, Err("unknown sender".into())),
-                }
+                dispatch(browser, frame, kind, &body, token);
                 return Some(IpcResponse::new(slot));
             }
             let rel = url.strip_prefix(crate::ORIGIN).unwrap_or("").trim_start_matches('/');
@@ -220,6 +214,59 @@ wrap_scheme_handler_factory! {
             bytes_response(&mime, body)
         }
     }
+}
+
+fn ipc_kind(kind: &str) -> IpcKind {
+    match kind {
+        "send" => IpcKind::Send,
+        "sync" => IpcKind::Sync,
+        _ => IpcKind::Invoke,
+    }
+}
+
+/// One IPC call, however it came (an `nsipc://` request or a process
+/// message): who sent it, whether it is trusted, and on to the shell.
+fn dispatch(browser: Option<&mut Browser>, frame: Option<&mut Frame>, kind: IpcKind, body: &[u8], token: u64) {
+    let view = browser.and_then(|b| browser_views().lock().unwrap_or_else(|e| e.into_inner()).get(&b.identifier()).copied());
+    let msg: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let channel = msg["channel"].as_str().unwrap_or("").to_string();
+    let args = msg["args"].as_array().cloned().unwrap_or_default();
+    let key = view.and_then(|v| trust_keys().lock().unwrap_or_else(|e| e.into_inner()).get(&v).cloned());
+    let proven = matches!((&key, msg["trust"].as_str()), (Some(k), Some(t)) if k == t);
+    let main_frame = frame.as_deref().is_some_and(|f| f.is_main() != 0);
+    let is_trusted = main_frame && (proven || trusted(frame));
+    match view {
+        Some(view) => crate::post(move || crate::emit(Event::Ipc { view, kind, channel, args, trusted: is_trusted, main_frame, token })),
+        // Not one of ours (a DevTools page, a popup in flight).
+        None => reply(token, Err("unknown sender".into())),
+    }
+}
+
+thread_local! {
+    /// Invokes that came as process messages: token -> (the frame that
+    /// asked, its call id). Answered on the UI thread, where they arrive.
+    static TO_FRAMES: std::cell::RefCell<HashMap<u64, (Frame, i32)>> = std::cell::RefCell::new(HashMap::new());
+}
+
+/// A page's IPC call as a process message (crate::cef_app `__nsNative`).
+/// True when the message was one.
+pub(crate) fn from_renderer(browser: Option<&mut Browser>, frame: Option<&mut Frame>, message: Option<&mut ProcessMessage>) -> bool {
+    let Some(msg) = message else { return false };
+    if CefString::from(&msg.name()).to_string() != crate::cef_app::IPC_MESSAGE {
+        return false;
+    }
+    let Some(list) = msg.argument_list() else { return true };
+    let kind = ipc_kind(&CefString::from(&list.string(0)).to_string());
+    let body = CefString::from(&list.string(1)).to_string();
+    let id = list.int(2);
+    let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
+    if kind != IpcKind::Send {
+        if let Some(f) = frame.as_deref() {
+            TO_FRAMES.with(|m| m.borrow_mut().insert(token, (f.clone(), id)));
+        }
+    }
+    dispatch(browser, frame, kind, body.as_bytes(), token);
+    true
 }
 
 /// Serve the scheme in `ctx` (every profile's request context needs it).

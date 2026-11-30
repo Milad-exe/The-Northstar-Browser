@@ -9,7 +9,9 @@ const SHIM: &str = concat!(include_str!("../assets/browser-action.js"), "\n;\n",
 /// Which preload a surface gets — mirrors features/tabs/preload-for-page.js
 /// plus the per-overlay preloads.
 pub fn preload_for_page(url: &str) -> &'static str {
-    if url.contains("/renderer/Settings/") {
+    // Only Northstar's own Settings page: a substring match handed the
+    // privileged preload to any site whose path held `/renderer/Settings/`.
+    if url.starts_with(&assets::url("renderer/Settings/")) {
         "settings-preload.js"
     } else {
         "preload.js"
@@ -330,17 +332,33 @@ const FRAME_AUDIO: &str = r#"(function () {
 const FRAME_HEAD: &str = r#";(function () {
   const pending = [];
   const bridge = window.__nsBridge;
+  // A frame without the bridge reaches the host for its two channels the
+  // same way the bridge does: a process message (__nsNative), which a site's
+  // CSP cannot block; a fetch where there is none.
+  const native = typeof window.__nsNative === 'function' ? window.__nsNative : null;
+  const answers = new Map();
+  let nextCall = 1;
+  if (native && !bridge) {
+    Object.defineProperty(window, '__nsReply', { value(id, text) { const done = answers.get(id); if (done) { answers.delete(id); done(text); } } });
+  }
+  const call = (kind, channel, args) => {
+    const body = JSON.stringify({ channel, args });
+    if (native && !bridge) {
+      if (kind === 'send') { native('send', body, 0); return Promise.resolve(''); }
+      const id = nextCall++;
+      return new Promise((resolve) => { answers.set(id, resolve); native(kind, body, id); });
+    }
+    return fetch('nsipc://ipc/' + kind, { method: 'POST', body, headers: { 'Content-Type': 'text/plain' } }).then((r) => r.text());
+  };
   const ipcRenderer = bridge ? bridge.ipcRenderer : {
     invoke(channel, ...args) {
       if (channel !== 'cosmetic-filter-state') return Promise.reject(new Error('not available in a frame: ' + channel));
-      return fetch('nsipc://ipc/invoke', { method: 'POST', body: JSON.stringify({ channel, args }), headers: { 'Content-Type': 'text/plain' } })
-        .then((r) => r.text())
-        .then((t) => { const m = t ? JSON.parse(t) : {}; if (m.__error) throw new Error(m.__error); return m.value; });
+      return call('invoke', channel, args).then((t) => { const m = t ? JSON.parse(t) : {}; if (m.__error) throw new Error(m.__error); return m.value; });
     },
     on() { return ipcRenderer; },
     send(channel, ...args) {
       if (channel !== '__ns:audible') return;
-      fetch('nsipc://ipc/send', { method: 'POST', body: JSON.stringify({ channel, args }), headers: { 'Content-Type': 'text/plain' } }).catch(() => {});
+      call('send', channel, args).catch(() => {});
     },
   };
   const webFrame = { executeJavaScript(code) { pending.push(String(code)); return Promise.resolve(); } };

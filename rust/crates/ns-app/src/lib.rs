@@ -320,6 +320,7 @@ impl ns_engine::Host for Shellhost {
                     }
                     self.app.dismiss_popups(w, None);
                 }
+                features::tools::menubar::forget_alt();
             }
             // The drag regions never see a press: the OS takes it as one on
             // the window frame (window-manager.js). A right-click opens the

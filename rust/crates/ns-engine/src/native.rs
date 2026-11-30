@@ -23,7 +23,7 @@ use windows::Win32::{
     UI::{
         HiDpi::GetDpiForWindow,
         WindowsAndMessaging::{
-            DestroyWindow, GetClassNameW, GetClientRect, GetWindow, SetParent, SetWindowPos, ShowWindow, GW_CHILD, GW_HWNDNEXT, HWND_BOTTOM, HWND_TOP,
+            DestroyWindow, GetClientRect, GetWindow, SetParent, SetWindowPos, ShowWindow, GW_CHILD, GW_HWNDNEXT, HWND_BOTTOM, HWND_TOP,
             SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
             SW_HIDE, SW_SHOWNA, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
         },
@@ -73,6 +73,7 @@ pub(crate) fn create(
     // Hidden until placed: a 1×1 page at the corner would flash.
     info.style = WS_CHILD.0 | WS_CLIPCHILDREN.0 | WS_CLIPSIBLINGS.0;
     info.runtime_style = RuntimeStyle::ALLOY;
+    watch_stacking();
     browser_host_create_browser(Some(&info), Some(client), Some(&CefString::from(url)), Some(settings), extra, ctx) != 0
 }
 
@@ -108,28 +109,78 @@ pub(crate) fn apply(child: usize, parent: usize, bounds: Rect, radius: f64, visi
     }
 }
 
-/// The chrome's own input window (Chromium's `Chrome_RenderWidgetHostHWND`,
-/// a child covering the whole browser window) sits above the page windows
-/// in the z-order, so a real click on a page landed on the chrome and the
-/// page never had the mouse or the keyboard. Kept at the bottom, it still
-/// takes the clicks everywhere outside the page card.
+/// The chrome's own windows, children covering the whole browser window:
+/// its input window (`Chrome_RenderWidgetHostHWND`) and the one its GPU
+/// output is shown in (`Intermediate D3D Window`, which Chromium makes, and
+/// may make again after a display or graphics reset, at the top).
+const CHROME_CLASSES: [&str; 2] = ["Chrome_RenderWidgetHostHWND", "Intermediate D3D Window"];
+/// A page's window: a windowed browser's, or an off-screen page's input window.
+const PAGE_CLASSES: [&str; 2] = ["CefBrowserWindow", crate::osr::CLASS_NAME];
+
+/// The chrome's windows go under the page windows. Above them, the chrome's
+/// input window took the page's clicks and its output window painted the
+/// chrome's empty card over the page, which stayed blank until a tab switch
+/// stacked them again. Kept at the bottom, they still take the clicks and
+/// show the chrome everywhere outside the page card. Nothing moves when the
+/// order is right already.
 pub(crate) fn lower_chrome_input(parent: usize) {
-    // SAFETY: walking and reordering the parent's own child windows.
-    unsafe {
+    // SAFETY: walking the parent's own child windows, top first.
+    let children: Vec<(HWND, String)> = unsafe {
+        let mut v = Vec::new();
         let mut c = GetWindow(hwnd(parent), GW_CHILD).unwrap_or_default();
         while !c.is_invalid() {
-            let next = GetWindow(c, GW_HWNDNEXT).unwrap_or_default();
-            let mut buf = [0u16; 64];
-            let n = GetClassNameW(c, &mut buf).max(0) as usize;
-            // Already the last one: nothing to do.
-            if !next.is_invalid() && String::from_utf16_lossy(&buf[..n]) == "Chrome_RenderWidgetHostHWND" {
-                if let Err(e) = SetWindowPos(c, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) {
-                    log::warn!("engine: lowering the chrome's input window: {e}");
-                }
+            v.push((c, class_of(c)));
+            c = GetWindow(c, GW_HWNDNEXT).unwrap_or_default();
+        }
+        v
+    };
+    let Some(lowest_page) = children.iter().rposition(|(_, k)| PAGE_CLASSES.contains(&k.as_str())) else { return };
+    for (h, k) in &children[..lowest_page] {
+        if CHROME_CLASSES.contains(&k.as_str()) {
+            // SAFETY: a child window of the parent.
+            if let Err(e) = unsafe { SetWindowPos(*h, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) } {
+                log::warn!("engine: lowering the chrome's {k}: {e}");
             }
-            c = next;
         }
     }
+}
+
+/// Watch for Chromium restacking the chrome's windows over the pages (a
+/// window shown, or a window's children reordered) and put them back under.
+/// Out of context: the events come to this (the UI) thread's message loop.
+/// Every process's: the output window is the GPU process's; only events in
+/// a window of ours are acted on.
+pub(crate) fn watch_stacking() {
+    use std::sync::Once;
+    use windows::Win32::{
+        System::Threading::GetCurrentProcessId,
+        UI::{
+            Accessibility::{SetWinEventHook, HWINEVENTHOOK},
+            WindowsAndMessaging::{GetAncestor, GetWindowThreadProcessId, EVENT_OBJECT_REORDER, EVENT_OBJECT_SHOW, GA_ROOT, OBJID_WINDOW, WINEVENT_OUTOFCONTEXT},
+        },
+    };
+    unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, h: HWND, object: i32, child: i32, _: u32, _: u32) {
+        // A window shown (its own show, not a part's), or windows
+        // reordered: its browser window is checked (a no-op when in order).
+        if h.is_invalid() || (event != EVENT_OBJECT_REORDER && (object != OBJID_WINDOW.0 || child != 0)) {
+            return;
+        }
+        let root = GetAncestor(h, GA_ROOT);
+        let mut pid = 0;
+        if !root.is_invalid() && GetWindowThreadProcessId(root, Some(&mut pid)) != 0 && pid == GetCurrentProcessId() {
+            lower_chrome_input(root.0 as usize);
+        }
+    }
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: an out-of-context hook for this process's own windows.
+        let hook = unsafe { SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_REORDER, None, Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT) };
+        if hook.is_invalid() {
+            log::warn!("engine: watching the page windows' stacking: no event hook");
+        } else {
+            log::debug!("engine: watching the page windows' stacking");
+        }
+    });
 }
 
 /// Over its sibling page windows.

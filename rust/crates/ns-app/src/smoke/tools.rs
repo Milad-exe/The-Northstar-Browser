@@ -121,6 +121,12 @@ pub(super) fn step(app: &mut App, target: &Target, smoke: &mut Smoke, w: u32, n:
         108 => {
             let open = probe_value(smoke, "bar").cloned().unwrap_or_default();
             smoke.check("an Alt tap toggles the menu bar", open == json!(false), &open);
+            // Alt+Tab: Alt down here, the window loses the keyboard (the OS
+            // takes the Tab), and the Alt up comes back with it.
+            let alt = crate::event::Chord { ctrl: false, shift: false, alt: true, vk: 0x12 };
+            crate::features::tools::menubar::key(&ViewKey::Chrome(w), &alt);
+            crate::features::tools::menubar::forget_alt();
+            crate::features::tools::menubar::alt_released(&ViewKey::Chrome(w));
             // Clearing the last hour's cookies clears them for the sites
             // visited in it.
             let r = call(app, target, w, "clear-browsing-data", vec![json!({"range": "hour", "types": {"cookies": true, "downloads": true}})]);
@@ -129,10 +135,13 @@ pub(super) fn step(app: &mut App, target: &Target, smoke: &mut Smoke, w: u32, n:
         }
         109 => {
             probe_tab(app, w, tab?, "cookie", "document.cookie");
+            probe(app, w, "bar", BAR);
             schedule(app, 110, 500);
         }
         110 => {
             let c = probe_value(smoke, "cookie").cloned().unwrap_or_default();
+            let open = probe_value(smoke, "bar").cloned().unwrap_or_default();
+            smoke.check("switching windows with Alt+Tab leaves the menu bar shut", open == json!(false), &open);
             smoke.check("a site visited in the range loses its cookies", c.as_str().map(|s| !s.contains("nsclear")).unwrap_or(false), &c);
             let g = call(app, target, w, "google-login", vec![json!("id"), json!("secret")]);
             let d = call(app, target, w, "devtools-panel-open", vec![json!("x")]);

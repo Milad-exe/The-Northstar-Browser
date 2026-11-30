@@ -279,10 +279,18 @@ fn auth_server(id: &str) -> u16 {
     let port = l.local_addr().map(|a| a.port()).unwrap_or(0);
     let page = format!("<!doctype html><title>Sign in</title><p>Sign in</p><script>setTimeout(() => location.href = 'https://{id}.chromiumapp.org/done?code=42', 3000);</script>");
     std::thread::spawn(move || {
+        // A connection each: one the engine opens ahead of need and sends
+        // nothing on must not hold up the requests behind it.
         for mut s in l.incoming().flatten() {
-            let mut b = [0u8; 2048];
-            let _ = s.read(&mut b);
-            let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len());
+            let page = page.clone();
+            std::thread::spawn(move || {
+                let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+                let mut b = [0u8; 2048];
+                if s.read(&mut b).unwrap_or(0) == 0 {
+                    return;
+                }
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len());
+            });
         }
     });
     port

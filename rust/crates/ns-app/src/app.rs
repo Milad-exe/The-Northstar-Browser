@@ -491,7 +491,25 @@ impl App {
             ),
             UserEvent::Title(..) => {}
             UserEvent::LoadStarted(ViewKey::Tab(w, i)) => self.with_tab(w, i, |t| t.loading = true, |win| win.send_loading(i)),
-            UserEvent::LoadFinished(ViewKey::Tab(w, i), _) => self.with_tab(w, i, |t| t.loading = false, |win| win.send_loading(i)),
+            UserEvent::LoadFinished(ViewKey::Tab(w, i), _) => {
+                // A page that names no icon has the site's /favicon.ico, as
+                // every browser assumes (never guessed for a private tab).
+                let private = self.windows.get(&w).is_none_or(|x| x.private);
+                let guessed = std::cell::Cell::new(false);
+                let guess = |t: &mut Tab| {
+                    t.loading = false;
+                    if t.favicon.is_none() && !private && !t.private {
+                        t.favicon = crate::features::looks::origin_of(&t.url).map(|o| format!("{o}/favicon.ico"));
+                        guessed.set(t.favicon.is_some());
+                    }
+                };
+                self.with_tab(w, i, guess, |win| {
+                    win.send_loading(i);
+                    if guessed.get() {
+                        win.send_tab_update(i);
+                    }
+                });
+            }
             UserEvent::LoadFinished(ViewKey::Chrome(w), _) => self.chrome_ready(target, w),
             UserEvent::LoadFinished(ViewKey::Overlay(w, n), _) => self.overlay_loaded(w, &n),
             UserEvent::LoadStarted(..) => {}

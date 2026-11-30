@@ -85,16 +85,24 @@ fn cache_server() -> String {
     let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let base = format!("http://{}", l.local_addr().unwrap());
     std::thread::spawn(move || {
+        // A connection each: the engine may open one ahead of need and send
+        // nothing on it, which must not hold up the requests behind it.
         for mut s in l.incoming().flatten() {
-            let mut b = [0u8; 2048];
-            let n = s.read(&mut b).unwrap_or(0);
-            let req = String::from_utf8_lossy(&b[..n]);
-            let (body, extra) = if req.starts_with("GET /res") {
-                (SERVED.fetch_add(1, Ordering::SeqCst).saturating_add(1).to_string(), "Cache-Control: max-age=3600\r\n")
-            } else {
-                ("<!doctype html><title>Cache page</title><p>cache</p>".to_string(), "Cache-Control: no-store\r\n")
-            };
-            let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            std::thread::spawn(move || {
+                let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+                let mut b = [0u8; 2048];
+                let n = s.read(&mut b).unwrap_or(0);
+                if n == 0 {
+                    return;
+                }
+                let req = String::from_utf8_lossy(&b[..n]);
+                let (body, extra) = if req.starts_with("GET /res") {
+                    (SERVED.fetch_add(1, Ordering::SeqCst).saturating_add(1).to_string(), "Cache-Control: max-age=3600\r\n")
+                } else {
+                    ("<!doctype html><title>Cache page</title><p>cache</p>".to_string(), "Cache-Control: no-store\r\n")
+                };
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            });
         }
     });
     base
@@ -267,7 +275,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         }
         985 => {
             let (a, b) = (probe_value(smoke, "cache-1").cloned().unwrap_or_default(), probe_value(smoke, "cache-2").cloned().unwrap_or_default());
-            smoke.check("a cacheable resource comes from the cache the second time", a == b && a != json!(""), format!("{a} {b}"));
+            smoke.check("a cacheable resource comes from the cache the second time", a == b && a.as_str().is_some_and(|s| s.parse::<u32>().is_ok()), format!("{a} {b}"));
             let h = &app.ext.extensions.helper;
             let (whole, cleared) = (h.whole_cache, h.cleared.len());
             RUN.with(|r| {

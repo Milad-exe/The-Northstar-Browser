@@ -30,7 +30,9 @@ wrap_display_handler! {
         }
 
         fn on_favicon_urlchange(&self, _browser: Option<&mut Browser>, icon_urls: Option<&mut CefStringList>) {
-            let list: Vec<String> = icon_urls.map(|l| l.clone().into_iter().map(|x| x.to_string()).collect()).unwrap_or_default();
+            // Taken, not cloned: the crate's clone of a borrowed list reads as
+            // empty, which left every tab without its icon.
+            let list: Vec<String> = icon_urls.map(|l| std::mem::take(l).into_iter().collect()).unwrap_or_default();
             crate::emit(Event::Favicon(self.id, list));
         }
 
@@ -416,6 +418,11 @@ wrap_client! {
 
         fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
             Some(crate::page::Dialogs::new())
+        }
+
+        /// A page's IPC call from its renderer (crate::scheme::from_renderer).
+        fn on_process_message_received(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _source: ProcessId, message: Option<&mut ProcessMessage>) -> i32 {
+            crate::scheme::from_renderer(browser, frame, message) as i32
         }
 
         fn request_handler(&self) -> Option<RequestHandler> {

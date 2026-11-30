@@ -25,8 +25,12 @@ const PAGE: &str = "<!doctype html><title>Smoke OSR page</title><style>html,body
 /// The card's corner radius (layout pixels; surface.rs rounds pages so).
 const RADIUS: f64 = 10.0;
 
+/// A second loud page (green), the one put to sleep and woken.
+const OTHER: &str = "<!doctype html><title>Smoke OSR other</title><style>html,body{margin:0;height:100%;background:#10b040}</style>";
+
 thread_local! {
     static TAB: Cell<u32> = const { Cell::new(0) };
+    static OTHER_TAB: Cell<u32> = const { Cell::new(0) };
 }
 
 fn view_of(app: &App, w: u32, i: u32) -> Option<ns_engine::ViewId> {
@@ -174,7 +178,40 @@ pub fn step(app: &mut App, _target: &Target, smoke: &mut Smoke, n: usize) -> Opt
             let through = seen.as_ref().is_ok_and(|&(r, g, b)| r > g + 40 && r > b && r < 0xd0);
             smoke.check("the glance backdrop shows the live page through its dim layer", through, format!("{seen:?}"));
             crate::features::reading::close_glance(app, w);
+            // A tab that slept, woken, then left again: the first page must
+            // still show when it comes back.
+            let url = serve_page(OTHER);
+            let Some(o) = app.create_tab(w, &url, TabOpts { active: false, ..Default::default() }) else {
+                smoke.check("a second off-screen page opens", false, "no tab");
+                schedule(app, next, 100);
+                return None;
+            };
+            OTHER_TAB.with(|t| t.set(o));
+            wait_for(app, smoke, 726, 15000, move |app, _| page_ready(app, w, o, "Smoke OSR other"));
+        }
+        726 => {
+            let o = OTHER_TAB.with(Cell::get);
+            let slept = crate::features::session::sleep::unload(app, w, o);
+            smoke.check("a background page sleeps", slept, slept);
+            app.activate(w, o);
+            wait_for(app, smoke, 727, 15000, move |app, _| page_ready(app, w, o, "Smoke OSR other"));
+        }
+        727 => {
+            let o = OTHER_TAB.with(Cell::get);
+            let seen = backdrop_pixel(app, w, o);
+            smoke.check("a woken page shows", seen.as_ref().is_ok_and(|&(r, g, b)| g > r + 60 && g > b + 60), format!("{seen:?}"));
+            let i = TAB.with(Cell::get);
+            app.activate(w, i);
+            schedule(app, 728, 1000);
+        }
+        728 => {
+            let i = TAB.with(Cell::get);
+            shot(app, w, "728-osr-back");
+            let seen = backdrop_pixel(app, w, i);
+            smoke.check("back from a woken tab, the first page shows again", seen.as_ref().is_ok_and(|&(r, g, b)| r > g + 80 && r > b), format!("{seen:?}"));
+            let o = OTHER_TAB.with(Cell::get);
             if let Some(x) = app.windows.get_mut(&w) {
+                x.remove_tab(o);
                 x.remove_tab(i);
             }
             schedule(app, next, 300);

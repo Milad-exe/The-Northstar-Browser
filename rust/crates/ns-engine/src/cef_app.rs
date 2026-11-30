@@ -106,6 +106,61 @@ fn run_js(ctx: &mut V8Context, code: &str, name: &str) -> Option<V8Value> {
 /// Where the bridge (assets/bridge.js) takes its trust key from.
 const TRUST_SLOT: &str = "__NS_TRUST__";
 
+/// The page's IPC as process messages (crate::scheme::from_renderer): a
+/// page's Content Security Policy governs its fetches — real sites' block
+/// `nsipc://` (GitHub's connect-src, Wikipedia's default-src) — but not a
+/// message the renderer sends the browser.
+pub(crate) const IPC_MESSAGE: &str = "nsipc";
+pub(crate) const IPC_REPLY: &str = "nsipc-reply";
+
+// `__nsNative(kind, body, id)`: send / invoke one IPC call; an invoke's
+// answer comes back to `__nsReply(id, text)`.
+wrap_v8_handler! {
+    struct NativeIpc {}
+
+    impl V8Handler {
+        fn execute(&self, _name: Option<&CefString>, _object: Option<&mut V8Value>, arguments: Option<&[Option<V8Value>]>, _retval: Option<&mut Option<V8Value>>, exception: Option<&mut CefString>) -> i32 {
+            let args = arguments.unwrap_or(&[]);
+            let text = |i: usize| args.get(i).and_then(|a| a.as_ref()).filter(|v| v.is_string() != 0).map(|v| CefString::from(&v.string_value()).to_string());
+            let id = args.get(2).and_then(|a| a.as_ref()).filter(|v| v.is_int() != 0 || v.is_uint() != 0).map(|v| v.int_value()).unwrap_or(0);
+            let (Some(kind), Some(body)) = (text(0), text(1)) else {
+                if let Some(e) = exception {
+                    *e = CefString::from("__nsNative(kind, body, id)");
+                }
+                return 1;
+            };
+            let Some(frame) = v8_context_get_current_context().and_then(|c| c.frame()) else { return 1 };
+            let Some(mut msg) = process_message_create(Some(&CefString::from(IPC_MESSAGE))) else { return 1 };
+            if let Some(list) = msg.argument_list() {
+                list.set_string(0, Some(&CefString::from(kind.as_str())));
+                list.set_string(1, Some(&CefString::from(body.as_str())));
+                list.set_int(2, id);
+            }
+            frame.send_process_message(ProcessId::BROWSER, Some(&mut msg));
+            1
+        }
+    }
+}
+
+/// Give the context `__nsNative` (read-only, hidden from enumeration)
+/// before any of our scripts run in it.
+fn install_native_ipc(ctx: &mut V8Context) {
+    if ctx.enter() == 0 {
+        return;
+    }
+    if let Some(global) = ctx.global() {
+        let name = CefString::from("__nsNative");
+        let mut handler = NativeIpc::new();
+        if let Some(mut f) = v8_value_create_function(Some(&name), Some(&mut handler)) {
+            let attr = sys::cef_v8_propertyattribute_t::V8_PROPERTY_ATTRIBUTE_READONLY
+                | sys::cef_v8_propertyattribute_t::V8_PROPERTY_ATTRIBUTE_DONTENUM
+                | sys::cef_v8_propertyattribute_t::V8_PROPERTY_ATTRIBUTE_DONTDELETE;
+            global.set_value_bykey(Some(&name), Some(&mut f), V8Propertyattribute::from(attr));
+        }
+    }
+    ctx.exit();
+}
+
 wrap_render_process_handler! {
     struct Renderer {}
 
@@ -117,6 +172,24 @@ wrap_render_process_handler! {
             if !s.main.is_empty() || !s.every.is_empty() {
                 scripts().lock().unwrap_or_else(|e| e.into_inner()).insert(b.identifier(), s);
             }
+        }
+
+        /// An invoke's answer (crate::scheme::reply) for the page that asked.
+        fn on_process_message_received(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _source: ProcessId, message: Option<&mut ProcessMessage>) -> i32 {
+            let (Some(frame), Some(msg)) = (frame, message) else { return 0 };
+            if CefString::from(&msg.name()).to_string() != IPC_REPLY {
+                return 0;
+            }
+            let Some(list) = msg.argument_list() else { return 1 };
+            let (id, text) = (list.int(0), CefString::from(&list.string(1)).to_string());
+            let Some(mut ctx) = frame.v8_context() else { return 1 };
+            let quoted = serde_json::to_string(&text).unwrap_or_else(|_| String::from("\"\""));
+            let code = format!("window.__nsReply && window.__nsReply({id}, {quoted})");
+            if ctx.enter() != 0 {
+                run_js(&mut ctx, &code, "northstar://app/__reply.js");
+                ctx.exit();
+            }
+            1
         }
 
         fn on_browser_destroyed(&self, browser: Option<&mut Browser>) {
@@ -135,6 +208,9 @@ wrap_render_process_handler! {
                 return;
             }
             let Some(s) = scripts().lock().unwrap_or_else(|e| e.into_inner()).get(&b.identifier()).cloned() else { return };
+            if !s.main.is_empty() || !s.every.is_empty() {
+                install_native_ipc(ctx);
+            }
             // The bridge (and the IPC it carries) is the main frame's alone.
             if frame.is_main() != 0 && !s.main.is_empty() {
                 // The renderer knows which document this context is for; the

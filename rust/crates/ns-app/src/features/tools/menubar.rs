@@ -397,6 +397,13 @@ pub fn key(from: &ViewKey, c: &Chord) -> bool {
     true
 }
 
+/// The window lost the keyboard: an Alt held then is no tap. Alt+Tab is
+/// Alt down here, the Tab taken by the OS, and the Alt up back here on the
+/// way in, which must not open the bar.
+pub fn forget_alt() {
+    ALT.with(|a| *a.borrow_mut() = (false, false));
+}
+
 /// Alt came up: a tap (nothing pressed with it) toggles the bar.
 pub fn alt_released(from: &ViewKey) {
     let tap = ALT.with(|a| std::mem::replace(&mut *a.borrow_mut(), (false, false)));

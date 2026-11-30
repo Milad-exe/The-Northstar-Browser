@@ -64,10 +64,18 @@ fn provider(id: &str) -> String {
     let base = format!("http://{}", l.local_addr().unwrap());
     let page = format!("<!doctype html><title>Provider sign in</title><button id=go onclick=\"location.href='https://{id}.chromiumapp.org/cb?code=7'\">Allow</button>");
     std::thread::spawn(move || {
+        // A connection each: one the engine opens ahead of need and sends
+        // nothing on must not hold up the requests behind it.
         for mut s in l.incoming().flatten() {
-            let mut b = [0u8; 2048];
-            let _ = s.read(&mut b);
-            let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len());
+            let page = page.clone();
+            std::thread::spawn(move || {
+                let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+                let mut b = [0u8; 2048];
+                if s.read(&mut b).unwrap_or(0) == 0 {
+                    return;
+                }
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len());
+            });
         }
     });
     base
