@@ -64,14 +64,29 @@ What makes change harder than it should be:
   `on_tick`, `on_quit`, `on_setting`), and **one registry list** in
   `features/mod.rs`. Adding an area = one `impl Feature` and one line.
   Order in the list stays meaningful only where it is documented.
+  *Done:* `features::Feature` and `AREAS`. One list cannot keep the seven
+  old lists' orders (they disagreed), so it keeps `route`'s order — the one
+  where order decides who answers a shared channel — with update moved to
+  the end (its quit swaps files last); the other hooks were checked to
+  touch only their own area's state for a given event. `AREAS`'s comment
+  lists where order matters.
 - **`on_setting(key, value)`**: the settings handler tells every area after
   a setting is stored, so no area intercepts `settings-set` any more.
+  *Done* (smoke 990–993 check the switches that had no smoke cover).
 - **Areas keep state in `Ext`**, not thread-locals, unless a callback from
   another thread needs it (then say why at the declaration).
+  *Done* for dialogs and panels/com's Save-as holds and find terms. Kept,
+  each saying why: the drop-sheet and glance snapshot generations (read in
+  DevTools callbacks), the menu bar's keys (view.rs `translate`), the
+  first-paint script (`build_view` has no app) and com's Save-as prompt
+  flag (smoke's main steps set it without the app — move it once those
+  steps take `app`).
 - **`handlers.rs` split by subject** (`handlers/{tabs,windows,settings,
   omnibox,misc}.rs`) behind the same `route` entry point; the engine's
   `views.rs` split into `views/{window,view,placement,focus,client}.rs`;
   `smoke.rs` keeps the runner and moves its steps to `smoke/main_steps.rs`.
+  *Done* for handlers: `handlers/{settings,windows,tabs,menus,omnibox,actions}.rs`
+  behind `handlers::route`; the `PUBLIC` list stays in `handlers/mod.rs`.
 - **Facades for vendors** — the rest of the code depends on our own small
   interfaces, not on the library:
   - `platform` (ns-app): every Windows call the shell makes (window capture,
