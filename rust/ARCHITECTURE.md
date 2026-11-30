@@ -1,0 +1,97 @@
+# Architecture
+
+How the native build is put together, what holds it back from easy change,
+and the target shape. ROADMAP.md says *what* the browser does and why;
+this file says *where* code goes.
+
+## Crates today
+
+| Crate | Lines | Role |
+|---|---|---|
+| `ns-engine` | ~10k | CEF behind a small API: windows, views, placement, page handlers, off-screen rendering, accessibility. The only crate that names `cef`. |
+| `ns-app` | ~31k | The shell: IPC routing, the feature areas, the smoke run. Reuses the Electron build's `renderer/` and `preload/` unchanged. |
+| `ns-store` | ~6.8k | Profile data: bookmarks, history, passwords (encrypted), sessions, browser import. |
+| `ns-core` | ~3.7k | Pure logic shared with tests: omnibox ranking, URL rules. |
+| `ns-shield` | ~1.4k | Ad and tracker filtering. |
+| `ns-theme` | ~2.5k | Theme derivation (OKLCH) and the theme registry. |
+| `ns-setup` | ~1.8k | The Windows installer and uninstaller. |
+| `ns-cef-spike` | ~0.5k | The first CEF experiment; nothing depends on it. |
+
+The dependency direction is sound: `ns-app` → `ns-engine` / `ns-store` /
+`ns-core` / `ns-shield` / `ns-theme`; nothing points back at `ns-app`, and
+CEF never leaks past `ns-engine`.
+
+## Review (SOLID and ease of change)
+
+What is already right:
+- **Dependency inversion at the engine boundary.** The shell talks to
+  `ns_engine::{create_view, Event, …}`, never to CEF; the engine reports
+  through one `Event` enum. Swapping or upgrading CEF touches one crate.
+- **Feature areas own their state.** Each area keeps a `State` slot in
+  `features::Ext`; areas reach into each other's state in two places only.
+- **Pure logic lives in small crates** (`ns-core`, `ns-theme`, `ns-shield`)
+  with unit tests and no UI.
+
+What makes change harder than it should be:
+
+1. **Open/closed: adding a feature means editing seven lists.**
+   `features/mod.rs` calls each area by hand from `route`, `on_event`,
+   `after_event`, `on_view_created`, `on_window_ready`, `on_tick` and
+   `on_quit`. A new area (or a new hook) means touching every list, and
+   forgetting one fails silently.
+2. **Hidden ordering.** Six areas notice a setting change by intercepting
+   the `settings-set` channel in `route` and returning `None` so the call
+   falls through; that only works because those areas are asked first (a
+   comment in `route` says so). Reordering the list breaks them quietly.
+3. **Single responsibility: `handlers.rs`** answers 116 channels of the
+   shell's own in one match (tabs, windows, settings, the omnibox, …), and
+   the engine's **`views.rs`** (2,000 lines) holds windows, views,
+   placement, focus, DevTools calls and the CEF client together. The smoke
+   run's main steps (`smoke.rs`, 1,400 lines) are one function.
+4. **State in two styles.** Most areas keep state in `Ext`; six keep it in
+   `thread_local!`s (dialogs, reading, menubar, com, theme, drag). The
+   thread-locals are invisible to anything that resets or inspects state.
+5. **Vendors used directly.** In `ns-app`, the `windows` crate is called
+   from ten files (capture, crash watch, toasts, process, sleep, update,
+   handlers, …) besides the two platform modules (`os.rs`, `pointer.rs`);
+   `ureq` from four, `sha2` from five, `zip` from two, `rsa`/`p256` from
+   one. Each is a place a platform port or a library change has to visit.
+
+## Target shape
+
+- **One `Feature` trait** with a default no-op for every hook (`route`,
+  `on_event`, `after_event`, `on_view_created`, `on_window_ready`,
+  `on_tick`, `on_quit`, `on_setting`), and **one registry list** in
+  `features/mod.rs`. Adding an area = one `impl Feature` and one line.
+  Order in the list stays meaningful only where it is documented.
+- **`on_setting(key, value)`**: the settings handler tells every area after
+  a setting is stored, so no area intercepts `settings-set` any more.
+- **Areas keep state in `Ext`**, not thread-locals, unless a callback from
+  another thread needs it (then say why at the declaration).
+- **`handlers.rs` split by subject** (`handlers/{tabs,windows,settings,
+  omnibox,misc}.rs`) behind the same `route` entry point; the engine's
+  `views.rs` split into `views/{window,view,placement,focus,client}.rs`;
+  `smoke.rs` keeps the runner and moves its steps to `smoke/main_steps.rs`.
+- **Facades for vendors** — the rest of the code depends on our own small
+  interfaces, not on the library:
+  - `platform` (ns-app): every Windows call the shell makes (window capture,
+    toasts, cursor, processes and memory, file replacement), with
+    `#[cfg]` per OS inside it; nothing else in `ns-app` names `windows::`.
+  - `net`: an HTTP client (`get`, `get_to_file`, timeouts, user agent) over
+    `ureq`.
+  - `codec`: hashing (SHA-256), signature checks (RSA/ECDSA for updates and
+    extension packages) and zip reading over `sha2`/`rsa`/`p256`/`zip`.
+  - The engine stays the facade for CEF.
+
+## Where new code goes
+
+- A new browser feature: a new area under `features/`, implementing
+  `Feature`; its IPC channels in its `route`, its state in an `Ext` slot.
+- A new engine capability (a CEF handler, a new event): `ns-engine`, exposed
+  as a function or an `Event` variant — never `cef` types in `ns-app`.
+- Anything OS-specific in the shell: `platform`. Anything that talks HTTP:
+  `net`. Hashing, signatures, archives: `codec`.
+- Pure rules (parsing, ranking, derivation): a small crate or module with
+  unit tests and no UI.
+- A behaviour change: a smoke step in its own range (`smoke/*.rs`), run in
+  both page modes.
