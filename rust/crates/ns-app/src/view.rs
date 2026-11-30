@@ -832,6 +832,5 @@ fn page_event(ev: ne::Event) -> Option<UserEvent> {
 
 /// A certificate's fingerprint as Electron gives it: `sha256/<base64 of the DER's SHA-256>`.
 pub fn cert_fingerprint(der: &[u8]) -> String {
-    use sha2::Digest;
-    format!("sha256/{}", crate::surface::b64(&sha2::Sha256::digest(der)))
+    format!("sha256/{}", crate::surface::b64(&crate::codec::sha256(der)))
 }

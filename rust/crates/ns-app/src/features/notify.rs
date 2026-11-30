@@ -19,7 +19,6 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 use crate::{
     app::{post, App, Target},
@@ -165,7 +164,7 @@ fn clip(s: &str, max: usize) -> String {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)[..8].iter().map(|b| format!("{b:02x}")).collect()
+    crate::codec::hex(&crate::codec::sha256(bytes)[..8])
 }
 
 /// The host a toast names as its sender.

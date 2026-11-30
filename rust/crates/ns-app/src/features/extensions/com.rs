@@ -11,7 +11,6 @@
 use std::path::Path;
 
 use serde_json::json;
-use sha2::{Digest, Sha256};
 
 use crate::{
     app::{post, Proxy},
@@ -40,7 +39,7 @@ pub fn unpacked_id(path: &str) -> String {
     } else {
         abs.into_bytes()
     };
-    let hash = Sha256::digest(&bytes);
+    let hash = crate::codec::sha256(&bytes);
     hash[..16].iter().flat_map(|b| [b >> 4, b & 15]).map(|n| (b'a' + n) as char).collect()
 }
 

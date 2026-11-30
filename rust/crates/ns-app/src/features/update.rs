@@ -39,10 +39,10 @@ use std::{
 };
 
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 use crate::{
     app::{post, App, Proxy, Target},
+    codec::{sha256_file_hex, sha256_hex, Archive},
     event::UserEvent,
     ipc::{Call, Reply},
 };
@@ -162,20 +162,6 @@ pub fn parse_manifest(v: &Value) -> Option<(Vec<Entry>, Option<String>)> {
     Some((out, v["base"].as_str().map(String::from)))
 }
 
-fn hash_file(p: &Path) -> Option<String> {
-    let mut f = fs::File::open(p).ok()?;
-    let mut h = Sha256::new();
-    let mut buf = vec![0u8; 256 * 1024];
-    loop {
-        let n = f.read(&mut buf).ok()?;
-        if n == 0 {
-            break;
-        }
-        h.update(&buf[..n]);
-    }
-    Some(hex(&h.finalize()))
-}
-
 /// The entries the install in `dir` does not already have byte for byte.
 pub fn changed(entries: &[Entry], dir: &Path) -> Vec<Entry> {
     entries
@@ -183,7 +169,7 @@ pub fn changed(entries: &[Entry], dir: &Path) -> Vec<Entry> {
         .filter(|e| {
             let p = dir.join(&e.path);
             let same_size = fs::metadata(&p).map(|m| m.len() == e.size).unwrap_or(false);
-            !(same_size && hash_file(&p).as_deref() == Some(e.sha256.as_str()))
+            !(same_size && sha256_file_hex(&p).as_deref() == Some(e.sha256.as_str()))
         })
         .cloned()
         .collect()
@@ -201,7 +187,7 @@ fn stage_delta(proxy: &Proxy, offer: &Offer, dir: &Path, staged: &Path) -> Resul
     let Some((man_url, man_sha)) = &offer.manifest else { return Ok(false) };
     let want = get_bytes(man_sha, TIMEOUT, |_, _| {}).map(|b| parse_sha256(&String::from_utf8_lossy(&b)))?.ok_or("bad manifest hash file")?;
     let bytes = get_bytes(man_url, TIMEOUT, |_, _| {})?;
-    if hex(&Sha256::digest(&bytes)) != want {
+    if sha256_hex(&bytes) != want {
         return Err("manifest hash mismatch".into());
     }
     let v: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
@@ -219,7 +205,7 @@ fn stage_delta(proxy: &Proxy, offer: &Offer, dir: &Path, staged: &Path) -> Resul
     let (mut done, mut last) = (0u64, 0u64);
     for (e, url) in todo.iter().zip(urls) {
         let data = get_bytes(&url, Duration::from_secs(10 * 60), |_, _| {})?;
-        if data.len() as u64 != e.size || hex(&Sha256::digest(&data)) != e.sha256 {
+        if data.len() as u64 != e.size || sha256_hex(&data) != e.sha256 {
             return Err(format!("{} did not match the manifest", e.path));
         }
         let out = staged.join(&e.path);
@@ -241,10 +227,6 @@ fn stage_delta(proxy: &Proxy, offer: &Offer, dir: &Path, staged: &Path) -> Resul
 pub fn parse_sha256(text: &str) -> Option<String> {
     let h = text.split_whitespace().next()?.to_ascii_lowercase();
     (h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit())).then_some(h)
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 // ── Install location ─────────────────────────────────────────────────────────
@@ -290,10 +272,8 @@ fn can_install() -> bool {
 /// Unpack a package into `dest`. A single top folder in the archive is
 /// stripped; entries that would escape `dest` are refused.
 pub fn extract(zip_bytes: &[u8], dest: &Path) -> Result<(), String> {
-    let mut z = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)).map_err(|e| e.to_string())?;
-    let names: Vec<PathBuf> = (0..z.len())
-        .map(|i| z.by_index(i).map_err(|e| e.to_string()).and_then(|f| f.enclosed_name().ok_or_else(|| format!("unsafe path {}", f.name()))))
-        .collect::<Result<_, _>>()?;
+    let mut z = Archive::open(zip_bytes)?;
+    let names: Vec<PathBuf> = (0..z.count()).map(|i| z.entry(i).and_then(|f| f.path.ok_or_else(|| format!("unsafe path {}", f.name)))).collect::<Result<_, _>>()?;
     let first = |p: &PathBuf| p.components().next().map(|c| c.as_os_str().to_owned());
     let prefix = names.first().and_then(first).filter(|top| names.iter().all(|n| first(n).as_ref() == Some(top)) && !names.iter().any(|n| n.as_os_str() == top.as_os_str() && n.extension().is_some()));
     for (i, name) in names.iter().enumerate() {
@@ -304,18 +284,15 @@ pub fn extract(zip_bytes: &[u8], dest: &Path) -> Result<(), String> {
         if rel.as_os_str().is_empty() {
             continue;
         }
-        let mut f = z.by_index(i).map_err(|e| e.to_string())?;
         let out = dest.join(&rel);
-        if f.is_dir() {
+        if z.entry(i)?.is_dir {
             fs::create_dir_all(&out).map_err(|e| e.to_string())?;
             continue;
         }
         if let Some(parent) = out.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        let mut buf = Vec::with_capacity(f.size() as usize);
-        f.read_to_end(&mut buf).map_err(|e| e.to_string())?;
-        fs::write(&out, buf).map_err(|e| format!("write {}: {e}", out.display()))?;
+        fs::write(&out, z.read(i)?).map_err(|e| format!("write {}: {e}", out.display()))?;
     }
     if !dest.join("northstar.exe").is_file() {
         return Err("the package has no northstar.exe".into());
@@ -516,7 +493,7 @@ fn run_check(proxy: Proxy, install: Option<PathBuf>) {
             return fail("The update could not be downloaded. Try again later.");
         }
     };
-    let got = hex(&Sha256::digest(&bytes));
+    let got = sha256_hex(&bytes);
     if got != want {
         log::warn!("update: hash mismatch: expected {want}, got {got}");
         return fail("The downloaded update was damaged. Try again later.");
@@ -671,25 +648,13 @@ pub fn on_quit(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::codec::zip_of;
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("ns-update-test-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
-    }
-
-    pub fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut out = std::io::Cursor::new(Vec::new());
-        {
-            let mut z = zip::ZipWriter::new(&mut out);
-            for (name, data) in files {
-                z.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
-                std::io::Write::write_all(&mut z, data).unwrap();
-            }
-            z.finish().unwrap();
-        }
-        out.into_inner()
     }
 
     #[test]
@@ -719,7 +684,7 @@ mod tests {
 
     #[test]
     fn manifests_list_safe_paths_and_only_changed_files_download() {
-        let h = |b: &[u8]| hex(&Sha256::digest(b));
+        let h = sha256_hex;
         let m = json!({"base": "https://cdn.example/f/", "files": [
             {"path": "northstar.exe", "sha256": h(b"new exe"), "size": 7},
             {"path": "resources/renderer/ui.txt", "sha256": h(b"ui"), "size": 2},

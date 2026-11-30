@@ -21,6 +21,7 @@ mod capture;
 mod capture_unix;
 #[cfg(not(windows))]
 use capture_unix as capture;
+mod codec;
 mod crashwatch;
 mod event;
 mod features;

@@ -273,19 +273,9 @@ fn seq(parts: &[Vec<u8>]) -> Vec<u8> {
 /// A self-signed P-256 certificate for 127.0.0.1 (valid 2025–2049), and its
 /// PKCS#8 key. The key is fixed: the certificate only has to be untrusted.
 fn self_signed() -> (Vec<u8>, Vec<u8>) {
-    use p256::ecdsa::{signature::Signer, Signature, SigningKey};
-    use p256::pkcs8::EncodePrivateKey;
-    use sha2::Digest;
-    let seed = sha2::Sha256::digest(b"northstar smoke tls fixture");
-    let secret = p256::SecretKey::from_slice(&seed).expect("scalar");
-    let key = SigningKey::from(&secret);
-    let point = key.verifying_key().to_encoded_point(false);
+    let key = crate::codec::EcKey::from_seed(b"northstar smoke tls fixture");
     let ecdsa_sha256 = tlv(0x06, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02]);
     let name = seq(&[tlv(0x31, &seq(&[tlv(0x06, &[0x55, 0x04, 0x03]), tlv(0x0c, b"127.0.0.1")]))]);
-    let spki = seq(&[
-        seq(&[tlv(0x06, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]), tlv(0x06, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07])]),
-        tlv(0x03, &[&[0u8][..], point.as_bytes()].concat()),
-    ]);
     // subjectAltName: IP 127.0.0.1.
     let san = seq(&[tlv(0x06, &[0x55, 0x1d, 0x11]), tlv(0x04, &seq(&[tlv(0x87, &[127, 0, 0, 1])]))]);
     let tbs = seq(&[
@@ -295,13 +285,12 @@ fn self_signed() -> (Vec<u8>, Vec<u8>) {
         name.clone(),
         seq(&[tlv(0x17, b"250101000000Z"), tlv(0x17, b"491231235959Z")]),
         name,
-        spki,
+        key.public_key_der(),
         tlv(0xa3, &seq(&[san])),
     ]);
-    let sig: Signature = key.sign(&tbs);
-    let cert = seq(&[tbs, seq(&[ecdsa_sha256]), tlv(0x03, &[&[0u8][..], sig.to_der().as_bytes()].concat())]);
-    let pkcs8 = secret.to_pkcs8_der().expect("pkcs8").as_bytes().to_vec();
-    (cert, pkcs8)
+    let sig = key.sign(&tbs);
+    let cert = seq(&[tbs, seq(&[ecdsa_sha256]), tlv(0x03, &[&[0u8][..], &sig].concat())]);
+    (cert, key.pkcs8_der())
 }
 
 /// Serve one page over HTTPS with a self-signed certificate; returns its

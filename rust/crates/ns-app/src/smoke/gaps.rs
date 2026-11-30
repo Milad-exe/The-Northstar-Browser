@@ -14,6 +14,7 @@ use serde_json::json;
 use super::{probe_tab, probe_until, probe_value, schedule, serve_page, wait_for, Smoke};
 use crate::{
     app::{App, TabOpts, Target},
+    codec::sha256_hex,
     event::UserEvent,
 };
 
@@ -24,11 +25,6 @@ thread_local! {
     static SEEN: std::cell::RefCell<Seen> = std::cell::RefCell::new(Seen::default());
 }
 
-fn sha(b: &[u8]) -> String {
-    use sha2::Digest;
-    sha2::Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
-}
-
 /// A stand-in release with the whole package and the per-file layout: the
 /// manifest (+ hash) and each file as an asset named by its hash. Returns
 /// the feed URL; every request path is noted in `seen`.
@@ -36,17 +32,8 @@ fn serve_delta_release(files: &'static [(&'static str, &'static [u8])], seen: Se
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let base = format!("http://{}", listener.local_addr().unwrap());
-    let mut pkg = std::io::Cursor::new(Vec::new());
-    {
-        let mut z = zip::ZipWriter::new(&mut pkg);
-        for (name, data) in files {
-            z.start_file(format!("Northstar/{name}"), zip::write::SimpleFileOptions::default()).unwrap();
-            z.write_all(data).unwrap();
-        }
-        z.finish().unwrap();
-    }
-    let pkg = pkg.into_inner();
-    let manifest = json!({"version": "99.1.0", "files": files.iter().map(|(n, d)| json!({"path": n, "sha256": sha(d), "size": d.len()})).collect::<Vec<_>>()}).to_string();
+    let pkg = crate::codec::zip_of(&files.iter().map(|(name, data)| (format!("Northstar/{name}"), *data)).collect::<Vec<_>>());
+    let manifest = json!({"version": "99.1.0", "files": files.iter().map(|(n, d)| json!({"path": n, "sha256": sha256_hex(d), "size": d.len()})).collect::<Vec<_>>()}).to_string();
     let (asset, man) = (crate::features::update::ASSET, crate::features::update::MANIFEST);
     let mut assets = vec![
         json!({"name": asset, "browser_download_url": format!("{base}/pkg.zip")}),
@@ -54,7 +41,7 @@ fn serve_delta_release(files: &'static [(&'static str, &'static [u8])], seen: Se
         json!({"name": man, "browser_download_url": format!("{base}/files.json")}),
         json!({"name": format!("{man}.sha256"), "browser_download_url": format!("{base}/files.json.sha256")}),
     ];
-    assets.extend(files.iter().map(|(_, d)| json!({"name": sha(d), "browser_download_url": format!("{base}/f/{}", sha(d))})));
+    assets.extend(files.iter().map(|(_, d)| json!({"name": sha256_hex(d), "browser_download_url": format!("{base}/f/{}", sha256_hex(d))})));
     let feed = json!({"tag_name": "v99.1.0", "html_url": format!("{base}/release"), "body": "Delta release", "assets": assets}).to_string();
     std::thread::spawn(move || {
         for mut stream in listener.incoming().flatten().take(32) {
@@ -65,10 +52,10 @@ fn serve_delta_release(files: &'static [(&'static str, &'static [u8])], seen: Se
             let body: Vec<u8> = match path.as_str() {
                 "/feed.json" => feed.clone().into_bytes(),
                 "/pkg.zip" => pkg.clone(),
-                "/pkg.zip.sha256" => sha(&pkg).into_bytes(),
+                "/pkg.zip.sha256" => sha256_hex(&pkg).into_bytes(),
                 "/files.json" => manifest.clone().into_bytes(),
-                "/files.json.sha256" => sha(manifest.as_bytes()).into_bytes(),
-                p => p.strip_prefix("/f/").and_then(|h| files.iter().find(|(_, d)| sha(d) == h)).map(|(_, d)| d.to_vec()).unwrap_or_default(),
+                "/files.json.sha256" => sha256_hex(manifest.as_bytes()).into_bytes(),
+                p => p.strip_prefix("/f/").and_then(|h| files.iter().find(|(_, d)| sha256_hex(d) == h)).map(|(_, d)| d.to_vec()).unwrap_or_default(),
             };
             if let Ok(mut s) = seen.lock() {
                 s.push(path);

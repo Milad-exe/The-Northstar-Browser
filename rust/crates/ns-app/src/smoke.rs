@@ -206,21 +206,11 @@ fn shot(app: &App, w: u32, name: &str) {
 /// Serve a stand-in GitHub release (feed JSON, package, hash) on a local
 /// port; returns the feed URL.
 fn serve_update_feed() -> String {
-    use sha2::Digest;
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let base = format!("http://{}", listener.local_addr().unwrap());
-    let mut pkg = std::io::Cursor::new(Vec::new());
-    {
-        let mut z = zip::ZipWriter::new(&mut pkg);
-        for (name, data) in [("Northstar/northstar.exe", &b"new build"[..]), ("Northstar/resources/renderer/ui.txt", &b"ui"[..]), ("Northstar/locales/en-US.pak", &b"new locale"[..])] {
-            z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
-            z.write_all(data).unwrap();
-        }
-        z.finish().unwrap();
-    }
-    let pkg = pkg.into_inner();
-    let hash: String = sha2::Sha256::digest(&pkg).iter().map(|b| format!("{b:02x}")).collect();
+    let pkg = crate::codec::zip_of(&[("Northstar/northstar.exe", &b"new build"[..]), ("Northstar/resources/renderer/ui.txt", b"ui"), ("Northstar/locales/en-US.pak", b"new locale")]);
+    let hash = crate::codec::sha256_hex(&pkg);
     let asset = crate::features::update::ASSET;
     let feed = json!({"tag_name": "v99.0.0", "html_url": format!("{base}/release"), "body": "Smoke release", "assets": [
         {"name": asset, "browser_download_url": format!("{base}/pkg.zip")},

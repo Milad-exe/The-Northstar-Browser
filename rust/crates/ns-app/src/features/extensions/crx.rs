@@ -12,7 +12,8 @@
 
 use base64::Engine;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
+
+use crate::codec;
 
 /// What an archive proved about itself.
 #[derive(Debug, PartialEq)]
@@ -36,8 +37,7 @@ fn ap(hex: &str) -> String {
 
 /// Chrome's extension id: sha256 of the DER key, first 16 bytes, as a–p.
 pub fn id_from_public_key(der: &[u8]) -> String {
-    let h = Sha256::digest(der);
-    ap(&h[..16].iter().map(|b| format!("{b:02x}")).collect::<String>())
+    ap(&codec::hex(&codec::sha256(der)[..16]))
 }
 
 fn varint(buf: &[u8], pos: &mut usize) -> Result<u64, String> {
@@ -80,77 +80,6 @@ fn fields(buf: &[u8]) -> Result<Vec<(u64, &[u8])>, String> {
     Ok(out)
 }
 
-/// RSA (PKCS#1 v1.5) or ECDSA P-256 over SHA-256 — whichever the key is.
-fn verify_sha256(data: &[u8], der: &[u8], sig: &[u8]) -> bool {
-    use rsa::{pkcs8::DecodePublicKey, signature::Verifier};
-    if let Ok(k) = rsa::RsaPublicKey::from_public_key_der(der) {
-        let vk = rsa::pkcs1v15::VerifyingKey::<Sha256>::new(k);
-        return rsa::pkcs1v15::Signature::try_from(sig).map(|s| vk.verify(data, &s).is_ok()).unwrap_or(false);
-    }
-    if let Ok(vk) = p256::ecdsa::VerifyingKey::from_public_key_der(der) {
-        return p256::ecdsa::Signature::from_der(sig).map(|s| vk.verify(data, &s).is_ok()).unwrap_or(false);
-    }
-    false
-}
-
-fn verify_sha1_rsa(data: &[u8], der: &[u8], sig: &[u8]) -> bool {
-    use rsa::pkcs8::DecodePublicKey;
-    let Ok(k) = rsa::RsaPublicKey::from_public_key_der(der) else { return false };
-    let digest = sha1_digest(data);
-    k.verify(rsa::Pkcs1v15Sign::new_unprefixed(), &with_sha1_prefix(&digest), sig).is_ok()
-}
-
-/// SHA-1 for the legacy CRX2 format (small, self-contained).
-fn sha1_digest(data: &[u8]) -> [u8; 20] {
-    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
-    let mut msg = data.to_vec();
-    let bits = (data.len() as u64).wrapping_mul(8);
-    msg.push(0x80);
-    while msg.len() % 64 != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&bits.to_be_bytes());
-    for chunk in msg.chunks(64) {
-        let mut w = [0u32; 80];
-        for i in 0..16 {
-            w[i] = u32::from_be_bytes([chunk[4 * i], chunk[4 * i + 1], chunk[4 * i + 2], chunk[4 * i + 3]]);
-        }
-        for i in 16..80 {
-            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e] = h;
-        for (i, wi) in w.iter().enumerate() {
-            let (f, k) = match i {
-                0..=19 => ((b & c) | (!b & d), 0x5A827999),
-                20..=39 => (b ^ c ^ d, 0x6ED9EBA1),
-                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDC),
-                _ => (b ^ c ^ d, 0xCA62C1D6),
-            };
-            let t = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(*wi);
-            e = d;
-            d = c;
-            c = b.rotate_left(30);
-            b = a;
-            a = t;
-        }
-        for (x, y) in h.iter_mut().zip([a, b, c, d, e]) {
-            *x = x.wrapping_add(y);
-        }
-    }
-    let mut out = [0u8; 20];
-    for (i, v) in h.iter().enumerate() {
-        out[4 * i..4 * i + 4].copy_from_slice(&v.to_be_bytes());
-    }
-    out
-}
-
-/// The DigestInfo prefix for SHA-1 (PKCS#1 v1.5).
-fn with_sha1_prefix(digest: &[u8; 20]) -> Vec<u8> {
-    let mut v = vec![0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14];
-    v.extend_from_slice(digest);
-    v
-}
-
 fn u32le(buf: &[u8], at: usize) -> Result<usize, String> {
     buf.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize).ok_or_else(|| "truncated header".into())
 }
@@ -168,7 +97,7 @@ pub fn verify(buf: &[u8]) -> Result<Verdict, String> {
                 return Err("truncated CRX2 header".into());
             }
             let der = &buf[16..16 + key_len];
-            if !verify_sha1_rsa(&buf[zip_offset..], der, &buf[16 + key_len..zip_offset]) {
+            if !codec::verify_sha1_rsa(&buf[zip_offset..], der, &buf[16 + key_len..zip_offset]) {
                 return Err("the .crx signature does not match its contents".into());
             }
             Ok(Verdict::Signed { id: id_from_public_key(der), public_key: der.to_vec(), zip_offset })
@@ -214,7 +143,7 @@ pub fn verify(buf: &[u8]) -> Result<Verdict, String> {
             signed.extend_from_slice(&buf[zip_offset..]);
             let mut id_key = None;
             for (der, sig) in &proofs {
-                if !verify_sha256(&signed, der, sig) {
+                if !codec::verify_sha256(&signed, der, sig) {
                     return Err("the .crx signature does not match its contents".into());
                 }
                 if id_from_public_key(der) == crx_id {
@@ -251,10 +180,6 @@ pub fn reconcile_key(manifest: &mut Value, verdict: &Verdict) -> Result<bool, St
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use p256::{
-        ecdsa::{signature::Signer, Signature, SigningKey},
-        pkcs8::EncodePublicKey,
-    };
 
     fn pb_field(field: u64, bytes: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
@@ -276,17 +201,16 @@ pub mod tests {
     /// A CRX3 signed with a fresh P-256 key around `zip`; `tamper` flips a
     /// byte of the archive after signing. Returns (crx, id).
     pub fn make_crx(zip: &[u8], tamper: bool) -> (Vec<u8>, String) {
-        let sk = SigningKey::from_bytes(&[7u8; 32].into()).unwrap();
-        let der = p256::PublicKey::from(sk.verifying_key()).to_public_key_der().unwrap().as_bytes().to_vec();
-        let id_bytes: Vec<u8> = Sha256::digest(&der)[..16].to_vec();
+        let sk = codec::EcKey::from_seed(b"crx test");
+        let der = sk.public_key_der();
+        let id_bytes: Vec<u8> = codec::sha256(&der)[..16].to_vec();
         let id = id_from_public_key(&der);
         let sd = pb_field(1, &id_bytes);
         let mut signed = b"CRX3 SignedData\x00".to_vec();
         signed.extend_from_slice(&(sd.len() as u32).to_le_bytes());
         signed.extend_from_slice(&sd);
         signed.extend_from_slice(zip);
-        let sig: Signature = sk.sign(&signed);
-        let proof = [pb_field(1, &der), pb_field(2, sig.to_der().as_bytes())].concat();
+        let proof = [pb_field(1, &der), pb_field(2, &sk.sign(&signed))].concat();
         let header = [pb_field(3, &proof), pb_field(10000, &sd)].concat();
         let mut out = b"Cr24".to_vec();
         out.extend_from_slice(&3u32.to_le_bytes());
@@ -334,12 +258,5 @@ pub mod tests {
         assert!(!reconcile_key(&mut same, &v).unwrap());
         let mut other = serde_json::json!({"name": "x", "key": base64::engine::general_purpose::STANDARD.encode(b"someone else")});
         assert!(reconcile_key(&mut other, &v).is_err());
-    }
-
-    #[test]
-    fn sha1_matches_known_vectors() {
-        let hex = |d: [u8; 20]| d.iter().map(|b| format!("{b:02x}")).collect::<String>();
-        assert_eq!(hex(sha1_digest(b"abc")), "a9993e364706816aba3e25717850c26c9cd0d89d");
-        assert_eq!(hex(sha1_digest(b"")), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
     }
 }
