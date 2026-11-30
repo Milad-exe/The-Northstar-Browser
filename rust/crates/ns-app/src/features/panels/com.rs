@@ -34,23 +34,6 @@ thread_local! {
     static FINDING: RefCell<HashMap<u64, String>> = RefCell::new(HashMap::new());
 }
 
-/// The user's Downloads folder.
-pub fn downloads_dir() -> PathBuf {
-    #[cfg(windows)]
-    unsafe {
-        use windows::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, KNOWN_FOLDER_FLAG};
-        if let Ok(p) = SHGetKnownFolderPath(&FOLDERID_Downloads, KNOWN_FOLDER_FLAG(0), None) {
-            let s = p.to_string().unwrap_or_default();
-            windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as _));
-            if !s.is_empty() {
-                return PathBuf::from(s);
-            }
-        }
-    }
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
-    home.map(|h| PathBuf::from(h).join("Downloads")).unwrap_or_else(std::env::temp_dir)
-}
-
 // ── Tab hooks ────────────────────────────────────────────────────────────────
 
 /// Every view reports its requests through the engine; nothing to attach.
@@ -71,7 +54,7 @@ pub fn engine_download(d: &Value, p: &Proxy) {
     let url = d["url"].as_str().unwrap_or("").to_string();
     let total = d["total"].as_i64().unwrap_or(0);
     let name = d["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("download").to_string();
-    let dir = downloads_dir();
+    let dir = crate::platform::shell::downloads_dir();
     if PROMPT.with(|s| s.borrow_mut().remove(&(w, i))) {
         SAVE_AS.with(|m| m.borrow_mut().insert(id, (w, i, url, total)));
         send(p, "save-as", json!({"key": id, "w": w, "dir": dir, "name": name}));

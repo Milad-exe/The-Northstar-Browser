@@ -188,9 +188,8 @@ pub fn run(app: &mut App, target: &Target, w: u32, act: Act) {
             }
         }
         Act::Copy(text) => {
-            if let Err(e) = clipboard_win::set_clipboard_string(&text) {
-                log::warn!("library: copy link: {e}");
-            }
+            // It logs a failure itself.
+            crate::platform::clipboard::write_text(&text);
         }
         Act::Remove { id, refresh, close } => {
             app.state.store.bookmarks_for(&space).remove_by_id(&id);

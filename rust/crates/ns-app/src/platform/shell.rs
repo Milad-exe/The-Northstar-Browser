@@ -1,7 +1,8 @@
-//! Opening files and folders with the system, and what the system says about
-//! Northstar as a browser (the registry on Windows).
+//! The desktop shell: opening files and folders, the Downloads folder, the
+//! default-browser registry reads, and the app id the taskbar and toasts
+//! know the process by.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// A string value under HKEY_CURRENT_USER, `None` when missing.
 #[cfg(windows)]
@@ -81,3 +82,73 @@ pub fn show_in_folder(path: &Path) {
     }
 }
 
+
+/// The user's Downloads folder.
+pub fn downloads_dir() -> PathBuf {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, KNOWN_FOLDER_FLAG};
+        if let Ok(p) = SHGetKnownFolderPath(&FOLDERID_Downloads, KNOWN_FOLDER_FLAG(0), None) {
+            let s = p.to_string().unwrap_or_default();
+            windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as _));
+            if !s.is_empty() {
+                return PathBuf::from(s);
+            }
+        }
+    }
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
+    home.map(|h| PathBuf::from(h).join("Downloads")).unwrap_or_else(std::env::temp_dir)
+}
+
+/// Run the process under app id `id` (Windows' AppUserModelID: the taskbar
+/// groups its windows, and its toasts carry, the identity of the shortcut
+/// stamped with the same id). Elsewhere nothing to do.
+pub fn set_app_id(id: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows::{core::HSTRING, Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID};
+        // SAFETY: a plain call with an owned string.
+        unsafe { SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(id)) }.map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = id;
+        Ok(())
+    }
+}
+
+/// The app id the process runs under (None when unset or not on Windows).
+pub fn app_id() -> Option<String> {
+    #[cfg(windows)]
+    {
+        // SAFETY: the returned string is the caller's to free.
+        unsafe {
+            let p = windows::Win32::UI::Shell::GetCurrentProcessExplicitAppUserModelID().ok()?;
+            let s = p.to_string().ok();
+            windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as _));
+            s
+        }
+    }
+    #[cfg(not(windows))]
+    None
+}
+
+/// Name app id `id` for Windows (`HKCU\Software\Classes\AppUserModelId\<id>`:
+/// its display name and icon file), for a run without the installer's
+/// shortcut. The uninstaller removes the key (ns-setup win.rs).
+#[cfg(windows)]
+pub fn register_app_id(id: &str, display_name: &str, icon: &Path) {
+    use windows::{
+        core::HSTRING,
+        Win32::System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ},
+    };
+    let key = HSTRING::from(format!(r"Software\Classes\AppUserModelId\{id}"));
+    for (name, value) in [("DisplayName", display_name.to_string()), ("IconUri", icon.to_string_lossy().into_owned())] {
+        let wide: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: a NUL-terminated UTF-16 string, its length in bytes.
+        let r = unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &key, &HSTRING::from(name), REG_SZ.0, Some(wide.as_ptr() as *const _), (wide.len() * 2) as u32) };
+        if r.is_err() {
+            log::warn!("notify: registry {name}: {r:?}");
+        }
+    }
+}

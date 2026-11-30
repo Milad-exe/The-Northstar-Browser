@@ -18,3 +18,6 @@ pub mod clipboard;
 pub mod crashwatch;
 pub mod pointer;
 pub mod shell;
+pub mod system;
+#[cfg(windows)]
+pub mod toast;

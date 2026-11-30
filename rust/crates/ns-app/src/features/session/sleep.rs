@@ -30,26 +30,6 @@ pub fn idle_after(setting_minutes: u64, memory_load: Option<u32>) -> Duration {
     Duration::from_secs(mins * 60)
 }
 
-/// The share of physical memory in use (%), where the OS says.
-#[cfg(windows)]
-fn memory_load() -> Option<u32> {
-    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-    let mut m = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
-    // SAFETY: a sized out-structure.
-    match unsafe { GlobalMemoryStatusEx(&mut m) } {
-        Ok(()) => Some(m.dwMemoryLoad),
-        Err(e) => {
-            log::warn!("tab-sleep: memory status: {e}");
-            None
-        }
-    }
-}
-
-#[cfg(not(windows))]
-fn memory_load() -> Option<u32> {
-    None
-}
-
 fn is_web(url: &str) -> bool {
     let l = url.to_ascii_lowercase();
     l.starts_with("http:") || l.starts_with("https:")
@@ -175,7 +155,7 @@ pub fn scan(app: &mut App) {
         return;
     }
     let mins = app.state.get("tabSleepMinutes").as_f64().filter(|m| *m >= 1.0).map(|m| m as u64).unwrap_or(DEFAULT_MINUTES);
-    let load = memory_load();
+    let load = crate::platform::system::memory_load();
     let idle = idle_after(mins, load);
     if idle < Duration::from_secs(mins * 60) {
         log::info!("tab-sleep: memory {}% in use: idle tabs sleep after {} min", load.unwrap_or(0), idle.as_secs() / 60);

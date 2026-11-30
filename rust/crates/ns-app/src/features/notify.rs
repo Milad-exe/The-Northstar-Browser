@@ -330,7 +330,7 @@ fn present(app: &mut App, key: u64, t: &Toast) -> Result<(), String> {
         app.ext.notify.registered = true;
         toast::register(&app.state.data_dir.join("notifications"));
     }
-    let shown = toast::show(t, key, app.proxy.clone()).map_err(|e| e.to_string())?;
+    let shown = toast::show(t, key, app.proxy.clone())?;
     if let Some(n) = app.ext.notify.notes.iter_mut().find(|n| n.key == key) {
         n.shown = Some(shown);
     }
