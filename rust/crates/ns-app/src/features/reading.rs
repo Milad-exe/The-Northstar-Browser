@@ -173,7 +173,8 @@ pub fn open_glance(app: &mut App, w: u32, url: &str) {
 
 thread_local! {
     /// Bumped on every glance open and close, so a snapshot that arrives
-    /// after its glance has gone is dropped.
+    /// after its glance has gone is dropped. A thread-local: the snapshot's
+    /// DevTools callback has no app to read state from.
     static GLANCE_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 

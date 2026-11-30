@@ -3,8 +3,8 @@
 //!
 //! The engine reports each request as an event (view.rs turns it into a
 //! `UserEvent::Feature("panels", …)`); the functions here answer them. The
-//! state a later decision needs waits in thread-locals keyed by id, touched
-//! only on the UI thread.
+//! state a later decision needs waits in [`Com`] (the area's state), keyed
+//! by id.
 
 use std::{
     cell::RefCell,
@@ -27,11 +27,17 @@ fn send(p: &Proxy, kind: &str, data: Value) {
 
 thread_local! {
     /// Tabs whose next download is a "Save … as…": it asks where to save.
+    /// A thread-local, not in [`Com`], while the smoke run's main steps call
+    /// `panels::prompt_next_download(w, i)` without the app at hand.
     static PROMPT: RefCell<HashSet<(u32, u32)>> = RefCell::new(HashSet::new());
+}
+
+#[derive(Default)]
+pub struct Com {
     /// Downloads held while their Save dialog is open: id → (w, i, url, total).
-    static SAVE_AS: RefCell<HashMap<u64, (u32, u32, String, i64)>> = RefCell::new(HashMap::new());
+    save_as: HashMap<u64, (u32, u32, String, i64)>,
     /// The term each view is finding, for next / previous.
-    static FINDING: RefCell<HashMap<u64, String>> = RefCell::new(HashMap::new());
+    finding: HashMap<u64, String>,
 }
 
 /// The user's Downloads folder.
@@ -65,7 +71,7 @@ pub fn prompt_next(w: u32, i: u32) {
 
 /// The engine has a download (`engine-download`): ask where, or start it in
 /// the Downloads folder under a name not taken yet.
-pub fn engine_download(d: &Value, p: &Proxy) {
+pub fn engine_download(com: &mut Com, d: &Value, p: &Proxy) {
     let id = d["id"].as_u64().unwrap_or(0);
     let (w, i) = (d["w"].as_u64().unwrap_or(0) as u32, d["i"].as_u64().unwrap_or(0) as u32);
     let url = d["url"].as_str().unwrap_or("").to_string();
@@ -73,7 +79,7 @@ pub fn engine_download(d: &Value, p: &Proxy) {
     let name = d["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("download").to_string();
     let dir = downloads_dir();
     if PROMPT.with(|s| s.borrow_mut().remove(&(w, i))) {
-        SAVE_AS.with(|m| m.borrow_mut().insert(id, (w, i, url, total)));
+        com.save_as.insert(id, (w, i, url, total));
         send(p, "save-as", json!({"key": id, "w": w, "dir": dir, "name": name}));
         return;
     }
@@ -87,8 +93,8 @@ fn begin(id: u64, w: u32, i: u32, url: String, total: i64, path: PathBuf, p: &Pr
 }
 
 /// The Save dialog answered: start the held download there, or cancel it.
-pub fn save_as_answer(key: u64, chosen: Option<PathBuf>, p: &Proxy) {
-    let Some((w, i, url, total)) = SAVE_AS.with(|m| m.borrow_mut().remove(&key)) else { return };
+pub fn save_as_answer(com: &mut Com, key: u64, chosen: Option<PathBuf>, p: &Proxy) {
+    let Some((w, i, url, total)) = com.save_as.remove(&key) else { return };
     match chosen {
         Some(path) => begin(key, w, i, url, total, path, p),
         None => ns_engine::download_continue(key as u32, None),
@@ -123,23 +129,23 @@ pub fn find_native(_view: &WebView) -> bool {
     true
 }
 
-pub fn find_start(view: &WebView, term: &str) -> bool {
-    FINDING.with(|f| f.borrow_mut().insert(view.id().0, term.to_string()));
+pub fn find_start(com: &mut Com, view: &WebView, term: &str) -> bool {
+    com.finding.insert(view.id().0, term.to_string());
     view.find(term, true, false);
     true
 }
 
 /// next | previous | stop.
-pub fn find_step(view: &WebView, what: &str) {
+pub fn find_step(com: &mut Com, view: &WebView, what: &str) {
     match what {
         "next" | "previous" => {
-            let term = FINDING.with(|f| f.borrow().get(&view.id().0).cloned());
+            let term = com.finding.get(&view.id().0).cloned();
             if let Some(t) = term {
                 view.find(&t, what == "next", true);
             }
         }
         _ => {
-            FINDING.with(|f| f.borrow_mut().remove(&view.id().0));
+            com.finding.remove(&view.id().0);
             view.stop_finding();
         }
     }

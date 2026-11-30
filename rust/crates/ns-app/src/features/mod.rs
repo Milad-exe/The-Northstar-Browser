@@ -77,6 +77,7 @@ pub struct Ext {
     pub links: links::State,
     pub process: process::State,
     pub notify: notify::State,
+    pub dialogs: dialogs::State,
 }
 
 /// One feature area's hooks into the shell. Every hook defaults to doing

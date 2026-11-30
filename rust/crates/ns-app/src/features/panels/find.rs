@@ -61,7 +61,7 @@ pub fn close(app: &mut App, w: u32, refocus: bool) {
     };
     if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&f.tab)).and_then(|t| t.view.as_ref()) {
         if com::find_native(v) {
-            com::find_step(v, "stop");
+            com::find_step(&mut app.ext.panels.com, v, "stop");
         } else {
             let _ = v.evaluate_script("try{window.getSelection().removeAllRanges()}catch(e){}");
         }
@@ -114,13 +114,13 @@ fn search(app: &mut App, w: u32, what: &str, term: Option<String>) {
     if com::find_native(v) {
         match what {
             "search" if !term.is_empty() => {
-                com::find_start(v, &term);
+                com::find_start(&mut app.ext.panels.com, v, &term);
             }
             "search" | "clear" => {
-                com::find_step(v, "stop");
+                com::find_step(&mut app.ext.panels.com, v, "stop");
                 app.overlay_emit(w, "find", "find-matches-updated", vec![json!(0), json!(0)]);
             }
-            _ if !term.is_empty() => com::find_step(v, what),
+            _ if !term.is_empty() => com::find_step(&mut app.ext.panels.com, v, what),
             _ => {}
         }
         return;

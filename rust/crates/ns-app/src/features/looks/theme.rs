@@ -39,6 +39,8 @@ thread_local! {
     /// that applies it. A new view runs it before its page's own scripts
     /// (`App::build_view`): the document script is registered over DevTools
     /// only after the browser exists, too late for the first page it loads.
+    /// A thread-local: `build_view` runs with a window borrowed out of the
+    /// app, so it cannot take the app.
     static FIRST: RefCell<HashMap<u32, (Painted, String)>> = RefCell::new(HashMap::new());
 }
 

@@ -32,6 +32,7 @@ pub struct State {
     menu: HashMap<u32, ctx::Owner>,
     hover: HashMap<u32, popups::Hover>,
     thumbs: popups::Thumbs,
+    com: com::Com,
 }
 
 /// The next download from tab (w, i) asks where to save.
@@ -64,7 +65,7 @@ pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
 pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
     match ev {
         UserEvent::Feature("panels", kind, d) => match kind.as_str() {
-            "engine-download" => com::engine_download(d, &app.proxy),
+            "engine-download" => com::engine_download(&mut app.ext.panels.com, d, &app.proxy),
             "dl-start" | "dl-progress" | "dl-state" => downloads::on_feature(app, kind, d),
             "find-result" | "find-js" => find::on_feature(app, kind, d),
             "site-cookies" => siteinfo::on_cookies(app, d),
@@ -89,7 +90,7 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
                 // The smoke run cannot click a system dialog: it "chooses" a
                 // file in its own data folder.
                 let chosen = if app.smoke { Some(app.state.data_dir.join("saved-as.html")) } else { dlg.save_file() };
-                com::save_as_answer(d["key"].as_u64().unwrap_or(0), chosen, &app.proxy);
+                com::save_as_answer(&mut app.ext.panels.com, d["key"].as_u64().unwrap_or(0), chosen, &app.proxy);
             }
             other => log::debug!("panels: unknown event {other}"),
         },

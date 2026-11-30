@@ -7,7 +7,7 @@
 //! is the one on screen. After every event the card is matched to the active
 //! tab's oldest waiting dialog.
 
-use std::{cell::RefCell, collections::HashMap};
+use std::collections::HashMap;
 
 use serde_json::{json, Value};
 
@@ -34,17 +34,19 @@ struct Pending {
     data: Value,
 }
 
-thread_local! {
+#[derive(Default)]
+pub struct State {
     /// Waiting dialogs, oldest first.
-    static PENDING: RefCell<Vec<Pending>> = const { RefCell::new(Vec::new()) };
+    pending: Vec<Pending>,
     /// Per window: the dialog on screen and where.
-    static SHOWN: RefCell<HashMap<u32, (u64, Bounds)>> = RefCell::new(HashMap::new());
+    shown: HashMap<u32, (u64, Bounds)>,
 }
 
 /// The dialog on screen in window `w` (tests): its data.
-pub fn shown(w: u32) -> Option<Value> {
-    let id = SHOWN.with(|s| s.borrow().get(&w).map(|x| x.0))?;
-    PENDING.with(|p| p.borrow().iter().find(|d| d.id == id).map(|d| d.data.clone()))
+pub fn shown(app: &App, w: u32) -> Option<Value> {
+    let s = &app.ext.dialogs;
+    let id = s.shown.get(&w)?.0;
+    s.pending.iter().find(|d| d.id == id).map(|d| d.data.clone())
 }
 
 /// What the card says about who is asking: the page's host, or Northstar
@@ -73,12 +75,12 @@ pub fn on_event(app: &mut App, ev: &UserEvent) {
                 })
             };
             log::debug!("dialogs: {id} waits on tab {w}:{i} ({})", d["kind"]);
-            PENDING.with(|p| p.borrow_mut().push(Pending { w, i, id, auth, data }));
+            app.ext.dialogs.pending.push(Pending { w, i, id, auth, data });
         }
         "closed" => {
             let id = d["id"].as_u64().unwrap_or(0);
             log::debug!("dialogs: {id} went unanswered");
-            PENDING.with(|p| p.borrow_mut().retain(|x| x.id != id));
+            app.ext.dialogs.pending.retain(|x| x.id != id);
         }
         _ => {}
     }
@@ -115,14 +117,11 @@ fn signin_data(app: &mut App, w: u32, i: u32, d: &Value) -> Value {
 
 /// Answer the dialog shown in window `w`: `text` is a prompt's text or a
 /// sign-in's username, `password` a sign-in's password.
-fn answer(w: u32, ok: bool, text: Option<&str>, password: Option<&str>) {
-    let Some(id) = SHOWN.with(|s| s.borrow().get(&w).map(|x| x.0)) else { return };
-    let auth = PENDING.with(|p| {
-        let mut p = p.borrow_mut();
-        let auth = p.iter().any(|x| x.id == id && x.auth);
-        p.retain(|x| x.id != id);
-        auth
-    });
+fn answer(app: &mut App, w: u32, ok: bool, text: Option<&str>, password: Option<&str>) {
+    let s = &mut app.ext.dialogs;
+    let Some(id) = s.shown.get(&w).map(|x| x.0) else { return };
+    let auth = s.pending.iter().any(|x| x.id == id && x.auth);
+    s.pending.retain(|x| x.id != id);
     let answered = if auth {
         ns_engine::auth_answer(id, ok.then(|| (text.unwrap_or_default(), password.unwrap_or_default())))
     } else {
@@ -144,7 +143,7 @@ pub fn route(app: &mut App, call: &Call) -> Option<Reply> {
     let ok = call.args.first().and_then(Value::as_bool).unwrap_or(false);
     let text = call.args.get(1).and_then(Value::as_str);
     let password = call.args.get(2).and_then(Value::as_str);
-    answer(*w, ok, text, password);
+    answer(app, *w, ok, text, password);
     after_event(app);
     Some(Ok(Value::Null))
 }
@@ -153,24 +152,25 @@ pub fn route(app: &mut App, call: &Call) -> Option<Reply> {
 pub fn after_event(app: &mut App) {
     // Dialogs of tabs that are gone: the engine answered them as it closed
     // the page (ns_engine drop_dialogs, drop_auths).
-    PENDING.with(|p| p.borrow_mut().retain(|d| app.windows.get(&d.w).is_some_and(|x| x.tabs.contains_key(&d.i))));
+    let windows = &app.windows;
+    app.ext.dialogs.pending.retain(|d| windows.get(&d.w).is_some_and(|x| x.tabs.contains_key(&d.i)));
     let mut wins: Vec<u32> = app.windows.keys().copied().collect();
-    wins.extend(SHOWN.with(|s| s.borrow().keys().copied().collect::<Vec<_>>()));
+    wins.extend(app.ext.dialogs.shown.keys().copied());
     wins.sort_unstable();
     wins.dedup();
     for w in wins {
         let want = app.windows.get(&w).and_then(|win| {
             let a = win.active?;
-            let d = PENDING.with(|p| p.borrow().iter().find(|d| d.w == w && d.i == a).cloned())?;
+            let d = app.ext.dialogs.pending.iter().find(|d| d.w == w && d.i == a).cloned()?;
             let area = win.page_bounds();
             let width = W.min((area.w - 2.0 * SHELL_PAD).max(240.0));
             Some((d, Bounds { x: (area.x + (area.w - width) / 2.0).round(), y: (area.y + SHELL_PAD).round(), w: width, h: H.min(area.h - 2.0 * SHELL_PAD).max(120.0) }))
         });
-        let shown = SHOWN.with(|s| s.borrow().get(&w).copied());
+        let shown = app.ext.dialogs.shown.get(&w).copied();
         match (want, shown) {
             (None, None) => {}
             (None, Some(_)) => {
-                SHOWN.with(|s| s.borrow_mut().remove(&w));
+                app.ext.dialogs.shown.remove(&w);
                 if app.hide_overlay(w, OVERLAY) {
                     refocus(app, w);
                 }
@@ -189,7 +189,7 @@ pub fn after_event(app: &mut App) {
                         }
                     }
                 }
-                SHOWN.with(|s| s.borrow_mut().insert(w, (d.id, b)));
+                app.ext.dialogs.shown.insert(w, (d.id, b));
             }
         }
     }
