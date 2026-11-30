@@ -28,6 +28,7 @@ mod features;
 mod handlers;
 mod ipc;
 mod logging;
+mod net;
 mod netfilter;
 mod ops;
 mod os;

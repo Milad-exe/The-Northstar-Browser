@@ -526,9 +526,8 @@ fn start_store_install(app: &mut App, id: String) -> u64 {
 }
 
 fn install_from_store(url: &str, id: &str, into: &Path) -> Result<PathBuf, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(120))).build().into();
-    let mut res = agent.get(url).call().map_err(|e| format!("Could not reach the store: {e}"))?;
-    let bytes = res.body_mut().with_config().limit(256 * 1024 * 1024).read_to_vec().map_err(|e| format!("Download failed: {e}"))?;
+    let res = crate::net::get(url, std::time::Duration::from_secs(120)).send().map_err(|e| format!("Could not reach the store: {e}"))?;
+    let bytes = res.bytes(256 * 1024 * 1024).map_err(|e| format!("Download failed: {e}"))?;
     if bytes.len() < 16 {
         return Err("The store has no package for that id.".into());
     }

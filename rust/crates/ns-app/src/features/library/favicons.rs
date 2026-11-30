@@ -182,20 +182,19 @@ fn fetch_data_url(url: &str) -> String {
     if !is_http(url) {
         return String::new();
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(FETCH_TIMEOUT)).build().into();
-    let mut res = match agent.get(url).call() {
+    let res = match crate::net::get(url, FETCH_TIMEOUT).send() {
         Ok(r) => r,
         Err(e) => {
             log::debug!("favicon: {url}: {e}");
             return String::new();
         }
     };
-    if res.status().as_u16() != 200 {
+    if res.status() != 200 {
         return String::new();
     }
-    let ctype = res.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("image/x-icon").to_string();
+    let ctype = res.header("content-type").unwrap_or("image/x-icon").to_string();
     let cap = ns_store::favicons::FETCH_CAP as u64 + 1;
-    match res.body_mut().with_config().limit(cap).read_to_vec() {
+    match res.bytes(cap) {
         Ok(body) => ns_store::favicons::to_data_url(&ctype, &body),
         Err(e) => {
             log::debug!("favicon: {url}: {e}");

@@ -33,7 +33,6 @@
 
 use std::{
     fs,
-    io::Read,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -405,34 +404,16 @@ pub fn cleanup(dir: &Path) {
 
 // ── Checking and downloading (background thread) ────────────────────────────
 
-fn agent(timeout: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder().timeout_global(Some(timeout)).build().into()
-}
-
 fn feed_url() -> String {
     std::env::var("NORTHSTAR_UPDATE_FEED").unwrap_or_else(|_| format!("https://api.github.com/repos/{REPO}/releases/latest"))
 }
 
-fn get_bytes(url: &str, timeout: Duration, mut progress: impl FnMut(u64, u64)) -> Result<Vec<u8>, String> {
-    let mut res = agent(timeout)
-        .get(url)
+fn get_bytes(url: &str, timeout: Duration, progress: impl FnMut(u64, u64)) -> Result<Vec<u8>, String> {
+    crate::net::get(url, timeout)
         .header("Accept", "application/vnd.github+json, application/octet-stream")
-        .header("User-Agent", &format!("Northstar/{}", current()))
-        .call()
-        .map_err(|e| e.to_string())?;
-    let total = res.body().content_length().unwrap_or(0);
-    let mut reader = res.body_mut().with_config().limit(512 * 1024 * 1024).reader();
-    let mut out = Vec::new();
-    let mut chunk = vec![0u8; 64 * 1024];
-    loop {
-        let n = reader.read(&mut chunk).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
-        }
-        out.extend_from_slice(&chunk[..n]);
-        progress(out.len() as u64, total);
-    }
-    Ok(out)
+        .user_agent(format!("Northstar/{}", current()))
+        .send()?
+        .bytes_with_progress(512 * 1024 * 1024, progress)
 }
 
 fn send(proxy: &Proxy, kind: &str, d: Value) {
