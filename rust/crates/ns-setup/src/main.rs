@@ -4,7 +4,7 @@
 //! updater also downloads) is appended to this program by `package.ps1`,
 //! followed by a footer: its length and a magic tag. Running the result
 //! installs per user by default — no administrator prompt — into
-//! `%LOCALAPPDATA%\Programs\Northstar`, where the updater can later swap files
+//! `%LOCALAPPDATA%\Programs\Northstar Native`, where the updater can later swap files
 //! in place. Chosen on the first page (or `--all-users`), it installs for
 //! every user instead: into Program Files, with the Start menu shortcut and
 //! the registry entries machine-wide (HKLM). Only then are administrator

@@ -37,18 +37,22 @@ use crate::{
     Opts,
 };
 
-const APP: &str = "Northstar";
+/// The native build installs beside the Electron one (its folder, shortcut,
+/// uninstall entry and browser registration are "Northstar"), so it goes by
+/// its own name everywhere, as its profile folder and app id already do.
+/// One name to change once it replaces the Electron build.
+const APP: &str = "Northstar Native";
 const EXE: &str = "northstar.exe";
 const UNINSTALLER: &str = "uninstall.exe";
 /// The browser's registered names (Windows' default-apps list, URL and file
 /// handlers).
-const PROG_ID: &str = "NorthstarHTML";
+const PROG_ID: &str = "NorthstarNativeHTML";
 /// The taskbar identity the shortcut carries, so Windows groups the running
 /// browser under it. Must equal ns-app features/process.rs `APP_USER_MODEL_ID`
 /// (shipped build).
 pub const APP_USER_MODEL_ID: &str = "com.northstar.native";
-const CLIENT: &str = r"Software\Clients\StartMenuInternet\Northstar";
-const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Northstar";
+const CLIENT: &str = r"Software\Clients\StartMenuInternet\NorthstarNative";
+const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\NorthstarNative";
 const FILE_TYPES: &[&str] = &[".htm", ".html", ".shtml", ".xht", ".xhtml"];
 const URL_SCHEMES: &[&str] = &["http", "https"];
 
@@ -187,7 +191,7 @@ fn register(o: &Opts, dir: &Path) -> Result<(), String> {
     let open = format!("{} \"%1\"", quoted(&exe));
     let icon = format!("{},0", exe.display());
     let class = format!(r"Software\Classes\{PROG_ID}");
-    reg.strings(&class, &[("", "Northstar HTML Document"), ("FriendlyTypeName", "Northstar HTML Document")])?;
+    reg.strings(&class, &[("", "Northstar Native HTML Document"), ("FriendlyTypeName", "Northstar Native HTML Document")])?;
     reg.strings(&format!(r"{class}\DefaultIcon"), &[("", &icon)])?;
     reg.strings(&format!(r"{class}\shell\open\command"), &[("", &open)])?;
     reg.strings(CLIENT, &[("", APP)])?;
@@ -743,7 +747,7 @@ mod tests {
         let dir = install(&o, &setup, &mut |_, _| {}).unwrap();
         let acl = Command::new("icacls").arg(&dir).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
         assert!(acl.contains("APPLICATION PACKAGES"), "the sandbox may read the folder: {acl}");
-        assert!(base.join("Start").join("Northstar.lnk").is_file());
+        assert!(base.join("Start").join("Northstar Native.lnk").is_file());
         assert!(read_value(&root, UNINSTALL_KEY, "UninstallString").unwrap().ends_with("uninstall.exe\" --all-users"));
         assert!(read_value(&root, UNINSTALL_KEY, "QuietUninstallString").unwrap().ends_with("--all-users --silent"));
         // The browser names its id for notifications itself; that goes too.
@@ -794,8 +798,8 @@ mod tests {
         assert_eq!(seen, (5, 5), "progress reaches every byte");
         assert!(dir.join(EXE).is_file() && dir.join("resources").join("renderer").join("ui.txt").is_file());
         assert_eq!(fs::read(dir.join(UNINSTALLER)).unwrap(), b"PROGRAM");
-        assert!(base.join("Start").join("Northstar.lnk").is_file());
-        assert_eq!(shortcut_app_id(&base.join("Start").join("Northstar.lnk")), APP_USER_MODEL_ID);
+        assert!(base.join("Start").join("Northstar Native.lnk").is_file());
+        assert_eq!(shortcut_app_id(&base.join("Start").join("Northstar Native.lnk")), APP_USER_MODEL_ID);
         assert_eq!(read_value(&root, UNINSTALL_KEY, "DisplayName").as_deref(), Some(APP));
         assert_eq!(read_value(&root, &format!(r"{CLIENT}\Capabilities\URLAssociations"), "https").as_deref(), Some(PROG_ID));
         assert!(read_value(&root, &format!(r"Software\Classes\{PROG_ID}\shell\open\command"), "").unwrap().ends_with("\"%1\""));
@@ -806,11 +810,11 @@ mod tests {
         assert!(dir.join(EXE).is_file());
         // The desktop shortcut is the user's choice; a test keeps it in its folder.
         add_desktop_shortcut(&o, &dir).unwrap();
-        assert!(base.join("Start").join("Desktop").join("Northstar.lnk").is_file());
+        assert!(base.join("Start").join("Desktop").join("Northstar Native.lnk").is_file());
 
         uninstall(&o, false).unwrap();
-        assert!(!dir.exists() && !base.join("Start").join("Northstar.lnk").exists());
-        assert!(!base.join("Start").join("Desktop").join("Northstar.lnk").exists(), "the desktop shortcut goes too");
+        assert!(!dir.exists() && !base.join("Start").join("Northstar Native.lnk").exists());
+        assert!(!base.join("Start").join("Desktop").join("Northstar Native.lnk").exists(), "the desktop shortcut goes too");
         assert!(read_value(&root, UNINSTALL_KEY, "DisplayName").is_none());
         assert!(read_value(&root, r"Software\RegisteredApplications", APP).is_none());
 
