@@ -24,9 +24,14 @@
 //! with `chrome.action.onClicked` (`Runtime.queryObjects` over every
 //! function, kept where `hasListener` says so) and calls them with the
 //! active tab (`chrome.tabs.get`, else a tab-like object built here). There
-//! is no user gesture behind that call, and `activeTab` is not granted, so
-//! listeners that need either (`chrome.sidePanel.open`, scripting the page
-//! without host permission) fail as they would from a timer.
+//! is no user gesture behind that call, so for its duration (the listeners
+//! and what they go on to call, within a second) `chrome.sidePanel.open` and
+//! `chrome.action.openPopup`, which need one, are routed to the shell:
+//! the call is answered when Northstar's side panel or the action's popup
+//! has opened (or with why not). `activeTab` cannot be granted: Chromium
+//! grants it only from its own toolbar or shortcut, and neither CEF nor
+//! DevTools has a call for it, so scripting the page without host
+//! permission still fails.
 
 use std::collections::{HashMap, HashSet};
 
@@ -259,8 +264,9 @@ pub fn window_closing(app: &mut App, w: u32) {
 }
 
 /// Fire `chrome.action.onClicked` in extension `id` for window `w`'s
-/// active tab. Answers asynchronously; failures are logged.
-pub fn click(app: &mut App, w: u32, id: &str) {
+/// active tab, clicked at `anchor` (the button: an `openPopup` opens
+/// under it). Answers asynchronously; failures are logged.
+pub fn click(app: &mut App, w: u32, id: &str, anchor: &Value) {
     let Some(win) = app.windows.get(&w) else { return };
     let tab = win.active.and_then(|a| win.tabs.get(&a));
     // The active tab's own session: its browser context is the profile the
@@ -276,16 +282,27 @@ pub fn click(app: &mut App, w: u32, id: &str) {
         })
     });
     let data = data.unwrap_or(json!({"id": -1}));
-    let id = id.to_string();
+    let c = Click { v, w, id: id.to_string(), anchor: anchor.clone(), proxy: app.proxy.clone() };
     cdp_on(v, "Target.getTargetInfo", json!({}), move |r| {
         let ctx = r.as_ref().and_then(|r| r["targetInfo"]["browserContextId"].as_str()).map(str::to_string);
-        find_worker(v, id, ctx, data, 0);
+        find_worker(c, ctx, data, 0);
     });
 }
 
-/// Find extension `id`'s service worker (in context `ctx`), waking it on
+/// A click on its way to the extension's worker.
+struct Click {
+    /// The view whose session reaches the worker.
+    v: ViewId,
+    w: u32,
+    id: String,
+    anchor: Value,
+    proxy: crate::app::Proxy,
+}
+
+/// Find the extension's service worker (in context `ctx`), waking it on
 /// the first miss, then dispatch.
-fn find_worker(v: ViewId, id: String, ctx: Option<String>, tab: Value, tries: u32) {
+fn find_worker(c: Click, ctx: Option<String>, tab: Value, tries: u32) {
+    let (v, id) = (c.v, c.id.clone());
     cdp_on(v, "Target.getTargets", json!({}), move |r| {
         let prefix = format!("chrome-extension://{id}/");
         let list = r.and_then(|r| r["targetInfos"].as_array().cloned()).unwrap_or_default();
@@ -295,7 +312,7 @@ fn find_worker(v: ViewId, id: String, ctx: Option<String>, tab: Value, tries: u3
                 && ctx.as_deref().is_none_or(|c| t["browserContextId"].as_str() == Some(c))
         });
         if let Some(t) = worker {
-            dispatch(v, t["targetId"].as_str().unwrap_or("").to_string(), tab);
+            dispatch(c, t["targetId"].as_str().unwrap_or("").to_string(), tab);
             return;
         }
         if tries >= 20 {
@@ -311,55 +328,139 @@ fn find_worker(v: ViewId, id: String, ctx: Option<String>, tab: Value, tries: u3
                 });
             });
         }
-        ns_engine::post_delayed(150, move || find_worker(v, id, ctx, tab, tries + 1));
+        ns_engine::post_delayed(150, move || find_worker(c, ctx, tab, tries + 1));
     });
 }
 
 /// In the worker: call every `chrome.action.onClicked` listener with the
-/// tab (Chromium's own Tab for it when the extension can see it).
-const DISPATCH: &str = r#"function (tab) {
+/// tab (Chromium's own Tab for it when the extension can see it), with
+/// `sidePanel.open` and `action.openPopup` recorded instead of called (they
+/// would fail without a gesture) for as long as the listeners run and then
+/// until 150 ms pass with no new call, at most a second. Returns the listener count and those calls, each with the page
+/// it opens; `globalThis.__nsClick.done(errors)` answers them later.
+const DISPATCH: &str = r#"async function (tab) {
   const ev = chrome.action && chrome.action.onClicked;
-  if (!ev) return 0;
+  if (!ev) return { n: 0, calls: [] };
   const listeners = this.filter((f) => { try { return ev.hasListener(f); } catch (e) { return false; } });
-  const run = (t) => { for (const f of listeners) { try { f(t); } catch (e) { console.error(e); } } return listeners.length; };
-  return chrome.tabs && tab.id >= 0 ? chrome.tabs.get(tab.id).then(run, () => run(tab)) : run(tab);
+  const calls = [], waits = [], settle = [], restore = [];
+  const strip = (p) => (p || '').replace('chrome-extension://' + chrome.runtime.id + '/', '');
+  const wrap = (obj, name, api, page) => {
+    if (!obj || typeof obj[name] !== 'function') return;
+    const orig = obj[name];
+    obj[name] = function (...args) {
+      const cb = typeof args[args.length - 1] === 'function' ? args.pop() : null;
+      const i = calls.length;
+      calls.push({ api });
+      waits.push(Promise.resolve().then(() => page(args[0] || {})).then((p) => { calls[i].page = strip(p); }, (e) => { calls[i].error = String(e && e.message || e); }));
+      const p = new Promise((res, rej) => { settle[i] = [res, rej]; });
+      if (!cb) return p;
+      p.then(() => cb(), (e) => { console.error(e); cb(); });
+    };
+    restore.push(() => { obj[name] = orig; });
+  };
+  let t = tab;
+  if (chrome.tabs && tab.id >= 0) t = await chrome.tabs.get(tab.id).catch(() => tab);
+  wrap(chrome.sidePanel, 'open', 'sidePanel.open', () => chrome.sidePanel.getOptions({ tabId: t.id }).catch(() => chrome.sidePanel.getOptions({})).then((o) => (o.enabled === false ? '' : o.path)));
+  wrap(chrome.action, 'openPopup', 'action.openPopup', () => chrome.action.getPopup({ tabId: t.id }).catch(() => chrome.action.getPopup({})));
+  try {
+    const start = Date.now();
+    const ran = listeners.map((f) => { try { return f(t); } catch (e) { console.error(e); } });
+    await Promise.race([Promise.allSettled(ran), new Promise((r) => setTimeout(r, 1000))]);
+    // Then until nothing new for 150 ms (a call made after an await).
+    for (let seen = -1; seen !== calls.length && Date.now() - start < 1000; ) {
+      seen = calls.length;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    await Promise.all(waits);
+  } finally {
+    restore.forEach((f) => f());
+  }
+  globalThis.__nsClick = { done: (errors) => settle.forEach(([res, rej], i) => (errors[i] ? rej(new Error(errors[i])) : res())) };
+  return { n: listeners.length, calls };
 }"#;
 
-fn dispatch(v: ViewId, target: String, tab: Value) {
+fn dispatch(c: Click, target: String, tab: Value) {
+    let v = c.v;
     cdp_on(v, "Target.attachToTarget", json!({"targetId": target, "flatten": true}), move |r| {
         let Some(s) = r.as_ref().and_then(|r| r["sessionId"].as_str()).map(str::to_string) else {
             log::warn!("extensions: could not reach an extension's service worker");
             return;
         };
-        let detach = {
-            let s = s.clone();
-            move || cdp_on(v, "Target.detachFromTarget", json!({"sessionId": s}), |_| {})
-        };
         let s2 = s.clone();
         cdp_session(v, &s, "Runtime.evaluate", json!({"expression": "Function.prototype", "objectGroup": "ns-click"}), move |r| {
             let Some(proto) = r.as_ref().and_then(|r| r["result"]["objectId"].as_str()).map(str::to_string) else {
                 log::warn!("extensions: the worker did not answer");
-                detach();
+                end_session(v, &s2);
                 return;
             };
             let s3 = s2.clone();
             cdp_session(v, &s2, "Runtime.queryObjects", json!({"prototypeObjectId": proto, "objectGroup": "ns-click"}), move |r| {
                 let Some(all) = r.as_ref().and_then(|r| r["objects"]["objectId"].as_str()).map(str::to_string) else {
                     log::warn!("extensions: could not list the worker's functions");
-                    detach();
+                    end_session(v, &s3);
                     return;
                 };
                 let s4 = s3.clone();
                 let args = json!({"objectId": all, "functionDeclaration": DISPATCH, "arguments": [{"value": tab}], "returnByValue": true, "awaitPromise": true});
                 cdp_session(v, &s3, "Runtime.callFunctionOn", args, move |r| {
-                    match r.as_ref().map(|r| &r["result"]["value"]) {
-                        Some(Value::Number(n)) => log::info!("extensions: action click sent to {n} listener(s)"),
-                        other => log::warn!("extensions: action click not delivered: {other:?}"),
+                    let out = r.as_ref().map(|r| r["result"]["value"].clone()).unwrap_or_default();
+                    match out["n"].as_u64() {
+                        Some(n) => log::info!("extensions: action click sent to {n} listener(s)"),
+                        None => log::warn!("extensions: action click not delivered: {r:?}"),
                     }
-                    cdp_session(v, &s4, "Runtime.releaseObjectGroup", json!({"objectGroup": "ns-click"}), move |_| detach());
+                    let d = json!({"view": v.0, "session": s4, "w": c.w, "id": c.id, "anchor": c.anchor, "calls": out["calls"]});
+                    post(&c.proxy, UserEvent::Feature(AREA, "click-calls".into(), d));
                 });
             });
         });
+    });
+}
+
+/// Let a worker go: drop the click's objects and detach.
+fn end_session(v: ViewId, s: &str) {
+    let s = s.to_string();
+    cdp_session(v, &s.clone(), "Runtime.releaseObjectGroup", json!({"objectGroup": "ns-click"}), move |_| {
+        cdp_on(v, "Target.detachFromTarget", json!({"sessionId": s}), |_| {});
+    });
+}
+
+/// What a click's listeners asked for that needs a gesture: open it, answer
+/// each call (an error text, or null), and let the worker go.
+pub fn click_calls(app: &mut App, d: &Value) {
+    let (v, s) = (ViewId(d["view"].as_u64().unwrap_or(0) as _), d["session"].as_str().unwrap_or("").to_string());
+    let (w, id) = (d["w"].as_u64().unwrap_or(0) as u32, d["id"].as_str().unwrap_or(""));
+    let mut errors = Vec::new();
+    for c in d["calls"].as_array().into_iter().flatten() {
+        let page = c["page"].as_str().filter(|p| !p.is_empty());
+        let r = match (c["api"].as_str(), c["error"].as_str()) {
+            (_, Some(e)) => Err(e.to_string()),
+            (Some("sidePanel.open"), _) => match page {
+                Some(p) => crate::features::layout::side_panel::open_page(app, w, id, Some(p)),
+                None => Err("No active side panel for this tab.".to_string()),
+            },
+            (Some("action.openPopup"), _) => match page {
+                Some(p) if super::toolbar::open_page(app, w, id, p, &d["anchor"]) => Ok(()),
+                Some(_) => Err("Could not open the popup.".to_string()),
+                None => Err("Extension does not have a popup on the active tab.".to_string()),
+            },
+            (other, _) => Err(format!("unknown call {other:?}")),
+        };
+        match &r {
+            Ok(()) => log::info!("extensions: {id}'s click opened its {}", c["api"]),
+            Err(e) => log::warn!("extensions: {id}'s click could not {}: {e}", c["api"]),
+        }
+        errors.push(r.err().map(Value::from).unwrap_or(Value::Null));
+    }
+    if errors.is_empty() {
+        end_session(v, &s);
+        return;
+    }
+    let expr = format!("globalThis.__nsClick && globalThis.__nsClick.done({})", Value::Array(errors));
+    cdp_session(v, &s.clone(), "Runtime.evaluate", json!({"expression": expr}), move |r| {
+        if r.is_none() {
+            log::warn!("extensions: could not answer an extension's calls");
+        }
+        end_session(v, &s);
     });
 }
 

@@ -23,6 +23,8 @@ const PUBLIC: &[&str] = &[
     "extensions-close-action-popup", "extensions-popup-size", "cosmetic-filter-state",
     // An extension's action state, read in its hidden page (features/extensions/live.rs).
     "extensions-live-state", "extensions-gone", "ext:devtools.tabIdSync",
+    // Our helper extension's hidden page answering (features/extensions/helper.rs).
+    "extensions-helper",
     // The store's own buttons; store.rs answers only a tab showing the store.
     "webstore:version", "webstore:status", "webstore:begin-install", "webstore:get-all", "webstore:set-enabled", "webstore:uninstall",
     // A web page's notifications (features/notify.rs checks the site's decision).

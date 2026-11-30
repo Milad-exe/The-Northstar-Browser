@@ -4,8 +4,8 @@
 //! its pin, and an action's popup — the extension's own page, opened on the
 //! active tab's profile (where the extension runs) under its button.
 //!
-//! An action without a popup would fire `chrome.action.onClicked`, which the
-//! engine gives no way to send; that click is logged and does nothing.
+//! An action without a popup fires `chrome.action.onClicked`, sent over
+//! DevTools (flows.rs).
 //! Badges, titles and popups set at run time come from live.rs.
 
 use std::{fs, path::Path};
@@ -139,9 +139,15 @@ fn open_popup(app: &mut App, w: u32, id: &str, anchor: &Value) -> bool {
     };
     let live = super::live::state_for(app, w, id).and_then(|l| live_popup(&l, id));
     let Some(page) = live.unwrap_or_else(|| action_of(&path, &name).popup) else {
-        super::flows::click(app, w, id);
+        super::flows::click(app, w, id, anchor);
         return false;
     };
+    open_page(app, w, id, &page, anchor)
+}
+
+/// Open extension `id`'s popup page `page` under `anchor` (the button).
+pub fn open_page(app: &mut App, w: u32, id: &str, page: &str, anchor: &Value) -> bool {
+    close_popup(app, w);
     let url = format!("chrome-extension://{id}/{page}");
     let Some(win) = app.windows.get(&w) else { return false };
     if win.private {
@@ -303,6 +309,7 @@ pub fn route(app: &mut App, call: &Call) -> Option<Reply> {
         "extensions-close-action-popup" => json!(close_popup(app, w)),
         "extensions-live-state" => json!(super::live::report(app, call)),
         "extensions-gone" => json!(super::live::gone(app, call)),
+        "extensions-helper" => json!(super::helper::report(app, call)),
         "extensions-popup-size" if matches!(&call.from, ViewKey::Overlay(_, n) if n == POPUP) => {
             fit_popup(app, w, call.arg(0));
             Value::Null
@@ -327,6 +334,7 @@ pub fn route(app: &mut App, call: &Call) -> Option<Reply> {
 pub fn on_event(app: &mut App, ev: &UserEvent) {
     match ev {
         UserEvent::LoadFinished(ViewKey::Overlay(_, n), _) if n.starts_with(super::live::PREFIX) || n.starts_with(super::live::GONE) => super::live::loaded(app, n),
+        UserEvent::LoadFinished(ViewKey::Overlay(_, n), _) if n.starts_with(super::helper::PREFIX) => super::helper::loaded(app, n),
         UserEvent::LoadFinished(ViewKey::Overlay(w, n), _) if n == POPUP => {
             if let Some(o) = app.windows.get(w).and_then(|x| x.overlays.get(POPUP)) {
                 if let Err(e) = o.view.evaluate_script(SETUP) {

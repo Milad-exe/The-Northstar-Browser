@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "Northstar",
+  "version": "1.0",
+  "description": "Built into Northstar: switches extensions on and off, and clears the cache by time range.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvZg5zzwwhVYwZ9zlefNAc5+HXwrGAsJ4o7XxLCU6c+SROT0lK/4UPiE/8VlLyfL2X4P/6KD45C8KzuvbLX/s752cCyMlFTyxT2bIH7+5E08WXL5JG2WmyaqyLEzUHfRcI6odgsvsKKBV0VbJ/wokUxFAO1IOovBmQDiT0lgUNCtqI2F6lU3F3ZXRGuYC09wSUnpZXUezD1bC3/vYZ337bwig9ZuxfrQu/vMAeAg0kY7SdxRVsfBNOXJN4pmXGMgdxHMrgGA1WFhavqPhulNKkENOQSyGQc02qxlO6x6TAiAHA2kfM3f9dXADnTC0gSGFyvimClO/2px3A2omoI/RRQIDAQAB",
+  "permissions": ["management", "browsingData"],
+  "background": { "service_worker": "bg.js" }
+}

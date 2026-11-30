@@ -2,8 +2,8 @@
 //!
 //! The engine runs Chrome extensions — content scripts, request blocking,
 //! background workers — loaded at startup from the registry (com.rs), so an
-//! install or a switch applies on the next launch; a removal also goes at
-//! once (live.rs `uninstall`). The toolbar (toolbar.rs, live.rs) hosts
+//! install applies on the next launch; a switch goes at once through our
+//! helper extension (helper.rs), and a removal too (live.rs `uninstall`). The toolbar (toolbar.rs, live.rs) hosts
 //! their actions and popups, side panels sit beside the page
 //! (layout/side_panel.rs), and Settings › Extensions or the store's own
 //! button (store.rs) add, remove and switch them. Content scripts cannot match `northstar://`, so no
@@ -21,6 +21,7 @@
 pub mod crx;
 mod com;
 mod flows;
+pub mod helper;
 pub mod live;
 mod store;
 mod toolbar;
@@ -29,6 +30,7 @@ pub use toolbar::{after_event, POPUP};
 pub use store::PAGE_SCRIPT as STORE_SCRIPT;
 
 pub use com::startup_switches;
+pub use helper::install as install_helper;
 pub use com::unpacked_id as unpacked_id_pub;
 
 use std::{
@@ -82,8 +84,11 @@ pub struct State {
     /// Web profiles brought in line with the registry this run.
     synced: HashSet<String>,
     cleaned: bool,
-    /// Folders the engine loaded at startup (the registry's enabled entries then).
+    /// Folders the engine loaded at startup (the registry's entries then;
+    /// only the enabled ones without the helper).
     loaded: HashSet<String>,
+    /// Our helper extension's hidden pages (helper.rs).
+    pub helper: helper::Helper,
     /// A chrome has asked for the toolbar: keep the live views running.
     toolbar_seen: bool,
     live: live::Views,
@@ -105,7 +110,9 @@ fn owned_dir(app: &App) -> PathBuf {
 fn reg(app: &mut App) -> &mut Vec<Ext> {
     if app.ext.extensions.reg.is_none() {
         let list: Vec<Ext> = fs::read_to_string(reg_file(app)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        app.ext.extensions.loaded = list.iter().filter(|e| e.enabled).map(|e| e.path.clone()).collect();
+        let helper = helper::dir(&app.state.data_dir).join("manifest.json").is_file();
+        app.ext.extensions.helper.loaded = helper;
+        app.ext.extensions.loaded = list.iter().filter(|e| e.enabled || helper).map(|e| e.path.clone()).collect();
         app.ext.extensions.reg = Some(list);
     }
     app.ext.extensions.reg.as_mut().unwrap()
@@ -129,6 +136,7 @@ fn save(app: &mut App) {
         log::error!("extensions: save removals: {e}");
     }
     let list = reg(app).clone();
+    helper::write_state(&app.state.data_dir, &list);
     let file = reg_file(app);
     match serde_json::to_vec_pretty(&list) {
         Ok(b) => {
@@ -353,6 +361,11 @@ fn list_rows(app: &mut App) -> Value {
     json!(rows)
 }
 
+/// An installed extension's name (empty when it is not in the registry).
+pub fn name_of(app: &App, id: &str) -> String {
+    app.ext.extensions.reg.iter().flatten().find(|e| e.id.as_deref() == Some(id)).map(|e| e.name.clone()).unwrap_or_default()
+}
+
 fn find_idx(app: &mut App, id: &str) -> Option<usize> {
     reg(app).iter().position(|e| e.id.as_deref() == Some(id) || e.path == id)
 }
@@ -366,12 +379,14 @@ fn remove(app: &mut App, id: &str) -> bool {
             gone.push(id.clone());
         }
     }
-    // One the engine is running goes now; one added this run was never loaded.
-    let live = e.enabled && app.ext.extensions.loaded.contains(&e.path);
-    if let (true, Some(id)) = (live, &e.id) {
+    // One the engine is running goes now; one switched off stays off until
+    // it is no longer loaded, at the next start; one added this run was
+    // never loaded.
+    let running = app.ext.extensions.loaded.contains(&e.path);
+    if let (true, Some(id)) = (running && e.enabled, &e.id) {
         live::uninstall(app, id);
     }
-    changed(app, !live);
+    changed(app, !running);
     if e.owned {
         // The engine may still hold files a moment; leftovers go at next start.
         let _ = fs::remove_dir_all(&e.path);
@@ -379,10 +394,15 @@ fn remove(app: &mut App, id: &str) -> bool {
     true
 }
 
+/// Switch an extension: at once when the engine loaded it (the helper's
+/// `chrome.management.setEnabled`), else from the next start.
 fn set_enabled(app: &mut App, id: &str, on: bool) -> bool {
     let Some(n) = find_idx(app, id) else { return false };
     reg(app)[n].enabled = on;
-    changed(app, true);
+    let e = reg(app)[n].clone();
+    let ext_id = e.id.clone().unwrap_or_else(|| com::unpacked_id(&e.path));
+    let now = app.ext.extensions.loaded.contains(&e.path) && helper::set_enabled(app, &ext_id, on);
+    changed(app, !now);
     true
 }
 
@@ -553,6 +573,7 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
             }
         }
         "targets" => flows::targets(app, d),
+        "click-calls" => flows::click_calls(app, d),
         "auth-redirect" => flows::redirected(app, d),
         "add-failed" => log::warn!("extensions: the engine refused {}: {}", d["path"], d["error"]),
         other => log::debug!("extensions: unknown event {other}"),
@@ -560,6 +581,8 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
 }
 
 pub fn on_tick(app: &mut App) {
+    reg(app);
+    helper::on_tick(app);
     live::on_tick(app);
     flows::on_tick(app);
 }

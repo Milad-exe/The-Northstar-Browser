@@ -178,18 +178,28 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             }
             if let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&p)).and_then(|t| t.view.as_ref()) {
                 let v = v.id();
-                crate::view::cdp_on(v, "ServiceWorker.enable", json!({}), move |_| {
+                // Once the click has let the worker go (it holds the worker
+                // until the listener's calls are answered).
+                ns_engine::post_delayed(1500, move || crate::view::cdp_on(v, "ServiceWorker.enable", json!({}), move |_| {
                     crate::view::cdp_on(v, "ServiceWorker.stopAllWorkers", json!({}), move |_| {
                         ns_engine::post_delayed(1000, move || {
-                            crate::view::cdp_on(v, "Target.getTargets", json!({}), move |r| {
-                                let prefix = format!("chrome-extension://{id}/");
-                                let list = r.and_then(|r| r["targetInfos"].as_array().cloned()).unwrap_or_default();
-                                let up = list.iter().any(|t| t["type"] == "service_worker" && t["url"].as_str().is_some_and(|u| u.starts_with(&prefix)));
-                                RUN.with(|r| r.borrow_mut().asleep = Some(!up));
+                            // In this tab's profile (another profile in use runs its own copy).
+                            crate::view::cdp_on(v, "Target.getTargetInfo", json!({}), move |me| {
+                                let ctx = me.and_then(|m| m["targetInfo"]["browserContextId"].as_str().map(str::to_string));
+                                crate::view::cdp_on(v, "Target.getTargets", json!({}), move |r| {
+                                    let prefix = format!("chrome-extension://{id}/");
+                                    let list = r.and_then(|r| r["targetInfos"].as_array().cloned()).unwrap_or_default();
+                                    let up = list.iter().any(|t| {
+                                        t["type"] == "service_worker"
+                                            && t["url"].as_str().is_some_and(|u| u.starts_with(&prefix))
+                                            && ctx.as_deref().is_none_or(|c| t["browserContextId"].as_str() == Some(c))
+                                    });
+                                    RUN.with(|r| r.borrow_mut().asleep = Some(!up));
+                                });
                             });
                         });
                     });
-                });
+                }));
             }
             wait_for(app, smoke, 928, 10_000, move |app, _| RUN.with(|r| r.borrow().asleep.is_some()) && title(app, w) == "Clicks");
         }

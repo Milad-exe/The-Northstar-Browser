@@ -203,7 +203,7 @@ fn report(smoke: &mut Smoke, checks: Option<Checks>) {
 
 pub fn step(app: &mut App, _target: &Target, smoke: &mut Smoke, n: usize) -> Option<i32> {
     let w = *app.windows.keys().next()?;
-    let next = super::real_input::FIRST;
+    let next = super::ext_live::FIRST;
     let i = TAB.with(Cell::get);
     match n {
         950 => {

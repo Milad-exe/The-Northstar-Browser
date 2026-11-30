@@ -21,6 +21,7 @@ mod easy;
 mod engine;
 mod ext;
 mod extflows;
+mod ext_live;
 mod gaps;
 mod pages;
 mod osr;
@@ -308,9 +309,12 @@ pub fn seed_profile(data_dir: &std::path::Path) {
     let _ = std::fs::write(ext.join("panel2.html"), "<!doctype html><title>Seed panel two</title><body>Set at run time</body>");
     let _ = std::fs::write(ext.join("panel.html"), "<!doctype html><title>Seed panel</title><body style=\"font: 14px sans-serif; padding: 12px\">Smoke seed side panel</body>");
     let clicks = extflows::seed(data_dir);
+    let (gestures, off) = ext_live::seed(data_dir);
     let reg = json!([
         {"id": null, "name": "Smoke Seed", "version": "1.0", "description": "", "path": ext.to_string_lossy(), "enabled": true},
         {"id": null, "name": "Smoke Clicks", "version": "1.0", "description": "", "path": clicks.to_string_lossy(), "enabled": true},
+        {"id": null, "name": "Smoke Gestures", "version": "1.0", "description": "", "path": gestures.to_string_lossy(), "enabled": true},
+        {"id": null, "name": "Smoke Off", "version": "1.0", "description": "", "path": off.to_string_lossy(), "enabled": false},
     ]);
     let _ = std::fs::write(data_dir.join("extensions.json"), serde_json::to_vec_pretty(&reg).unwrap_or_default());
 }
@@ -1078,6 +1082,7 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
         n @ osr_input::FIRST..=osr_input::LAST => return osr_input::step(app, target, smoke, n),
         n @ extflows::FIRST..=extflows::LAST => return extflows::step(app, target, smoke, n),
         n @ uia::FIRST..=uia::LAST => return uia::step(app, target, smoke, n),
+        n @ ext_live::FIRST..=ext_live::LAST => return ext_live::step(app, target, smoke, n),
         n @ real_input::FIRST..=real_input::LAST => return real_input::step(app, target, smoke, n),
         n if n >= safety::FIRST => return safety::step(app, target, smoke, n),
         _ => return Some(1),

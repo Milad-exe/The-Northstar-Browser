@@ -97,7 +97,7 @@ fn key_of(profile: &Option<String>, id: &str) -> String {
 }
 
 /// The profile a tab's extensions run in.
-pub(super) fn profile_of(app: &App, t: &crate::window::Tab) -> Option<String> {
+pub fn profile_of(app: &App, t: &crate::window::Tab) -> Option<String> {
     t.profile.clone().or_else(|| app.space_profile.as_ref().and_then(|f| f(&t.workspace)))
 }
 
@@ -139,6 +139,8 @@ pub fn on_tick(app: &mut App) {
         .filter(|e| e.enabled && loaded.contains(&e.path) && action_of(&e.path, &e.name).present)
         .filter_map(|e| e.id.clone())
         .collect();
+    // One being switched on has no pages until the switch lands.
+    let exts: Vec<String> = exts.into_iter().filter(|id| !app.ext.extensions.helper.switching.contains(id)).collect();
     let mut profiles: Vec<Option<String>> = tabs.iter().map(|t| t.2.clone()).collect();
     profiles.sort();
     profiles.dedup();
@@ -178,11 +180,9 @@ pub fn on_tick(app: &mut App) {
     }
 }
 
-/// Take extension `id` out of the running engine now, in every profile in
-/// use: `chrome.management.uninstallSelf`, which any extension may call,
-/// run in a page of its own (its live view's, when it has one). (Installing or switching one on or off has no
-/// such call: those wait for the next start.)
-pub fn uninstall(app: &mut App, id: &str) {
+/// The profiles whose extensions run in a normal window's tabs (our own
+/// pages count for their space's).
+pub(super) fn profiles_in_use(app: &App) -> Vec<Option<String>> {
     let mut profiles: Vec<Option<String>> = Vec::new();
     for win in app.windows.values().filter(|x| !x.private) {
         for t in win.tabs.values().filter(|t| !t.private) {
@@ -192,6 +192,14 @@ pub fn uninstall(app: &mut App, id: &str) {
             }
         }
     }
+    profiles
+}
+
+/// Take extension `id` out of the running engine now, in every profile in
+/// use: `chrome.management.uninstallSelf`, which any extension may call,
+/// run in a page of its own (its live view's, when it has one).
+pub fn uninstall(app: &mut App, id: &str) {
+    let profiles = profiles_in_use(app);
     let Some((&w, win)) = app.windows.iter().next() else { return };
     for p in profiles {
         // Its live view, when it has one, is already a page of its own.
