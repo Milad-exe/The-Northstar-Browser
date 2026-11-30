@@ -28,7 +28,10 @@
     "test:unit": "node tests/unit.js",
     "test:e2e": "node tests/e2e.js",
     "test:e2e:quick": "node tests/e2e.js --quick",
-    "release": "node scripts/dist.js --publish"
+    "release": "node scripts/dist.js --publish",
+    "native:start": "node rust/native.js start",
+    "native:dist": "node rust/native.js dist",
+    "native:test": "node rust/native.js test"
   },
   "build": {
     "appId": "com.northstar.browser",

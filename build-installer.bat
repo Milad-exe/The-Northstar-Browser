@@ -1,0 +1,32 @@
+@echo off
+rem Build the native Northstar installer on Windows: double-click this file,
+rem or run it from a terminal. Same as `npm run native:dist`.
+rem
+rem Needs: Rust (https://rustup.rs) and Visual Studio Build Tools with the
+rem "Desktop development with C++" workload (it brings CMake and Ninja).
+rem The first build downloads CEF (~600 MB) once into %LOCALAPPDATA%\cef-dist.
+rem Result: rust\dist\Northstar-Setup-x64.exe (plus the portable zip).
+setlocal
+cd /d "%~dp0"
+
+where cargo >nul 2>nul
+if errorlevel 1 if not exist "%USERPROFILE%\.cargo\bin\cargo.exe" (
+    echo Rust is not installed. Get it from https://rustup.rs, then run this again.
+    goto :end
+)
+
+echo Building the Northstar installer. The first build takes a while.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0rust\package.ps1"
+if errorlevel 1 (
+    echo.
+    echo The build failed: see the messages above.
+    goto :end
+)
+
+echo.
+echo Done: %~dp0rust\dist\Northstar-Setup-x64.exe
+
+:end
+rem Keep the window open when the file was double-clicked.
+echo %cmdcmdline% | find /i "%~nx0" >nul && pause
+endlocal
