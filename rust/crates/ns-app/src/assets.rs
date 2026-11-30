@@ -92,13 +92,20 @@ fn percent_decode(s: &str) -> String {
 const PURIFY: &[u8] = include_bytes!("../assets/vendor/purify.min.js");
 
 /// Pages that belong to the native shell rather than renderer/: the glance
-/// backdrop, and the article the smoke run reads.
+/// backdrop and the page dialog.
 const BUILT_IN: &[(&str, &[u8])] = &[
     ("__ns/glance-backdrop.html", include_bytes!("../assets/glance-backdrop.html")),
     ("__ns/js-dialog.html", include_bytes!("../assets/js-dialog.html")),
+];
+
+/// The pages the smoke run reads (development builds only).
+#[cfg(feature = "dev")]
+const FIXTURES: &[(&str, &[u8])] = &[
     ("__ns/fixtures/article.html", include_bytes!("../assets/fixtures/article.html")),
     ("__ns/fixtures/media.html", include_bytes!("../assets/fixtures/media.html")),
 ];
+#[cfg(not(feature = "dev"))]
+const FIXTURES: &[(&str, &[u8])] = &[];
 
 /// A page whose CSP sets `default-src` (and no `connect-src`) would block the
 /// bridge's `fetch` to the IPC host; let that one origin through.
@@ -122,7 +129,7 @@ pub fn serve(rel: &str) -> Option<(String, Vec<u8>)> {
     if rel == "node_modules/dompurify/dist/purify.min.js" {
         return Some((mime(rel).into(), PURIFY.to_vec()));
     }
-    if let Some((_, bytes)) = BUILT_IN.iter().find(|(p, _)| rel == *p) {
+    if let Some((_, bytes)) = BUILT_IN.iter().chain(FIXTURES).find(|(p, _)| rel == *p) {
         let html = rel.ends_with(".html").then(|| allow_ipc(&String::from_utf8_lossy(bytes))).flatten();
         return Some((mime(rel).into(), html.map(String::into_bytes).unwrap_or_else(|| bytes.to_vec())));
     }

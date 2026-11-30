@@ -15,6 +15,8 @@
 //! corner radius, Linux with an X11 child and a shape mask.
 
 use cef::*;
+// Some of these serve only the smoke run's hooks (the `dev` feature).
+#[cfg_attr(not(feature = "dev"), allow(unused_imports))]
 use windows::Win32::{
     Foundation::{HWND, RECT},
     Graphics::Gdi::{CreateRectRgn, CreateRoundRectRgn, DeleteObject, GetWindowRgn, PtInRegion, SetWindowRgn},
@@ -180,6 +182,7 @@ pub(crate) fn do_close(b: &Browser) -> bool {
 
 /// Whether a page window is clipped to a rounded shape: its very corner is
 /// outside its region and its middle inside.
+#[cfg(feature = "dev")]
 pub(crate) fn is_rounded(child: usize) -> bool {
     let mut r = RECT::default();
     // SAFETY: a window handle; the region made here is freed here.

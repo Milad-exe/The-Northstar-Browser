@@ -280,6 +280,7 @@ impl WebView {
     }
 
     /// Whether the view is loading a page now.
+    #[cfg(feature = "dev")]
     pub fn is_loading(&self) -> bool {
         LOADING.with(|l| l.borrow().contains(&self.id))
     }
@@ -311,6 +312,7 @@ impl WebView {
         ne::dev_tools(self.id);
     }
 
+    #[cfg(feature = "dev")]
     pub fn close_devtools(&self) {
         ne::close_dev_tools(self.id);
     }

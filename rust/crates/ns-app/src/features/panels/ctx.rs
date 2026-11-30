@@ -294,7 +294,7 @@ fn frame_ready(app: &mut App, w: u32, b64: &str, save: bool) {
         return;
     }
     // The smoke run cannot click a system dialog: it "chooses" a file in its own data folder.
-    let path = if app.smoke {
+    let path = if app.smoke() {
         Some(app.state.data_dir.join("video-frame.png"))
     } else {
         let mut dlg = rfd::FileDialog::new().set_title("Save video frame as").set_file_name("video-frame.png").add_filter("PNG image", &["png"]);

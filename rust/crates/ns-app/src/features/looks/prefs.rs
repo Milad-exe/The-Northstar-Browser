@@ -208,7 +208,7 @@ fn import_sources() -> Value {
         .map(|s| {
             let icon = icons
                 .entry(s.browser.clone())
-                .or_insert_with(|| ns_store::browser_import::browser_exe(&s.browser).map(|p| crate::platform::capture::exe_icon_data_url(&p)).unwrap_or_default())
+                .or_insert_with(|| ns_store::browser_import::browser_exe(&s.browser).map(|p| crate::platform::icon::exe_icon_data_url(&p)).unwrap_or_default())
                 .clone();
             let mut v = s.public();
             v["icon"] = json!(icon);
@@ -395,7 +395,7 @@ fn open_path(p: &std::path::Path) -> bool {
 /// Start a fresh copy with the same arguments and leave. Every tab comes
 /// back, whatever the startup setting.
 fn relaunch(app: &mut App) -> bool {
-    if app.smoke {
+    if app.smoke() {
         return false;
     }
     app.state.set("restoreAfterUpdate", json!(true));

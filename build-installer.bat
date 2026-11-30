@@ -27,6 +27,7 @@ echo.
 echo Done: %~dp0rust\dist\Northstar-Setup-x64.exe
 
 :end
-rem Keep the window open when the file was double-clicked.
-echo %cmdcmdline% | find /i "%~nx0" >nul && pause
+rem Keep the window open when the file was double-clicked (not when a
+rem script such as `npm run native:dist` ran it).
+if not defined NORTHSTAR_NO_PAUSE echo %cmdcmdline% | find /i "%~nx0" >nul && pause
 endlocal

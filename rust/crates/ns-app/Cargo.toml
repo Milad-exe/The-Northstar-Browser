@@ -12,8 +12,14 @@ path = "src/lib.rs"
 # rlib too: off Windows, src/bin/northstar-main.rs is the executable.
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# The smoke run, its fixtures and other test-only code. On for development
+# (cargo build, cef-dev.ps1); package.ps1 builds the release without it.
+default = ["dev"]
+dev = ["ns-engine/dev"]
+
 [dependencies]
-ns-engine = { path = "../ns-engine" }
+ns-engine = { path = "../ns-engine", default-features = false }
 raw-window-handle = "0.6"
 serde.workspace = true
 serde_json.workspace = true

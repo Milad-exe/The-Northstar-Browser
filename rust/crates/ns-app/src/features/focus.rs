@@ -97,6 +97,7 @@ fn shortform_on(app: &mut App) -> bool {
 }
 
 /// Whether short-form blocking is on as the tabs were last given it (smoke).
+#[cfg(feature = "dev")]
 pub fn shortform_applied(app: &App) -> Option<bool> {
     app.ext.focus.shortform
 }

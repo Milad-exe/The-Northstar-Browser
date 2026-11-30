@@ -3,9 +3,13 @@
 //! file only.
 
 use std::{
-    io::{Cursor, Read, Write},
+    io::{Cursor, Read},
     path::{Path, PathBuf},
 };
+
+// The fixtures' zip writer (dev builds) only.
+#[cfg(feature = "dev")]
+use std::io::Write;
 
 use sha2::{Digest, Sha256};
 
@@ -117,8 +121,10 @@ pub fn verify_sha1_rsa(data: &[u8], der: &[u8], sig: &[u8]) -> bool {
 /// A P-256 signing key for the smoke run's fixtures and the tests (a
 /// self-signed TLS certificate, a signed `.crx`); the browser itself only
 /// verifies.
+#[cfg(feature = "dev")]
 pub struct EcKey(p256::SecretKey);
 
+#[cfg(feature = "dev")]
 impl EcKey {
     /// The key whose scalar is the SHA-256 of `seed`: the same on every run.
     pub fn from_seed(seed: &[u8]) -> Self {
@@ -186,6 +192,7 @@ impl<'a> Archive<'a> {
 
 /// A zip archive of `files` (name, contents), deflated: the smoke run's
 /// stand-in packages and the tests'.
+#[cfg(feature = "dev")]
 pub fn zip_of<N: AsRef<str>>(files: &[(N, &[u8])]) -> Vec<u8> {
     let mut out = Cursor::new(Vec::new());
     {

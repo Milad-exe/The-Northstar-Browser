@@ -25,6 +25,7 @@ mod ops;
 mod overlays;
 mod platform;
 mod shortcuts;
+#[cfg(feature = "dev")]
 mod smoke;
 mod state;
 mod surface;
@@ -56,7 +57,8 @@ pub fn parse_args(args: impl Iterator<Item = String>) -> Args {
     let mut it = args;
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--smoke" => smoke = true,
+            // Only development builds have the smoke run.
+            "--smoke" if cfg!(feature = "dev") => smoke = true,
             "--data-dir" => data_dir = it.next().map(PathBuf::from),
             s if s.starts_with("--data-dir=") => data_dir = Some(PathBuf::from(&s[11..])),
             s if !s.starts_with("--") => urls.push(s.to_string()),
@@ -141,6 +143,7 @@ thread_local! {
 
 struct Shellhost {
     app: App,
+    #[cfg(feature = "dev")]
     smoke: smoke::Smoke,
     urls: Vec<String>,
     /// The teardown has run (it runs once).
@@ -151,7 +154,7 @@ impl Shellhost {
     fn quit_if_empty(&mut self) {
         // macOS apps keep running with no window (the Dock icon brings one
         // back, Cmd+Q quits); the smoke run still ends.
-        if cfg!(target_os = "macos") && !self.app.smoke {
+        if cfg!(target_os = "macos") && !self.app.smoke() {
             return;
         }
         if self.app.windows.is_empty() && !self.quitting {
@@ -215,6 +218,7 @@ impl Shellhost {
         let app = &mut self.app;
         match ev {
             UserEvent::Ipc(call, responder) => {
+                #[cfg(feature = "dev")]
                 if call.channel == "__ns:smoke" {
                     self.smoke.probes.push((call.str(0).to_string(), call.arg(1).clone()));
                     return;
@@ -235,6 +239,7 @@ impl Shellhost {
                 // A window closed over IPC (the chrome's close button).
                 self.quit_if_empty();
             }
+            #[cfg(feature = "dev")]
             UserEvent::Smoke(n) => {
                 if let Some(code) = smoke::step(app, &target, &mut self.smoke, n) {
                     EXIT.with(|e| e.set(Some(code)));
@@ -283,7 +288,8 @@ impl ns_engine::Host for Shellhost {
                         self.app.pending_url(w, &u);
                     }
                 }
-                if self.app.smoke {
+                #[cfg(feature = "dev")]
+                if self.app.smoke() {
                     smoke::schedule(&self.app, smoke::first_step(), 4000);
                     // A fault during the run is printed too (platform/crashwatch.rs).
                     platform::crashwatch::arm();
@@ -308,7 +314,10 @@ impl ns_engine::Host for Shellhost {
             }
             Shell::Focus(id, false) => {
                 if let Some(w) = self.window_of(id) {
-                    self.smoke.blurs += 1;
+                    #[cfg(feature = "dev")]
+                    {
+                        self.smoke.blurs += 1;
+                    }
                     self.app.dismiss_popups(w, None);
                 }
             }
@@ -401,6 +410,7 @@ fn main(sandbox_info: *mut std::ffi::c_void) -> i32 {
     let mut config = ns_engine::Config::new(data_dir.clone(), assets, String::new());
     config.sandbox_info = sandbox_info;
     config.request_headers = netfilter::READ_HEADERS.iter().map(|h| h.to_string()).collect();
+    #[cfg(feature = "dev")]
     if args.smoke {
         smoke::seed_profile(&data_dir);
         // The smoke run never touches the user's keychain: the store's key
@@ -455,7 +465,13 @@ fn main(sandbox_info: *mut std::ffi::c_void) -> i32 {
     let urls = args.urls;
     let code = ns_engine::run(config, move || {
         let state = state.expect("browser process state");
-        Box::new(Shellhost { app: App::new(state, smoke_run), smoke: smoke::Smoke::new(), urls, quitting: false })
+        Box::new(Shellhost {
+            app: App::new(state, smoke_run),
+            #[cfg(feature = "dev")]
+            smoke: smoke::Smoke::new(),
+            urls,
+            quitting: false,
+        })
     });
     let code = EXIT.with(|e| e.get()).unwrap_or(code);
     drop(lock);

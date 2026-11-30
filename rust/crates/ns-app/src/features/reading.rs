@@ -102,6 +102,7 @@ pub fn shown_url(app: &App, w: u32, i: u32, url: &str) -> Option<String> {
 }
 
 /// Whether the last load of tab `i` looked like an article.
+#[cfg(feature = "dev")]
 pub fn readerable(app: &App, w: u32, i: u32) -> bool {
     app.ext.reading.readerable.get(&(w, i)).copied().unwrap_or(false)
 }

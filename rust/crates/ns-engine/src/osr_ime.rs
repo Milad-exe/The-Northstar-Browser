@@ -14,6 +14,8 @@
 use std::{cell::RefCell, collections::HashMap};
 
 use cef::*;
+// Some of these serve only the smoke run's hooks (the `dev` feature).
+#[cfg_attr(not(feature = "dev"), allow(unused_imports))]
 use windows::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::Gdi::ClientToScreen,
@@ -313,6 +315,7 @@ pub(crate) fn request(h: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT
 
 /// Ask view `id`'s input window for a reconversion, as an IME does: the
 /// text offered and the part of it to reconvert (tests).
+#[cfg(feature = "dev")]
 pub fn reconversion(id: crate::ViewId) -> Option<(String, String)> {
     let h = HWND(crate::osr::page_window(id)? as _);
     // SAFETY: requests to the engine's own window; the buffer is the size

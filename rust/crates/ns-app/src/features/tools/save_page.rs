@@ -60,7 +60,7 @@ pub fn save(app: &mut App, w: u32) -> Reply {
     let name = file_name(&tab.url);
     // The smoke run cannot click a system dialog: it "chooses" a file in its
     // own data folder.
-    let path = if app.smoke {
+    let path = if app.smoke() {
         Some(app.state.data_dir.join(&name))
     } else {
         rfd::FileDialog::new()

@@ -87,7 +87,7 @@ fn from_store(app: &App, call: &Call) -> bool {
 
 /// "Add “name”?" — true when the user says yes (the smoke run always does).
 fn confirm(app: &App, w: u32, title: &str, detail: &str, yes: &str) -> bool {
-    if app.smoke {
+    if app.smoke() {
         return true;
     }
     let mut d = rfd::MessageDialog::new()

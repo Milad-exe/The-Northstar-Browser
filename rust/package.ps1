@@ -105,10 +105,27 @@ function Get-SecurityDir([byte[]]$pe) {
     return @($entry, [BitConverter]::ToUInt32($pe, $entry), [BitConverter]::ToUInt32($pe, $entry + 4))
 }
 
+# Nothing of development or testing may ship: fail the build if the binary
+# carries the smoke run (its markers below are strings only it contains) or
+# the package carries developer files.
+function Assert-NoDevContent([string]$dir) {
+    $dll = [System.Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $dir 'northstar.dll')))
+    $found = @('smoke: chrome booted', '__ns/fixtures/', 'crashwatch: exception', 'NORTHSTAR_SMOKE_FROM') | Where-Object { $dll.Contains($_) }
+    $files = Get-ChildItem -Recurse -File -Path $dir | Where-Object {
+        $_.Extension -in '.md', '.map', '.pdb' -or $_.FullName -match '\\(StyleGuide|fixtures|tests?)\\'
+    } | ForEach-Object { $_.FullName.Substring($dir.Length + 1) }
+    if ($found -or $files) {
+        throw "Development content in the release: $(@($found) + @($files) -join ', ')"
+    }
+    Write-Host 'No development or test content in the package.'
+}
+
 Push-Location $here
 try {
     # Cargo reports progress on stderr; let it through as plain output.
-    & $cargo build --release -p ns-app -p ns-setup 2>&1 | ForEach-Object { "$_" }
+    # No default features: the release leaves out the smoke run, its fixtures
+    # and the engine's test hooks (ns-app's and ns-engine's `dev` feature).
+    & $cargo build --release --no-default-features -p ns-app -p ns-setup 2>&1 | ForEach-Object { "$_" }
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
     $ErrorActionPreference = 'Stop'
     if ($script:signArgs) { Write-Host "Signing with $script:signtool" } else { Write-Host 'Not signing (no NORTHSTAR_SIGN_CERT or NORTHSTAR_SIGN_THUMBPRINT).' }
@@ -126,6 +143,11 @@ try {
     foreach ($dir in 'renderer', 'locales', 'icons', 'preload') {
         Copy-Item -Recurse (Join-Path $repo $dir) (Join-Path $res $dir)
     }
+    # Developer material that rides along in those folders: the Style Guide
+    # page and the notes beside the code (*.md). Licences (*.txt) stay.
+    Remove-Item -Recurse -Force (Join-Path $res 'renderer\StyleGuide')
+    Get-ChildItem -Recurse -File -Path $res -Filter '*.md' | Remove-Item -Force
+    Assert-NoDevContent $out
     $notices = Join-Path $repo 'THIRD_PARTY_NOTICES.txt'
     if (Test-Path $notices) { Copy-Item $notices $out }
     if ($env:NORTHSTAR_VMP -eq '1') { Invoke-VmpSign $out } else { Write-Host 'Not VMP-signing (set NORTHSTAR_VMP=1 to sign for Widevine VMP with castLabs EVS).' }

@@ -45,5 +45,6 @@ pub enum UserEvent {
     /// Areas match on their own name in `on_event`.
     Feature(&'static str, String, serde_json::Value),
     /// Run a smoke-test step (see smoke.rs).
+    #[cfg(feature = "dev")]
     Smoke(usize),
 }

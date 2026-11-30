@@ -31,6 +31,7 @@ pub use store::PAGE_SCRIPT as STORE_SCRIPT;
 
 pub use com::startup_switches;
 pub use helper::install as install_helper;
+#[cfg(feature = "dev")]
 pub use com::unpacked_id as unpacked_id_pub;
 
 use std::{
@@ -492,7 +493,7 @@ pub fn route(app: &mut App, _target: &Target, call: &Call) -> Option<Reply> {
             } else {
                 // The smoke run cannot click a folder picker: it "chooses" the
                 // test extension it wrote into its own data folder.
-                let picked = if app.smoke { Some(app.state.data_dir.join("smoke-ext")) } else { dlg.set_title("Select unpacked extension folder").pick_folder() };
+                let picked = if app.smoke() { Some(app.state.data_dir.join("smoke-ext")) } else { dlg.set_title("Select unpacked extension folder").pick_folder() };
                 let Some(dir) = picked else {
                     return Some(Ok(json!({"canceled": true})));
                 };

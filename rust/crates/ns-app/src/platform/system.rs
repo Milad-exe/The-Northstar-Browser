@@ -62,6 +62,7 @@ pub fn on_console_event(f: fn(u32) -> bool) -> Result<(), String> {
 /// The mandatory integrity level (the RID: 0 untrusted, 0x1000 low,
 /// 0x2000 medium) of each process this one started.
 #[cfg(windows)]
+#[cfg(feature = "dev")]
 pub fn child_integrity_levels() -> Vec<u32> {
     use windows::Win32::{
         Foundation::{CloseHandle, HANDLE},

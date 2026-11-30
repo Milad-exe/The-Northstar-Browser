@@ -36,6 +36,7 @@ pub struct State {
 }
 
 /// The next download from tab (w, i) asks where to save.
+#[cfg(feature = "dev")]
 pub fn prompt_next_download(w: u32, i: u32) {
     com::prompt_next(w, i);
 }
@@ -89,7 +90,7 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
                 }
                 // The smoke run cannot click a system dialog: it "chooses" a
                 // file in its own data folder.
-                let chosen = if app.smoke { Some(app.state.data_dir.join("saved-as.html")) } else { dlg.save_file() };
+                let chosen = if app.smoke() { Some(app.state.data_dir.join("saved-as.html")) } else { dlg.save_file() };
                 com::save_as_answer(&mut app.ext.panels.com, d["key"].as_u64().unwrap_or(0), chosen, &app.proxy);
             }
             other => log::debug!("panels: unknown event {other}"),
@@ -113,6 +114,7 @@ pub fn on_view_created(app: &mut App, key: &ViewKey) {
 }
 
 /// The permission request the doorhanger in window `w` shows (0 = none).
+#[cfg(feature = "dev")]
 pub fn pending_permission(app: &App, w: u32) -> u64 {
     app.ext.panels.perms.showing.get(&w).map(|s| s.0).unwrap_or(0)
 }
@@ -123,11 +125,13 @@ pub fn site_allows(app: &mut App, w: u32, i: u32, origin: &str, name: &str, priv
 }
 
 /// The rows of the page menu open in window `w` (the smoke run picks by label).
+#[cfg(feature = "dev")]
 pub fn menu_labels(app: &App, w: u32) -> Vec<String> {
     app.ext.panels.menu.get(&w).map(|o| o.rows.iter().map(|r| r.label.clone()).collect()).unwrap_or_default()
 }
 
 /// The permission requests waiting in window `w`: (id, what the prompt asks).
+#[cfg(feature = "dev")]
 pub fn permission_queue(app: &App, w: u32) -> Vec<(u64, String)> {
     app.ext.panels.perms.queue.get(&w).map(|q| q.iter().map(|x| (x.id, x.action.clone())).collect()).unwrap_or_default()
 }

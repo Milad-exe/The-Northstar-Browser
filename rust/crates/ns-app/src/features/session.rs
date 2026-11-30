@@ -159,6 +159,7 @@ pub(crate) fn forward(app: &mut App, target: &Target, call: &Call) -> Reply {
 
 /// Every non-IPC event, just before the shell handles it.
 /// Whether tab `i` is using the camera, microphone or screen (never slept).
+#[cfg(feature = "dev")]
 pub fn is_capturing(app: &App, w: u32, i: u32) -> bool {
     app.ext.session.capturing.contains(&(w, i))
 }

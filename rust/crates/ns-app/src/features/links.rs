@@ -85,7 +85,7 @@ pub fn open_from_outside(app: &mut App, target: &Target, urls: &[String]) {
 /// Probe for a captive portal off the loop, after `delay_ms` (deduped: one
 /// probe at a time, one sign-in tab per portal).
 pub fn captive_check(app: &App, delay_ms: u64) {
-    if app.smoke {
+    if app.smoke() {
         log::debug!("captive: no probe in the smoke run (no network)");
         return;
     }

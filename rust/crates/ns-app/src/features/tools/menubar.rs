@@ -341,7 +341,7 @@ fn run(app: &mut App, target: &Target, w: u32, act: Act) {
             }
         }
         Act::About => {
-            if app.smoke {
+            if app.smoke() {
                 return;
             }
             let mut d = rfd::MessageDialog::new()

@@ -66,7 +66,7 @@ pub fn on_window_ready(app: &mut App, _target: &Target, w: u32) {
     // First launch: open Settings > Import once, the way other browsers offer
     // import — only if there is another browser to import from. Detection
     // reads other browsers' files, so it runs off the UI thread.
-    if app.smoke || app.ext.looks.import_checked || app.state.get("importPrompted").as_bool() == Some(true) {
+    if app.smoke() || app.ext.looks.import_checked || app.state.get("importPrompted").as_bool() == Some(true) {
         return;
     }
     app.ext.looks.import_checked = true;
@@ -101,6 +101,7 @@ pub fn prepare_window(app: &mut App, w: u32) {
 
 /// The background a view shows where its document paints nothing, when the
 /// theme set one (`None`: the engine's own white).
+#[cfg(feature = "dev")]
 pub fn view_background(app: &App, key: &ViewKey) -> Option<String> {
     app.ext.looks.rt.bg.get(key).cloned().flatten()
 }

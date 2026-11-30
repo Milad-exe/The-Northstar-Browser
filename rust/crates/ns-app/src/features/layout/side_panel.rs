@@ -142,6 +142,7 @@ pub fn close(app: &mut App, w: u32) -> bool {
     true
 }
 
+#[cfg(feature = "dev")]
 pub fn is_open(app: &App, w: u32) -> bool {
     app.windows.get(&w).map(|x| x.layout.side_panel_w > 0.0).unwrap_or(false)
 }

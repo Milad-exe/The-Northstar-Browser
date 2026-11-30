@@ -291,6 +291,7 @@ pub fn side_panel(app: &App, w: u32, id: &str) -> Option<(Option<String>, Option
 /// The live state of extension `id` for window `w`'s active tab: the
 /// global values with that tab's on top.
 /// The hidden view's last report as it came (smoke diagnostics).
+#[cfg(feature = "dev")]
 pub fn raw_state(app: &App, w: u32, id: &str) -> Value {
     view_for(app, w, id).map(|(l, _)| l.state.clone()).unwrap_or_default()
 }

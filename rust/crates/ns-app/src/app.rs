@@ -96,7 +96,9 @@ pub struct App {
     pub windows: BTreeMap<u32, BrowserWindow>,
     pub next_window: u32,
     pub state: State,
-    pub smoke: bool,
+    /// This is a smoke run (`--smoke`, development builds only): read it
+    /// through [`App::smoke`].
+    smoke_run: bool,
     pub pending_urls: Vec<(u32, String)>,
     pub seq: u64,
     /// Feature-area state (features/mod.rs).
@@ -109,13 +111,19 @@ pub struct App {
 }
 
 impl App {
+    /// Whether this is a smoke run. Always false in a release build (no
+    /// `dev` feature), so its test-only branches compile away.
+    pub fn smoke(&self) -> bool {
+        cfg!(feature = "dev") && self.smoke_run
+    }
+
     pub fn new(state: State, smoke: bool) -> App {
         App {
             proxy: Arc::new(Mutex::new(EventProxy)),
             windows: BTreeMap::new(),
             next_window: 1,
             state,
-            smoke,
+            smoke_run: smoke,
             pending_urls: Vec::new(),
             seq: 0,
             ext: Default::default(),

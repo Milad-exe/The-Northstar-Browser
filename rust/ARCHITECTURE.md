@@ -141,3 +141,27 @@ What makes change harder than it should be:
   unit tests and no UI.
 - A behaviour change: a smoke step in its own range (`smoke/*.rs`), run in
   both page modes.
+
+## Development and release builds
+
+Test code never ships. ns-app and ns-engine each have a `dev` Cargo feature,
+on by default (so `cargo build`, `cef-dev.ps1` and `npm run native:start` /
+`native:test` get it); ns-app's `dev` turns on ns-engine's. The release build
+(`package.ps1`, run by `build-installer.bat` / `npm run native:dist`) builds
+with `--no-default-features`, so these are not in it:
+
+- the smoke run (`smoke/`, the `--smoke` flag, its probe channel and event),
+  the crash watch, the smoke run's window capture and window queries, the
+  test pages (`__ns/fixtures/`), the fixtures' zip writer and signing key;
+- feature areas' test queries and sinks (marked `#[cfg(feature = "dev")]`),
+  and `App::smoke()`, which is constant-false there, so its branches compile
+  away;
+- the engine's test hooks (`osr_input`, `caption_probe`, `page_is_rounded`,
+  frame statistics, the popup keys and the probes behind them).
+
+`package.ps1` also leaves out the Style Guide page and the notes (`*.md`)
+that sit beside the UI code, and fails the build if the binary carries a
+smoke-run marker or the package a developer file (`Assert-NoDevContent`).
+New test-only code: put it under `smoke/`, or mark it
+`#[cfg(feature = "dev")]`; `cargo check -p ns-app --no-default-features`
+must stay free of warnings (an unused item there is test code that ships).

@@ -517,6 +517,7 @@ fn set(app: &mut App, status: Value) {
 }
 
 /// What the update is doing (`status`, `latest`, `delta`, …).
+#[cfg(feature = "dev")]
 pub fn status(app: &App) -> &Value {
     &app.ext.update.status
 }
@@ -602,7 +603,7 @@ pub fn on_tick(app: &mut App, _target: &Target) {
             cleanup(&dir);
         }
     }
-    if app.smoke || app.state.get("autoUpdate").as_bool() == Some(false) || busy(app) {
+    if app.smoke() || app.state.get("autoUpdate").as_bool() == Some(false) || busy(app) {
         return;
     }
     let due = match app.ext.update.last_check {

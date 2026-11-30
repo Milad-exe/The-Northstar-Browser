@@ -117,12 +117,14 @@ pub fn on_tick(app: &mut App, _target: &Target) {
 }
 
 /// The smoke run: what the sink holds.
+#[cfg(feature = "dev")]
 pub fn sink(app: &App) -> &[(u64, Toast, bool)] {
     &app.ext.notify.sink
 }
 
 /// The smoke run: the user clicks (`"activated"`) or dismisses
 /// (`"dismissed"`) toast `key`, as the system would report it.
+#[cfg(feature = "dev")]
 pub fn simulate(app: &App, key: u64, kind: &str) {
     post(&app.proxy, UserEvent::Feature("notify", kind.to_string(), json!({"key": key, "reason": "user"})));
 }
@@ -309,7 +311,7 @@ fn ready(app: &mut App, key: u64, image: Option<PathBuf>) {
     }
     let Some(note) = app.ext.notify.notes.iter().find(|n| n.key == key) else { return };
     let (view, page, toast) = (note.view, note.page.clone(), note.toast.clone());
-    if app.smoke {
+    if app.smoke() {
         app.ext.notify.sink.push((key, toast, true));
         emit(app, view, &page, "show");
         return;

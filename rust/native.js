@@ -30,7 +30,7 @@ const what = process.argv[2];
 switch (what) {
     case 'dist':
         if (win)
-            run('cmd', ['/c', path.join(root, 'build-installer.bat')]);
+            run('cmd', ['/c', path.join(root, 'build-installer.bat')], { env: { ...process.env, NORTHSTAR_NO_PAUSE: '1' } });
         else
             run('bash', [path.join(root, 'build-installer.sh')]);
         break;

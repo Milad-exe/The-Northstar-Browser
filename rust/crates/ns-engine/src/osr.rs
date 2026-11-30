@@ -113,6 +113,7 @@ static FRAME_US: AtomicU64 = AtomicU64::new(0);
 
 /// Frames presented, how many came as shared textures, and the mean time
 /// the browser thread spent presenting one (µs).
+#[cfg(feature = "dev")]
 pub fn stats() -> (u64, u64, f64) {
     let n = FRAMES.load(Ordering::Relaxed);
     let us = FRAME_US.load(Ordering::Relaxed);
@@ -657,16 +658,19 @@ fn commit() {
 }
 
 /// Whether a page's corners are rounded (tests).
+#[cfg(feature = "dev")]
 pub(crate) fn is_rounded(child: usize) -> bool {
     PAGES.with(|p| p.borrow().get(&(child as isize)).is_some_and(|x| x.radius > 0.0 && x.shown_in.is_some()))
 }
 
 /// A page's input window (tests post input to it).
+#[cfg(feature = "dev")]
 pub fn page_window(id: ViewId) -> Option<usize> {
     key_of(id).map(|k| k as usize)
 }
 
 /// Whether a page shows a `<select>` popup (tests).
+#[cfg(feature = "dev")]
 pub fn popup_shown(id: ViewId) -> bool {
     with_page(id, |p| p.popup_rect.is_some() && p.popup.surface.is_some()).unwrap_or(false)
 }

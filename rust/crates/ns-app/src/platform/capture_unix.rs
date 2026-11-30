@@ -34,11 +34,6 @@ fn bgra_to_rgba(data: &[u8], w: usize, h: usize, stride: usize, opaque: bool) ->
     out
 }
 
-/// No program icons off Windows yet (the import page shows its own).
-pub fn exe_icon_data_url(_exe: &Path) -> String {
-    String::new()
-}
-
 #[cfg(target_os = "macos")]
 pub fn window_rgba(handle: usize) -> Result<(u32, u32, Vec<u8>), String> {
     use core_graphics::{

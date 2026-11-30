@@ -68,10 +68,10 @@ mod views;
 mod watchdog;
 mod webpopup;
 
-#[cfg(windows)]
+#[cfg(all(windows, feature = "dev"))]
 pub use caption::caption_probe;
 /// Drag regions are the OS's only on Windows.
-#[cfg(not(windows))]
+#[cfg(all(not(windows), feature = "dev"))]
 pub fn caption_probe(_win: WinId, _x: f64, _y: f64, _right_click: bool) -> bool {
     false
 }
@@ -84,6 +84,7 @@ pub fn osr_enabled() -> bool {
 }
 /// Off-screen frames presented, how many were shared textures, and the mean
 /// time to present one (µs); zeros when off.
+#[cfg(feature = "dev")]
 pub fn osr_stats() -> (u64, u64, f64) {
     #[cfg(windows)]
     return osr::stats();
@@ -91,6 +92,7 @@ pub fn osr_stats() -> (u64, u64, f64) {
     (0, 0, 0.0)
 }
 /// An off-screen page's input window (`None` for a native page view).
+#[cfg(feature = "dev")]
 pub fn osr_page_window(view: ViewId) -> Option<usize> {
     #[cfg(windows)]
     return osr::page_window(view);
@@ -101,6 +103,7 @@ pub fn osr_page_window(view: ViewId) -> Option<usize> {
     }
 }
 /// Whether an off-screen page shows a `<select>` popup.
+#[cfg(feature = "dev")]
 pub fn osr_popup_shown(view: ViewId) -> bool {
     #[cfg(windows)]
     return osr::popup_shown(view);
@@ -112,14 +115,16 @@ pub fn osr_popup_shown(view: ViewId) -> bool {
 }
 /// Off-screen pages' drag and drop, touch and IME, driven without real
 /// input (the smoke run's checks).
-#[cfg(windows)]
+#[cfg(all(windows, feature = "dev"))]
 pub mod osr_input {
     pub use crate::osr_drag::{last_drag_out, offer_drop, set_probe as set_drag_probe, DropPhase};
     pub use crate::osr_ime::reconversion;
     pub use crate::osr_touch::{send_touch, TouchPhase};
 }
 pub use popup::{close_popup, create_popup, popup_active, popup_handle, window_active};
-pub use webpopup::{page_popup_key, page_popup_urls, page_popups};
+pub use webpopup::page_popup_urls;
+#[cfg(feature = "dev")]
+pub use webpopup::{page_popup_key, page_popups};
 
 use std::{cell::RefCell, collections::VecDeque, path::PathBuf, sync::Arc};
 
@@ -131,10 +136,12 @@ pub use info::{count_cookies, delete_cookies_since, has_devtools, work_areas};
 pub use scheme::browser_id;
 pub use spell::{add_dictionary_word, set_spellcheck, spellcheck_languages};
 pub use watchdog::{unresponsive_answer, HANG_AFTER};
+#[cfg(feature = "dev")]
+pub use views::page_is_rounded;
 pub use views::{
     activate_window, close_window, create_view, create_window, create_window_at, destroy_view, dev_tools, close_dev_tools, devtools_method, devtools_session_method, eval, eval_with_gesture,
     eval_with_result, find, focus, go_back, go_forward, is_fullscreen, is_maximized, is_minimized, load_url, maximize_toggle, minimize, move_view, native_handle,
-    page_is_rounded, popup_page, print, raise, set_corner_radius, raise_window, reload, scale_factor, set_bounds, set_clip, set_fullscreen, set_icon_png, set_muted, set_view_title, set_title, set_visible, set_window_bounds, set_zoom, start_download, stop,
+    popup_page, print, raise, set_corner_radius, raise_window, reload, scale_factor, set_bounds, set_clip, set_fullscreen, set_icon_png, set_muted, set_view_title, set_title, set_visible, set_window_bounds, set_zoom, start_download, stop,
     stop_finding, view_bounds, view_url, window_bounds, window_origin, window_size, window_title, forget_private, forget_profile, last_focused, click, private_sessions, ShowAs,
 };
 

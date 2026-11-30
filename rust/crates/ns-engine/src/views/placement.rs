@@ -156,6 +156,7 @@ pub fn set_corner_radius(id: ViewId, radius: f64) {
 }
 
 /// Whether page view `id` is clipped to rounded corners on screen (tests).
+#[cfg(feature = "dev")]
 pub fn page_is_rounded(id: ViewId) -> bool {
     #[cfg(windows)]
     {

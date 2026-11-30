@@ -296,6 +296,7 @@ fn stop_track(app: &mut App) {
     }
 }
 
+#[cfg(feature = "dev")]
 pub fn is_tracking(app: &App) -> bool {
     app.ext.layout.drag.track.is_some()
 }

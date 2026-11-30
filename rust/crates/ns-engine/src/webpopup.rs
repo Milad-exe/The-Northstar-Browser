@@ -402,6 +402,7 @@ pub(crate) fn key(id: ViewId, k: &Key) -> bool {
 /// A key for the popup opened from `opener` (the smoke run's stand-in for
 /// typing into it), handled as [`key`] would. False when there is no such
 /// popup or the key is not one of a popup's browser keys.
+#[cfg(feature = "dev")]
 pub fn page_popup_key(opener: ViewId, k: Key) -> bool {
     let id = OPEN.with(|o| o.borrow().iter().find(|(_, p)| p.root == opener && p.browser.is_some()).map(|(id, _)| *id));
     id.is_some_and(|id| key(id, &k))
@@ -426,6 +427,7 @@ pub(crate) fn close_all() {
 
 /// Each open page popup: the view that opened it (at the root of its chain
 /// of openers) and its title bar.
+#[cfg(feature = "dev")]
 pub fn page_popups() -> Vec<(ViewId, String)> {
     OPEN.with(|o| o.borrow().values().filter(|p| p.window.is_some() || p.hwnd.is_some()).map(|p| (p.root, p.title.clone())).collect())
 }

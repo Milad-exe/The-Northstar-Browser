@@ -15,6 +15,8 @@ use std::{
     collections::HashMap,
 };
 
+// Some of these serve only the smoke run's hooks (the `dev` feature).
+#[cfg_attr(not(feature = "dev"), allow(unused_imports))]
 use windows::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
     Graphics::Gdi::{ClientToScreen, ScreenToClient},
@@ -99,6 +101,7 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
 /// drag region, and when `right_click`, right-click it there: the hook is
 /// handed the presses a real one would make (for the smoke run; posted
 /// messages never reach a mouse hook).
+#[cfg(feature = "dev")]
 pub fn caption_probe(win: WinId, x: f64, y: f64, right_click: bool) -> bool {
     let Some(h) = crate::views::native_handle(win) else { return false };
     let top = HWND(h as _);

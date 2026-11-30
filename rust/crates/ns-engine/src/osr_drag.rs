@@ -340,18 +340,21 @@ pub(crate) fn start(key: isize, host: &BrowserHost, scale: f64, data: &DragData,
 }
 
 /// Drags the page starts only build their data object (tests).
+#[cfg(feature = "dev")]
 pub fn set_probe(on: bool) {
     PROBE.store(on, Ordering::Relaxed);
     LAST_OUT.with(|l| *l.borrow_mut() = None);
 }
 
 /// The text of the last drag-out's data object, while probing.
+#[cfg(feature = "dev")]
 pub fn last_drag_out() -> Option<String> {
     LAST_OUT.with(|l| l.borrow().clone())
 }
 
 /// A step of a drag from another program, as OLE makes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg(feature = "dev")]
 pub enum DropPhase {
     /// The drag enters (and moves over) the window.
     Enter,
@@ -362,6 +365,7 @@ pub enum DropPhase {
 /// Drive view `id`'s registered drop target with a drag of `text` and
 /// `files` at (`x`, `y`) of the page (DIPs), as OLE would; returns the
 /// effect it answered (tests).
+#[cfg(feature = "dev")]
 pub fn offer_drop(id: crate::ViewId, x: f64, y: f64, text: &str, files: &[std::path::PathBuf], phase: DropPhase) -> Result<u32, String> {
     let key = crate::osr::page_window(id).ok_or("not an off-screen page")? as isize;
     let target = TARGETS.with(|t| t.borrow().get(&key).cloned()).ok_or("no drop target")?;
@@ -389,6 +393,7 @@ pub fn offer_drop(id: crate::ViewId, x: f64, y: f64, text: &str, files: &[std::p
 }
 
 /// A shell data object with `text` and `files` (as Explorer would offer them).
+#[cfg(feature = "dev")]
 fn offered(text: &str, files: &[std::path::PathBuf]) -> windows::core::Result<IDataObject> {
     // SAFETY: a new, empty shell data object.
     let o: IDataObject = unsafe { SHCreateDataObject(None, None, None::<&IDataObject>)? };

@@ -132,6 +132,7 @@ pub fn set_app_user_model_id() {
 }
 
 /// The id the process runs under (None when unset or not on Windows).
+#[cfg(feature = "dev")]
 pub fn app_user_model_id() -> Option<String> {
     crate::platform::shell::app_id()
 }

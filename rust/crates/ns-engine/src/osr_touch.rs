@@ -12,6 +12,8 @@ use std::{
 };
 
 use cef::*;
+// Some of these serve only the smoke run's hooks (the `dev` feature).
+#[cfg_attr(not(feature = "dev"), allow(unused_imports))]
 use windows::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
     Graphics::Gdi::{ClientToScreen, ScreenToClient},
@@ -142,6 +144,7 @@ pub(crate) fn message(h: HWND, host: &BrowserHost, scale: f64, msg: u32, wparam:
 
 /// A touch phase a test posts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg(feature = "dev")]
 pub enum TouchPhase {
     Down,
     Move,
@@ -151,6 +154,7 @@ pub enum TouchPhase {
 /// Hand pointer `pointer` (a touch, or a pen pressing with `pressure`) at
 /// (`x`, `y`) of view `id`'s page (DIPs) to its input window's procedure, as
 /// the system would; the window reads it back from here (tests).
+#[cfg(feature = "dev")]
 pub fn send_touch(id: crate::ViewId, pointer: u32, pen: bool, x: f64, y: f64, phase: TouchPhase, pressure: f32) -> bool {
     let Some(key) = crate::osr::page_window(id) else { return false };
     let h = HWND(key as _);

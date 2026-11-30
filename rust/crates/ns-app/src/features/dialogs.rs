@@ -43,6 +43,7 @@ pub struct State {
 }
 
 /// The dialog on screen in window `w` (tests): its data.
+#[cfg(feature = "dev")]
 pub fn shown(app: &App, w: u32) -> Option<Value> {
     let s = &app.ext.dialogs;
     let id = s.shown.get(&w)?.0;

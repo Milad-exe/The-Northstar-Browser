@@ -258,6 +258,7 @@ fn poll(app: &mut App, w: u32) {
     }
 }
 
+#[cfg(feature = "dev")]
 pub fn is_open(app: &App, w: u32) -> bool {
     app.ext.peek.open.contains_key(&w)
 }

@@ -273,6 +273,7 @@ pub fn toggle(app: &mut App, w: u32) {
     }
 }
 
+#[cfg(feature = "dev")]
 pub fn is_split(app: &App, w: u32) -> Option<(u32, u32)> {
     app.windows.get(&w).and_then(|x| x.split)
 }
@@ -295,6 +296,7 @@ fn resize_end(app: &mut App, w: u32) {
     }
 }
 
+#[cfg(feature = "dev")]
 pub fn is_resizing(app: &App, w: u32) -> bool {
     app.ext.layout.split.resizing.contains_key(&w)
 }

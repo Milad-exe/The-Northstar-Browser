@@ -99,6 +99,7 @@ impl Exceptions {
         self.0.clear();
     }
 
+    #[cfg(feature = "dev")]
     pub fn len(&self) -> usize {
         self.0.len()
     }
@@ -510,10 +511,12 @@ pub fn after_event(app: &mut App) {
 
 /// For the smoke run: whether a hung-page report is held for window `w`,
 /// and the certificate exceptions in force.
+#[cfg(feature = "dev")]
 pub fn hang_held(app: &App, w: u32) -> Option<bool> {
     app.ext.safety.hung.get(&w).map(|h| h.id.is_some())
 }
 
+#[cfg(feature = "dev")]
 pub fn exceptions(app: &App) -> usize {
     app.ext.safety.certs.len()
 }
