@@ -1418,8 +1418,16 @@
                 bing: `https://api.bing.com/osjson.aspx?query=${encodeURIComponent(q)}`,
             };
             try {
-                const res = await fetch(suggestMap[engine] || suggestMap.google, { cache: 'no-store', signal });
-                const data = await res.json();
+                const url = suggestMap[engine] || suggestMap.google;
+                // The native shell fetches it (the engines' CORS rules refuse
+                // this page's own fetch); Electron's page may fetch directly.
+                const ipc = window.__nsBridge?.ipcRenderer;
+                const text = ipc
+                    ? await ipc.invoke('search-suggest', url)
+                    : await (await fetch(url, { cache: 'no-store', signal })).text();
+                if (signal?.aborted || !text)
+                    return [];
+                const data = JSON.parse(text);
                 const arr = Array.isArray(data) && Array.isArray(data[1]) ? data[1] : [];
                 return arr.slice(0, limit).map(s => ({ type: engine, query: s }));
             }
@@ -1535,7 +1543,10 @@
             // that were never refreshed so a stale search list doesn't linger.
             clearTimeout(remoteExpire);
             remoteExpire = setTimeout(() => {
-                if (keptRemote.rows.length) {
+                // Only rows for another query are stale: the current query's
+                // must stay (they were all dropped, so suggestions vanished
+                // half a second after typing stopped).
+                if (keptRemote.rows.length && keptRemote.q !== searchBar.value.trim()) {
                     keptRemote = { q: '', rows: [] };
                     if (userTyping && syncResult)
                         renderSuggestions(assembleSuggestions(syncResult, []));

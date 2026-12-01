@@ -288,6 +288,13 @@ impl App {
             let _ = o.view.set_visible(true);
             o.visible = true;
             surface::raise(&o.view);
+            // A menu takes the keyboard as it opens: arrows, Enter and
+            // Escape are its own (they reached nothing when opened by a click).
+            if matches!(name, "menu" | "ctxmenu") {
+                if let Err(e) = o.view.focus() {
+                    log::debug!("overlays: focusing {name}: {e}");
+                }
+            }
         }
     }
 

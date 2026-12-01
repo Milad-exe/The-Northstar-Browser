@@ -242,6 +242,18 @@ static LAUNCH: OnceLock<(Instant, SystemTime)> = OnceLock::new();
 
 pub fn note_launch() {
     let _ = LAUNCH.set((Instant::now(), SystemTime::now()));
+    // What came before `main` (loading the engine's libraries), which the
+    // marks after it leave out.
+    if let Some(ms) = crate::platform::system::process_age_ms() {
+        PRE_MAIN_MS.set(ms).ok();
+    }
+}
+
+static PRE_MAIN_MS: OnceLock<f64> = OnceLock::new();
+
+/// Milliseconds from the process's creation to `main` (Windows only).
+pub fn pre_main_ms() -> Option<f64> {
+    PRE_MAIN_MS.get().copied()
 }
 
 /// Milliseconds since launch.

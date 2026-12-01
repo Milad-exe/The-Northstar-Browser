@@ -54,8 +54,23 @@ pub(super) fn keyboard_popup_shown(win: WinId) -> bool {
 }
 
 pub fn focus(id: ViewId) {
-    if let Some(p) = VIEWS.with(|v| v.borrow().get(&id).filter(|r| r.activatable).and_then(|r| r.popup.clone())) {
+    if let Some((p, view)) = VIEWS.with(|v| v.borrow().get(&id).filter(|r| r.activatable).and_then(|r| r.popup.clone().map(|p| (p, r.view.clone())))) {
         p.activate();
+        // The popup window having the keyboard is not its page having it:
+        // its browser view is focused inside it too, or the menu's keys
+        // (arrows, Enter, Escape) went nowhere.
+        if let Some(v) = view {
+            View::from(&v).request_focus();
+        }
+    }
+    // The chrome takes the keyboard back from a page as a press on it does:
+    // telling its browser alone left the OS focus in the page's window, so
+    // Ctrl+L showed the address field focused while typing went to the page.
+    #[cfg(windows)]
+    if let Some(win) = VIEWS.with(|v| v.borrow().get(&id).filter(|r| r.placement == Placement::Chrome).map(|r| r.win)) {
+        if let Some(root) = with_window(win, |w| handle_bits(w.window_handle())) {
+            focus_chrome(root);
+        }
     }
     run_or_queue(id, Queued::Focus);
 }

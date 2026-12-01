@@ -1,8 +1,8 @@
 //! Being the default browser (features/default-browser.js, the
 //! `notices:pending` offer in ipc/user-data.js).
 //!
-//! The installer registers Northstar with Windows (ProgId `NorthstarNativeHTML`,
-//! `StartMenuInternet\NorthstarNative`, `RegisteredApplications`); choosing it stays
+//! The installer registers Northstar with Windows (ProgId `NorthstarHTML`,
+//! `StartMenuInternet\Northstar`, `RegisteredApplications`); choosing it stays
 //! the user's decision, because Windows 10/11 do not let an app set it
 //! silently. So "Make default" opens the Default Apps page on Northstar's own
 //! entry, and the status reads back what the user chose (the `https`
@@ -16,7 +16,7 @@
 use serde_json::{json, Value};
 
 /// The name every registration uses (ns-setup `PROG_ID`).
-pub const PROG_ID: &str = "NorthstarNativeHTML";
+pub const PROG_ID: &str = "NorthstarHTML";
 /// Windows' default-apps page, opened on this browser's entry.
 pub const SETTINGS_URI: &str = "ms-settings:defaultapps?registeredAppUser=Northstar";
 const STAND_IN: &str = "NORTHSTAR_DEFAULT_BROWSER";

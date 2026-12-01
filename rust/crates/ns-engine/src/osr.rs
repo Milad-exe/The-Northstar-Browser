@@ -566,6 +566,9 @@ pub(crate) fn apply(child: usize, parent: usize, bounds: Rect, radius: f64, visi
 /// [`show_in`] for the page of input window `key`, without holding the
 /// pages' borrow while the target changes.
 fn set_shown(key: isize, parent: Option<isize>) {
+    if parent.is_none() {
+        hide_tooltip(key);
+    }
     let Some(mut page) = PAGES.with(|p| p.borrow_mut().remove(&key)) else { return };
     let changed = page.shown_in != parent;
     show_in(&mut page, parent);
@@ -1089,6 +1092,29 @@ pub(crate) fn tooltip(id: ViewId, text: &str) -> bool {
     true
 }
 
+/// Put away the page's tooltip: the mouse left, pressed, wheeled or typed, or
+/// the page was hidden. The page itself often never sends the empty text
+/// that would hide it (a navigation or a scroll under a still mouse), which
+/// left a tooltip on screen over later pages.
+fn hide_tooltip(key: isize) {
+    let tip = PAGES.with(|p| {
+        let mut p = p.try_borrow_mut().ok()?;
+        let page = p.get_mut(&key)?;
+        if page.tooltip_text.is_empty() {
+            return None;
+        }
+        page.tooltip_text.clear();
+        page.tooltip
+    });
+    if let Some(tip) = tip {
+        let ti = tool_info(HWND(key as _));
+        // SAFETY: a message to the tooltip control this module made.
+        unsafe {
+            SendMessageW(tip, TTM_TRACKACTIVATE, Some(WPARAM(0)), Some(LPARAM(&ti as *const _ as isize)));
+        }
+    }
+}
+
 use windows::Win32::UI::Controls::{TOOLTIPS_CLASSW, TTF_ABSOLUTE, TTF_TRACK, TTM_ADDTOOLW, TTM_SETMAXTIPWIDTH, TTM_TRACKACTIVATE, TTM_TRACKPOSITION, TTM_UPDATETIPTEXTW, TTS_NOPREFIX, TTTOOLINFOW};
 
 fn tool_info(host: HWND) -> TTTOOLINFOW {
@@ -1258,6 +1284,7 @@ pub(crate) unsafe extern "system" fn wndproc(h: HWND, msg: u32, wparam: WPARAM, 
                         x.tracking = false;
                     }
                 });
+                hide_tooltip(h.0 as isize);
                 let mut pt = POINT::default();
                 let _ = GetCursorPos(&mut pt);
                 let _ = ScreenToClient(h, &mut pt);
@@ -1278,6 +1305,7 @@ pub(crate) unsafe extern "system" fn wndproc(h: HWND, msg: u32, wparam: WPARAM, 
                     host.send_mouse_click_event(Some(&e), button, 1, n);
                     let _ = ReleaseCapture();
                 } else {
+                    hide_tooltip(h.0 as isize);
                     // A press is the user's: the page takes the keyboard (the
                     // chrome's focus is let go, as for a native page window).
                     if GetFocus() != h {
@@ -1296,6 +1324,7 @@ pub(crate) unsafe extern "system" fn wndproc(h: HWND, msg: u32, wparam: WPARAM, 
                 LRESULT(0)
             }
             WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+                hide_tooltip(h.0 as isize);
                 // Wheel positions are on the screen.
                 let mut pt = POINT { x: (lparam.0 & 0xffff) as i16 as i32, y: ((lparam.0 >> 16) & 0xffff) as i16 as i32 };
                 let _ = ScreenToClient(h, &mut pt);
@@ -1325,6 +1354,9 @@ pub(crate) unsafe extern "system" fn wndproc(h: HWND, msg: u32, wparam: WPARAM, 
                 crate::osr_touch::message(h, &host, scale, msg, wparam).unwrap_or_else(|| DefWindowProcW(h, msg, wparam, lparam))
             }
             WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP | WM_CHAR | WM_SYSCHAR => {
+                if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
+                    hide_tooltip(h.0 as isize);
+                }
                 let type_ = match msg {
                     WM_KEYDOWN | WM_SYSKEYDOWN => KeyEventType::RAWKEYDOWN,
                     WM_KEYUP | WM_SYSKEYUP => KeyEventType::KEYUP,

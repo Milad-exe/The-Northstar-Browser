@@ -23,6 +23,9 @@ pub struct Find {
     /// Script fallback: the active match (1-based) and the count.
     pub js_active: i64,
     pub js_count: i64,
+    /// The engine's active match (1-based), kept across its updates: a
+    /// later one says -1 when it has not changed.
+    pub active: i64,
 }
 
 fn bounds(app: &App, w: u32) -> Option<Bounds> {
@@ -110,6 +113,8 @@ fn search(app: &mut App, w: u32, what: &str, term: Option<String>) {
         f.term = t;
     }
     let (tab, term) = (f.tab, f.term.clone());
+    // A new search or step reports its own active match.
+    f.active = 0;
     let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&tab)).and_then(|t| t.view.as_ref()) else { return };
     if com::find_native(v) {
         match what {
@@ -162,8 +167,14 @@ pub fn on_feature(app: &mut App, kind: &str, d: &Value) {
                 return;
             }
             let count = d["count"].as_i64().unwrap_or(0).max(0);
-            // The engine's index is 1-based (-1 = no active match), like the bar's.
-            let active = d["active"].as_i64().unwrap_or(-1);
+            // The engine's index is 1-based, like the bar's; -1 means it has
+            // not changed since the last update (which showed "0 of 5").
+            let reported = d["active"].as_i64().unwrap_or(-1);
+            let Some(f) = app.ext.panels.find.get_mut(&w) else { return };
+            if reported > 0 {
+                f.active = reported;
+            }
+            let active = f.active;
             let shown = if count == 0 { 0 } else { active.clamp(0, count) };
             log::debug!("find: active {active} of {count}");
             app.overlay_emit(w, "find", "find-matches-updated", vec![json!(shown), json!(count)]);

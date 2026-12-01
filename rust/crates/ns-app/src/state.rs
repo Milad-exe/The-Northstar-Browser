@@ -52,13 +52,17 @@ impl State {
         let shield = Shield::new(shield_config(&mut store, &data_dir));
         // The per-site shield, as saved (site-info's "protections off").
         shield.set_sites_off(store.site_permissions.sites_off());
-        let n = shield.load_lists();
-        log::info!("shield: {n} filter lists loaded");
         let shield = Arc::new(shield);
         {
-            // Refresh stale filter lists off the UI thread; failures are fine.
+            // The cached filter lists are read and compiled off the startup
+            // path (a few hundred milliseconds on a cold disk): the built-in
+            // rules block until the engine is swapped in. Then stale lists
+            // are refreshed; failures are fine.
             let s = shield.clone();
             std::thread::spawn(move || {
+                let t0 = std::time::Instant::now();
+                let n = s.load_lists();
+                log::info!("shield: {n} filter lists loaded in {} ms", t0.elapsed().as_millis());
                 let r = s.refresh_lists_blocking();
                 log::info!("shield: lists refreshed {r:?}");
             });

@@ -105,10 +105,18 @@ pub fn dir(data_dir: &Path) -> PathBuf {
 /// and the cache is cleared whole, as before).
 pub fn install(data_dir: &Path) -> Option<PathBuf> {
     let d = dir(data_dir);
+    // Written only when changed: an untouched extension loads as it is.
+    let put = |name: &str, text: &str| -> std::io::Result<()> {
+        let p = d.join(name);
+        if fs::read_to_string(&p).is_ok_and(|old| old == text) {
+            return Ok(());
+        }
+        fs::write(p, text)
+    };
     let write = || -> std::io::Result<()> {
         fs::create_dir_all(&d)?;
-        fs::write(d.join("manifest.json"), MANIFEST)?;
-        fs::write(d.join("bg.js"), WORKER)?;
+        put("manifest.json", MANIFEST)?;
+        put("bg.js", WORKER)?;
         Ok(())
     };
     match write() {
@@ -138,7 +146,11 @@ pub fn write_state(data_dir: &Path, list: &[super::Ext]) {
     if !d.is_dir() {
         return;
     }
-    if let Err(e) = fs::write(d.join("state.json"), json!({"enabled": wanted(list)}).to_string()) {
+    let (p, text) = (d.join("state.json"), json!({"enabled": wanted(list)}).to_string());
+    if fs::read_to_string(&p).is_ok_and(|old| old == text) {
+        return;
+    }
+    if let Err(e) = fs::write(p, text) {
         log::error!("extensions: helper state: {e}");
     }
 }

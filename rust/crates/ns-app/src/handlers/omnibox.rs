@@ -37,8 +37,52 @@ pub(super) fn route(app: &mut App, _target: &Target, call: &Call, w: u32) -> Opt
         "suggestions-select" => forward(app, w, "suggestion-selected", call.args.clone()),
         "suggestions-hover" => forward(app, w, "suggestion-hover", call.args.clone()),
         "suggestions-pointer-down" => forward(app, w, "suggestions-pointer-down", vec![]),
+        // The search engine's suggestions for what is typed. Fetched here:
+        // the chrome's own fetch is refused by the engines' CORS rules (its
+        // origin is northstar://app). Only the known suggestion services,
+        // and never for a private window or tab.
+        "search-suggest" => {
+            let url = call.str(0).to_string();
+            let private = app.windows.get(&w).is_none_or(|x| x.private || x.active.and_then(|a| x.tabs.get(&a)).is_some_and(|t| t.private));
+            if private || !is_suggest_url(&url) {
+                return Some(Ok(json!("")));
+            }
+            let id = app.next_seq();
+            let proxy = app.proxy.clone();
+            std::thread::spawn(move || {
+                let text = crate::net::get(&url, SUGGEST_TIMEOUT)
+                    .send()
+                    .and_then(|r| r.bytes(SUGGEST_MAX))
+                    .map(|b| String::from_utf8_lossy(&b).into_owned())
+                    .unwrap_or_else(|e| {
+                        log::debug!("omnibox: suggestions: {e}");
+                        String::new()
+                    });
+                crate::app::post(&proxy, crate::event::UserEvent::Answer(id, json!(text)));
+            });
+            crate::ipc::deferred(id)
+        }
         _ => return None,
     })
+}
+
+const SUGGEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+const SUGGEST_MAX: u64 = 64 * 1024;
+
+/// The suggestion services the chrome asks (renderer.js getSearchSuggestions).
+fn is_suggest_url(url: &str) -> bool {
+    ["https://suggestqueries.google.com/complete/search?", "https://duckduckgo.com/ac/?", "https://api.bing.com/osjson.aspx?"].iter().any(|p| url.starts_with(p))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_suggestion_services() {
+        assert!(super::is_suggest_url("https://duckduckgo.com/ac/?q=rust&type=list"));
+        assert!(!super::is_suggest_url("https://duckduckgo.com/html/?q=rust"));
+        assert!(!super::is_suggest_url("https://evil.example/complete/search?q=x"));
+        assert!(!super::is_suggest_url("http://suggestqueries.google.com/complete/search?q=x"));
+    }
 }
 
 fn forward(app: &mut App, w: u32, channel: &str, args: Vec<Value>) -> Reply {

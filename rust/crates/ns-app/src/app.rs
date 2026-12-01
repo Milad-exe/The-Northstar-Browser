@@ -545,6 +545,7 @@ impl App {
                 )
             }
             UserEvent::Favicon(ViewKey::Tab(w, i), data) => self.with_tab(w, i, |t| t.favicon = Some(data), |win| win.send_tab_update(i)),
+            UserEvent::Answer(id, value) => self.answer(id, value),
             UserEvent::Audio(ViewKey::Tab(w, i), on) => self.with_tab(w, i, |t| t.audible = on, |win| win.send_media(i)),
             UserEvent::Fullscreen(ViewKey::Tab(w, _), on) => {
                 if let Some(win) = self.windows.get_mut(&w) {

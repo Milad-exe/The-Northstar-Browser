@@ -71,17 +71,17 @@ pub fn parse_args(args: impl Iterator<Item = String>) -> Args {
     Args { smoke, data_dir, urls }
 }
 
-/// The profile folder: %APPDATA%\Northstar Native on Windows,
-/// ~/Library/Application Support/Northstar Native on macOS,
-/// $XDG_CONFIG_HOME/northstar-native (~/.config) on Linux.
+/// The profile folder: %APPDATA%\Northstar on Windows,
+/// ~/Library/Application Support/Northstar on macOS,
+/// $XDG_CONFIG_HOME/northstar (~/.config) on Linux.
 fn default_data_dir() -> PathBuf {
     let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     if cfg!(windows) {
-        var("APPDATA").unwrap_or_else(std::env::temp_dir).join("Northstar Native")
+        var("APPDATA").unwrap_or_else(std::env::temp_dir).join("Northstar")
     } else if cfg!(target_os = "macos") {
-        var("HOME").map(|h| h.join("Library").join("Application Support")).unwrap_or_else(std::env::temp_dir).join("Northstar Native")
+        var("HOME").map(|h| h.join("Library").join("Application Support")).unwrap_or_else(std::env::temp_dir).join("Northstar")
     } else {
-        var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|h| h.join(".config"))).unwrap_or_else(std::env::temp_dir).join("northstar-native")
+        var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|h| h.join(".config"))).unwrap_or_else(std::env::temp_dir).join("northstar")
     }
 }
 
@@ -431,6 +431,9 @@ fn main(sandbox_info: *mut std::ffi::c_void) -> i32 {
     features::extensions::install_helper(&data_dir);
     config.switches = features::extensions::startup_switches(&data_dir);
     let mut state = Some(State::open(data_dir.clone()));
+    if let Some(ms) = features::process::pre_main_ms() {
+        log::info!("startup: {ms:.0} ms from process start to main (loading the engine's libraries)");
+    }
     log::info!("startup: profile open {:.0} ms after launch", features::process::since_launch());
     if let Some(s) = &mut state {
         let gpu = s.get("hardwareAcceleration").as_bool() != Some(false);

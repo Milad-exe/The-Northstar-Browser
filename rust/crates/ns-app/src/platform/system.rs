@@ -22,6 +22,29 @@ pub fn memory_load() -> Option<u32> {
     None
 }
 
+/// How long ago (ms) the OS created this process: before `main` it loaded
+/// the executable and the engine's libraries, which a cold disk makes slow.
+#[cfg(windows)]
+pub fn process_age_ms() -> Option<f64> {
+    use windows::Win32::{
+        Foundation::FILETIME,
+        System::{SystemInformation::GetSystemTimeAsFileTime, Threading::{GetCurrentProcess, GetProcessTimes}},
+    };
+    let (mut created, mut exited, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+    // SAFETY: this process's own handle and sized out-structures.
+    unsafe { GetProcessTimes(GetCurrentProcess(), &mut created, &mut exited, &mut kernel, &mut user) }.ok()?;
+    // SAFETY: no arguments.
+    let now = unsafe { GetSystemTimeAsFileTime() };
+    let ticks = |f: FILETIME| ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64;
+    // 100-nanosecond ticks.
+    Some(ticks(now).saturating_sub(ticks(created)) as f64 / 10_000.0)
+}
+
+#[cfg(not(windows))]
+pub fn process_age_ms() -> Option<f64> {
+    None
+}
+
 /// Whether a screen reader says it is running (Windows' SPI_GETSCREENREADER).
 #[cfg(windows)]
 pub fn screen_reader_on() -> bool {
