@@ -333,6 +333,10 @@ pub(crate) fn create(
     ctx: Option<&mut RequestContext>,
 ) -> Option<usize> {
     register_class();
+    // The chrome's own windows must stay under this page's input window:
+    // Chromium raises them again (after Alt+Tab, for one), and then every
+    // click and wheel over the page went to the chrome until a tab switch.
+    crate::native::watch_stacking();
     // SAFETY: a child window of the browser window, of the class above. It
     // draws nothing (the page is the target's visual), so it has no
     // redirection surface.

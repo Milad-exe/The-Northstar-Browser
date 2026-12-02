@@ -67,14 +67,14 @@ fn tmp_path(path: &Path) -> PathBuf {
     path.with_file_name(format!("{name}.{}.tmp", std::process::id()))
 }
 
-/// The Electron build's userData folders. The native store must never write
-/// into them; reading them is import-only.
+/// The Electron build's userData folder. The native store must never write
+/// into it; reading it is import-only. (`%APPDATA%\Northstar` is not one: it
+/// is the native build's own profile since it replaced the Electron build,
+/// and listing it sent every launch to a throwaway profile.)
 pub fn electron_profile_dirs() -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Some(appdata) = std::env::var_os("APPDATA") {
-        let base = PathBuf::from(appdata);
-        out.push(base.join("northstar-browser"));
-        out.push(base.join("Northstar"));
+        out.push(PathBuf::from(appdata).join("northstar-browser"));
     }
     out
 }
@@ -127,5 +127,9 @@ mod tests {
         }
         let d = tempfile::tempdir().unwrap();
         assert!(!is_inside_electron_profile(d.path()));
+        // The native build's own profile folder.
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            assert!(!is_inside_electron_profile(&PathBuf::from(appdata).join("Northstar")));
+        }
     }
 }
