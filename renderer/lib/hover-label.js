@@ -71,10 +71,10 @@
         try {
             const v = getComputedStyle(document.documentElement).getPropertyValue('--tooltip-delay').trim();
             const n = parseFloat(v);
-            if (!Number.isFinite(n)) return 500;
+            if (!Number.isFinite(n)) return 1000;
             return /ms$/.test(v) ? n : /s$/.test(v) ? n * 1000 : n;
         }
-        catch { return 500; }
+        catch { return 1000; }
     }
 
     // title → data-tip (+ aria-label for an icon-only control). Opt out with
@@ -132,6 +132,21 @@
         label.style.top = at.y + 'px';
         label.dataset.side = at.side;
         label.classList.add('shown');
+        watchHover(el);
+    }
+
+    // The label goes once its control is no longer hovered. The pointer can
+    // leave without a pointerout reaching this document (onto the page, which
+    // is a window of its own, or into a native drag), which left a label up.
+    let hoverCheck = null;
+    function watchHover(el) {
+        clearInterval(hoverCheck);
+        hoverCheck = setInterval(() => {
+            if (current !== el || !el.isConnected || !el.matches(':hover')) {
+                clearInterval(hoverCheck);
+                if (current === el || !current) hide();
+            }
+        }, 250);
     }
 
     function show(el) {
@@ -173,10 +188,23 @@
                 else m.addedNodes.forEach(sweep);
             }
         }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['title'] });
+        // A label put away by a press, key or wheel stays away until the
+        // pointer goes to another control.
+        let dismissed = null;
+        const targetOf = (e) => (e.target && e.target.closest) ? e.target.closest(TARGET) : null;
         document.addEventListener('pointerover', (e) => {
-            const el = e.target.closest && e.target.closest(TARGET);
+            const el = targetOf(e);
+            if (el !== dismissed) dismissed = null;
             if (!el) { if (current) hide(); return; }
-            if (el !== current) show(el);
+            if (el !== current && !dismissed) show(el);
+        }, true);
+        // Back on a control after the label was put away from outside (the
+        // pointer went onto the page, which this document never hears of):
+        // no pointerover comes, as the document still thinks it is there.
+        document.addEventListener('pointermove', (e) => {
+            if (current || dismissed) return;
+            const el = targetOf(e);
+            if (el) show(el);
         }, true);
         document.addEventListener('pointerout', (e) => {
             if (!current) return;
@@ -187,8 +215,10 @@
             }
         }, true);
         for (const ev of ['pointerdown', 'keydown', 'wheel'])
-            document.addEventListener(ev, hide, true);
+            document.addEventListener(ev, (e) => { dismissed = current || (ev === 'keydown' ? null : targetOf(e)); hide(); }, true);
         window.addEventListener('blur', hide);
+        // The pointer left the chrome's document altogether.
+        document.documentElement.addEventListener('pointerleave', hide);
     }
 
     return { placeHoverLabel, init, hide };

@@ -696,6 +696,7 @@ fn page_event(ev: ne::Event) -> Option<UserEvent> {
             Some(UserEvent::Favicon(key_of(v)?, url))
         }
         E::Fullscreen(v, on) => Some(UserEvent::Fullscreen(key_of(v)?, on)),
+        E::PagePointerEntered(v) => feature("pointer-on-page", json!({"w": key_of(v)?.window()})),
         E::MediaAccess { view, video, audio } => Some(UserEvent::Capturing(key_of(view)?, video || audio)),
         E::Audio(v, on) => Some(UserEvent::Audio(key_of(v)?, on)),
         E::NewWindow(v, url, open) => {

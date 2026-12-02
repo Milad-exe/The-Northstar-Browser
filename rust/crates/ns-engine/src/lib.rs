@@ -268,6 +268,10 @@ pub enum Event {
     Loading { view: ViewId, loading: bool, can_back: bool, can_forward: bool },
     LoadEnd(ViewId, String, i32),
     Favicon(ViewId, Vec<String>),
+    /// The mouse came onto an off-screen page (its own window): the chrome
+    /// beside it never hears the pointer leave, so its hover label is put
+    /// away by the shell.
+    PagePointerEntered(ViewId),
     Fullscreen(ViewId, bool),
     /// The page started or stopped using the camera or screen (`video`) or
     /// the microphone (`audio`).

@@ -137,7 +137,9 @@
   <!-- Bookmark Bar -->
   <div id="tab-bar">
     <!-- Drag handle on the sidebar's right edge (side mode) to resize it -->
-    <div id="sidebar-resizer" class="sidebar-resizer" title="Drag to resize" data-i18n-title="chrome.resizeSidebar"></div>
+    <!-- No hover label: one placed for a full-height handle showed up by the
+         address bar, far from the cursor, and stayed once a drag began. -->
+    <div id="sidebar-resizer" class="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="Drag to resize" data-i18n-label="chrome.resizeSidebar"></div>
     <!-- Window controls — position/style set by JS based on platform -->
     <div id="window-controls" class="window-controls"></div>
     <!-- Create-a-Space form. Lives in the sidebar (chrome, outside the page

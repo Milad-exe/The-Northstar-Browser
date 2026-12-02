@@ -1278,6 +1278,9 @@ pub(crate) unsafe extern "system" fn wndproc(h: HWND, msg: u32, wparam: WPARAM, 
                 if !tracking {
                     let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
                     let _ = TrackMouseEvent(&mut t);
+                    if let Some(view) = BY_VIEW.with(|v| v.borrow().iter().find(|(_, k)| **k == h.0 as isize).map(|(v, _)| *v)) {
+                        crate::emit(crate::Event::PagePointerEntered(view));
+                    }
                 }
                 host.send_mouse_move_event(Some(&e), 0);
                 LRESULT(0)
