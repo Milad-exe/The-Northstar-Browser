@@ -16,6 +16,48 @@ impl App {
         }
     }
 
+    /// The user closes tab `i` (Ctrl+W, its ✕, a middle-click). The last
+    /// tab takes its window with it, as in the Electron build and Chrome:
+    /// left open, the window sat empty with no tab at all.
+    pub fn close_tab_by_user(&mut self, w: u32, i: u32) -> bool {
+        let removed = self.windows.get_mut(&w).is_some_and(|win| win.remove_tab(i));
+        if removed && self.windows.get(&w).is_some_and(|x| x.tabs.is_empty()) {
+            self.close_window(w);
+        }
+        removed
+    }
+
+    /// A panel the chrome opened has closed: the keyboard goes back to the
+    /// active page (the chrome when there is none), as in other browsers.
+    /// Handing it to the chrome left the address field focused after a
+    /// bookmark was saved, so Page Down and the like went nowhere.
+    pub fn refocus_page(&self, w: u32) {
+        let Some(win) = self.windows.get(&w) else { return };
+        let page = win.active.and_then(|a| win.tabs.get(&a)).and_then(|t| t.view.as_ref());
+        let r = match page {
+            Some(v) => v.focus(),
+            None => win.chrome.focus(),
+        };
+        if let Err(e) = r {
+            log::debug!("refocusing after a panel: {e}");
+        }
+    }
+
+    /// Menu `name` (the app menu, a context menu) closed by itself: Escape,
+    /// or a pick. It took the keyboard as it opened, so the keyboard goes
+    /// back to the page — unless what was picked has taken it since (Find in
+    /// page focuses its bar). Left in the hidden menu, every key went nowhere.
+    pub fn menu_closed(&self, w: u32, name: &str) {
+        let Some(win) = self.windows.get(&w) else { return };
+        let Some(menu) = win.overlays.get(name).map(|o| o.view.id()) else { return };
+        let mut views = vec![win.chrome.id()];
+        views.extend(win.overlays.values().map(|o| o.view.id()));
+        views.extend(win.tabs.values().filter_map(|t| t.view.as_ref().map(|v| v.id())));
+        if ns_engine::last_focused(&views) == Some(menu) {
+            self.refocus_page(w);
+        }
+    }
+
     /// A URL for a window whose chrome has not loaded yet.
     pub fn pending_url(&mut self, w: u32, url: &str) {
         self.pending_urls.push((w, url.to_string()));
@@ -79,6 +121,11 @@ impl App {
             }
         }
         self.ensure_active_view(w);
+        // A space with no tab opens on a new-tab page, as a new window does
+        // (it showed an empty card with nothing to type into).
+        if next.is_none() {
+            self.create_tab(w, "home", crate::app::TabOpts { active: true, ..Default::default() });
+        }
         let payload = self.folders_payload(w);
         if let Some(win) = self.windows.get(&w) {
             win.emit("folders-changed", &[payload]);

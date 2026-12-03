@@ -82,7 +82,13 @@ fn import_prompt(app: &mut App, d: &serde_json::Value) {
     if d["found"].as_u64().unwrap_or(0) > 0 {
         let w = d["w"].as_u64().map(|x| x as u32).filter(|w| app.windows.contains_key(w)).or_else(|| app.windows.keys().next().copied());
         if let Some(w) = w {
-            app.create_tab(w, "settings/import", crate::app::TabOpts { active: true, ..Default::default() });
+            // In front only while the window is as it opened (one blank tab):
+            // the detection takes a few seconds, and a tab jumping in front
+            // took the keyboard from someone already typing an address.
+            let untouched = app.windows.get(&w).is_some_and(|x| {
+                x.tabs.len() == 1 && x.tabs.values().all(|t| crate::features::session::snapshot::is_blank(&t.url))
+            });
+            app.create_tab(w, "settings/import", crate::app::TabOpts { active: untouched, ..Default::default() });
         }
     }
     app.state.set("importPrompted", serde_json::json!(true));

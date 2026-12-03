@@ -212,6 +212,11 @@
             return t; // internal-page scheme
         if (/^(file|about|data|blob):/i.test(t))
             return t; // dropped file:// etc.
+        // localhost[:port] and a bare IPv4 address are local servers, which
+        // rarely speak TLS: plain http, as other browsers do ("localhost:3000"
+        // was searched for).
+        if (/^(localhost|\d{1,3}(\.\d{1,3}){3})([:/].*)?$/i.test(t))
+            return 'http://' + t;
         if (t.includes('.') && !/\s/.test(t))
             return 'https://' + t;
         return searchUrl(t, engines, defaultId);

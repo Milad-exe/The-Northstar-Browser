@@ -78,7 +78,9 @@ pub fn on_request(app: &mut App, d: &Value) {
         return;
     }
     // Page point → window coordinates (the view's own origin + the point).
-    let scale = win.scale();
+    // The engine reports the point in the view's layout pixels in both page
+    // modes; it was divided by the display scale as if device pixels, and the
+    // menu opened two-thirds of the way toward the page's corner at 150%.
     let origin = tab
         .view
         .as_ref()
@@ -88,11 +90,11 @@ pub fn on_request(app: &mut App, d: &Value) {
             let b = win.page_bounds();
             (b.x, b.y)
         });
-    let x = origin.0 + d["x"].as_f64().unwrap_or(0.0) / scale;
-    let y = origin.1 + d["y"].as_f64().unwrap_or(0.0) / scale;
+    let x = origin.0 + d["x"].as_f64().unwrap_or(0.0);
+    let y = origin.1 + d["y"].as_f64().unwrap_or(0.0);
     // The same point in the page's CSS pixels (it may be zoomed).
     let zoom = win.zoom.get(&i).copied().unwrap_or(1.0);
-    let point = (d["x"].as_f64().unwrap_or(0.0) / scale / zoom, d["y"].as_f64().unwrap_or(0.0) / scale / zoom);
+    let point = (d["x"].as_f64().unwrap_or(0.0) / zoom, d["y"].as_f64().unwrap_or(0.0) / zoom);
     let src = t.src_url.clone().unwrap_or_default();
     let (cw, ch) = win.content_size();
     let seq = app.next_seq();
@@ -399,6 +401,7 @@ pub fn route(app: &mut App, target: &Loop, call: &Call) -> Option<Reply> {
                 Some(act) => run(app, target, w, owner, act),
                 None => com::menu_finish(owner.id, None),
             }
+            app.menu_closed(w, "ctxmenu");
             Some(Ok(Value::Null))
         }
         _ => None,

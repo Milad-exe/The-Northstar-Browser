@@ -41,7 +41,7 @@ pub(super) fn route(app: &mut App, target: &Target, call: &Call, w: u32) -> Opti
         }
         "removeTab" => {
             let Some(i) = call.idx(0) else { return Some(Err("index".into())) };
-            Ok(json!(app.windows.get_mut(&w).map(|win| win.remove_tab(i)).unwrap_or(false)))
+            Ok(json!(app.close_tab_by_user(w, i)))
         }
         "switchTab" => {
             let Some(i) = call.idx(0) else { return Some(Err("index".into())) };
@@ -55,6 +55,11 @@ pub(super) fn route(app: &mut App, target: &Target, call: &Call, w: u32) -> Opti
             };
             let Some(i) = i else { return Some(Err("index".into())) };
             app.load_in_tab(w, i, &url);
+            // Entered in the address field: the keyboard goes to the page,
+            // as in other browsers (Space and Page Down scroll it at once).
+            if app.windows.get(&w).and_then(|x| x.active) == Some(i) {
+                app.refocus_page(w);
+            }
             Ok(json!(true))
         }
         "goBack" | "goForward" | "reload" | "stopTab" => {

@@ -98,6 +98,14 @@ pub fn eval_with_gesture(id: ViewId, js: &str) -> bool {
     send_devtools(id, "Runtime.evaluate", json!({"expression": js, "userGesture": true, "awaitPromise": false}), 0, false)
 }
 
+/// Take the page out of its own full screen (a video's), as Escape does in
+/// other browsers whatever the page does with the key.
+pub fn exit_page_fullscreen(id: ViewId) {
+    if let Some(h) = browser_of(id).and_then(|b| b.host()) {
+        h.exit_fullscreen(1);
+    }
+}
+
 /// Find `text` in the page; results arrive as [`Event::FindResult`].
 pub fn find(id: ViewId, text: &str, forward: bool, find_next: bool) {
     if let Some(h) = browser_of(id).and_then(|b| b.host()) {

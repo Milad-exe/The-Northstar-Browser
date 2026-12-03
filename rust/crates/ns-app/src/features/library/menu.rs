@@ -179,7 +179,7 @@ pub fn run(app: &mut App, target: &Target, w: u32, act: Act) {
         }
         Act::Chrome(ch, v) => {
             if let Some(win) = app.windows.get(&w) {
-                let _ = win.chrome.focus();
+                win.chrome.take_keyboard();
                 if v.is_null() {
                     win.emit(ch, &[]);
                 } else {

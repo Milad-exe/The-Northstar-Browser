@@ -241,8 +241,8 @@ fn close_prompt(app: &mut App, w: u32) -> bool {
     if !app.hide_overlay(w, "bookmarkprompt") {
         return false;
     }
+    app.refocus_page(w);
     if let Some(win) = app.windows.get(&w) {
-        let _ = win.chrome.focus();
         win.emit("bookmark-prompt-closed", &[]);
     }
     true

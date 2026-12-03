@@ -331,7 +331,7 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
                     let _ = p.focus();
                 }
                 _ => {
-                    let _ = win.chrome.focus();
+                    win.chrome.take_keyboard();
                     win.emit("focus-address-bar", &[]);
                 }
             }

@@ -63,14 +63,21 @@ pub fn focus(id: ViewId) {
             View::from(&v).request_focus();
         }
     }
-    // The chrome takes the keyboard back from a page as a press on it does:
-    // telling its browser alone left the OS focus in the page's window, so
-    // Ctrl+L showed the address field focused while typing went to the page.
+    run_or_queue(id, Queued::Focus);
+}
+
+/// The window's chrome takes the keyboard from the page, as a press on it
+/// does — for when the user asked for it (Ctrl+L, F6). Telling its browser
+/// alone ([`focus`]) left the OS focus in the page's window, so Ctrl+L showed
+/// the address field focused while typing went to the page. Not for every
+/// focus of the chrome: a page opened or loaded after one could then not
+/// get the keyboard back.
+pub fn take_keyboard(id: ViewId) {
     #[cfg(windows)]
     if let Some(win) = VIEWS.with(|v| v.borrow().get(&id).filter(|r| r.placement == Placement::Chrome).map(|r| r.win)) {
         if let Some(root) = with_window(win, |w| handle_bits(w.window_handle())) {
             focus_chrome(root);
         }
     }
-    run_or_queue(id, Queued::Focus);
+    focus(id);
 }

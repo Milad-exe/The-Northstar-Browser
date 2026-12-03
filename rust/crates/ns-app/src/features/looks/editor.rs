@@ -210,8 +210,8 @@ fn close(app: &mut App, w: u32) -> bool {
         theme::clear_preview(app, w);
         if let Some(win) = app.windows.get(&w) {
             win.emit("menu-capture", &[json!(false)]);
-            let _ = win.chrome.focus();
         }
+        app.refocus_page(w);
     }
     hidden
 }

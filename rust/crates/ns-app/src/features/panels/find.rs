@@ -26,6 +26,8 @@ pub struct Find {
     /// The engine's active match (1-based), kept across its updates: a
     /// later one says -1 when it has not changed.
     pub active: i64,
+    /// This search has been stepped onto its first match already.
+    pub stepped: bool,
 }
 
 fn bounds(app: &App, w: u32) -> Option<Bounds> {
@@ -115,6 +117,7 @@ fn search(app: &mut App, w: u32, what: &str, term: Option<String>) {
     let (tab, term) = (f.tab, f.term.clone());
     // A new search or step reports its own active match.
     f.active = 0;
+    f.stepped = what != "search";
     let Some(v) = app.windows.get(&w).and_then(|x| x.tabs.get(&tab)).and_then(|t| t.view.as_ref()) else { return };
     if com::find_native(v) {
         match what {
@@ -175,8 +178,15 @@ pub fn on_feature(app: &mut App, kind: &str, d: &Value) {
                 f.active = reported;
             }
             let active = f.active;
+            // A new search's last report names no current match ("0 of 139",
+            // nothing shown as current): step onto the first one after the
+            // view, as other browsers do while you type.
+            if d["done"].as_bool() == Some(true) && count > 0 && active == 0 && !f.stepped {
+                f.stepped = true;
+                step(app, w, "next");
+                return;
+            }
             let shown = if count == 0 { 0 } else { active.clamp(0, count) };
-            log::debug!("find: active {active} of {count}");
             app.overlay_emit(w, "find", "find-matches-updated", vec![json!(shown), json!(count)]);
         }
         "find-js" => {

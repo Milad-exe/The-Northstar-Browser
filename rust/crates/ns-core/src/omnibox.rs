@@ -109,10 +109,30 @@ pub fn to_navigable_url(text: &str, engines: &[Engine], default_id: &str) -> Str
     if web::starts_with_ci(t, "view-source:") && ["http://", "https://"].iter().any(|p| web::starts_with_ci(&t[12..], p)) {
         return t.into();
     }
+    // localhost[:port] and a bare IPv4 address are local servers, which
+    // rarely speak TLS: plain http, as other browsers do ("localhost:3000"
+    // was searched for).
+    if is_local_host(t) {
+        return format!("http://{t}");
+    }
     if t.contains('.') && !t.chars().any(char::is_whitespace) {
         return format!("https://{t}");
     }
     search_url(t, engines, default_id)
+}
+
+/// `localhost` or a dotted IPv4 address, optionally with `:port` or `/path`.
+fn is_local_host(t: &str) -> bool {
+    let host = t.split([':', '/']).next().unwrap_or("");
+    let rest = &t[host.len()..];
+    if !(rest.is_empty() || rest.starts_with(':') || rest.starts_with('/')) {
+        return false;
+    }
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    let parts: Vec<&str> = host.split('.').collect();
+    parts.len() == 4 && parts.iter().all(|p| !p.is_empty() && p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
 // ── Ranking ───────────────────────────────────────────────────────────────────
@@ -718,6 +738,10 @@ mod tests {
         assert_eq!(nav("view-source:https://a.com/"), "view-source:https://a.com/");
         assert_eq!(nav("hello world"), "https://www.google.com/search?q=hello%20world");
         assert_eq!(nav("   "), "");
+        assert_eq!(nav("localhost:3000"), "http://localhost:3000");
+        assert_eq!(nav("localhost"), "http://localhost");
+        assert_eq!(nav("192.168.1.1/admin"), "http://192.168.1.1/admin");
+        assert_eq!(nav("localhostess"), "https://www.google.com/search?q=localhostess");
         assert_eq!(nav("?example.com"), "https://www.google.com/search?q=example.com");
         assert_eq!(nav("? two words"), "https://www.google.com/search?q=two%20words");
         assert_eq!(nav("?"), "");

@@ -87,10 +87,9 @@ pub fn route(app: &mut App, target: &Target, call: &Call) -> Option<Reply> {
     })
 }
 
+/// The dropdown closed: the keyboard goes back to the page.
 fn focus_chrome(app: &App, w: u32) {
-    if let Some(win) = app.windows.get(&w) {
-        let _ = win.chrome.focus();
-    }
+    app.refocus_page(w);
 }
 
 /// Open (or, for the folder already open, toggle closed) the dropdown.

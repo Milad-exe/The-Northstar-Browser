@@ -18,8 +18,8 @@ fn run_action_inner(app: &mut App, target: &Target, w: u32, action: &str) {
             app.create_tab(w, "home", TabOpts { active: true, ..Default::default() });
         }
         "close-tab" => {
-            if let (Some(a), Some(win)) = (active, app.windows.get_mut(&w)) {
-                win.remove_tab(a);
+            if let Some(a) = active {
+                app.close_tab_by_user(w, a);
             }
         }
         "reopen-closed" => {
@@ -36,7 +36,7 @@ fn run_action_inner(app: &mut App, target: &Target, w: u32, action: &str) {
         }
         "focus-address" => {
             if let Some(win) = app.windows.get(&w) {
-                let _ = win.chrome.focus();
+                win.chrome.take_keyboard();
                 win.emit("focus-address-bar", &[]);
             }
         }
@@ -99,9 +99,14 @@ fn run_action_inner(app: &mut App, target: &Target, w: u32, action: &str) {
             }
         }
         "fullscreen" => {
-            if let Some(win) = app.windows.get(&w) {
+            // As in other browsers, F11 gives the page the whole screen: the
+            // sidebar and toolbar go too (they stayed, the window merely
+            // grown). F11 again brings them back.
+            if let Some(win) = app.windows.get_mut(&w) {
                 let on = !win.window.is_fullscreen();
+                win.layout.html_fullscreen = on;
                 win.window.set_fullscreen(on);
+                win.relayout();
             }
         }
         "devtools" => {

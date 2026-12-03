@@ -45,6 +45,8 @@ thread_local! {
     static FOCUSED: RefCell<HashMap<WinId, bool>> = RefCell::new(HashMap::new());
     /// Views loading a page now (Escape stops one; otherwise it is the page's).
     static LOADING: RefCell<std::collections::HashSet<ViewId>> = RefCell::new(Default::default());
+    /// Views showing a page in its own full screen (Escape leaves it).
+    static PAGE_FULLSCREEN: RefCell<std::collections::HashSet<ViewId>> = RefCell::new(Default::default());
     static NEXT_REQ: Cell<u64> = const { Cell::new(1) };
     /// DevTools calls waiting for their result, by request id.
     static CDP: RefCell<HashMap<u64, Box<dyn FnOnce(Option<Value>)>>> = RefCell::new(HashMap::new());
@@ -273,6 +275,12 @@ impl WebView {
     pub fn focus(&self) -> Result<()> {
         ne::focus(self.id);
         Ok(())
+    }
+
+    /// The chrome takes the OS keyboard from the page (the user asked for
+    /// it: Ctrl+L, F6, a chrome action from a menu). See ne::take_keyboard.
+    pub fn take_keyboard(&self) {
+        ne::take_keyboard(self.id);
     }
 
     pub fn url(&self) -> Result<String> {
@@ -645,6 +653,14 @@ pub fn translate(ev: ne::Event) -> Shell {
                 ne::set_key_handled();
                 return Shell::Nothing;
             }
+            // Escape leaves a page's own full screen (a video's) whatever
+            // the page does with it: it stayed full screen, as YouTube keeps
+            // the key to itself.
+            if crate::shortcuts::is_stop(&c) && PAGE_FULLSCREEN.with(|f| f.borrow().contains(&view)) {
+                ne::set_key_handled();
+                ne::exit_page_fullscreen(view);
+                return Shell::Nothing;
+            }
             let take = match mode {
                 Keys::None => false,
                 // Escape is the page's, except while its page loads: then it stops the load.
@@ -695,7 +711,16 @@ fn page_event(ev: ne::Event) -> Option<UserEvent> {
             let url = urls.into_iter().find(|u| !private || u.starts_with("data:"))?;
             Some(UserEvent::Favicon(key_of(v)?, url))
         }
-        E::Fullscreen(v, on) => Some(UserEvent::Fullscreen(key_of(v)?, on)),
+        E::Fullscreen(v, on) => {
+            PAGE_FULLSCREEN.with(|f| {
+                if on {
+                    f.borrow_mut().insert(v);
+                } else {
+                    f.borrow_mut().remove(&v);
+                }
+            });
+            Some(UserEvent::Fullscreen(key_of(v)?, on))
+        }
         E::PagePointerEntered(v) => feature("pointer-on-page", json!({"w": key_of(v)?.window()})),
         E::MediaAccess { view, video, audio } => Some(UserEvent::Capturing(key_of(view)?, video || audio)),
         E::Audio(v, on) => Some(UserEvent::Audio(key_of(v)?, on)),
@@ -825,9 +850,9 @@ fn page_event(ev: ne::Event) -> Option<UserEvent> {
             let (w, i) = tab_of(Some(view))?;
             Some(UserEvent::Feature("safety", "responsive".into(), json!({"w": w, "i": i})))
         }
-        E::FindResult { view, active, count, .. } => {
+        E::FindResult { view, active, count, done } => {
             let (w, i) = tab_of(Some(view))?;
-            feature("find-result", json!({"w": w, "i": i, "active": active, "count": count}))
+            feature("find-result", json!({"w": w, "i": i, "active": active, "count": count, "done": done}))
         }
         _ => None,
     }
