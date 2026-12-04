@@ -75,8 +75,11 @@ pub fn startup_switches(list: &mut Switches, hardware_acceleration: bool) {
     push_switch(list, "enable-quic", None);
     // FedCM has no account chooser here, so "Sign in with …" would hang
     // instead of falling back to its popup; Media Router probes the LAN for
-    // cast devices this browser cannot use.
-    push_switch(list, "disable-features", Some("FedCm,MediaRouter,DialMediaRouteProvider,CastMediaRouteProvider,GlobalMediaControlsCastStartStop"));
+    // cast devices this browser cannot use. Chromium's own occlusion
+    // tracking marked the chrome hidden while the window was minimized and
+    // never shown again: after a restore the address bar and tab rows stopped
+    // redrawing (stale, though they still worked). Electron turns it off too.
+    push_switch(list, "disable-features", Some("FedCm,MediaRouter,DialMediaRouteProvider,CastMediaRouteProvider,GlobalMediaControlsCastStartStop,CalculateNativeWinOcclusion"));
     if !hardware_acceleration {
         push_switch(list, "disable-gpu", None);
         push_switch(list, "disable-gpu-compositing", None);
@@ -436,6 +439,7 @@ mod tests {
         let df = l.iter().find(|(k, _)| k == "disable-features").and_then(|(_, v)| v.clone()).unwrap();
         assert!(df.starts_with("FedCm,MediaRouter") && df.ends_with(",Foo") && df.matches("FedCm").count() == 1, "{df}");
         assert!(l.iter().any(|(k, v)| k == "enable-logging" && v.as_deref() == Some("stderr")));
+        assert!(df.contains("CalculateNativeWinOcclusion"), "{df}");
         assert!(!l.iter().any(|(k, _)| k == "disable-gpu"));
         // A shipped build ignores the variable.
         let before = l.clone();

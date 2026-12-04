@@ -28,6 +28,8 @@ use crate::{Event, ViewId};
 /// How long a page may leave a ping unanswered (Chromium's hung-renderer delay).
 pub const HANG_AFTER: Duration = Duration::from_secs(15);
 const EVERY_MS: i64 = 1000;
+/// How long the print dialog may take to come up after printing starts.
+const PRINT_SETTLE: Duration = Duration::from_secs(2);
 /// Marks a DevTools request as the watchdog's own (never handed to the shell).
 pub(crate) const PING_BIT: u64 = 1 << 63;
 
@@ -41,6 +43,10 @@ struct Watch {
     hung: bool,
     /// The report the shell has not answered yet.
     report: Option<u64>,
+    /// The print dialog is open over it: the page cannot answer until it
+    /// closes, which is not a hang (it was reported as one, "isn't
+    /// responding", while the user was still choosing a printer). Since when.
+    printing: Option<Instant>,
 }
 
 thread_local! {
@@ -60,6 +66,12 @@ pub(crate) fn start() {
         mouse::install();
         crate::cef_app::post_fn_delayed(Box::new(tick), EVERY_MS);
     }
+}
+
+/// `view` opened the print dialog: no hang is reported for it until it
+/// answers again (the dialog has closed).
+pub(crate) fn printing(view: ViewId) {
+    WATCH.with(|w| w.borrow_mut().entry(view).or_default().printing = Some(Instant::now()));
 }
 
 /// The user sent `view` input (a key, a click). Only a watched page counts.
@@ -98,7 +110,7 @@ fn tick() {
                     x.ping = Some((seq, now));
                     pings.push((*v, seq));
                 }
-                Some(_) if x.report.is_none() && x.input.is_some_and(|t| now.duration_since(t) >= HANG_AFTER) => {
+                Some(_) if x.printing.is_none() && x.report.is_none() && x.input.is_some_and(|t| now.duration_since(t) >= HANG_AFTER) => {
                     let id = next();
                     x.hung = true;
                     x.report = Some(id);
@@ -136,6 +148,11 @@ pub(crate) fn answered(view: ViewId, request: u64) {
         }
         x.ping = None;
         x.report = None;
+        // Only a ping sent once the dialog was surely up proves it closed
+        // (one answered just before it opened would end the exemption early).
+        if x.printing.is_some_and(|since| sent >= since + PRINT_SETTLE) {
+            x.printing = None;
+        }
         std::mem::replace(&mut x.hung, false)
     });
     if recovered {

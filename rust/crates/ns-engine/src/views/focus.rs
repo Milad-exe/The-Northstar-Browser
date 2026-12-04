@@ -11,11 +11,27 @@ pub fn last_focused(views: &[ViewId]) -> Option<ViewId> {
     })
 }
 
+/// `id` has the keyboard now (it is the newest for [`last_focused`]).
+pub(super) fn note_focused(id: ViewId) {
+    let seq = FOCUS_SEQ.with(|s| {
+        s.set(s.get() + 1);
+        s.get()
+    });
+    FOCUSED.with(|f| f.borrow_mut().insert(id, seq));
+}
+
 /// The chrome of the browser window whose native window is `root` takes
 /// the keyboard back from a page (see crate::native::pressed).
 #[cfg(windows)]
 pub(crate) fn focus_chrome(root: usize) {
     let Some(win) = WINDOWS.with(|w| w.borrow().iter().find(|(_, r)| handle_bits(r.window.window_handle()) == root).map(|(k, _)| *k)) else { return };
+    // Noted here, not left to the chrome's got-focus: its browser never saw
+    // the focus go to a page (a window of its own), so taking it back is no
+    // change to it and nothing fires; the Edit menu then still aimed at the
+    // page a panel had just handed the keyboard back to.
+    if let Some(chrome) = VIEWS.with(|v| v.borrow().iter().find(|(_, r)| r.win == win && r.placement == Placement::Chrome).map(|(k, _)| *k)) {
+        note_focused(chrome);
+    }
     // The pages are told they lost it (a native page's widget keeps taking
     // keys while it believes it has the focus).
     let pages: Vec<Browser> = VIEWS.with(|v| v.borrow().values().filter(|r| r.win == win && r.placement == Placement::Page && r.child.is_some()).filter_map(|r| r.browser.clone()).collect());

@@ -159,8 +159,19 @@ pub fn set_muted(id: ViewId, on: bool) {
     run_or_queue(id, Queued::Muted(on));
 }
 
+/// Tell the view the pointer has left it. The chrome never hears it go when
+/// it moves onto a page (a child window over it: Chromium reads that leave as
+/// still inside), so a toolbar button it crossed kept its hover look.
+pub fn pointer_left(id: ViewId) {
+    if let Some(h) = browser_of(id).and_then(|b| b.host()) {
+        let e = cef::MouseEvent { x: -1, y: -1, modifiers: 0 };
+        h.send_mouse_move_event(Some(&e), 1);
+    }
+}
+
 pub fn print(id: ViewId) {
     if let Some(h) = browser_of(id).and_then(|b| b.host()) {
+        crate::watchdog::printing(id);
         h.print();
     }
 }

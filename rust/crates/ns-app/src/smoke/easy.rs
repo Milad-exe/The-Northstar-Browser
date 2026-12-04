@@ -112,8 +112,11 @@ pub fn step(app: &mut App, target: &Target, smoke: &mut Smoke, n: usize) -> Opti
             // ── Menu bar Edit commands follow the focus ──────────────────────
             // Text in the address bar, caret at its end, and the chrome focused.
             probe(app, w, "omnibox-ready", "(() => { const s = document.getElementById('searchBar'); s.focus(); s.value = 'select me'; s.setSelectionRange(9, 9); return true; })()");
+            // As a press on the chrome (or Ctrl+L) gives it: telling its
+            // browser alone leaves the keyboard in the page, which has it back
+            // since the permission prompt above closed.
             if let Some(win) = app.windows.get(&w) {
-                let _ = win.chrome.focus();
+                win.chrome.take_keyboard();
             }
             schedule(app, 504, 800);
         }

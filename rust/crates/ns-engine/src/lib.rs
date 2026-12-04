@@ -141,7 +141,7 @@ pub use views::page_is_rounded;
 pub use views::{
     activate_window, close_window, create_view, create_window, create_window_at, destroy_view, dev_tools, close_dev_tools, devtools_method, devtools_session_method, eval, eval_with_gesture,
     eval_with_result, exit_page_fullscreen, find, focus, take_keyboard, go_back, go_forward, is_fullscreen, is_maximized, is_minimized, load_url, maximize_toggle, minimize, move_view, native_handle,
-    popup_page, print, raise, set_corner_radius, raise_window, reload, scale_factor, set_bounds, set_clip, set_fullscreen, set_icon_png, set_muted, set_view_title, set_title, set_visible, set_window_bounds, set_zoom, start_download, stop,
+    pointer_left, popup_page, print, raise, set_corner_radius, raise_window, reload, scale_factor, set_bounds, set_clip, set_fullscreen, set_icon_png, set_muted, set_view_title, set_title, set_visible, set_window_bounds, set_zoom, start_download, stop,
     stop_finding, view_bounds, view_url, window_bounds, window_origin, window_size, window_title, forget_private, forget_profile, last_focused, click, private_sessions, ShowAs,
 };
 

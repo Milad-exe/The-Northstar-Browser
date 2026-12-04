@@ -316,6 +316,11 @@ impl App {
         }
         o.visible = false;
         let _ = o.view.set_visible(false);
+        // A panel that still had the keyboard (it was clicked in, or took it
+        // to open) hands it back to the page: left in the hidden panel, every
+        // key went nowhere (after Save in the password prompt, for one).
+        // A press elsewhere that closed it has moved the focus already.
+        self.hand_back_keyboard(w, name);
         true
     }
 

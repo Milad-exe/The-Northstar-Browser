@@ -78,10 +78,11 @@ pub fn on_event(app: &mut App, _target: &Target, ev: &UserEvent) {
             }
             "ctx-request" => ctx::on_request(app, d),
             // The mouse went from the chrome onto the page: the chrome's
-            // hover label goes (its document saw no pointer leave).
+            // hover label and hover looks go (its document saw no pointer leave).
             "pointer-on-page" => {
                 let w = d["w"].as_u64().unwrap_or(0) as u32;
                 if let Some(win) = app.windows.get(&w) {
+                    win.chrome.pointer_left();
                     if let Err(e) = win.chrome.evaluate_script("window.Northstar && window.Northstar.hoverLabel && window.Northstar.hoverLabel.hide()") {
                         log::debug!("panels: hiding the hover label: {e}");
                     }

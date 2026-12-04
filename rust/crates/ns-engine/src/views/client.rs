@@ -335,11 +335,7 @@ wrap_focus_handler! {
 
     impl FocusHandler {
         fn on_got_focus(&self, _browser: Option<&mut Browser>) {
-            let seq = FOCUS_SEQ.with(|s| {
-                s.set(s.get() + 1);
-                s.get()
-            });
-            FOCUSED.with(|f| f.borrow_mut().insert(self.id, seq));
+            super::focus::note_focused(self.id);
         }
     }
 }

@@ -345,6 +345,7 @@ pub fn sync(app: &mut App, force: bool) {
 
 fn list_rows(app: &mut App) -> Value {
     let pins = app.state.get("extPinned").clone();
+    let loaded = app.ext.extensions.loaded.clone();
     let rows: Vec<Value> = reg(app)
         .iter()
         .map(|e| {
@@ -354,6 +355,8 @@ fn list_rows(app: &mut App) -> Value {
                 "id": id,
                 "name": e.name, "version": e.version, "description": e.description,
                 "icon": e.icon, "enabled": e.enabled,
+                // Added since startup: it runs from the next start.
+                "pending": !loaded.contains(&e.path),
                 "optionsUrl": e.options.as_ref().zip(e.id.as_ref()).map(|(p, id)| format!("chrome-extension://{id}/{p}")),
             })
         })

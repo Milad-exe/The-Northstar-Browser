@@ -493,12 +493,14 @@ pub fn error_copy(code: &str) -> ErrorCopy {
     ErrorCopy { key, title, detail }
 }
 
-/// Most-visited from newest-first history: visits per URL, ties by recency,
-/// search-result pages skipped, `exclude` left out.
+/// Most-visited from newest-first history: one tile per site (host without
+/// `www.`) showing its most-visited page, sites ranked by all their visits,
+/// ties by recency; search-result pages skipped, `exclude` left out.
 pub fn most_visited(history: &[Link], n: usize, exclude: Option<&HashSet<String>>) -> Vec<Link> {
     struct Stat {
         url: String,
         title: String,
+        host: String,
         count: usize,
         first: usize,
     }
@@ -514,13 +516,28 @@ pub fn most_visited(history: &[Link], n: usize, exclude: Option<&HashSet<String>
         if u.path().ends_with("/search") && u.query_pairs().any(|(k, _)| k == "q") {
             continue;
         }
+        let host = u.host_str().unwrap_or("").to_ascii_lowercase();
+        let host = host.strip_prefix("www.").unwrap_or(&host).to_string();
         match stats.iter_mut().find(|s| s.url == e.url) {
             Some(s) => s.count += 1,
-            None => stats.push(Stat { url: e.url.clone(), title: e.title.clone(), count: 1, first: i }),
+            None => stats.push(Stat { url: e.url.clone(), title: e.title.clone(), host, count: 1, first: i }),
         }
     }
-    stats.sort_by(|a, b| b.count.cmp(&a.count).then(a.first.cmp(&b.first)));
-    stats.into_iter().take(n).map(|s| Link { url: s.url, title: s.title }).collect()
+    let by_count = |a: &Stat, b: &Stat| b.count.cmp(&a.count).then(a.first.cmp(&b.first));
+    stats.sort_by(by_count);
+    let mut sites: Vec<Stat> = Vec::new();
+    for p in stats {
+        match sites.iter_mut().find(|s| s.host == p.host) {
+            // The site's visits rank it; its best page stays the tile.
+            Some(s) => {
+                s.count += p.count;
+                s.first = s.first.min(p.first);
+            }
+            None => sites.push(p),
+        }
+    }
+    sites.sort_by(by_count);
+    sites.into_iter().take(n).map(|s| Link { url: s.url, title: s.title }).collect()
 }
 
 // ── Display ───────────────────────────────────────────────────────────────────
@@ -838,6 +855,18 @@ mod tests {
         assert_eq!(urls(most_visited(&h, 3, None)), vec!["https://a.com/", "https://b.com/", "https://c.com/"]);
         let ex: HashSet<String> = ["https://a.com/".to_string()].into();
         assert_eq!(urls(most_visited(&h, 2, Some(&ex))), vec!["https://b.com/", "https://c.com/"]);
+    }
+
+    #[test]
+    fn most_visited_one_tile_per_site() {
+        let h = [
+            Link::new("https://www.science.org/content/x", "Science"), Link::new("https://b.com/", "B"),
+            Link::new("https://science.org/", "Science"), Link::new("https://b.com/", "B"),
+            Link::new("https://www.science.org/content/x", "Science"),
+        ];
+        let urls = |v: Vec<Link>| v.into_iter().map(|l| l.url).collect::<Vec<_>>();
+        // science.org: 3 visits over two pages -> one tile, its most-visited page, ranked first.
+        assert_eq!(urls(most_visited(&h, 8, None)), vec!["https://www.science.org/content/x", "https://b.com/"]);
     }
 
     #[test]

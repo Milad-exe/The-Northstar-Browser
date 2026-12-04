@@ -306,6 +306,11 @@ impl WebView {
         Ok(())
     }
 
+    /// The pointer went onto a page over this view: drop its hover state.
+    pub fn pointer_left(&self) {
+        ne::pointer_left(self.id);
+    }
+
     pub fn print(&self) -> Result<()> {
         ne::print(self.id);
         Ok(())

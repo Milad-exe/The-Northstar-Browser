@@ -127,6 +127,7 @@
     "ext.devtoolsPanels": "DevTools panels",
     "ext.disable": "Disable",
     "ext.empty": "No extensions yet",
+    "ext.pending": "Runs after a restart",
     "ext.emptyHint": "Installed extensions are managed here.",
     "ext.enable": "Enable",
     "ext.options": "Extension options",

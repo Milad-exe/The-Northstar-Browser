@@ -286,6 +286,7 @@ pub fn set_icon_png(win: WinId, png: &[u8]) {
         w.set_window_icon(Some(&mut img.clone()));
         w.set_window_app_icon(Some(&mut img));
     });
+    crate::popup::apply_icon_all();
 }
 
 pub fn set_title(win: WinId, title: &str) {

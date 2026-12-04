@@ -122,6 +122,9 @@ wrap_window_delegate! {
         fn on_window_created(&self, window: Option<&mut Window>) {
             let Some(window) = window else { return };
             window.add_child_view(Some(&mut View::from(&self.holder)));
+            // Windows can list a panel's window on its own (the taskbar's
+            // previews, Alt+Tab): it shows Northstar's icon, not Chromium's.
+            crate::views::apply_icon(window);
             round(window);
             HOSTS.with(|h| h.borrow_mut().insert(window.id(), window.clone()));
         }
@@ -188,6 +191,14 @@ pub(crate) fn create(parent: Window, holder: Panel, activatable: bool) -> Option
     window_create_top_level(Some(&mut d))
 }
 
+/// Give every panel window made so far the app icon (it was set after them).
+pub(crate) fn apply_icon_all() {
+    let all: Vec<Window> = HOSTS.with(|h| h.borrow().values().cloned().collect::<Vec<_>>()).into_iter().chain(POPUPS.with(|p| p.borrow().values().cloned().collect::<Vec<_>>())).collect();
+    for w in all {
+        crate::views::apply_icon(&w);
+    }
+}
+
 /// An overlay's window is closing.
 pub(crate) fn forget(window: &Window) {
     HOSTS.with(|h| h.borrow_mut().remove(&window.id()));
@@ -218,6 +229,7 @@ wrap_window_delegate! {
             if let Some(view) = browser_view_create(None, Some(&CefString::from(self.url.as_str())), Some(&settings), None, None, Some(&mut delegate)) {
                 window.add_child_view(Some(&mut View::from(&view)));
             }
+            crate::views::apply_icon(window);
             POPUPS.with(|p| p.borrow_mut().insert(self.id, window.clone()));
             window.show();
         }

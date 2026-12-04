@@ -41,7 +41,6 @@ pub(super) fn route(app: &mut App, target: &Target, call: &Call, w: u32) -> Opti
             if let Some(win) = app.windows.get(&w) {
                 win.emit("menu-closed", &[]);
             }
-            app.menu_closed(w, "menu");
             Ok(Value::Null)
         }
         "open-history-tab" | "open-bookmarks-tab" | "open-settings-tab" => {

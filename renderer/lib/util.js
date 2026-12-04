@@ -455,30 +455,46 @@
 
     /**
      * The new-tab page's most-visited tiles from newest-first history (one entry
-     * per visit): count visits per url, ties broken by recency, search-result
-     * pages skipped (they are queries, not places), `exclude` urls left out.
+     * per visit): one tile per site (host, without www.), showing its most
+     * visited page, sites ranked by all their visits, ties broken by recency;
+     * search-result pages skipped (they are queries, not places), `exclude`
+     * urls left out. (One tile per page showed a site twice — "science.org"
+     * and its /content page — under the same name.)
      */
     function mostVisited(history, n = 8, exclude = null) {
-        const stats = new Map();
+        const pages = new Map();
         (history || []).forEach((e, i) => {
             if (!e || !/^https?:/i.test(e.url || ''))
                 return;
             if (exclude && exclude.has(e.url))
                 return;
+            let host;
             try {
                 const u = new URL(e.url);
                 if (/\/search$/.test(u.pathname) && u.searchParams.has('q'))
                     return;
+                host = u.hostname.toLowerCase().replace(/^www\./, '');
             }
             catch { return; }
-            const s = stats.get(e.url);
+            const s = pages.get(e.url);
             if (s)
                 s.count++;
             else
-                stats.set(e.url, { url: e.url, title: e.title || '', count: 1, first: i });
+                pages.set(e.url, { url: e.url, title: e.title || '', host, count: 1, first: i });
         });
-        return [...stats.values()]
-            .sort((a, b) => (b.count - a.count) || (a.first - b.first))
+        const byCount = (a, b) => (b.count - a.count) || (a.first - b.first);
+        const sites = new Map();
+        for (const p of [...pages.values()].sort(byCount)) {
+            const site = sites.get(p.host);
+            if (site) {
+                site.count += p.count; // the site's visits rank it; its best page stays
+                site.first = Math.min(site.first, p.first);
+            }
+            else
+                sites.set(p.host, { ...p });
+        }
+        return [...sites.values()]
+            .sort(byCount)
             .slice(0, n)
             .map(({ url, title }) => ({ url, title }));
     }

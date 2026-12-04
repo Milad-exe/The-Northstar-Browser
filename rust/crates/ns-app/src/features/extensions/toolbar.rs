@@ -99,7 +99,10 @@ pub fn is_pinned(app: &mut App, id: &str) -> bool {
 fn state(app: &mut App, w: u32) -> Value {
     app.ext.extensions.toolbar_seen = true;
     let active = app.windows.get(&w).and_then(|x| x.active).map(|a| a as i64).unwrap_or(-1);
-    let list: Vec<super::Ext> = reg(app).iter().filter(|e| e.enabled).cloned().collect();
+    // Not one added since startup: the engine loads it at the next start, and
+    // its button opened a page the engine blocks ("…is blocked").
+    let loaded = app.ext.extensions.loaded.clone();
+    let list: Vec<super::Ext> = reg(app).iter().filter(|e| e.enabled && loaded.contains(&e.path)).cloned().collect();
     let actions: Vec<Value> = list
         .iter()
         .filter_map(|e| {

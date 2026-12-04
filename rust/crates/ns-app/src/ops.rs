@@ -43,17 +43,43 @@ impl App {
         }
     }
 
-    /// Menu `name` (the app menu, a context menu) closed by itself: Escape,
-    /// or a pick. It took the keyboard as it opened, so the keyboard goes
-    /// back to the page — unless what was picked has taken it since (Find in
-    /// page focuses its bar). Left in the hidden menu, every key went nowhere.
-    pub fn menu_closed(&self, w: u32, name: &str) {
+    /// Overlay `name` (a menu, a prompt, a panel) was hidden. If it still had
+    /// the keyboard — it took it to open, or was clicked in — the keyboard
+    /// goes back to whichever surface had it before: the page, the chrome
+    /// (a menu opened from the address field, so Edit > Select All selects
+    /// its text), or another panel still showing. Not when something has
+    /// taken it since (Find in page focuses its bar; a press on the chrome or
+    /// the page that closed it moved the focus there). Left in the hidden
+    /// overlay, every key went nowhere (after Save in the password prompt,
+    /// for one). Called by `hide_overlay`; features that want the page
+    /// whatever had it (a saved bookmark) call `refocus_page` after.
+    pub fn hand_back_keyboard(&self, w: u32, name: &str) {
         let Some(win) = self.windows.get(&w) else { return };
         let Some(menu) = win.overlays.get(name).map(|o| o.view.id()) else { return };
-        let mut views = vec![win.chrome.id()];
+        let chrome = win.chrome.id();
+        let pages: Vec<_> = win.tabs.values().filter_map(|t| t.view.as_ref().map(|v| v.id())).collect();
+        let mut views = vec![chrome];
         views.extend(win.overlays.values().map(|o| o.view.id()));
-        views.extend(win.tabs.values().filter_map(|t| t.view.as_ref().map(|v| v.id())));
-        if ns_engine::last_focused(&views) == Some(menu) {
+        views.extend(pages.iter().copied());
+        if ns_engine::last_focused(&views) != Some(menu) {
+            return;
+        }
+        // Who had it before: of the chrome, the pages and the panels still up.
+        let mut before = vec![chrome];
+        before.extend(win.overlays.iter().filter(|(n, o)| n.as_str() != name && o.visible).map(|(_, o)| o.view.id()));
+        before.extend(pages);
+        let prev = ns_engine::last_focused(&before);
+        let panel = prev.and_then(|v| win.overlays.values().find(|o| o.view.id() == v));
+        if prev == Some(chrome) {
+            log::debug!("keyboard: the hidden {name} had it; back to the chrome");
+            win.chrome.take_keyboard();
+        } else if let Some(o) = panel {
+            log::debug!("keyboard: the hidden {name} had it; back to the panel under it");
+            if let Err(e) = o.view.focus() {
+                log::debug!("refocusing a panel: {e}");
+            }
+        } else {
+            log::debug!("keyboard: the hidden {name} had it; back to the page");
             self.refocus_page(w);
         }
     }

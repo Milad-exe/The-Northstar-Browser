@@ -276,11 +276,8 @@ fn on_hang(app: &mut App, d: &Value) {
 
 fn hide_hang(app: &mut App, w: u32) {
     if app.hide_overlay(w, HANG) {
-        if let Some(win) = app.windows.get(&w) {
-            if let Err(e) = win.chrome.focus() {
-                log::warn!("hang prompt refocus: {e}");
-            }
-        }
+        // The keyboard goes back to the page the prompt was about.
+        app.refocus_page(w);
     }
 }
 

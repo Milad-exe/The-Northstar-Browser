@@ -1705,14 +1705,14 @@ html[data-tabbar="top"] .tab-button.pinned .tab-close { top: 1px; right: 1px; wi
   border-radius: var(--r-pill); padding: 0 var(--sp-5) 0 var(--sp-4); gap: var(--sp-4);
   transition: background var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
 }
-.omnibox:hover:not(:focus-within) { background: color-mix(in srgb, var(--text) 12%, var(--shell)); }
+.omnibox:hover:not(:has(#searchBar:focus, :focus-visible)) { background: color-mix(in srgb, var(--text) 12%, var(--shell)); }
 /* Top strip: the field is a well cut into the toolbar band, so it takes a soft
    inner shade along its top edge instead of a highlight. */
 html[data-tabbar="top"] .omnibox {
   background: var(--shell);
   box-shadow: inset 0 1px 1.5px color-mix(in srgb, #000 16%, transparent);
 }
-html[data-tabbar="top"] .omnibox:hover:not(:focus-within) { background: color-mix(in srgb, var(--text) 4%, var(--shell)); }
+html[data-tabbar="top"] .omnibox:hover:not(:has(#searchBar:focus, :focus-visible)) { background: color-mix(in srgb, var(--text) 4%, var(--shell)); }
 /* Sidebar mode: the page card starts after the sidebar, so the toggle's column
    is exactly that wide and NAVIGATION begins where the card does. Compact mode
    hides the sidebar → the column falls back to its own width and the nav
@@ -1721,7 +1721,10 @@ html[data-tabbar="top"] .omnibox:hover:not(:focus-within) { background: color-mi
    leaving a sidebar-wide empty stretch of toolbar before Back. They now follow
    the toggle at the leading edge in every layout.) */
 
-.omnibox:focus-within {
+/* The field is "in use" while its text box has the focus, or a control in it
+   was reached by keyboard: a clicked ★ keeps the focus too, and left the ring
+   on after a bookmark was saved. */
+.omnibox:is(:has(#searchBar:focus), :has(:focus-visible)) {
   transition-duration: var(--dur-instant);
   background: var(--page);
   /* The solid accent edge says "focus"; the contact shadow says the field has
@@ -1816,14 +1819,14 @@ html[data-tabbar="top"] .omnibox:hover:not(:focus-within) { background: color-mi
   .omni-perm-text, .omni-perm.expanded .omni-perm-text { transition: none; }
 }
 /* While typing, the field is about the query, not the page — drop the chip. */
-.omnibox:focus-within .omni-chip { display: none; }
+.omnibox:has(#searchBar:focus) .omni-chip { display: none; }
 /* A secure site gets a QUIET lock, not an accent-coloured one: the accent is
    red in the default theme, so a valid https lock read as a warning and was
    indistinguishable from the insecure (--danger) state. Neutral for secure —
    the way current browsers show it — keeps --danger meaning "not secure". */
 .omnibox[data-omni="secure"]   .omni-icon { color: var(--text-2); cursor: pointer; }
 .omnibox[data-omni="insecure"] .omni-icon { color: var(--danger); cursor: pointer; }
-.omnibox:focus-within .omni-icon { color: var(--accent); }
+.omnibox:is(:has(#searchBar:focus), :has(:focus-visible)) .omni-icon { color: var(--accent); }
 .omnibox[data-omni="secure"]   .omni-icon:hover,
 .omnibox[data-omni="insecure"] .omni-icon:hover { filter: brightness(1.15); }
 

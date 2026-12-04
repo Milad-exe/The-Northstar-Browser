@@ -401,7 +401,6 @@ pub fn route(app: &mut App, target: &Loop, call: &Call) -> Option<Reply> {
                 Some(act) => run(app, target, w, owner, act),
                 None => com::menu_finish(owner.id, None),
             }
-            app.menu_closed(w, "ctxmenu");
             Some(Ok(Value::Null))
         }
         _ => None,

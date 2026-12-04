@@ -64,9 +64,13 @@
             name.textContent = ext.name;
             const ver = document.createElement('div');
             ver.className = 'ext-sub';
-            ver.textContent = 'v' + (ext.version || '?')
-                + (ext.enabled ? '' : ' · off')
-                + (ext.pinned ? '' : ' · unpinned');
+            // Waiting for a restart says only that: after the version it was
+            // cut off in the narrow row, and it is what the user needs to know.
+            ver.textContent = ext.pending
+                ? T('ext.pending', 'Runs after a restart')
+                : 'v' + (ext.version || '?')
+                    + (ext.enabled ? '' : ' · off')
+                    + (ext.pinned ? '' : ' · unpinned');
             meta.appendChild(name);
             meta.appendChild(ver);
             row.appendChild(meta);
