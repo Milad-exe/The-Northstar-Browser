@@ -1,30 +1,26 @@
 /**
- * IPC handlers — the theme popup.
+ * IPC handlers — the look's channels and the look popup.
  *
- * The same instrument as the Appearance section of Settings, hosted in a
- * WebContentsView so it can be raised over the chrome from the sidebar's
- * context menu. All of its behaviour lives in renderer/lib/theme-editor.js;
- * this module only owns the view, its bounds and its visibility.
+ * - appearance-get / appearance-accent: Halo's options for Settings and the
+ *   popup (features/theme-runtime.js); appearance-changed is their broadcast.
+ * - theme-panel-*: a space's look, opened from its menu (renderer/ThemePanel,
+ *   built on renderer/lib/look-picker.js). This module owns the view, its
+ *   bounds and its visibility.
  *
- * It opts into the shadow gutter (features/overlay-bounds.js): the view is
- * grown on every side and the page insets its card by the same amount, so the
- * card's own shadow renders instead of being clipped at the view's bounds.
+ * Mirrors the Rust build's features/looks/editor.rs.
  */
 const log = require('../features/log');
 const path = require('path');
 const { resolveAppFile } = require('../app-paths');
 const { WebContentsView } = require('electron');
-const { panelBounds, PANEL_RADIUS, W_MD } = require('../features/overlay-bounds');
+const { panelBounds, W_MD } = require('../features/overlay-bounds');
 const { signalEnter, playOutThenHide } = require('../features/overlay-anim');
+const themeRuntime = require('../features/theme-runtime');
 
 const PANEL_W = W_MD;
-/* Sized to hold the WHOLE instrument without an inner scroll: the mode toggle,
-   the gradient field (a 3:2 canvas, the tall part), the colour palette, the
-   roles+tools row, the three sliders and the foot. Measured at PANEL_W the
-   content is ~510px; 520 leaves the last control clear of the foot. The old 430
-   cut the sliders off and made the panel scroll. panelBounds() still trims and
-   slides this to fit a short window. */
-const PANEL_H = 520;
+/* The accent row and a note; the page asks for more when its wheel opens or
+   its footer shows (theme-panel-resize). */
+const PANEL_H = 330;
 
 async function ensurePanel(wd) {
     if (wd.themePanel) {
@@ -70,9 +66,12 @@ function hidePanel(wd) {
     // Fade the card out (P1-6), then hide the view and restore keyboard focus —
     // otherwise the window is left with nothing focused and the next accelerator
     // beeps.
-    playOutThenHide(wd.themePanel, () => {
-        try { wd.window.webContents.focus(); }
-        catch (e) { log.debug('theme-panel', 'refocus', e); }
+    const view = wd.themePanel;
+    playOutThenHide(view, () => {
+        // Back to whichever surface had the keyboard before, if the panel
+        // still had it (features/focus-return.js); a click elsewhere that
+        // closed it already moved it there.
+        require('../features/focus-return').handBack(wd, view);
     });
     return true;
 }
@@ -87,11 +86,14 @@ function register(ipcMain, { wm }) {
             return false;
         if (wd.themePanelOpen)
             return hidePanel(wd);
-        wd.themePanelScope = scope || null;
+        // A space id (the chrome may send it as a number), or null.
+        wd.themePanelScope = (typeof scope === 'string' && scope) ? scope
+            : (typeof scope === 'number' ? String(scope) : null);
+        wd.themePanelAnchor = anchor || null;
         try {
             const view = await ensurePanel(wd);
             view.setBounds(panelBounds(wd.window, {
-                anchor: anchor || null, width: PANEL_W, height: PANEL_H,
+                anchor: wd.themePanelAnchor, width: PANEL_W, height: PANEL_H,
                 align: 'left',
             }));
             // Raise above the active tab's view — the panel is created once and
@@ -128,6 +130,33 @@ function register(ipcMain, { wm }) {
         }
         return { scope: null };
     });
+
+    /* The wheel or the footer came or went: fit the view to the card (CSS
+       px), at the same anchor. Ignored while the panel is hidden. */
+    ipcMain.handle('theme-panel-resize', (_e, h) => {
+        const n = Number(h);
+        const height = Math.min(720, Math.max(120, Math.round(Number.isFinite(n) ? n : PANEL_H)));
+        for (const wd of wm.getAllWindows()) {
+            if (wd.themePanel?.webContents !== _e.sender)
+                continue;
+            if (!wd.themePanelOpen)
+                return null;
+            try {
+                wd.themePanel.setBounds(panelBounds(wd.window, {
+                    anchor: wd.themePanelAnchor || null, width: PANEL_W, height,
+                    align: 'left',
+                }));
+            }
+            catch (e) { log.warn('theme-panel', 'resize', e); }
+            return null;
+        }
+        return null;
+    });
+
+    // Halo's options, what is chosen, and the mode shown.
+    ipcMain.handle('appearance-get', () => themeRuntime.options());
+    // A wheel colour (#rrggbb) or curated id as the two modes would wear it.
+    ipcMain.handle('appearance-accent', (_e, v) => themeRuntime.accentTones(v));
 
     ipcMain.handle('theme-panel-close', (_e) => {
         // The request comes FROM the panel, so resolve the window by the panel's

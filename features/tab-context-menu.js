@@ -124,8 +124,6 @@ class TabContextMenu {
                 accelerator: 'CmdOrCtrl+P',
                 click: () => wc.print(),
             }, ...this.readerItem());
-            // No "View page source" row: Inspect element (below) covers it,
-            // and the two read as the same item. Ctrl+U still opens the source.
             this.sep();
             this.contextTemplate.push({
                 label: 'Copy page URL',
@@ -186,14 +184,39 @@ class TabContextMenu {
         // web content — no devtools there outside a --dev run.
         const url = this.tab.webContents.getURL?.() || '';
         const internal = !/^https?:/i.test(url);
+        // Web pages also get their source (Ctrl+U), in the same group.
+        if (!internal) {
+            this.sep();
+            this.contextTemplate.push({
+                label: 'View page source',
+                accelerator: 'CmdOrCtrl+U',
+                click: () => this.viewSource(url),
+            });
+        }
         if (internal && !process.argv.includes('--dev'))
             return;
-        this.sep();
+        if (internal)
+            this.sep();
         this.contextTemplate.push({
             label: 'Inspect element',
             accelerator: 'CmdOrCtrl+Shift+I',
             click: () => this.tab.webContents.inspectElement(params.x, params.y),
         });
+    }
+    /* The page's source in a new tab beside this one, in front — what Ctrl+U
+       does (features/shortcuts.js). */
+    viewSource(url) {
+        if (!/^https?:/i.test(url || '') || !this.tabManager)
+            return;
+        try {
+            const { sanitizeUrl } = require('./url-security');
+            let title = url;
+            try { title = new URL(url).hostname; }
+            catch (e) { log.debug('tab-context-menu', 'view-source title', e); }
+            const idx = this.tabManager.createLazyTab(sanitizeUrl('view-source:' + url), title, false, false, true, true);
+            this.tabManager.showTab(idx);
+        }
+        catch (e) { log.warn('tab-context-menu', 'view-source', e); }
     }
     addSelectionItems(params) {
         if (params.linkURL)

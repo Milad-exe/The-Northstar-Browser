@@ -70,7 +70,7 @@ module.exports = {
      * { open: { ms, ease }, close: { ms, ease } }. False when there is nothing to do.
      */
     startSidebarPeek(tokens = {}) {
-        if (this._peek || !this.sidebarCompact || this.isHtmlFullScreen)
+        if (this._peek || !this.sidebarCompact || this.isHtmlFullScreen || this.pageFullScreen)
             return false;
         if ((this.persistence?.get('tabBarSide') ?? 'side') === 'top')
             return false;

@@ -45,13 +45,6 @@ expose('northstarSettings', {
     openBookmarksTab: () => ipcRenderer.invoke('open-bookmarks-tab'),
     cachedFavicon: (host) => ipcRenderer.invoke('favicon-cached', host),
 });
-/* Themes. A user theme is saved as a seed — mode, ground, accent and an
-   optional ink — and the main process derives the sixteen tokens from it, so
-   this bridge never carries a token set in either direction. `preview` derives
-   without saving and reports the two contrast ratios, which is what lets the
-   editor explain a refusal instead of just rejecting the colour. */
-/* Settings is a tab, and a tab belongs to a window, and a window is in one
-   space — so "the theme" on this page means this space's theme. */
 // Spell check (features/spellcheck.js): on/off, languages, custom dictionary.
 expose('northstarSpellcheck', {
     state: () => ipcRenderer.invoke('spellcheck:state'),
@@ -75,14 +68,13 @@ expose('northstarLogins', {
     assign: (spaceId, id) => ipcRenderer.invoke('profiles:update', spaceId, { container: id }),
     onChanged: (cb) => ipcRenderer.on('login-profiles:changed', () => cb()),
 });
-expose('northstarThemes', {
-    list: () => ipcRenderer.invoke('themes-list'),
-    preview: (seed) => ipcRenderer.invoke('theme-preview', seed),
-    // Paint a seed on screen without saving it — what a drag uses.
-    live: (seed) => ipcRenderer.invoke('theme-live', seed),
-    save: (theme) => ipcRenderer.invoke('theme-save', theme),
-    remove: (id) => ipcRenderer.invoke('theme-delete', id),
-    onChanged: (fn) => ipcRenderer.on('themes-changed', () => fn()),
+expose('northstarAppearance', {
+    // { appearance, mode, accents, tints } — Halo's options and what is chosen.
+    get: () => ipcRenderer.invoke('appearance-get'),
+    // A wheel colour (#rrggbb) or curated id → { id, name, dark, light, custom }:
+    // the accent each mode would wear.
+    accent: (v) => ipcRenderer.invoke('appearance-accent', v),
+    onChanged: (fn) => ipcRenderer.on('appearance-changed', (_e, now) => fn(now)),
 });
 // Search engines, per-site zoom, import/export, updates, diagnostics — the
 // Settings page is the only surface that manages these.

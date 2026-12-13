@@ -104,10 +104,8 @@ function hide(wd) {
         const tab = ctx.tabs?.tabMap?.get(ctx.tabIndex);
         if (tab) tab._hangPrompt = false;
     }
-    playOutThenHide(wd.hangPrompt, () => {
-        try { wd.window.webContents.focus(); }
-        catch (e) { log.debug('hang-prompt', 'refocus', e); }
-    });
+    const view = wd.hangPrompt;
+    playOutThenHide(view, () => require('./focus-return').handBack(wd, view));
 }
 
 module.exports = { show, hide };

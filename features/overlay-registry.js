@@ -37,6 +37,11 @@ function overlayViewsOf(wd) {
         wd.extensionsPanel, wd.passwordPrompt, wd.ctxMenu,
         wd.themePanel, wd.pageActions, wd.permView, wd.miniPlayer,
         wd.siteInfoView, wd.hangPrompt, wd.hoverCard,
+        // A page's alert/confirm/prompt, "Leave site?" and sign-in card.
+        wd.pageDialog,
+        // A context menu's submenu levels (ipc/ctxmenu.js), each its own view.
+        // Last, so a raise keeps them above the menu they open from.
+        ...(wd.ctxSubs || []),
     ].filter(Boolean);
 }
 

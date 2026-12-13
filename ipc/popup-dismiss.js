@@ -92,6 +92,8 @@ const POPUPS = [
         name: 'ctxmenu',
         isOpen: wd => !!wd.ctxMenuOpen,
         view: wd => wd.ctxMenu,
+        // Its submenu levels are the same menu: a press in one is inside it.
+        also: wd => wd.ctxSubs || [],
         close: wd => require('./ctxmenu').hideMenu(wd),
     },
     {
@@ -168,7 +170,8 @@ function onPress(wd, wc, input) {
         return;
     const fromChrome = wc === wd.window.webContents;
     for (const p of POPUPS) {
-        if (!p.isOpen(wd) || viewWc(p.view(wd)) === wc)
+        if (!p.isOpen(wd) || viewWc(p.view(wd)) === wc
+            || (p.also && p.also(wd).some(v => viewWc(v) === wc)))
             continue; // closed, or the press is inside it
         if (fromChrome) {
             // Only popups with a known toolbar button are judged here: a press

@@ -185,7 +185,10 @@ function register(ipcMain, { wm, webContents }) {
             return false;
         try {
             closeBookmarkPrompt(wd);
-            wd.window.webContents.focus();
+            // The keyboard goes back to the page, not the chrome: left in the
+            // chrome, the address field kept it after a save, so Page Down
+            // and the like went nowhere (the native build's refocus_page).
+            require('../features/focus-return').refocusPage(wd);
             wd.window.webContents.send('bookmark-prompt-closed');
             return true;
         }

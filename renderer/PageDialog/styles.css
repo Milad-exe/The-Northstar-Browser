@@ -1,0 +1,16 @@
+/* The page dialog card (features/page-dialogs.js). Shares the hang prompt's
+   surface and buttons (../HangPrompt/styles.css); only what differs is here. */
+html, body { height: auto; }
+.dlg-msg { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 132px; overflow-y: auto; }
+.dlg-msg:empty, .hang-msg:empty { display: none; }
+#input, .signin input {
+  font-family: var(--font); font-size: var(--fs-body); color: var(--text);
+  background: var(--hover); border: none; border-radius: var(--r-md);
+  padding: 6px 10px; outline: none;
+}
+#input:focus-visible, .signin input:focus-visible { box-shadow: var(--focus-ring); }
+.signin { display: grid; grid-template-columns: auto 1fr; gap: var(--sp-3) var(--sp-4); align-items: center; }
+.signin label { font-size: var(--fs-small); color: var(--text-2); }
+.dlg-note { overflow-wrap: anywhere; }
+.dlg-note:empty { display: none; }
+[hidden] { display: none !important; }

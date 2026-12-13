@@ -137,30 +137,11 @@
   <!-- Bookmark Bar -->
   <div id="tab-bar">
     <!-- Drag handle on the sidebar's right edge (side mode) to resize it -->
-    <div id="sidebar-resizer" class="sidebar-resizer" title="Drag to resize" data-i18n-title="chrome.resizeSidebar"></div>
+    <!-- No hover label: one placed for a full-height handle showed up by the
+         address bar, far from the cursor, and stayed once a drag began. -->
+    <div id="sidebar-resizer" class="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="Drag to resize" data-i18n-label="chrome.resizeSidebar"></div>
     <!-- Window controls — position/style set by JS based on platform -->
     <div id="window-controls" class="window-controls"></div>
-    <!-- Create-a-Space form. Lives in the sidebar (chrome, outside the page
-         bounds) so unlike the modals it needs no page-view collapse. -->
-    <div id="space-create" class="space-create hidden" role="dialog" aria-label="Create a space" data-i18n-label="chrome.createSpace">
-      <div class="sc-title" data-i18n="chrome.createSpace">Create a space</div>
-      <div class="sc-sub">Spaces keep their own tabs, essentials and history.</div>
-      <div class="sc-namerow">
-        <button type="button" id="sc-emoji" class="sc-emoji" aria-label="Choose icon" title="Choose icon" data-i18n-label="chrome.chooseIcon" data-i18n-title="chrome.chooseIcon"></button>
-        <input id="sc-name" class="sc-input" maxlength="24" aria-label="Space name" placeholder="Space name" data-i18n-placeholder="chrome.spaceName">
-      </div>
-      <div id="sc-emoji-picker" class="emoji-picker hidden" role="listbox" aria-label="Icon"></div>
-      <!-- The profile (sign-in) this space uses: the shared Default, or one
-           of yours (Settings › Profiles). -->
-      <button class="sc-row sc-pick" id="sc-profile">
-        <span>Profile</span><span class="sc-pick-val" id="sc-profile-val">Default</span>
-      </button>
-      <button class="sc-row" id="sc-theme">Edit Theme…</button>
-      <div class="sc-actions">
-        <button id="sc-create" class="btn btn-primary sc-btn">Create space</button>
-        <button id="sc-cancel" class="btn btn-ghost sc-btn">Cancel</button>
-      </div>
-    </div>
     <!-- Essentials: pinned favourites (sidebar mode only, per profile) -->
     <div id="essentials" class="essentials" aria-label="Essentials" data-i18n-label="chrome.essentials"></div>
     <!-- Muted current-space label above the tab list (a "Space" header) -->
@@ -264,15 +245,20 @@
       </div>
     </div>
   </div>
+  <!-- One dialog for a space, new or existing: its icon, name and profile
+       (who it is signed in as). Esc or Cancel leaves without a change; a new
+       space is made only on Create. -->
   <div id="profile-rename-modal" class="cm-overlay hidden">
-    <div class="ri-card" role="dialog" aria-label="Edit profile" data-i18n-label="chrome.editProfile">
-      <div class="ri-title">Edit profile</div>
+    <div class="ri-card space-dialog" role="dialog" aria-modal="true" aria-labelledby="prf-title">
+      <div class="ri-title" id="prf-title">Edit space</div>
       <div class="prf-row">
-        <button type="button" id="prf-emoji" class="prf-emoji" aria-label="Choose emoji" title="Choose emoji" data-i18n-label="chrome.chooseEmoji" data-i18n-title="chrome.chooseEmoji">🙂</button>
-        <input id="prf-input" class="ri-input" maxlength="24" aria-label="Space name" placeholder="e.g. Work…">
+        <button type="button" id="prf-emoji" class="prf-emoji" aria-label="Choose icon" data-i18n-label="chrome.chooseIcon"></button>
+        <input id="prf-input" class="ri-input" maxlength="24" aria-label="Space name" placeholder="Space name" data-i18n-placeholder="chrome.spaceName">
       </div>
-      <div id="prf-emoji-picker" class="emoji-picker hidden" role="listbox" aria-label="Emoji"></div>
-      <div class="prf-hint">Choose the dot to keep the avatar minimal.</div>
+      <div id="prf-emoji-picker" class="emoji-picker hidden" role="listbox" aria-label="Icon"></div>
+      <button type="button" class="prf-pick" id="prf-profile" aria-haspopup="menu">
+        <span class="prf-pick-label">Profile</span><span class="prf-pick-val" id="prf-profile-val">Default</span>
+      </button>
       <div class="ri-actions">
         <button id="prf-cancel" class="btn btn-ghost ri-btn">Cancel</button>
         <button id="prf-save" class="btn btn-primary ri-btn">Save</button>
@@ -287,6 +273,7 @@
   <script src="../lib/i18n.js"></script>
   <script src="../lib/keys.js"></script>
   <script src="../lib/util.js"></script>
+  <script src="../lib/display-url.js"></script>
   <script src="../lib/hover-label.js"></script>
   <script src="../lib/permission-icons.js"></script>
 <script src="../lib/space-glyphs.js"></script>

@@ -11,6 +11,7 @@ const overlayMenu = require('../features/overlay-menu');
 const { Menu, net } = require('electron');
 const { sanitizeUrl } = require('../features/url-security');
 const zoom = require('../features/zoom');
+const focusReturn = require('../features/focus-return');
 const faviconStore = require('../features/favicon-store');
 // Favicon fetch cache: page/favicon URL → data-URL (or '' for a known failure).
 // Bounded; cleared wholesale when full. Lives for the process lifetime.
@@ -194,8 +195,13 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
     // internal wd.tabs.loadUrl used for programmatic loads.
     ipcMain.handle('loadUrl', (_e, index, url) => {
         const wd = wm.getWindowByWebContents(_e.sender);
-        if (wd)
-            wd.tabs.openUrlUserInitiated(index, sanitizeUrl(url));
+        if (!wd)
+            return;
+        wd.tabs.openUrlUserInitiated(index, sanitizeUrl(url));
+        // Entered in the address field: the keyboard goes to the page, as in
+        // other browsers (Space and Page Down scroll it at once).
+        if (wd.tabs.activeTabIndex === index)
+            focusReturn.refocusPage(wd);
     });
     // Reopen a container-tagged history/bookmark/suggestion in its container (a
     // new tab on that container's session, so you land back in the right
@@ -235,7 +241,15 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
             log.warn('tabs', 'blocked profiles:update from untrusted sender');
             return null;
         }
+        // A space's own look keeps only known keys with known values.
+        const themeRuntime = require('../features/theme-runtime');
+        if (patch && typeof patch === 'object' && 'look' in patch)
+            patch = { ...patch, look: themeRuntime.lookPatch(patch) };
         const p = profiles.update(id, patch);
+        if (!p) {
+            log.warn('tabs', `profiles:update for unknown space ${id}`);
+            return null;
+        }
         broadcastProfiles();
         // A new profile for a space: its open tabs move onto it, in every window.
         if (patch && 'container' in patch) rebindSpace(id);
@@ -243,9 +257,9 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
         // A space's theme is worn by every window in that space, so changing it
         // has to re-resolve the surfaces — nothing moved, but what they resolve
         // to did.
-        if (patch && 'theme' in patch) {
-            try { require('../features/theme-runtime').repaintAll(wm); }
-            catch (e) { log.debug('tabs', 'profiles:update theme', e); }
+        if (patch && ('theme' in patch || 'look' in patch)) {
+            try { themeRuntime.onSpaceLookChanged(); }
+            catch (e) { log.warn('tabs', 'profiles:update look', e); }
         }
         return p;
     });
@@ -1070,19 +1084,15 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
         }
     });
     ipcMain.handle('menu-zoom', (_e, dir) => {
-        const tab = activeTabOf(wm.getWindowByWebContents(_e.sender));
+        const wd = wm.getWindowByWebContents(_e.sender);
+        const tab = activeTabOf(wd);
         if (!tab)
             return 100;
         const wc = tab.webContents;
         try {
             if (dir !== 'get') {
-                let level = wc.getZoomLevel();
-                if (dir === 'in')
-                    level = Math.min(5, level + 0.5);
-                else if (dir === 'out')
-                    level = Math.max(-3, level - 0.5);
-                else
-                    level = 0; // reset
+                // Chrome's preset steps (features/zoom.js); anything else resets.
+                const level = zoom.stepLevel(wc.getZoomLevel(), dir);
                 wc.setZoomLevel(level);
                 // Remember it for this site (never for private tabs).
                 const idx = wd.tabs.activeTabIndex;
@@ -1091,7 +1101,8 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
             }
             return Math.round(wc.getZoomFactor() * 100);
         }
-        catch {
+        catch (e) {
+            log.warn('tabs', 'menu zoom', e);
             return 100;
         }
     });
@@ -1101,6 +1112,7 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
         if (!wd)
             return false;
         wd.tabs.loadUrl(wd.tabs.activeTabIndex, sanitizeUrl(url));
+        focusReturn.refocusPage(wd);
         return true;
     });
     ipcMain.handle('active-tab-go-back', (_e) => {

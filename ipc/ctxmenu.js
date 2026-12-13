@@ -71,9 +71,70 @@ async function ensureMenu(wd) {
     return view;
 }
 
+/* ── Submenus ────────────────────────────────────────────────────────────────
+   Each level of a menu below the first is a view of its own (`#sub1`,
+   `#sub2` — the CEF build's overlays.rs SUBMENUS): the menu's own view stays
+   full-window for its click-outside, and a submenu's view is cut to its card,
+   so the pointer still reaches the menu beside it. A submenu never keeps the
+   keyboard: the menu holds it and relays keys on (renderer/CtxMenu). */
+const SUB_LEVELS = 2;
+
+async function ensureSub(wd, level) {
+    wd.ctxSubs = wd.ctxSubs || [];
+    wd.ctxSubReady = wd.ctxSubReady || [];
+    const i = level - 1;
+    if (wd.ctxSubs[i]) {
+        await wd.ctxSubReady[i];
+        return wd.ctxSubs[i];
+    }
+    const view = new WebContentsView({
+        webPreferences: {
+            preload: path.join(__dirname, '../preload/ctxmenu-preload.js'),
+            contextIsolation: true,
+            nodeIntegration: false,
+            transparent: true,
+            // Laid out while hidden (the card is measured before it shows).
+            backgroundThrottling: false,
+        },
+    });
+    view.setBackgroundColor('#00000000');
+    view.setVisible(false);
+    wd.ctxSubs[i] = view;
+    wd.window.contentView.addChildView(view);
+    // A press in a submenu focuses its view; the menu keeps the keyboard.
+    view.webContents.on('focus', () => {
+        try { if (wd.ctxMenuOpen) wd.ctxMenu?.webContents.focus(); }
+        catch (e) { log.debug('ctxmenu', 'refocus menu', e); }
+    });
+    view.webContents.loadFile(resolveAppFile('renderer/CtxMenu/index.html'), { hash: 'sub' + level });
+    wd.ctxSubReady[i] = new Promise(res => view.webContents.once('did-finish-load', () => res()));
+    await wd.ctxSubReady[i];
+    return view;
+}
+
+/** Hide submenu level `from` and every deeper one. */
+function hideSubs(wd, from = 1) {
+    for (let level = Math.max(1, from); level <= SUB_LEVELS; level++) {
+        const i = level - 1;
+        if (wd.ctxSubData) wd.ctxSubData[i] = null;
+        const v = wd.ctxSubs?.[i];
+        if (!v)
+            continue;
+        try { v.setVisible(false); }
+        catch (e) { log.debug('ctxmenu', 'hide submenu', e); }
+    }
+}
+
+/** The submenu level (1, 2) `wc` is the view of, or 0. */
+function subLevelOf(wd, wc) {
+    const i = (wd.ctxSubs || []).findIndex(v => v?.webContents === wc);
+    return i < 0 ? 0 : i + 1;
+}
+
 function hideMenu(wd) {
     if (!wd?.ctxMenu)
         return;
+    hideSubs(wd, 1);
     try {
         wd.ctxMenu.setVisible(false);
         wd.ctxMenuOpen = false;
@@ -81,9 +142,9 @@ function hideMenu(wd) {
         // Restore the window-drag regions the open() call neutralised.
         try { wd.window.webContents.send('menu-capture', false); }
         catch (e) { log.debug('ctxmenu', 'menu-capture off', e); }
-        // The overlay took keyboard focus when it opened; hand it back or the
-        // window is left with nothing focused and the next accelerator beeps.
-        try { wd.window.webContents.focus(); }
+        // The overlay took keyboard focus when it opened; hand it back to the
+        // surface that had it (usually the page), as the CEF build does.
+        try { require('../features/focus-return').handBack(wd, wd.ctxMenu); }
         catch (e) { log.debug('ctxmenu', 'hideMenu', e); }
     }
     catch (e) { log.debug('ctxmenu', 'hideMenu', e); }
@@ -102,6 +163,8 @@ function register(ipcMain, { wm }) {
         wd.ctxMenuSeq = (wd.ctxMenuSeq || 0) + 1;
         data = { ...data, seq: wd.ctxMenuSeq };
         wd.ctxMenuPending = data;
+        // A menu opening (again) starts with no submenu up.
+        hideSubs(wd, 1);
         try {
             const view = await ensureMenu(wd);
             const b = wd.window.getContentBounds();
@@ -150,8 +213,107 @@ function register(ipcMain, { wm }) {
         for (const wd of wm.getAllWindows()) {
             if (wd.ctxMenu?.webContents === _e.sender)
                 return wd.ctxMenuPending || null;
+            const level = subLevelOf(wd, _e.sender);
+            if (level)
+                return wd.ctxSubData?.[level - 1] || null;
         }
         return null;
+    });
+
+    /* A row with a submenu is hovered (or opened from the keyboard) in level
+       `level - 1`: level `level` shows its rows beside the row, in its own
+       view. Deeper levels close. The row's rect arrives in the sender's view
+       coordinates; a submenu view sits at its card's corner, so add that. */
+    ipcMain.on('ctxmenu:sub', async (_e, raw) => {
+        const wd = wm.getWindowByWebContents(_e.sender);
+        const level = Number(raw?.level) | 0;
+        if (!wd || level < 1 || level > SUB_LEVELS || !raw || typeof raw !== 'object')
+            return;
+        hideSubs(wd, level);
+        if (!wd.ctxMenuOpen)
+            return;
+        let ox = 0, oy = 0;
+        const from = subLevelOf(wd, _e.sender);
+        if (from) {
+            try { const b = wd.ctxSubs[from - 1].getBounds(); ox = b.x; oy = b.y; }
+            catch (e) { log.debug('ctxmenu', 'submenu origin', e); }
+        }
+        const r = raw.rect || {};
+        const num = (v) => (Number.isFinite(+v) ? +v : 0);
+        const rect = { left: num(r.left) + ox, right: num(r.right) + ox, top: num(r.top) + oy, bottom: num(r.bottom) + oy };
+        let cb;
+        try { cb = wd.window.getContentBounds(); }
+        catch (e) { log.debug('ctxmenu', 'submenu bounds', e); return; }
+        wd.ctxMenuSeq = (wd.ctxMenuSeq || 0) + 1;
+        const data = {
+            level,
+            rows: Array.isArray(raw.rows) ? raw.rows : [],
+            path: Array.isArray(raw.path) ? raw.path : [],
+            mnemonics: !!raw.mnemonics,
+            select: !!raw.select,
+            rect,
+            x: rect.right - 2,
+            y: rect.top - 5,
+            view: { w: cb.width, h: cb.height },
+            seq: wd.ctxMenuSeq,
+        };
+        wd.ctxSubData = wd.ctxSubData || [];
+        wd.ctxSubData[level - 1] = data;
+        try {
+            const view = await ensureSub(wd, level);
+            // Superseded (another row, a close) while the view was loading.
+            if (wd.ctxSubData[level - 1] !== data || !wd.ctxMenuOpen)
+                return;
+            // Laid out against the whole window; ctxmenu:sub-fit cuts it down.
+            view.setBounds({ x: 0, y: 0, width: cb.width, height: cb.height });
+            view.webContents.send('ctxmenu:data', data);
+        }
+        catch (err) {
+            log.error('ctxmenu', 'could not open a submenu', err);
+        }
+    });
+    // The submenu's card is placed: cut its view to it, show it above the menu.
+    ipcMain.on('ctxmenu:sub-fit', (_e, box) => {
+        const wd = wm.getWindowByWebContents(_e.sender);
+        const level = wd ? subLevelOf(wd, _e.sender) : 0;
+        if (!level || !wd.ctxMenuOpen || !box)
+            return;
+        const data = wd.ctxSubData?.[level - 1];
+        if (!data || data.seq !== box.seq)
+            return;
+        const view = wd.ctxSubs[level - 1];
+        const n = (v) => Math.round(Number.isFinite(+v) ? +v : 0);
+        try {
+            view.setBounds({ x: n(box.x), y: n(box.y), width: Math.max(1, n(box.w)), height: Math.max(1, n(box.h)) });
+            wd.window.contentView.removeChildView(view);
+            wd.window.contentView.addChildView(view);
+            view.setVisible(true);
+        }
+        catch (e) { log.warn('ctxmenu', 'show submenu', e); }
+    });
+    // The pointer moved to a row without one: level `level` and deeper close.
+    ipcMain.on('ctxmenu:sub-close', (_e, level) => {
+        const wd = wm.getWindowByWebContents(_e.sender);
+        if (wd)
+            hideSubs(wd, Math.max(1, Number(level) | 0));
+    });
+    /* Between the levels of one menu: a pick or Escape in a submenu goes to
+       the menu (which owns the pick); keys the menu holds go to the submenu
+       the keyboard is in. */
+    ipcMain.on('ctxmenu:relay', (_e, to, msg) => {
+        const wd = wm.getWindowByWebContents(_e.sender);
+        if (!wd || !wd.ctxMenuOpen)
+            return;
+        const level = Number(to) | 0;
+        let view = null;
+        if (level === 0)
+            view = wd.ctxMenu;
+        else if (level <= SUB_LEVELS && wd.ctxSubData?.[level - 1])
+            view = wd.ctxSubs?.[level - 1];
+        if (!view)
+            return;
+        try { view.webContents.send('ctxmenu:relay', msg); }
+        catch (e) { log.debug('ctxmenu', 'relay', e); }
     });
 
     /* A pick goes to whoever opened the menu. Normally that is the chrome, which

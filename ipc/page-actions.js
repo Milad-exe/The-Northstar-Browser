@@ -74,9 +74,10 @@ function hidePanel(wd) {
         return false;
     wd.pageActionsOpen = false;
     // Fade the card out (P1-6), then hide the view and hand focus back.
-    playOutThenHide(wd.pageActions, () => {
-        try { wd.window.webContents.focus(); }
-        catch (e) { log.debug('page-actions', 'refocus', e); }
+    const view = wd.pageActions;
+    playOutThenHide(view, () => {
+        // Back to whichever surface had the keyboard before (features/focus-return.js).
+        require('../features/focus-return').handBack(wd, view);
     });
     return true;
 }

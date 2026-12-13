@@ -11,9 +11,11 @@
   <div class="card" id="card">
     <!-- ── Single full-width media bar ─────────────────────────── -->
     <div id="expanded">
+      <button class="ctl" id="x-prev" aria-label="Previous track" style="display:none"><svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M199.81,34a16,16,0,0,0-16.24.43L64,109.23V40a8,8,0,0,0-16,0V216a8,8,0,0,0,16,0V146.77l119.57,74.78A15.95,15.95,0,0,0,208,208.12V47.88A15.86,15.86,0,0,0,199.81,34ZM192,208,64.16,128,192,48.07Z"/></svg></button>
       <button class="ctl big" id="x-toggle" aria-label="Play or pause"><span class="ic-toggle"></span></button>
+      <button class="ctl" id="x-next" aria-label="Next track" style="display:none"><svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M200,32a8,8,0,0,0-8,8v69.23L72.43,34.45A15.95,15.95,0,0,0,48,47.88V208.12a16,16,0,0,0,24.43,13.43L192,146.77V216a8,8,0,0,0,16,0V40A8,8,0,0,0,200,32ZM64,207.93V48.05l127.84,80Z"/></svg></button>
       <img class="art" id="x-art" alt="" style="display:none">
-      <div class="track" id="x-track" title="Seek">
+      <div class="track" id="x-track">
         <div class="fill" id="x-fill"></div>
         <span class="t-el" id="x-el">0:00</span>
         <span class="t-title" id="x-title">Playing media…</span>
@@ -21,7 +23,7 @@
       </div>
       <div class="volwrap">
         <button class="ctl" id="x-mute" aria-label="Mute or unmute"><span class="ic-mute"></span></button>
-        <input type="range" id="x-vol" min="0" max="100" value="100" title="Volume">
+        <input type="range" id="x-vol" min="0" max="100" value="100" aria-label="Volume">
       </div>
       <button class="ctl" id="x-goto" aria-label="Go to tab"><span class="ic-goto"></span></button>
       <button class="ctl" id="x-close" aria-label="Hide">

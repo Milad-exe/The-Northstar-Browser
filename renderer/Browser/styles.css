@@ -343,15 +343,6 @@ html[data-tabbar="top"] .essential-tile img { border-radius: 5px; }
 /* The letter fallback is just the glyph now — the tile itself is the container. */
 html[data-tabbar="top"] .essential-tile .ess-fallback { background: transparent; color: var(--text-2); font-weight: 600; }
 
-/* The create-space form is a child of the strip; in the top strip it must not
-   sit inline and stretch the row. Float it under the space pill instead. */
-html[data-tabbar="top"] #space-create:not(.hidden) {
-  position: absolute; top: calc(var(--tabstrip-h) + var(--bar-h));
-  left: var(--sp-5); z-index: 60; width: 300px;
-  background: var(--surface); border: 1px solid var(--border);
-  border-radius: var(--r-lg); box-shadow: var(--shadow-pop); padding: 12px;
-}
-
 #tab-drag-spacer { flex: 1 1 auto; min-width: 40px; height: 100%; -webkit-app-region: drag; }
 
 /* Rounded pill tabs. */
@@ -687,7 +678,7 @@ html[data-tabbar="side"] .tab-button.pinned {
 }
 /* Undo the top-strip rule that hides the label on pinned tabs — in the sidebar
    they are ordinary rows. */
-html[data-tabbar="side"] .tab-button.pinned .tab-title { display: block; font-weight: 600; }
+html[data-tabbar="side"] .tab-button.pinned .tab-title { display: block; font-weight: 500; }
 html[data-tabbar="side"] .tab-button.pinned + .tab-button:not(.pinned) { margin-top: 4px; }
 html[data-tabbar="side"] .tab-button.pinned + .tab-button:not(.pinned)::before {
   content: ''; position: absolute; left: 2px; right: 2px; top: -7px;
@@ -702,7 +693,7 @@ html[data-tabbar="side"] .space-header {
   flex-shrink: 0; width: 100%;
   height: var(--row-h); padding: 0 var(--sp-4) 0 var(--gutter);
   border: none; border-radius: var(--r-md); background: transparent;
-  font-family: var(--font); font-size: var(--fs-body); font-weight: 600;
+  font-family: var(--font); font-size: var(--fs-body); font-weight: 500;
   letter-spacing: var(--tracking); color: var(--text-2);
   cursor: pointer; text-align: left;
   transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
@@ -739,13 +730,12 @@ html[data-tabbar="side"] .folder-header {
   transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
 html[data-tabbar="side"] .folder-header:hover { background: var(--hover); color: var(--text); }
-/* How many tabs the folder holds. Sits where the delete button appears, so it
-   steps aside on hover rather than crowding it. */
+/* How many tabs the folder holds: quiet figures, not a pill. Sits where the
+   delete button appears, so it steps aside on hover rather than crowding it. */
 .folder-count {
-  flex-shrink: 0; min-width: 18px; padding: 0 var(--sp-2);
-  border-radius: var(--r-sm); background: var(--hover);
-  font-size: var(--fs-micro); font-weight: 600; line-height: 18px;
-  text-align: center; color: var(--text-2);
+  flex-shrink: 0; min-width: 18px; padding: 0 var(--sp-1);
+  font-size: var(--fs-small); font-weight: 400; line-height: 18px;
+  font-variant-numeric: tabular-nums; text-align: right; color: var(--text-3);
   transition: opacity var(--dur-1) var(--ease);
 }
 .folder-count.hidden { display: none; }
@@ -771,15 +761,15 @@ html[data-tabbar="side"] .folder-header.drop-target {
   --folder-fill: color-mix(in srgb, var(--text) 18%, transparent);
   --folder-sheen: color-mix(in srgb, var(--text) 34%, transparent);
 }
-.folder-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-body); font-weight: 600; }
+.folder-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-body); font-weight: 500; }
 .folder-rename-input {
-  flex: 1; min-width: 0; height: 22px; padding: 0 6px; border-radius: 6px;
+  flex: 1; min-width: 0; height: 24px; padding: 0 var(--sp-2); border-radius: var(--r-sm);
   border: 1px solid var(--accent); background: var(--page); color: var(--text);
-  font-family: var(--font); font-size: 13px; font-weight: 600; outline: none;
+  font-family: var(--font); font-size: var(--fs-body); font-weight: 500; outline: none;
 }
 .folder-del {
-  flex-shrink: 0; width: 18px; height: 18px; border: none; border-radius: 6px;
-  background: transparent; color: var(--text-3); font-size: 13px; cursor: pointer;
+  flex-shrink: 0; width: 20px; height: 20px; border: none; border-radius: var(--r-sm);
+  background: transparent; color: var(--text-3); cursor: pointer;
   display: flex; align-items: center; justify-content: center; opacity: 0;
 }
 .folder-header:hover .folder-del,
@@ -962,11 +952,21 @@ html[data-tabbar="side"] .essentials:empty { display: none; }
     color-mix(in srgb, #fff 2%, var(--surface)) 62%);
   box-shadow: inset 0 0.5px 0 color-mix(in srgb, #fff 10%, transparent), var(--ring-2);
 }
-.essential-tile img { width: 20px; height: 20px; border-radius: 6px; pointer-events: none; }
+.essential-tile img { width: 20px; height: 20px; border-radius: var(--r-sm); pointer-events: none; }
+/* No favicon: the site's initial on a quiet tile in the row ink (the accent
+   marks where you are, not a missing icon). */
 .essential-tile .ess-fallback {
-  width: 20px; height: 20px; border-radius: 6px; background: var(--accent-wash);
-  color: var(--accent); font-size: var(--fs-micro); font-weight: 700;
+  width: 20px; height: 20px; border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--text-2); font-size: var(--fs-micro); font-weight: 500;
   display: flex; align-items: center; justify-content: center; pointer-events: none;
+}
+/* An address with no name to take a letter from (an IP, localhost): the
+   globe the tab rows show, never a stray digit. */
+html[data-tabbar] .essential-tile .ess-fallback.globe {
+  width: var(--icon); height: var(--icon); border-radius: 0; background: var(--text-2);
+  -webkit-mask: url('../assets/globe-mask.svg') center / contain no-repeat;
+          mask: url('../assets/globe-mask.svg') center / contain no-repeat;
 }
 /* An Essential's sound: the speaker takes the favicon's place while its tab
    plays, and mutes on click (paintEssentialSound in renderer.js). */
@@ -1073,44 +1073,6 @@ html[data-tabbar="side"][data-rail="on"] .sb-workspaces { flex-direction: column
 html[data-tabbar="side"][data-rail="on"] .sb-ws { justify-content: center; padding: 0; }
 html[data-tabbar="side"][data-rail="on"] .sb-ws-name { display: none; }
 
-/* ── Create a Space (in-sidebar form) ──────────────────────────────────────── */
-/* While it's up the rest of the sidebar is hidden, so the form owns the column. */
-html[data-tabbar="side"] #tab-bar.creating-space > *:not(#space-create):not(#window-controls):not(#sidebar-resizer) { display: none !important; }
-.space-create { display: flex; flex-direction: column; gap: 8px; padding: 6px 4px; -webkit-app-region: no-drag; }
-.space-create.hidden { display: none; }
-.sc-title { font-size: var(--fs-lg); font-weight: 650; color: var(--text); }
-.sc-sub { font-size: var(--fs-small); line-height: 1.45; color: var(--text-2); margin-bottom: 4px; }
-.sc-namerow {
-  display: flex; align-items: center; gap: 8px; padding: 5px;
-  background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
-}
-.sc-emoji {
-  width: 30px; height: 30px; flex-shrink: 0; border-radius: 9px; cursor: pointer;
-  background: transparent; border: 1px dashed var(--border-2); color: var(--text-2);
-  font-size: 15px; line-height: 1; display: flex; align-items: center; justify-content: center;
-}
-.sc-emoji:hover { background: var(--hover); }
-.sc-emoji.has-emoji { border-style: solid; }
-.sc-emoji.space-glyph-svg { color: var(--text); --glyph-size: var(--icon); }
-.sc-input {
-  flex: 1; min-width: 0; height: 30px; border: none; background: transparent;
-  color: var(--text); font-family: var(--font); font-size: 13px; outline: none;
-}
-.sc-row {
-  width: 100%; text-align: center; padding: 9px 10px; border: none; cursor: pointer;
-  background: var(--surface); border-radius: 12px;
-  color: var(--text); font-family: var(--font); font-size: var(--fs-body);
-}
-.sc-row:hover { background: var(--hover); }
-.sc-pick { display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; }
-.sc-pick-val {
-  flex-shrink: 0; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  padding: 2px var(--sp-4); border-radius: var(--r-sm); background: var(--hover); color: var(--text-2); font-size: var(--fs-small);
-}
-.sc-actions { margin-top: auto; display: flex; flex-direction: column; gap: var(--sp-3); padding-top: var(--sp-4); }
-/* Shared buttons (SHARED CONTROLS in ui.css); the form only stretches them. */
-.sc-btn { width: 100%; }
-
 /* ── Sidebar foot: workspace switcher + settings (bottom bar) ──────────────── */
 .sidebar-foot { display: none; }
 html[data-tabbar="side"] .sidebar-foot {
@@ -1134,12 +1096,15 @@ html[data-tabbar="side"] .sidebar-foot {
   overflow: hidden;
   justify-content: safe center;
 }
+/* The spaces that did not fit: a count that rests like the foot's other
+   buttons (no fill of its own) and opens the full list. */
 .sb-ws-more {
   flex: 0 0 auto; height: var(--control-h); min-width: var(--control-h);
-  padding: 0 6px; border: none; border-radius: var(--r-md);
-  background: var(--surface); box-shadow: var(--ring);
-  color: var(--text-2); font: inherit; font-size: var(--fs-small); font-weight: 600;
-  cursor: pointer;
+  padding: 0 var(--sp-2); border: none; border-radius: var(--r-md);
+  background: transparent;
+  color: var(--text-3); font: inherit; font-size: var(--fs-small); font-weight: 500;
+  font-variant-numeric: tabular-nums; cursor: pointer;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
 .sb-ws-more:hover { color: var(--text); background: var(--hover); }
 .sb-ws-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -1213,7 +1178,7 @@ html[data-tabbar="top"] #profile-btn .profile-name {
 .sb-add-ws:hover { color: var(--text); }
 .sb-settings, .sb-downloads { flex-shrink: 0; width: var(--control-h); height: var(--control-h); }
 .sb-downloads.hidden { display: none; }
-/* Edit-profile modal: emoji tile + name row. */
+/* The space dialog: icon tile + name row, then the profile it uses. */
 .prf-row { display: flex; gap: 8px; align-items: center; }
 .prf-emoji {
   flex: 0 0 46px; width: 46px; height: 34px; padding: 0;
@@ -1247,7 +1212,18 @@ html[data-tabbar="top"] #profile-btn .profile-name {
 .emoji-opt.space-glyph-svg:hover { color: var(--text); }
 .prf-emoji.space-glyph-svg { color: var(--text); --glyph-size: var(--icon); }
 .emoji-none::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--text-3); }
-.prf-hint { margin-top: 7px; font-size: var(--fs-small); color: var(--text-2); }
+.prf-pick {
+  width: 100%; height: var(--field-h); margin-top: var(--sp-4); padding: 0 var(--sp-4);
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4);
+  border: none; border-radius: var(--r-md); background: transparent; cursor: pointer;
+  color: var(--text); font-family: var(--font); font-size: var(--fs-body); text-align: left;
+  transition: background-color var(--dur-1) var(--ease);
+}
+.prf-pick:hover { background: var(--hover); }
+.prf-pick-val {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--text-2); font-size: var(--fs-small);
+}
 #tab-bar.merge-target::after {
   content: ''; position: absolute; inset: 4px 6px;
   border: 1.5px dashed var(--accent); border-radius: var(--r-md);
@@ -1303,8 +1279,7 @@ html[data-tabbar="top"] #profile-btn .profile-name {
   background: var(--surface); box-shadow: var(--shadow-pop);
 }
 .ri-title {
-  font-family: var(--mono); font-size: 11px; font-weight: 700;
-  letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-2); margin-bottom: 10px;
+  font-size: var(--fs-body); font-weight: 500; color: var(--text); margin-bottom: var(--sp-5);
 }
 .ri-input {
   width: 100%; height: 34px; padding: 0 10px; box-sizing: border-box;
@@ -1705,14 +1680,14 @@ html[data-tabbar="top"] .tab-button.pinned .tab-close { top: 1px; right: 1px; wi
   border-radius: var(--r-pill); padding: 0 var(--sp-5) 0 var(--sp-4); gap: var(--sp-4);
   transition: background var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
 }
-.omnibox:hover:not(:focus-within) { background: color-mix(in srgb, var(--text) 12%, var(--shell)); }
+.omnibox:hover:not(:has(#searchBar:focus, :focus-visible)) { background: color-mix(in srgb, var(--text) 12%, var(--shell)); }
 /* Top strip: the field is a well cut into the toolbar band, so it takes a soft
    inner shade along its top edge instead of a highlight. */
 html[data-tabbar="top"] .omnibox {
   background: var(--shell);
   box-shadow: inset 0 1px 1.5px color-mix(in srgb, #000 16%, transparent);
 }
-html[data-tabbar="top"] .omnibox:hover:not(:focus-within) { background: color-mix(in srgb, var(--text) 4%, var(--shell)); }
+html[data-tabbar="top"] .omnibox:hover:not(:has(#searchBar:focus, :focus-visible)) { background: color-mix(in srgb, var(--text) 4%, var(--shell)); }
 /* Sidebar mode: the page card starts after the sidebar, so the toggle's column
    is exactly that wide and NAVIGATION begins where the card does. Compact mode
    hides the sidebar → the column falls back to its own width and the nav
@@ -1721,7 +1696,10 @@ html[data-tabbar="top"] .omnibox:hover:not(:focus-within) { background: color-mi
    leaving a sidebar-wide empty stretch of toolbar before Back. They now follow
    the toggle at the leading edge in every layout.) */
 
-.omnibox:focus-within {
+/* The field is "in use" while its text box has the focus, or a control in it
+   was reached by keyboard: a clicked ★ keeps the focus too, and left the ring
+   on after a bookmark was saved. */
+.omnibox:is(:has(#searchBar:focus), :has(:focus-visible)) {
   transition-duration: var(--dur-instant);
   background: var(--page);
   /* The solid accent edge says "focus"; the contact shadow says the field has
@@ -1816,14 +1794,14 @@ html[data-tabbar="top"] .omnibox:hover:not(:focus-within) { background: color-mi
   .omni-perm-text, .omni-perm.expanded .omni-perm-text { transition: none; }
 }
 /* While typing, the field is about the query, not the page — drop the chip. */
-.omnibox:focus-within .omni-chip { display: none; }
+.omnibox:has(#searchBar:focus) .omni-chip { display: none; }
 /* A secure site gets a QUIET lock, not an accent-coloured one: the accent is
    red in the default theme, so a valid https lock read as a warning and was
    indistinguishable from the insecure (--danger) state. Neutral for secure —
    the way current browsers show it — keeps --danger meaning "not secure". */
 .omnibox[data-omni="secure"]   .omni-icon { color: var(--text-2); cursor: pointer; }
 .omnibox[data-omni="insecure"] .omni-icon { color: var(--danger); cursor: pointer; }
-.omnibox:focus-within .omni-icon { color: var(--accent); }
+.omnibox:is(:has(#searchBar:focus), :has(:focus-visible)) .omni-icon { color: var(--accent); }
 .omnibox[data-omni="secure"]   .omni-icon:hover,
 .omnibox[data-omni="insecure"] .omni-icon:hover { filter: brightness(1.15); }
 
@@ -2224,8 +2202,7 @@ html[data-tabbar="side"] .tab-button.multi-selected { box-shadow: inset 0 0 0 1.
 .tab-add:focus-visible,
 .tab-scroll-btn:focus-visible,
 .sb-workspaces button:focus-visible,
-.sc-btn:focus-visible,
-.sc-row:focus-visible,
+.prf-pick:focus-visible,
 .folder-header:focus-visible,
 .essentials .ess-tile:focus-visible,
 .bookmark-bar-item:focus-visible {
@@ -2263,6 +2240,9 @@ html[data-tabbar="side"] .tab-button.multi-selected { box-shadow: inset 0 0 0 1.
   color: var(--text-2);
 }
 .notice-actions { display: flex; align-items: center; gap: var(--sp-2); flex: none; }
+/* [hidden] loses to .btn's display: a notice without an action showed an
+   empty primary button. */
+.notice-actions .btn[hidden] { display: none; }
 .notice-bar .btn-sm { height: 26px; padding: 0 10px; font-size: var(--fs-small); }
 
 /* ── Hover label (ui-polish U1-7) ─────────────────────────────────────────────

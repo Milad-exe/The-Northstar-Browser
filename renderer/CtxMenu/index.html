@@ -10,9 +10,9 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <!-- Full-window transparent surface: the menu chain is drawn at absolute
-       positions inside it, so submenus need no extra views and clicks that miss
-       every menu land here and dismiss. -->
+  <!-- Full-window surface: the menu is drawn at an absolute position inside
+       it, and the window is cut to the menu. Each submenu level is this page
+       again in a window of its own (#sub1, #sub2). -->
   <div id="surface"></div>
   <script src="../lib/keys.js"></script>
   <script src="../lib/menu-glyphs.js"></script>

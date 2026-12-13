@@ -93,10 +93,13 @@ function save() {
 
 function _find(id) { return load().list.find(p => p.id === String(id)) || null; }
 
-/* `theme` is the space's own theme id, or null to follow the global setting.
-   A window belongs to one space, so this is what that window wears — see
-   features/theme-runtime.js. */
-const _pub = (p) => ({ id: p.id, name: p.name, color: p.color, emoji: p.emoji || null, container: p.container || null, theme: p.theme || null });
+/* `theme` is the space's own accent (a curated Halo accent id or a #rrggbb
+   wheel colour), or null to follow the one chosen in Settings. `look` is the
+   space's own { mode?, glow?, tint? }; what it leaves out (or null) follows
+   Settings. A window belongs to one space, so this is what that window wears —
+   see features/theme-runtime.js. */
+const _look = (l) => (l && typeof l === 'object' && !Array.isArray(l) && Object.keys(l).length ? { ...l } : null);
+const _pub = (p) => ({ id: p.id, name: p.name, color: p.color, emoji: p.emoji || null, container: p.container || null, theme: p.theme || null, look: _look(p.look) });
 function list() { return load().list.map(_pub); }
 function meta(id) { const p = _find(id); return p ? _pub(p) : null; }
 
@@ -130,9 +133,16 @@ function update(id, patch) {
     // for the shared session, or null to keep the space's own jar. Changing it
     // repoints where logins live, so it only takes effect on the next session
     // lookup (callers re-open/switch the space).
-    // theme: a theme id this space wears, or null to follow the global setting.
+    // theme: the space's own accent, or null to follow the global one.
     if (patch && 'theme' in patch)
         p.theme = patch.theme ? String(patch.theme) : null;
+    // look: the space's own mode/glow/tint, already filtered to known keys and
+    // values (theme-runtime.lookPatch); null follows Settings.
+    if (patch && 'look' in patch) {
+        const l = _look(patch.look);
+        if (l) p.look = l;
+        else delete p.look;
+    }
     if (patch && 'container' in patch) {
         const v = patch.container;
         p.container = (v === null || v === undefined || v === '') ? null : String(v);

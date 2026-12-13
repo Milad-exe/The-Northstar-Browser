@@ -4,11 +4,15 @@ const path = require('path');
 const { app } = require('electron');
 const { encrypt, decrypt, isEncrypted } = require('./encryption');
 const DEFAULTS = {
+    // The `data-theme` id of the mode shown ('halo' | 'halo-light'): preloads
+    // read it before first paint. Kept in step by features/theme-runtime.js;
+    // before Halo it held the chosen theme, which migration reads once.
     theme: 'default',
-    // User-made themes: [{ id: 'custom:…', name, seed: { mode, base, accent, ink? } }].
-    // Seeds, not token sets — features/theme-derive.js turns three decisions
-    // into the sixteen tokens, so a stored theme cannot have its elevation
-    // upside down or its body text unreadable.
+    // The look (Halo): { mode: 'dark'|'light'|'system', accent: <accent id> |
+    // '#rrggbb', glow: 'off'|'subtle'|'full', tint: 'neutral'|'warm'|'cool' }.
+    // null until the first run with Halo migrates the old `theme` into it.
+    appearance: null,
+    // Pre-Halo user themes, read once by that migration and then emptied.
     customThemes: [],
     persistAllTabs: false,
     searchEngine: 'google', // 'google' | 'duckduckgo' | 'bing'

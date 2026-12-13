@@ -32,6 +32,18 @@ const MIN_WRITE_GAP_MS = 5000;
 // A visit learns its title while it is this young; after that a changing title
 // is the page ticking, not the page arriving.
 const TITLE_LEARN_MS = 60000;
+// How long after the address bar sends you somewhere the visit counts as typed.
+const TYPED_WINDOW_MS = 30000;
+/** An address's site: host without www., lower-cased; null when it has none. */
+function siteOf(url) {
+    try {
+        const h = new URL(url).hostname.toLowerCase();
+        return h ? h.replace(/^www\./, '') : null;
+    }
+    catch {
+        return null;
+    }
+}
 /** Apply the user's retention settings (0 days = keep until the cap). */
 function setRetention({ maxEntries, maxDays } = {}) {
     if (Number.isFinite(maxEntries) && maxEntries > 0)
@@ -53,6 +65,7 @@ class History {
         this.cache = null; // Array — the single source of truth once loaded
         this._writeTimer = null;
         this._quitHooked = false;
+        this._typedPending = null; // { host, at } from noteTyped()
         this.initPath(fileSuffix);
     }
     initPath(fileSuffix = '') {
@@ -194,7 +207,27 @@ class History {
         // arrives with a placeholder while the old entry holds the real thing,
         // and the old entry is about to be spliced away.
         const kept = (!clean && prev && prev.title) ? prev.title : clean;
-        history.unshift({ url, title: kept, timestamp: new Date().toISOString(), ...(p ? { profile: p, profileName: profileName || null } : {}) });
+        // Visit and typed counts: what the address bar's ranking and inline
+        // completion weigh (features/suggest.js). An entry from before counts
+        // went in reads as one visit.
+        const visits = (prev ? Math.max(1, Number(prev.visitCount) || 0) : 0) + 1;
+        let typed = prev ? Math.max(0, Number(prev.typedCount) || 0) : 0;
+        // The address bar sent you here: a typed visit (matched by site, so a
+        // redirect from http to https or to www still counts).
+        const pending = this._typedPending;
+        this._typedPending = null;
+        if (pending && Date.now() - pending.at <= TYPED_WINDOW_MS) {
+            if (siteOf(url) === pending.host)
+                typed++;
+            else
+                this._typedPending = pending;
+        }
+        history.unshift({
+            url, title: kept, timestamp: new Date().toISOString(),
+            ...(p ? { profile: p, profileName: profileName || null } : {}),
+            visitCount: visits,
+            ...(typed ? { typedCount: typed } : {}),
+        });
         this._prune(history);
         this._scheduleWrite();
     }
@@ -247,6 +280,14 @@ class History {
         entry.title = String(title).trim();
         this._scheduleWrite();
         return true;
+    }
+    /**
+     * The address bar is sending a tab to `url` (typed, or a suggestion
+     * picked): the visit that follows within TYPED_WINDOW_MS counts as typed.
+     */
+    noteTyped(url) {
+        const host = siteOf(url);
+        this._typedPending = host ? { host, at: Date.now() } : null;
     }
     async removeFromHistory(url, timestamp) {
         try {

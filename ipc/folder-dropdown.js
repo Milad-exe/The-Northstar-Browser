@@ -14,6 +14,7 @@ const { panelBounds, PANEL_RADIUS, W_SM } = require('../features/overlay-bounds'
 const { WebContentsView, Menu } = require('electron');
 const { closeFolderDropdown, destroyOverlayView, broadcastBookmarksChanged } = require('./utils');
 const { sanitizeUrl } = require('../features/url-security');
+const focusReturn = require('../features/focus-return');
 // Cursor-poll interval when dragging a bookmark out of the dropdown (ms)
 const EXTERN_DRAG_POLL_MS = 30;
 // Backstop: a drag whose end never reaches us (the page died, the drop landed
@@ -27,8 +28,9 @@ function register(ipcMain, { wm, screen, webContents }) {
             return false;
         // Toggle: clicking the same folder again closes it
         if (wd.folderDropdown && wd.folderDropdownId === folderData.id) {
+            const was = focusReturn.idOf(wd.folderDropdown);
             closeFolderDropdown(wd);
-            wd.window.webContents.focus();
+            focusReturn.handBack(wd, was);
             return true;
         }
         closeFolderDropdown(wd);
@@ -78,8 +80,9 @@ function register(ipcMain, { wm, screen, webContents }) {
     ipcMain.on('folder-dropdown-close', (_e) => {
         const wd = wm.getWindowByWebContents(_e.sender);
         if (wd) {
+            const was = focusReturn.idOf(wd.folderDropdown);
             closeFolderDropdown(wd);
-            wd.window.webContents.focus();
+            focusReturn.handBack(wd, was);
         }
     });
     // Re-insert the dropdown as the last contentView child so it stays above
@@ -116,15 +119,17 @@ function register(ipcMain, { wm, screen, webContents }) {
         if (!wd)
             return;
         closeFolderDropdown(wd);
-        wd.window.webContents.focus();
         wd.tabs?.loadUrl(wd.tabs.activeTabIndex, sanitizeUrl(url));
+        // A bookmark opened here: the keyboard goes to the page it loads in.
+        focusReturn.refocusPage(wd);
     });
     ipcMain.on('folder-dropdown-new-tab', (_e, url) => {
         const wd = wm.getWindowByWebContents(_e.sender);
         if (!wd)
             return;
+        const was = focusReturn.idOf(wd.folderDropdown);
         closeFolderDropdown(wd);
-        wd.window.webContents.focus();
+        focusReturn.handBack(wd, was);
         if (wd.tabs) {
             const idx = wd.tabs.createTab(wd.tabs.activeTabIndex, false);
             wd.tabs.loadUrl(idx, sanitizeUrl(url));
@@ -205,7 +210,7 @@ function register(ipcMain, { wm, screen, webContents }) {
 function showFolderDropdownContextMenu(wd, item, wm, webContents) {
     const { type, id, url, title, parentFolderId } = item || {};
     const broadcast = () => broadcastBookmarksChanged(webContents);
-    const closeAndFocus = () => { closeFolderDropdown(wd); wd.window.webContents.focus(); };
+    const closeAndFocus = () => { const was = focusReturn.idOf(wd.folderDropdown); closeFolderDropdown(wd); focusReturn.handBack(wd, was); };
     // Refresh the open dropdown panel for a specific folder without closing it.
     // Optionally triggers inline rename for a newly-created item.
     async function refreshPanel(folderId, renameId = null) {

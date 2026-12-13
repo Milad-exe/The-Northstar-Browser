@@ -89,3 +89,6 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 }
+
+/* Media the site does not let you seek: the bar only shows progress. */
+.track.noseek { cursor: default; }

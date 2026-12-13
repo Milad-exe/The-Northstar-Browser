@@ -816,207 +816,6 @@ test('the dropdown is the same height whatever it is showing', () => {
 });
 
 
-// ── Theme derivation ─────────────────────────────────────────────────────────
-// A user theme is three decisions, not sixteen hex values. These pin the rules
-// that make a derived palette a usable browser rather than a colour scheme.
-const themeDerive = require(path.join(root, 'features/theme-derive'));
-
-test('the ramp keeps the elevation running the right way', () => {
-    const L = hex => themeDerive.toLch(hex).L;
-    const dark = themeDerive.derive({ mode: 'dark', base: '#0a0a0b', accent: '#e5484d' }).tokens;
-    assert.ok(L(dark['--bg']) < L(dark['--shell']), 'a well sits below the shell');
-    assert.ok(L(dark['--shell']) < L(dark['--page']), 'the page sits above the shell');
-    assert.ok(L(dark['--page']) < L(dark['--surface']), 'cards sit above the page');
-    const light = themeDerive.derive({ mode: 'light', base: '#e8e9ec', accent: '#e5484d' }).tokens;
-    assert.ok(L(light['--bg']) < L(light['--shell']), 'a well is still the darkest step in a light theme');
-    assert.ok(L(light['--surface']) < L(light['--page']), 'past white, elevation runs the other way');
-});
-
-test('the ground the user picked is the ground they get', () => {
-    // Absolute lightness stops turned #0a0a0b into #161617 — not the colour
-    // anyone chose. The shell must land on the pick, not near it.
-    for (const base of ['#0a0a0b', '#050b14', '#e8e9ec', '#efe1c6']) {
-        const t = themeDerive.derive({
-            mode: themeDerive.toLch(base).L > 0.6 ? 'light' : 'dark',
-            base, accent: '#e5484d',
-        }).tokens;
-        assert.strictEqual(t['--shell'].toLowerCase(), base.toLowerCase(), `${base} survives the ramp`);
-    }
-});
-
-test('body text stays readable whatever ground is picked', () => {
-    for (const base of ['#000000', '#ffffff', '#0a0a0b', '#7a3d00', '#123456', '#efe1c6']) {
-        for (const mode of ['dark', 'light']) {
-            const t = themeDerive.derive({ mode, base, accent: '#e5484d' }).tokens;
-            const c = themeDerive.contrast(t['--text'], t['--page']);
-            assert.ok(c >= 4.5, `${mode} on ${base} gives ${c.toFixed(2)}:1`);
-        }
-    }
-});
-
-test('text on the accent is chosen by contrast, not assumed to be white', () => {
-    // A yellow accent with white text is unreadable, and yellow is a real pick.
-    const yellow = themeDerive.derive({ mode: 'dark', base: '#0a0a0b', accent: '#ffd400' }).tokens;
-    assert.ok(themeDerive.contrast(yellow['--accent-ink'], yellow['--accent']) >= 3,
-        'dark ink on a yellow accent');
-    const navy = themeDerive.derive({ mode: 'light', base: '#efe1c6', accent: '#122c63' }).tokens;
-    assert.ok(themeDerive.contrast(navy['--accent-ink'], navy['--accent']) >= 3,
-        'light ink on a navy accent');
-});
-
-test('danger never reads as the accent', () => {
-    // themes.css: with a red identity colour, a destructive row and a selected
-    // row must not look alike.
-    const t = themeDerive.derive({ mode: 'dark', base: '#0a0a0b', accent: '#e5484d' }).tokens;
-    assert.notStrictEqual(t['--danger'], t['--accent']);
-    assert.ok(themeDerive.contrast(t['--danger'], t['--accent']) > 1.2, 'visibly apart');
-});
-
-test('an explicit ink keeps its character; a derived one stays near-neutral', () => {
-    const dune = themeDerive.derive({ mode: 'light', base: '#efe1c6', accent: '#e5484d', ink: '#122c63' }).tokens;
-    assert.ok(themeDerive.toLch(dune['--text']).C > 0.03, 'navy ink is still navy');
-    const plain = themeDerive.derive({ mode: 'light', base: '#efe1c6', accent: '#e5484d' }).tokens;
-    assert.ok(themeDerive.toLch(plain['--text']).C < 0.02, 'no ink chosen → near-neutral');
-});
-
-test('a theme that cannot be read cannot be saved', () => {
-    assert.ok(!themeDerive.validate({ mode: 'dark', base: 'not-a-colour', accent: '#e5484d' }).ok);
-    assert.ok(themeDerive.validate({ mode: 'dark', base: '#0a0a0b', accent: '#e5484d' }).ok);
-});
-
-test('an accent that vanishes into the page is refused', () => {
-    // The failure mode that can actually happen: body text is safe whatever is
-    // picked (the ramp owns lightness), but an accent a shade off the ground
-    // leaves the selected row and the focus ring marking nothing.
-    assert.ok(!themeDerive.validate({ mode: 'light', base: '#ffffff', accent: '#fbfbfb' }).ok);
-    assert.ok(!themeDerive.validate({ mode: 'dark', base: '#0a0a0b', accent: '#050505' }).ok);
-    // …and every shipped ground still passes.
-    for (const [mode, base] of [['dark', '#0a0a0b'], ['dark', '#050b14'], ['light', '#e8e9ec'], ['light', '#efe1c6']])
-        assert.ok(themeDerive.validate({ mode, base, accent: '#e5484d' }).ok, `${base} still valid`);
-});
-
-// ── Forking a theme ──────────────────────────────────────────────────────────
-// "New theme" copies the theme you are wearing, so every built-in has to be
-// expressible as dots on the wheel. The seed for that is solved backwards in
-// features/themes.js; these pin that it is actually a COPY, which the first
-// attempt was not — reading the ground off the dot's own lightness landed a
-// fork of Harbour two elevation steps darker than Harbour.
-const themeRegistry = require(path.join(root, 'features/themes'));
-
-test('a theme forked from a built-in reproduces its ground exactly', () => {
-    for (const t of themeRegistry.all()) {
-        if (t.id === 'blocks')
-            continue;   // vivid: out of reach by design, see below
-        const forked = themeDerive.derive(t.wheelSeed).tokens;
-        assert.strictEqual(forked['--shell'], t.swatch.shell, `${t.id} keeps its ground`);
-        assert.strictEqual(forked['--accent'], t.swatch.accent, `${t.id} keeps its accent`);
-    }
-});
-
-test('…and the whole palette, where the wheel can express it', () => {
-    // Harbour and Dusk are pure ground-plus-house-accent themes, so a fork is
-    // the same sixteen tokens. Fog and Clay carry a hand-set INK hue, which a
-    // wheel seed has no dot for — their text lands at the same lightness in a
-    // slightly different hue, and that is the documented limit.
-    for (const id of ['harbour', 'dusk']) {
-        const t = themeRegistry.all().find(x => x.id === id);
-        const src = themeDerive.derive(t.seed).tokens;
-        const fork = themeDerive.derive(t.wheelSeed).tokens;
-        for (const k of Object.keys(src))
-            assert.strictEqual(fork[k], src[k], `${id} ${k}`);
-    }
-});
-
-test('the gradient wash pools each colour at its position, and needs two', () => {
-    // One colour is a flat ground — its hue already tints the chrome, so no
-    // gradient — which is also what keeps forking a flat built-in flat.
-    const one = themeDerive.derive({ mode: 'dark', colors: ['#0091ff'], intensity: 0.7 }).tokens;
-    assert.strictEqual(one['--shell-wash'], 'none', 'one colour is flat');
-
-    // Two-plus colours pool at their positions: one radial-gradient layer each,
-    // centred where the seed put it.
-    const seed = {
-        mode: 'dark',
-        colors: ['#0091ff', '#f2cd37'],
-        positions: [{ x: 0.2, y: 0.3 }, { x: 0.75, y: 0.6 }],
-        intensity: 0.8,
-    };
-    const wash = themeDerive.derive(seed).tokens['--shell-wash'];
-    assert.strictEqual((wash.match(/radial-gradient/g) || []).length, 2, 'a layer per colour');
-    assert.ok(wash.includes('at 20.0% 30.0%'), 'first pool at its position');
-    assert.ok(wash.includes('at 75.0% 60.0%'), 'second pool at its position');
-
-    // A missing position falls back to the spread defaults rather than stacking
-    // both pools at 0,0.
-    const noPos = themeDerive.derive({ mode: 'dark', colors: ['#0091ff', '#f2cd37'] }).tokens['--shell-wash'];
-    assert.ok(!/at 0\.0% 0\.0%.*at 0\.0% 0\.0%/s.test(noPos), 'defaults are spread, not stacked');
-
-    // positionsFor is always as long as colors, and clamps into the canvas.
-    const pos = themeDerive.positionsFor(['#000', '#111', '#222'], [{ x: 5, y: -2 }]);
-    assert.strictEqual(pos.length, 3, 'one entry per colour');
-    assert.deepStrictEqual(pos[0], { x: 1, y: 0 }, 'out-of-range positions clamp to 0..1');
-});
-
-test('a fork is never vivid, and says so by being quieter', () => {
-    // The chroma ceiling is what stops a user theme shouting over its own
-    // accent; Blocks opts out of it and a fork cannot. It keeps the hue.
-    const blocks = themeRegistry.all().find(t => t.id === 'blocks');
-    const fork = themeDerive.derive(blocks.wheelSeed).tokens;
-    assert.ok(themeDerive.toLch(fork['--shell']).C < themeDerive.toLch(blocks.swatch.shell).C,
-        'the fork is less saturated than Blocks');
-    assert.ok(Math.abs(themeDerive.toLch(fork['--shell']).h - themeDerive.toLch(blocks.swatch.shell).h) < 10,
-        'but it is the same blue');
-});
-
-test('every fork is a palette that can be saved', () => {
-    for (const t of themeRegistry.all())
-        assert.ok(themeDerive.validate(t.wheelSeed).ok, `${t.id} forks to something legible`);
-});
-
-test('a seed with no level derives exactly as it did before level existed', () => {
-    // Every theme saved before the ground's depth became its own field has no
-    // `level`, and must not move under one. The wheel only ever wrote dots at
-    // WHEEL_L, so the old reading was already this constant in practice.
-    /* The dot has to be WHEEL-SHAPED — at WHEEL_L — because that is the only
-       kind the wheel ever wrote, and the whole claim rests on it. A hand-picked
-       hex at some other lightness reads differently under the old formula
-       (`0.09 + dotL * 0.12` follows the DOT's lightness), so a fixture like
-       that tests a seed no saved theme can contain. */
-    const hue = themeDerive.toLch('#3a6ea5');
-    const dot = themeDerive.fromLch({ L: themeDerive.WHEEL_L, C: Math.min(0.16, hue.C), h: hue.h });
-    const legacy = { mode: 'dark', colors: [dot], intensity: 0.7, grain: 0 };
-    const old = themeDerive.derive(legacy).tokens;
-    // …and the default level lands on exactly the same ground.
-    const now = themeDerive.derive({ ...legacy, level: themeDerive.DEFAULT_LEVEL }).tokens;
-    assert.strictEqual(now['--shell'], old['--shell'],
-        'the default level is where a level-less seed already sat');
-});
-
-test('level moves the ground across the mode band, and only the ground', () => {
-    const seed = l => ({ mode: 'dark', colors: ['#3a6ea5'], intensity: 0.7, grain: 0, level: l });
-    const L = hex => themeDerive.toLch(hex).L;
-    const dark = themeDerive.derive(seed(0)).tokens;
-    const light = themeDerive.derive(seed(1)).tokens;
-    assert.ok(L(dark['--shell']) < L(light['--shell']), 'level 0 is the darker ground');
-    assert.strictEqual(dark['--accent'], light['--accent'], 'the accent does not follow the ground');
-    // The elevation still runs the right way at both ends.
-    for (const t of [dark, light]) {
-        assert.ok(L(t['--bg']) < L(t['--shell']), 'a well sits below the shell');
-        assert.ok(L(t['--shell']) < L(t['--page']), 'the page sits above the shell');
-    }
-});
-
-test('a user theme keeps its level through a save', () => {
-    const prepared = themeRegistry.prepareCustom({
-        name: 'Test', seed: { mode: 'dark', colors: ['#3a6ea5'], intensity: 0.7, grain: 0, level: 0.82 },
-    });
-    assert.ok(prepared.ok);
-    assert.strictEqual(prepared.theme.seed.level, 0.82);
-    // …and one that never had one gets the house default rather than undefined.
-    const bare = themeRegistry.prepareCustom({ name: 'Test', seed: { mode: 'dark', colors: ['#3a6ea5'] } });
-    assert.strictEqual(bare.theme.seed.level, themeDerive.DEFAULT_LEVEL);
-});
-
 // ── Sidebar clamp ────────────────────────────────────────────────────────────
 // The drag in the chrome and the main process (which takes over once the
 // pointer is over the page view) MUST agree, or the sidebar keeps shrinking on
@@ -1273,11 +1072,6 @@ test('no new raw font sizes, radii or durations in component CSS', () => {
 // the "unchecked radio looks checked" white disc (S1). Every derived theme's
 // sheet carries its own mode; the CSS-backed default declares dark on :root.
 test('each theme sheet declares its color-scheme', () => {
-    for (const t of themeRegistry.all()) {
-        const r = themeRegistry.resolve(t.id);
-        if (!r.css) continue; // CSS-backed: covered by the :root rule below
-        assert.ok(r.css.includes(`color-scheme:${r.mode}`), `${t.id} sheet says color-scheme:${r.mode}`);
-    }
     for (const f of ['renderer/styles/themes.css', 'renderer/styles/ui.css']) {
         const css = fs.readFileSync(path.join(root, f), 'utf8');
         assert.ok(/:root\s*\{[^}]*color-scheme:\s*dark/.test(css), `${f} :root defaults to color-scheme: dark`);
@@ -1344,36 +1138,172 @@ for (const [name, selector] of Object.entries(THEMES)) {
     });
 }
 
-/* The derived themes get the same floors, from the ramp rather than the
-   stylesheet — these are the ones a hand-check would never cover, since there
-   is no block to read. */
-{
-    const registry = require(path.join(root, 'features/themes'));
-    registry.bind({ get: () => [] });
-    for (const t of registry.all()) {
-        const resolved = registry.resolve(t.id);
-        if (!resolved.tokens)
-            continue; // css-backed, checked above
-        test(`${t.name} (derived) clears its contrast floors`, () => {
-            const p = {};
-            for (const [k, v] of Object.entries(resolved.tokens))
-                p[k.replace(/^--/, '')] = v;
-            /* A vivid ground is a mid-tone, and a mid-tone cannot carry three
-               tiers of ink at the body floor: nothing clears 4.5:1 against both
-               the shell and a card while staying distinct from the primary ink.
-               Secondary and tertiary drop to 3:1 there — the floor for text you
-               are not reading. BODY text keeps 4.5:1 on every theme, vivid
-               included; that line does not move. */
-            const vivid = !!t.seed?.vivid;
-            for (const [ink, ground, floor] of PAIRS) {
-                const need = (vivid && (ink === 'text-2' || ink === 'text-3')) ? 3 : floor;
-                const r = contrast(p[ink], p[ground]);
-                assert.ok(r >= need,
-                    `--${ink} on --${ground} is ${r.toFixed(2)}:1, needs ${need}:1`);
-            }
-            assert.ok(contrast(p.text, p.page) >= 4.5, 'body text never drops below 4.5:1');
-        });
+// ── The look (Halo) ──────────────────────────────────────────────────────────
+// features/theme-derive.js is a port of the Rust build's ns-theme crate, and
+// both builds must paint byte-identical tokens. HALO_RUST_SHA256 is the hash of
+// the Rust crate's own output for the grid below (every curated accent and a
+// set of wheel colours × both modes × every glow × every tint, choose() and
+// nearest_accent() over a 512-colour cube, migrate() and Appearance
+// round-trips), printed by a throwaway `cargo run` against ns-theme. Any drift
+// in the tables, the OKLCH maths or the string formatting changes the hash.
+const halo = require(path.join(root, 'features/theme-derive'));
+const HALO_RUST_SHA256 = 'f6ed0372243ce9cea5ce334ee3a624d1972778b602c3675693a43726af446e22';
+
+function haloDump() {
+    const out = [];
+    const ins = ['#ff8800', '#FF8800', 'fff', '#000', '#123', ' #1a62d6 ', '#e5484d', '#46a758', '#8e4ec6', '#777777', '#12a594', '#f2cd37', '#0091ff', '#ffd400', '#0000ff', '#00ff00', '#ff0000', '#ffffff', '#808080', '#zz0000', '', 'magenta', 'teal', 'graphite', 'nope', '#12345', '##abc'];
+    const steps = [0, 37, 74, 111, 148, 185, 222, 255];
+    const h2 = n => n.toString(16).padStart(2, '0');
+    for (const r of steps) for (const g of steps) for (const b of steps) ins.push('#' + h2(r) + h2(g) + h2(b));
+    for (const i of ins) {
+        const c = halo.choose(i);
+        out.push(c ? `choose\t${i}\t${c.id}\t${c.name}\t${c.dark.accent},${c.dark.accent2},${c.dark.on}\t${c.light.accent},${c.light.accent2},${c.light.on}` : `choose\t${i}\tnone`);
+        out.push(`near\t${i}\t${halo.nearestAccent(i).id}`);
     }
+    const accs = halo.ACCENTS.map(a => halo.choose(a.id));
+    for (const i of ['#ff8800', '#123', '#0000ff', '#808080', '#12a594']) accs.push(halo.choose(i));
+    for (const mode of ['dark', 'light']) for (const a of accs) for (const glow of ['off', 'subtle', 'full']) for (const t of halo.TINTS)
+        out.push(`css\t${mode}\t${a.id}\t${glow}\t${t.id}\t${halo.css(mode, a, glow, t)}`);
+    const customs = [
+        { id: 'custom:a', seed: { mode: 'light', base: '#eeeeee', accent: '#12a594' } },
+        { id: 'custom:b', seed: { mode: 'dark', colors: ['#202020', '#f2cd37'] } },
+        { id: 'custom:c', seed: { colors: ['#3a6ea5', '#3a6ea5'] } },
+        { id: 'custom:d', seed: { mode: 'light', colors: [] } },
+        { id: 'custom:e', seed: { mode: 'light', accent: 5, colors: ['#8e4ec6', 3, '#777777'] } },
+        { id: 'custom:f' }];
+    for (const id of ['', 'default', 'halo', 'halo-light', 'fog', 'clay', 'harbour', 'dusk', 'blocks', 'aurora', 'sunset', 'ember', 'meadow', 'orchid', 'bare', 'gauge', 'bare-paper', 'gauge-light', 'custom:a', 'custom:b', 'custom:c', 'custom:d', 'custom:e', 'custom:f', 'custom:gone', 'nonsense']) {
+        const m = halo.migrate(id, customs);
+        out.push(`migrate\t${id}\t${m ? m.join(',') : 'none'}`);
+    }
+    // serde_json's Display: compact, keys sorted.
+    const json = o => (o && typeof o === 'object' && !Array.isArray(o)
+        ? '{' + Object.keys(o).sort().map(k => JSON.stringify(k) + ':' + json(o[k])).join(',') + '}' : JSON.stringify(o));
+    for (const v of [{}, null, { mode: 'purple', accent: 4, glow: null }, { mode: 'system', accent: 'teal', glow: 'full', tint: 'warm' }, { mode: 'light', accent: '#FF8800', glow: 'off', tint: 'cool' }, { accent: ' blue ', tint: 'Warm' }])
+        out.push(`appearance\t${json(v)}\t${json(halo.appearanceToJson(halo.appearanceFromJson(v)))}`);
+    return out.join('\n') + '\n';
+}
+
+test('Halo tokens are byte-identical to the Rust build', () => {
+    const sha = require('crypto').createHash('sha256').update(haloDump()).digest('hex');
+    assert.strictEqual(sha, HALO_RUST_SHA256, 'theme-derive.js drifted from ns-theme');
+});
+
+test('the default look is exactly the stylesheet\'s own Halo', () => {
+    const a = halo.defaultAppearance();
+    assert.deepStrictEqual(halo.appearanceToJson(a), { mode: 'dark', accent: 'magenta', glow: 'subtle', tint: 'neutral' });
+    const s = halo.css('dark', a.accent, a.glow, a.tint);
+    assert.ok(s.startsWith(halo.SELECTOR + '{'));
+    assert.ok(s.includes('--accent:#ff3d8b;'));
+    assert.ok(s.includes('--glow:rgba(255,61,139,0.6);'));
+    assert.ok(s.includes('--glow-wash:rgba(255,61,139,0.11);'));
+    assert.ok(s.includes('--shell:#0e0e10;'));
+    assert.ok(halo.css('light', a.accent, 'off', a.tint).includes('--glow:rgba(216,27,106,0);'));
+    // The stylesheet blocks carry the same defaults the rule writes over them.
+    for (const f of ['renderer/styles/themes.css', 'renderer/styles/ui.css']) {
+        const css = fs.readFileSync(path.join(root, f), 'utf8');
+        for (const [mode, sel] of [['dark', 'html[data-theme="halo"]:not('], ['light', 'html[data-theme="halo-light"]:not(']]) {
+            const at = css.indexOf(sel);
+            assert.ok(at >= 0, `${f} has the ${mode} Halo block`);
+            const block = css.slice(at, css.indexOf('\n}', at));
+            const want = Object.fromEntries(halo.tokens(mode, a.accent, a.glow, a.tint));
+            assert.ok(block.includes(`color-scheme: ${mode}`), `${f} ${mode} block sets color-scheme`);
+            for (const k of ['--shell', '--page', '--accent'])
+                assert.ok(block.includes(`${k}: ${want[k]};`), `${f} ${mode} ${k} is ${want[k]}`);
+        }
+    }
+});
+
+test('a wheel colour becomes an accent both modes can wear', () => {
+    const c = halo.choose('#FF8800');
+    assert.strictEqual(c.id, '#ff8800');
+    assert.ok(halo.isCustomChoice(c));
+    assert.deepStrictEqual(halo.tones(c), { id: '#ff8800', name: 'Custom', dark: '#fd8700', light: '#a25400', custom: true });
+    // Light mode's accent holds white text; dark mode's glows.
+    assert.ok(contrast(c.light.accent, '#ffffff') >= 4, c.light.accent);
+    assert.ok(luminance(c.dark.accent) > 0.3, c.dark.accent);
+    assert.strictEqual(halo.choose('#zz0000'), null);
+    assert.strictEqual(halo.choose('blue').id, 'blue');
+});
+
+test('old themes move to the nearest Halo look', () => {
+    assert.strictEqual(halo.nearestAccent('#1a62d6').id, 'blue');
+    assert.strictEqual(halo.nearestAccent('#e5484d').id, 'coral');
+    assert.strictEqual(halo.nearestAccent('#777777').id, 'graphite');
+    const customs = [{ id: 'custom:a', seed: { mode: 'light', accent: '#12a594' } }];
+    assert.strictEqual(halo.migrate('default', customs), null);
+    assert.deepStrictEqual(halo.migrate('fog', customs), ['light', 'blue']);
+    assert.deepStrictEqual(halo.migrate('custom:a', customs), ['light', 'teal']);
+    assert.strictEqual(halo.migrate('custom:gone', customs), null);
+});
+
+{
+    const themeRuntime = require(path.join(root, 'features/theme-runtime'));
+    const fakeStore = (init) => {
+        const s = { ...init };
+        return { _loadFailed: false, get: k => (k in s ? s[k] : { theme: 'default', appearance: null, customThemes: [] }[k]), set: (k, v) => { s[k] = v; }, s };
+    };
+    const fakeSpaces = (list) => ({
+        list: () => list.map(p => ({ ...p })),
+        meta: id => list.find(p => p.id === String(id)) || null,
+        update: (id, patch) => { const p = list.find(x => x.id === String(id)); if (!p) return null; Object.assign(p, patch); return p; },
+    });
+
+    test('first run with Halo migrates the old theme, globally and per space', () => {
+        const store = fakeStore({
+            theme: 'custom:x',
+            customThemes: [{ id: 'custom:x', seed: { mode: 'light', colors: ['#202020', '#1a62d6'] } }],
+        });
+        const spaces = [{ id: '1', theme: null }, { id: '2', theme: 'ember' }, { id: '3', theme: 'custom:x' }, { id: '4', theme: 'teal' }];
+        const wm = { persistence: store, getAllWindows: () => [], getWindowByWebContents: () => null };
+        themeRuntime.bind({ wm, profiles: fakeSpaces(spaces) });
+        assert.deepStrictEqual(store.s.appearance, { mode: 'light', accent: 'blue', glow: 'subtle', tint: 'neutral' });
+        assert.strictEqual(store.s.theme, 'halo-light');
+        assert.deepStrictEqual(store.s.customThemes, []);
+        assert.strictEqual(spaces[1].theme, 'coral', 'ember keeps its own accent');
+        assert.strictEqual(spaces[2].theme, null, 'the same accent as the global one is not pinned');
+        assert.strictEqual(spaces[3].theme, 'teal', 'a Halo accent is left alone');
+        // …and it runs once.
+        store.s.theme = 'fog';
+        themeRuntime.migrate();
+        assert.strictEqual(store.s.appearance.accent, 'blue');
+    });
+
+    test('a window wears Settings\' look with its space\'s own laid over it', () => {
+        const store = fakeStore({ appearance: { mode: 'dark', accent: 'green', glow: 'off', tint: 'warm' } });
+        const spaces = [{ id: '1', theme: null }, { id: '2', theme: '#ff8800', look: { mode: 'light', glow: 'full' } }];
+        const wm = { persistence: store, getAllWindows: () => [], getWindowByWebContents: () => null };
+        themeRuntime.bind({ wm, profiles: fakeSpaces(spaces) });
+        const g = themeRuntime.lookFor({ profileId: '1' });
+        assert.strictEqual(g.id, 'halo');
+        assert.strictEqual(g.css, halo.css('dark', halo.choose('green'), 'off', halo.tintById('warm')));
+        assert.strictEqual(g.shell, '#100f0d');
+        const s = themeRuntime.lookFor({ profileId: '2' });
+        assert.strictEqual(s.id, 'halo-light');
+        assert.strictEqual(s.page, '#fffdf9');
+        assert.strictEqual(s.css, halo.css('light', halo.choose('#ff8800'), 'full', halo.tintById('warm')));
+        const o = themeRuntime.options();
+        assert.deepStrictEqual(o.appearance, { mode: 'dark', accent: 'green', glow: 'off', tint: 'warm' });
+        assert.deepStrictEqual(o.current, { id: 'green', name: 'Green', dark: '#34d399', light: '#11865a', custom: false });
+        assert.strictEqual(o.mode, 'dark');
+        assert.strictEqual(o.accents.length, 8);
+        assert.deepStrictEqual(o.tints[1], { id: 'warm', name: 'Warm', dark: '#100f0d', light: '#eeebe6', darkPage: '#171513', lightPage: '#fffdf9' });
+        assert.deepStrictEqual(themeRuntime.accentTones('#FF8800'), { id: '#ff8800', name: 'Custom', dark: '#fd8700', light: '#a25400', custom: true });
+        assert.strictEqual(themeRuntime.accentTones('#zz'), null);
+    });
+
+    test('a space\'s own look keeps only what it knows', () => {
+        assert.strictEqual(themeRuntime.lookPatch({}), undefined);
+        assert.strictEqual(themeRuntime.lookPatch({ look: null }), null);
+        assert.strictEqual(themeRuntime.lookPatch({ look: { mode: 'purple', x: 'y' } }), null);
+        assert.deepStrictEqual(themeRuntime.lookPatch({ look: { mode: 'light', glow: 'full', tint: 'neutral', mood: 'sad' } }),
+            { mode: 'light', glow: 'full', tint: 'neutral' });
+    });
+
+    test('the system mode is read from the registry value', () => {
+        assert.strictEqual(themeRuntime._parseRegLight('    AppsUseLightTheme    REG_DWORD    0x1\r\n'), true);
+        assert.strictEqual(themeRuntime._parseRegLight('    AppsUseLightTheme    REG_DWORD    0x0\r\n'), false);
+        assert.strictEqual(themeRuntime._parseRegLight(''), false);
+    });
 }
 
 test('every theme defines the whole palette', () => {
@@ -1805,12 +1735,13 @@ test('exitCard calls back immediately under reduced motion', () => {
     }
     finally { if (saved) global.matchMedia = saved; else delete global.matchMedia; }
 });
-test('exitCard starts the close fade and never drops the callback', () => {
+test('exitCard hides at once, as the native build (no close fade)', () => {
     const el = fakeCard();
+    el.classList.add('surface-in');
     let n = 0;
     surfaceAnim.exitCard(el, () => { n++; });
-    assert.ok(el._has('surface-out'), 'the out class is applied');
-    assert.ok(typeof surfaceAnim.exitCard === 'function');
+    assert.strictEqual(n, 1, 'calls back right away');
+    assert.ok(!el._has('surface-out') && !el._has('surface-in'), 'no fade classes left');
 });
 
 // ── Shortcut rebinds (P1-7) ──────────────────────────────────────────────────
@@ -2176,6 +2107,184 @@ test('extension events: a running worker is messaged, starts coalesce, nothing a
     assert.strictEqual(starts.length, 1);
     assert.strictEqual(frameSends.length, 3, 'nothing is delivered once quitting');
 });
+
+// ── Address-bar suggestion engine (features/suggest.js) ─────────────────────
+// Mirrors the native build's ns_core::suggest tests one for one, so the two
+// engines are pinned to the same answers.
+{
+    const sg = require(path.join(root, 'features/suggest'));
+    const { SOURCE } = sg;
+    const hist = (url, title, visits, typed, age) => sg.candidate(SOURCE.HISTORY, url, title, { visits, typed, ageDays: age });
+    const urls = (r) => r.map(x => x.c.url);
+
+    test('suggest: every word must match', () => {
+        const c = [
+            hist('https://github.com/rust-lang/rust', 'rust-lang/rust: Empowering everyone', 3, 0, 1),
+            hist('https://www.rust-lang.org/', 'Rust Programming Language', 3, 0, 1),
+        ];
+        assert.deepStrictEqual(urls(sg.rank('git rust', c, 8)), ['https://github.com/rust-lang/rust']);
+        assert.strictEqual(sg.rank('rust', c, 8).length, 2);
+    });
+    test('suggest: a site name beats a word in a title', () => {
+        const c = [hist('https://example.org/reddit-tips', 'Tips for reddit', 1, 0, 1), hist('https://www.reddit.com/', 'reddit', 1, 0, 1)];
+        assert.strictEqual(urls(sg.rank('red', c, 8))[0], 'https://www.reddit.com/');
+    });
+    test('suggest: frecency orders similar matches', () => {
+        const c = [hist('https://news.example.com/', 'News', 1, 0, 60), hist('https://newsletter.example.net/', 'Letters', 20, 4, 0.5)];
+        assert.strictEqual(urls(sg.rank('news', c, 8))[0], 'https://newsletter.example.net/');
+        assert.ok(sg.frecency(5, 5, 1) > sg.frecency(5, 0, 1), 'typed visits weigh more than link visits');
+        assert.ok(sg.frecency(5, 0, 1) > sg.frecency(5, 0, 60));
+    });
+    test('suggest: one letter does not match inside words', () => {
+        const c = [hist('https://example.com/x', 'Banana', 1, 0, 1)];
+        assert.strictEqual(sg.rank('a', c, 8).length, 0);
+        assert.strictEqual(sg.rank('ban', c, 8).length, 1);
+    });
+    test('suggest: a tab wins its address and takes its history', () => {
+        const t = sg.candidate(SOURCE.TAB, 'https://docs.rs/serde', 'serde - Docs.rs', { tab: 4 });
+        const r = sg.rank('serde', [hist('https://docs.rs/serde', 'serde', 9, 2, 0.2), t], 8);
+        assert.strictEqual(r.length, 1);
+        assert.strictEqual(r[0].c.source, SOURCE.TAB);
+        assert.strictEqual(r[0].c.tab, 4);
+        assert.strictEqual(r[0].c.visits, 9);
+        assert.deepStrictEqual(sg.row(r[0]), { type: 'switch-tab', tabIndex: 4, url: 'https://docs.rs/serde', title: 'serde - Docs.rs', hostMatch: false });
+    });
+    test('suggest: address words match the address', () => {
+        const c = [hist('https://github.com/rust-lang/rust', 'Rust', 1, 0, 1), hist('https://github.com/tokio-rs/tokio', 'Tokio', 1, 0, 1)];
+        assert.deepStrictEqual(urls(sg.rank('github.com/tok', c, 8)), ['https://github.com/tokio-rs/tokio']);
+    });
+    test('suggest: completes only sites you use', () => {
+        const c = [
+            hist('https://www.youtube.com/watch?v=1', 'A video', 1, 0, 1),
+            hist('https://www.youtube.com/', 'YouTube', 1, 1, 1),
+            hist('https://yodel.example/', 'Once', 1, 0, 1),
+        ];
+        const sites = sg.completionSites(c, 100);
+        assert.strictEqual(sg.complete('yo', sites), 'youtube.com');
+        assert.strictEqual(sg.complete('yod', sites), null, 'one visit by link is no reason to complete');
+        assert.strictEqual(sg.complete('www.you', sites), 'youtube.com');
+        assert.strictEqual(sg.complete('you tube', sites), null);
+        assert.strictEqual(sg.complete('youtube.com', sites), null);
+        const b = [sg.candidate(SOURCE.BOOKMARK, 'https://yodel.example/', 'Yodel')];
+        assert.strictEqual(sg.complete('yod', sg.completionSites(b, 10)), 'yodel.example');
+    });
+    test('suggest: sign-in noise is dropped on weak matches', () => {
+        const c = [hist('https://accounts.example.com/signin?continue=https://mail.example.com', 'Sign in', 1, 0, 1)];
+        assert.strictEqual(sg.rank('mail', c, 8).length, 0);
+    });
+    test('suggest: rows carry the dropdown shape', () => {
+        const r = sg.rank('exa', [sg.candidate(SOURCE.BOOKMARK, 'https://example.com/', '', { profile: 'work' })], 8);
+        assert.deepStrictEqual(sg.row(r[0]), { type: 'bookmark', url: 'https://example.com/', title: 'https://example.com/', profile: 'work', hostMatch: true });
+    });
+    test('search-suggest asks only the suggestion services', () => {
+        const { isSuggestUrl } = require(path.join(root, 'ipc/omnibox'));
+        assert.ok(isSuggestUrl('https://duckduckgo.com/ac/?q=rust&type=list'));
+        assert.ok(!isSuggestUrl('https://duckduckgo.com/html/?q=rust'));
+        assert.ok(!isSuggestUrl('https://evil.example/complete/search?q=x'));
+        assert.ok(!isSuggestUrl('http://suggestqueries.google.com/complete/search?q=x'));
+    });
+    test('history counts visits and typed visits', async () => {
+        const History = require(path.join(root, 'features/history'));
+        const h = new History('-unit-counts');
+        h.cache = [];
+        h._scheduleWrite = () => { };
+        await h.addToHistory('https://a.example/', 'A');
+        await h.addToHistory('https://a.example/', '');
+        let e = h.cache[0];
+        assert.deepStrictEqual([e.visitCount, e.typedCount || 0, e.title], [2, 0, 'A']);
+        // Typed in the address bar; the site redirected to www.
+        h.noteTyped('http://a.example/');
+        await h.addToHistory('https://www.a.example/', 'A');
+        assert.strictEqual(h.cache[0].typedCount, 1);
+        // The note is used up.
+        await h.addToHistory('https://www.a.example/', 'A');
+        e = h.cache[0];
+        assert.deepStrictEqual([e.visitCount, e.typedCount], [2, 1]);
+        // An old entry without counts reads as one visit.
+        h.cache = [{ url: 'https://b.example/', title: 'B', timestamp: new Date().toISOString() }];
+        await h.addToHistory('https://b.example/', 'B');
+        assert.strictEqual(h.cache[0].visitCount, 2);
+    });
+}
+
+// ── CEF parity: zoom steps, focus hand-back, page dialogs, notifications ─────
+{
+    const zoomMod = require(path.join(root, 'features/zoom'));
+    test('zoom steps walk Chrome\'s preset factors', () => {
+        assert.deepStrictEqual(zoomMod.ZOOM_FACTORS, [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5]);
+        assert.strictEqual(zoomMod.stepFactor(1, 'in'), 1.1);
+        assert.strictEqual(zoomMod.stepFactor(1, 'out'), 0.9);
+        assert.strictEqual(zoomMod.stepFactor(1.09, 'in'), 1.1, 'an old ±0.5 level snaps to the next preset');
+        assert.strictEqual(zoomMod.stepFactor(5, 'in'), 5, 'stops at 500%');
+        assert.strictEqual(zoomMod.stepFactor(0.25, 'out'), 0.25, 'stops at 25%');
+        assert.strictEqual(zoomMod.stepFactor(1.5, 'reset'), 1);
+        const lvl = zoomMod.stepLevel(0, 'in');
+        assert.ok(Math.abs(Math.pow(1.2, lvl) - 1.1) < 1e-9, 'levels convert back to the factor');
+        assert.strictEqual(zoomMod.stepLevel(lvl, 'out'), 0, '100% is level 0 exactly');
+        // Walking in and out lands on every preset in turn.
+        let l = zoomMod.stepLevel(-100, 'out');
+        const seen = [];
+        for (let i = 0; i < 20; i++) { seen.push(Math.round(Math.pow(1.2, l) * 100)); l = zoomMod.stepLevel(l, 'in'); }
+        assert.deepStrictEqual([...new Set(seen)], [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500]);
+    });
+
+    const fr = require(path.join(root, 'features/focus-return'));
+    test('focus hand-back goes to whoever had the keyboard before the panel', () => {
+        const stamps = new Map();
+        const stampOf = (id) => stamps.get(id);
+        const C = [{ kind: 'chrome', id: 1 }, { kind: 'panel', id: 2 }, { kind: 'page', id: 3 }, { kind: 'page', id: 4 }];
+        // Typed in the address field (chrome), then the menu (9) took it.
+        stamps.set(3, 1); stamps.set(1, 2); stamps.set(9, 3);
+        assert.strictEqual(fr.pickReturn(stampOf, 9, C).kind, 'chrome');
+        // The page had it, the panel took it.
+        stamps.clear(); stamps.set(1, 1); stamps.set(3, 2); stamps.set(9, 3);
+        assert.strictEqual(fr.pickReturn(stampOf, 9, C).kind, 'page');
+        // Another panel still showing had it.
+        stamps.clear(); stamps.set(3, 1); stamps.set(2, 2); stamps.set(9, 3);
+        assert.strictEqual(fr.pickReturn(stampOf, 9, C).id, 2);
+        // A click on the page closed the panel: it already has the keyboard.
+        stamps.clear(); stamps.set(9, 1); stamps.set(4, 2);
+        assert.strictEqual(fr.pickReturn(stampOf, 9, C), null);
+        // The panel never had the keyboard: nothing to hand back.
+        stamps.clear(); stamps.set(1, 1);
+        assert.strictEqual(fr.pickReturn(stampOf, 9, C), null);
+        // Nothing else ever had it: the page.
+        stamps.clear(); stamps.set(9, 1);
+        assert.strictEqual(fr.pickReturn(stampOf, 9, C).kind, 'page');
+    });
+
+    const pd = require(path.join(root, 'features/page-dialogs'));
+    test('page dialogs: the active tab\'s oldest waiting dialog shows', () => {
+        const list = [{ id: 1, wcId: 10 }, { id: 2, wcId: 11 }, { id: 3, wcId: 10 }];
+        assert.strictEqual(pd.oldestFor(list, 10).id, 1);
+        assert.strictEqual(pd.oldestFor(list, 11).id, 2);
+        assert.strictEqual(pd.oldestFor(list, 12), null);
+        assert.strictEqual(pd.oldestFor(list, null), null);
+        assert.strictEqual(pd.asker('https://example.com:8443'), 'example.com:8443');
+        assert.strictEqual(pd.asker('file:///x/index.html'), 'Northstar');
+    });
+    test('sign-in card: origin or proxy, realm, privacy note, saved login', () => {
+        const saved = { username: 'ann', password: 'pw' };
+        const site = pd.signinData({ url: 'http://intranet.test/a', isProxy: false, host: 'intranet.test', port: 80, realm: 'Staff' }, saved, false);
+        assert.deepStrictEqual(site, { kind: 'signin', host: 'http://intranet.test', proxy: false, realm: 'Staff', secure: false, username: 'ann', password: 'pw' });
+        const tls = pd.signinData({ url: 'https://a.test/', isProxy: false, host: 'a.test', port: 443, realm: '' }, null, false);
+        assert.strictEqual(tls.secure, true);
+        const priv = pd.signinData({ url: 'https://a.test/', isProxy: false, host: 'a.test', port: 443 }, saved, true);
+        assert.strictEqual(priv.username, '', 'never filled in a private tab');
+        const proxy = pd.signinData({ url: 'https://a.test/', isProxy: true, host: 'proxy.lan', port: 3128 }, saved, false);
+        assert.deepStrictEqual([proxy.host, proxy.proxy, proxy.secure, proxy.username], ['proxy.lan:3128', true, false, '']);
+    });
+
+    const pn = require(path.join(root, 'features/page-notify'));
+    test('notifications name the site and escape what the page sent', () => {
+        assert.strictEqual(pn.siteOf('https://www.example.com'), 'example.com');
+        assert.strictEqual(pn.siteOf('nonsense'), 'this page');
+        const x = pn.toastXml({ title: 'a<b', body: 'x & y', site: 'example.com', image: 'C:/t/i.png', silent: true, long: false });
+        assert.ok(x.includes('<text>a&lt;b</text>') && x.includes('<text>x &amp; y</text>'));
+        assert.ok(x.includes('<text placement="attribution">example.com</text>'));
+        assert.ok(x.includes('src="file:///C:/t/i.png"') && x.includes('<audio silent="true"/>'));
+    });
+}
 
 // ── Report ───────────────────────────────────────────────────────────────────
 Promise.all(pending).then(() => {

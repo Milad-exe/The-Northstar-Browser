@@ -199,8 +199,7 @@ select:focus { box-shadow: inset 0 0 0 2px var(--accent); }
 
 /* Narrow windows. Settings lives inside the page card — the window minus the
    sidebar — so on a small window that column gets genuinely tight and a row of
-   controls sized for a desktop overflowed it. The theme editor collapses on
-   its own rules (styles/theme-editor.css); these are the page's. */
+   controls sized for a desktop overflowed it. */
 @media (max-width: 560px) {
   .content { padding: var(--sp-6) var(--sp-5) var(--sp-8); }
   .card { padding: var(--sp-5) var(--sp-5); }
@@ -487,12 +486,6 @@ input, textarea, select { user-select: text; -webkit-user-select: text; }
 .version-grid .v { color: var(--text-2); font-family: var(--mono); font-size: var(--fs-micro); }
 .hidden { display: none !important; }
 
-/* The theme picker's edit affordance used to be a second button INSIDE each
-   swatch, and it was styled from here as well as from
-   styles/theme-editor.css. It is gone: a <button> nested in a
-   <button role="radio"> is invalid markup no keyboard could reach, so editing
-   moved to the named caption under the row, where it is a control of its own. */
-
 /* ── About: update download progress ── */
 .update-progress { height: 4px; margin-top: var(--sp-5); border-radius: var(--r-pill); background: var(--hover); overflow: hidden; }
 .update-progress > span { display: block; height: 100%; width: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; transition: transform var(--dur-2) var(--ease); }
@@ -576,3 +569,27 @@ input, textarea, select { user-select: text; -webkit-user-select: text; }
 .prof-add .text-input { max-width: 320px; }
 .prof-space-name { flex: 1; min-width: 0; font-size: var(--fs-body); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prof-space-row select { flex: 0 0 auto; min-width: 160px; }
+
+/* ── Appearance: Look ── the pickers (styles/look.css) wrap under the label on
+   a narrow column rather than squeezing it. */
+#look-card .toggle-row { flex-wrap: wrap; }
+/* Nine swatches and Custom don't fit beside the words: they sit under them,
+   with the wheel (when open) below. */
+#look-card .look-accent-row { flex-direction: column; align-items: flex-start; gap: var(--sp-4); }
+#look-accent { padding-left: var(--sp-2); }
+#look-wheel { display: flex; margin-top: var(--sp-6); }
+#look-wheel .lk-wheel { flex: 1; max-width: 460px; }
+#look-card #look-wheel + .toggle-row { margin-top: var(--sp-6); }
+/* "This space has its own look": a quiet line under the swatches. */
+.look-override {
+  display: flex; align-items: center; gap: var(--sp-4);
+  margin-top: var(--sp-5); padding: var(--sp-4) var(--sp-4) var(--sp-4) var(--sp-5);
+  border-radius: var(--r-md); background: var(--track); box-shadow: var(--track-shadow);
+  font-size: var(--fs-small); color: var(--text-2);
+}
+.look-override[hidden] { display: none; }
+.look-override-dot { width: 12px; height: 12px; flex: none; border-radius: var(--r-pill); background: var(--sw); box-shadow: inset 0 0 0 1px rgba(0,0,0,0.15); }
+.look-override-dot[hidden] { display: none; }
+.look-override-text { flex: 1; }
+.look-override + .toggle-row { margin-top: var(--sp-6); }
+#look-wheel[hidden] { display: none; }

@@ -104,4 +104,27 @@ function clear(origin) {
     save();
 }
 
-module.exports = { init, levelFor, remember, apply, all, clear, originOf };
+/* Ctrl+Plus / Ctrl+Minus walk Chrome's preset factors (as the native build,
+   ops.rs ZOOM_STEPS), not ±0.5 levels (which gave 91%, 110%, 120%, 131%…). */
+const ZOOM_FACTORS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
+
+function factorOf(level) { return Math.pow(1.2, level); }
+function levelOf(factor) { return Math.log(factor) / Math.log(1.2); }
+
+/** The next preset factor from `current` in `dir` ('in' | 'out'); 1 for anything else. */
+function stepFactor(current, dir) {
+    const cur = Number.isFinite(current) && current > 0 ? current : 1;
+    if (dir === 'in')
+        return ZOOM_FACTORS.find(z => z > cur + 1e-3) ?? ZOOM_FACTORS[ZOOM_FACTORS.length - 1];
+    if (dir === 'out')
+        return [...ZOOM_FACTORS].reverse().find(z => z < cur - 1e-3) ?? ZOOM_FACTORS[0];
+    return 1;
+}
+
+/** The zoom LEVEL (Chromium's log scale, what is stored) for the next step. */
+function stepLevel(level, dir) {
+    const f = stepFactor(factorOf(Number.isFinite(level) ? level : 0), dir);
+    return f === 1 ? 0 : levelOf(f);
+}
+
+module.exports = { init, levelFor, remember, apply, all, clear, originOf, ZOOM_FACTORS, stepFactor, stepLevel };

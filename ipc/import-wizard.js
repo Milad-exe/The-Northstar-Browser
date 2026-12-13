@@ -30,9 +30,32 @@ function broadcast(channel, ...args) {
 }
 
 /** Open Settings > Import & export in `wd` (first run, or a menu entry). */
-function open(wd) {
-    try { wd?.tabs?.openInternalPage('settings', 'import'); }
+function open(wd, { background = false } = {}) {
+    try { wd?.tabs?.openInternalPage('settings', 'import', false, { background }); }
     catch (e) { log.warn('import-wizard', 'could not open the import page', e); }
+}
+
+/** Is the window as it opened — its one tab blank or the new-tab page? */
+function untouched(wd) {
+    try {
+        const t = wd?.tabs;
+        if (!t || t.tabMap.size !== 1)
+            return false;
+        const url = t.tabUrls.get([...t.tabMap.keys()][0]) || '';
+        return !url || url === 'newtab' || url === 'home' || url === 'about:blank' || url.startsWith('northstar://home');
+    }
+    catch (e) {
+        log.debug('import-wizard', 'untouched', e);
+        return false;
+    }
+}
+
+/** First run: the Import page in front only while the window is as it opened
+ *  (one blank tab) — the detection takes a moment, and a tab jumping in front
+ *  took the keyboard from someone already typing an address (the native
+ *  build's looks.rs import_prompt). Otherwise it waits behind. */
+function openFirstRun(wd) {
+    open(wd, { background: !untouched(wd) });
 }
 
 function register(ipcMain, deps) {
@@ -75,4 +98,4 @@ function register(ipcMain, deps) {
     });
 }
 
-module.exports = { register, open };
+module.exports = { register, open, openFirstRun, untouched };

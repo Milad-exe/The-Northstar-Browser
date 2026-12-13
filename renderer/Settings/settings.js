@@ -387,27 +387,118 @@
                 renderWords();
             });
         }
-        // ── Appearance: Theme ──────────────────────────────────────────────────
-        // The picker and editor are one instrument, shared with the popup that
-        // opens from the sidebar's context menu — see renderer/lib/theme-editor.js.
-        // This page supplies the container and the bridge; everything else is
-        // the same code in both places.
-        if (window.Northstar?.themeEditor && window.northstarThemes) {
-            /* Settings edits the GLOBAL theme — the default a space with no theme
-               of its own inherits. Per-SPACE themes are set from the sidebar's
-               own theme popup (renderer/ThemePanel), which edits that space's
-               slot. Keeping the two apart is what makes the split legible: this
-               is "the browser's default look", the popup is "this space's look".
-               The global scope edits one slot in place, exactly like a space. */
-            window.Northstar.themeEditor.mount({
-                picker: document.getElementById('theme-picker'),
-                editor: document.getElementById('theme-editor'),
-                api: window.northstarThemes,
-                slotId: 'custom:global',
-                setTheme: (id) => save('theme', id),
-                toast: showToast,
-                currentTheme: settings.theme || 'default',
+        // ── Appearance: Look ───────────────────────────────────────────────────
+        // Halo's four choices for every space (a space's own accent is set from
+        // the sidebar's popup, renderer/ThemePanel). Each pick saves the whole
+        // `appearance` object; the app repaints and echoes the result back, which
+        // is also how a change made elsewhere (the popup, another window) lands.
+        const lookApi = window.northstarAppearance;
+        const picker = window.Northstar?.lookPicker;
+        if (lookApi && picker && document.getElementById('look-card')) {
+            let look = null;
+            let controls = null;
+            let drawnCustom = null;   // the wheel colour the swatch shows
+            const pick = (key) => (v) => {
+                if (!look || look.appearance[key] === v)
+                    return;
+                look.appearance = { ...look.appearance, [key]: v };
+                save('appearance', look.appearance);
+            };
+            // The wheel opens from the Custom swatch, starting at the accent
+            // in use; a turn of it is saved as that custom accent.
+            const wheelHost = document.getElementById('look-wheel');
+            const openWheel = (pickNow = true) => {
+                if (!look || !wheelHost)
+                    return;
+                const a = look.appearance;
+                const start = picker.isHex(a.accent) ? a.accent : look.current?.dark;
+                wheelHost.hidden = false;
+                const sw = () => document.querySelector('#look-accent .lk-swatch-custom');
+                const w = picker.wheel(wheelHost, start, {
+                    mode: look.mode,
+                    onLive: (hex) => { const b = sw(); b?.classList.remove('lk-swatch-empty'); b?.style.setProperty('--sw', hex); },
+                    onPick: (hex) => pick('accent')(hex),
+                });
+                if (!pickNow)
+                    return;
+                if (!picker.isHex(a.accent) && start)
+                    pick('accent')(start);
+                w.focus();
+            };
+            const draw = (next) => {
+                const was = look;
+                look = next;
+                const a = look.appearance;
+                if (!was) {
+                    controls = {
+                        mode: picker.segment(document.getElementById('look-mode'), a.mode, pick('mode')),
+                        glow: picker.segment(document.getElementById('look-glow'), a.glow, pick('glow')),
+                    };
+                } else {
+                    controls.mode.set(a.mode);
+                    controls.glow.set(a.glow);
+                }
+                // The wheel's preview wears the glow the chrome will.
+                if (wheelHost) wheelHost.dataset.glow = a.glow;
+                // Swatches show the colours of the mode on screen, so they are
+                // redrawn only when it flips, or when the wheel colour (shown as
+                // this mode wears it; the app sets its lightness) changes.
+                const custom = picker.isHex(a.accent) ? { color: look.current?.[look.mode] } : null;
+                // (Compared with what was DRAWN: pick() updates `look` before the
+                // app's echo arrives.)
+                const customChanged = !was || (custom?.color || null) !== drawnCustom;
+                drawnCustom = custom?.color || null;
+                // The wheel draws its hues at the mode's lightness.
+                if (was && was.mode !== look.mode && wheelHost && !wheelHost.hidden)
+                    openWheel(false);
+                if (!was || was.mode !== look.mode || customChanged) {
+                    controls.accent = picker.accents(document.getElementById('look-accent'), look.accents, a.accent, look.mode, pick('accent'), { custom, onCustom: () => openWheel() });
+                    controls.tint = picker.tints(document.getElementById('look-tint'), look.tints, a.tint, look.mode, pick('tint'));
+                    if (wheelHost && !picker.isHex(a.accent))
+                        wheelHost.hidden = true;
+                    else if (wheelHost?.hidden && !was)
+                        openWheel(false);   // a wheel colour is in use: show where
+                } else {
+                    controls.accent.set(a.accent);
+                    controls.tint.set(a.tint);
+                }
+            };
+            // This window's space may have its own look (accent, mode, glow or
+            // base), which wins over what is picked here: say so, with a way
+            // back to this look.
+            const override = document.getElementById('look-override');
+            let overrideSpace = null;
+            const checkOverride = async () => {
+                if (!override)
+                    return;
+                try {
+                    const space = await window.northstarProfiles?.current?.();
+                    const own = space?.theme ? await lookApi.accent?.(space.theme) : null;
+                    const has = !!(own || space?.look);
+                    overrideSpace = has ? space : null;
+                    override.hidden = !has;
+                    if (has) {
+                        const dot = override.querySelector('.look-override-dot');
+                        dot.hidden = !own;
+                        if (own) dot.style.setProperty('--sw', own[look?.mode === 'light' ? 'light' : 'dark']);
+                        document.getElementById('look-override-text').textContent =
+                            `${space.name || 'This space'} has its own look, so some of what you pick here doesn't show in it`;
+                    }
+                }
+                catch (e) { window.northstarLog?.debug('settings', 'look override: ' + e); }
+            };
+            document.getElementById('look-override-clear')?.addEventListener('click', async () => {
+                if (!overrideSpace)
+                    return;
+                try { await window.northstarProfiles.update(overrideSpace.id, { theme: null, look: null }); }
+                catch (e) { window.northstarLog?.warn?.('settings', 'look override: ' + e); }
+                checkOverride();
             });
+            try { draw(await lookApi.get()); }
+            catch (e) { window.northstarLog?.debug('settings', 'look: ' + e); }
+            checkOverride();
+            lookApi.onChanged((next) => { if (next) { draw(next); checkOverride(); } });
+            window.northstarProfiles?.onSpacesChanged?.(checkOverride);
         }
         // ── Appearance: Bookmark bar ───────────────────────────────────────────
         // Toolbar customization — one persisted object; every key defaults to true.

@@ -655,7 +655,11 @@
                 // which made that first press read as "nothing happened".
                 if (document.activeElement !== searchBar)
                     return;
-                if (e.target.closest?.('.omnibox'))
+                // The menu bar acts on the field (Edit > Select All, Paste):
+                // pressing it must not take the field's focus. Blurred, the
+                // chrome's next focus sent the keyboard to the page, so typing
+                // after a menu command went nowhere.
+                if (e.target.closest?.('.omnibox, #menu-bar'))
                     return;
                 hideSuggestions();
                 searchBar.blur();
@@ -771,6 +775,7 @@
                 updateUrlDisplay();
                 updateOmniboxIcon();
                 preconnectEngine(); // (P0-4) warm the search engine on focus
+                loadCompletionSites(); // the sites to complete, as of now
 
                 if (userTyping) {
                     if (searchBar.value.trim())
@@ -906,6 +911,33 @@
         // re-merge without recomputing it. All declared above their readers
         // (invariant 2); `remoteThrottle` is assigned after fetchRemote exists.
         let keptRemote = { q: '', rows: [] };
+        // Engine answers by engine+query: going back a letter, or typing the
+        // same thing again, shows them at once with no request.
+        const remoteCache = new Map();
+        const REMOTE_CACHE_MAX = 120;
+        const remoteKey = (q) => getSearchEngine() + '|' + q.toLowerCase();
+        const cacheRemote = (q, rows) => {
+            const k = remoteKey(q);
+            remoteCache.delete(k);
+            remoteCache.set(k, rows);
+            if (remoteCache.size > REMOTE_CACHE_MAX)
+                remoteCache.delete(remoteCache.keys().next().value);
+        };
+        // The rows to show for `q` before its own answer arrives: its cached
+        // answer, else the last answer's rows that still extend what is typed
+        // (as other browsers keep them), so the list doesn't jump each key.
+        const remoteRowsFor = (q) => {
+            if (keptRemote.q === q)
+                return keptRemote.rows;
+            const hit = remoteCache.get(remoteKey(q));
+            if (hit)
+                return hit;
+            const ql = q.toLowerCase();
+            return keptRemote.rows.filter(r => {
+                const t = String(r.query || '').toLowerCase();
+                return t.length > ql.length && t.startsWith(ql);
+            });
+        };
         let remoteExpire = null;
         let syncResult = null;
         let remoteThrottle = null;
@@ -922,7 +954,23 @@
         // stopped typing — a delayed, unasked-for edit of your own text, which
         // is what made it feel wrong. browsers complete synchronously.
         let hostCache = [];
+        // True once hostCache holds the engine's sites (most used first, only
+        // ones sure enough to complete); until then it is learned from rows.
+        let hostCacheRanked = false;
+        const loadCompletionSites = () => {
+            const sites = window.suggestions?.sites;
+            if (!sites)
+                return;
+            sites().then((list) => {
+                if (Array.isArray(list)) {
+                    hostCache = list;
+                    hostCacheRanked = true;
+                }
+            }).catch((e) => window.northstarLog?.debug('renderer', 'omnibox-sites: ' + e));
+        };
         const rememberHosts = (items) => {
+            if (hostCacheRanked)
+                return;
             for (const it of items || []) {
                 try {
                     const h = new URL(it.url).hostname.toLowerCase();
@@ -1004,6 +1052,12 @@
                 const cand = bare.startsWith(ql) ? bare : (h.startsWith(ql) ? h : null);
                 if (!cand || cand.length <= typed.length)
                     continue;
+                // The engine's list is most-used first: the first match is
+                // the site you mean. The learned list falls back to shortest.
+                if (hostCacheRanked) {
+                    best = cand;
+                    break;
+                }
                 if (!best || cand.length < best.length)
                     best = cand;
             }
@@ -1123,6 +1177,12 @@
             const formatted = loadUrlInActiveTab(value);
             if (formatted)
                 currentTabUrl = formatted; // optimistic; url-updated confirms
+            // An address you typed or picked: its visit counts as typed, which
+            // is what ranks and completes it first next time (not a search).
+            if (formatted && (looksLikeUrl(String(value).trim()) || /^https?:\/\//i.test(String(value).trim()))) {
+                try { window.suggestions?.typed?.(formatted)?.catch?.((e) => window.northstarLog?.debug('renderer', 'omnibox-typed: ' + e)); }
+                catch (e) { window.northstarLog?.debug('renderer', 'omnibox-typed: ' + e); }
+            }
             hideSuggestions();
             searchBar.blur();
             updateOmniboxIcon();
@@ -1327,6 +1387,34 @@
             }
         }
         // ── Suggestion data sources ───────────────────────────────────────────────
+        // The open tabs other than this one, for the engine to rank.
+        function openTabCandidates() {
+            const out = [];
+            tabs.forEach((btn, index) => {
+                if (index === activeTabIndex)
+                    return;
+                const url = tabUrls.get(index) || '';
+                if (!url || url === 'newtab' || url === 'home' || url.startsWith('file://'))
+                    return;
+                out.push({ index, url, title: btn.querySelector('.tab-title')?.textContent || '' });
+            });
+            return out;
+        }
+        // Local rows from the engine, or null where there is none (then the
+        // page-side matching below runs).
+        async function rankLocal(q) {
+            const rank = window.suggestions?.rank;
+            if (!rank)
+                return null;
+            try {
+                const rows = await rank(q, openTabCandidates(), 12);
+                return Array.isArray(rows) ? rows : null;
+            }
+            catch (e) {
+                window.northstarLog?.debug('renderer', 'omnibox-rank: ' + e);
+                return null;
+            }
+        }
         function getOpenTabSuggestions(q) {
             const ql = q.toLowerCase();
             const results = [];
@@ -1418,8 +1506,16 @@
                 bing: `https://api.bing.com/osjson.aspx?query=${encodeURIComponent(q)}`,
             };
             try {
-                const res = await fetch(suggestMap[engine] || suggestMap.google, { cache: 'no-store', signal });
-                const data = await res.json();
+                const url = suggestMap[engine] || suggestMap.google;
+                // Main fetches it (ipc/omnibox.js search-suggest): the
+                // engines' CORS rules refuse this page's own fetch.
+                const remote = window.suggestions?.remote;
+                const text = remote
+                    ? await remote(url)
+                    : await (await fetch(url, { cache: 'no-store', signal })).text();
+                if (signal?.aborted || !text)
+                    return [];
+                const data = JSON.parse(text);
                 const arr = Array.isArray(data) && Array.isArray(data[1]) ? data[1] : [];
                 return arr.slice(0, limit).map(s => ({ type: engine, query: s }));
             }
@@ -1509,12 +1605,21 @@
             if (!q || !syncResult || syncResult.q !== q)
                 return; // local pass hasn't caught up to this query yet
             const seq = suggestSeq;
+            const cached = remoteCache.get(remoteKey(q));
+            if (cached) {
+                keptRemote = { q, rows: cached };
+                if (userTyping && syncResult && syncResult.q === q)
+                    renderSuggestions(assembleSuggestions(syncResult, cached));
+                return;
+            }
             try { suggestAbort?.abort(); } catch (e) { /* already settled */ }
             suggestAbort = new AbortController();
             try {
                 const rows = await getSearchSuggestions(q, 6, suggestAbort.signal);
                 if (seq !== suggestSeq)
                     return; // a newer keystroke superseded this request
+                if (rows.length)
+                    cacheRemote(q, rows);
                 keptRemote = { q, rows };
                 if (userTyping && syncResult && syncResult.q === q)
                     renderSuggestions(assembleSuggestions(syncResult, rows));
@@ -1535,7 +1640,10 @@
             // that were never refreshed so a stale search list doesn't linger.
             clearTimeout(remoteExpire);
             remoteExpire = setTimeout(() => {
-                if (keptRemote.rows.length) {
+                // Only rows for another query are stale: the current query's
+                // must stay (they were all dropped, so suggestions vanished
+                // half a second after typing stopped).
+                if (keptRemote.rows.length && keptRemote.q !== searchBar.value.trim()) {
                     keptRemote = { q: '', rows: [] };
                     if (userTyping && syncResult)
                         renderSuggestions(assembleSuggestions(syncResult, []));
@@ -1557,6 +1665,23 @@
                 try {
                     // Over-fetch links so relevance scoring has enough candidates
                     // to find good matches before we truncate the list.
+                    const ranked = await rankLocal(q);
+                    if (seq !== suggestSeq)
+                        return;
+                    if (Array.isArray(ranked)) {
+                        // The engine ranked them (ns_core::suggest): per-word
+                        // matching, frecency, one row per address. Completion
+                        // comes only from its confident sites (ghostFromHistory).
+                        const typedRow = looksLikeUrl(q) ? { type: 'navigate', query: q } : { type: 'action', query: q };
+                        const base = ghostRest && searchBar.value === q
+                            ? { type: 'navigate', query: q + ghostRest, completion: true }
+                            : typedRow;
+                        const ghostKey = base.completion ? normalizeUrl('https://' + base.query) : null;
+                        syncResult = { q, ql, base, typedRow, ghostKey, topDomain: null, rankedLinks: ranked };
+                        renderSuggestions(assembleSuggestions(syncResult, remoteRowsFor(q)));
+                        remoteThrottle();
+                        return;
+                    }
                     const openTabs = getOpenTabSuggestions(q);
                     const [bookmarks, hist] = await Promise.all([
                         getBookmarkSuggestions(q, 12),
@@ -1614,8 +1739,7 @@
                     // Carry remote rows through only while they match this query;
                     // otherwise they belong to an older keystroke and are dropped.
                     syncResult = { q, ql, base, typedRow, ghostKey, topDomain, rankedLinks };
-                    const remoteRows = keptRemote.q === q ? keptRemote.rows : [];
-                    renderSuggestions(assembleSuggestions(syncResult, remoteRows));
+                    renderSuggestions(assembleSuggestions(syncResult, remoteRowsFor(q)));
                     // Kick the throttled remote pass (private tabs fetch nothing).
                     remoteThrottle();
                 }
@@ -1631,10 +1755,9 @@
             keptRemote = { q: '', rows: [] };
             syncResult = null;
         };
-        /* The theme editor opens as a popup over the chrome, not as a trip to
-           Settings: you are choosing a colour for the thing you are looking
-           at, and the answer should appear next to it. Same instrument
-           either way (renderer/lib/theme-editor.js). */
+        /* A space's accent is picked in a popup over the chrome, not on a trip
+           to Settings: you are choosing a colour for the thing you are looking
+           at, and the answer should appear next to it (renderer/ThemePanel). */
         /* Where the last context menu was opened. Row handlers are invoked with
            no arguments, so an action that needs to know where the user clicked
            — the theme panel hangs off that point — has nowhere else to read it
@@ -2007,7 +2130,10 @@
                 }
                 const _b = tabs.get(data.index);
                 if (_b && data.icon !== undefined) _b.dataset.customIcon = data.icon || '';
-                updateTabTitle(data.index, data.title || data.url, data.favicon);
+                // A page with no title yet (loading, or waiting on a sign-in)
+                // shows where it is, not its raw address (ui-polish §4).
+                const shownUrl = window.Northstar?.displayUrl ? window.Northstar.displayUrl(data.url) : data.url;
+                updateTabTitle(data.index, data.title || shownUrl, data.favicon);
                 if (_b) _b.dataset.customLabel = data.hasCustomLabel ? '1' : '';
             });
             window.tab.onNavigationUpdated((_e, data) => {
@@ -2268,7 +2394,7 @@
                 // mode. (Compact is a single on/off state, so it is one row, not
                 // a submenu that only ever held one child.)
                 if (document.documentElement.dataset.tabbar !== 'top')
-                    rows.push(['Toggle compact mode', () => window.tabsUI.toggleCompact()]);
+                    rows.push(['Compact sidebar', () => window.tabsUI.toggleCompact(), '', { checked: !!window.__compactOn }]);
                 // Switch the tab strip between the left sidebar and the top bar.
                 const sideNow = document.documentElement.dataset.tabbar !== 'top';
                 rows.push([sideNow ? 'Tabs on top' : 'Tabs on side',
@@ -2276,23 +2402,22 @@
                 rows.push(
                     [T('chrome.newTab', 'New tab'), () => window.tab.newPage(), '', { accelerator: 'CmdOrCtrl+T' }],
                     ['New folder', newFolderInline],
+                    ['Reopen closed tab', () => window.tabsUI.reopenClosed(), '', { accelerator: 'CmdOrCtrl+Shift+T' }],
                     ['sep'],
+                    // Reload and Bookmark act on the current tab only, so they
+                    // don't say "selected" (several tabs can be selected).
                     ['Select all tabs', () => selectAllTabs()],
-                    ['Reload selected tab', () => window.tab.reload(activeTabIndex), '', { accelerator: 'CmdOrCtrl+R' }],
-                    ['Bookmark selected tab…', () => {
+                    ['Reload tab', () => window.tab.reload(activeTabIndex), '', { accelerator: 'CmdOrCtrl+R' }],
+                    ['Bookmark tab…', () => {
                         const btn = tabs.get(activeTabIndex);
                         const title = btn?.querySelector('.tab-title')?.textContent || '';
                         if (currentTabUrl) window.browserBookmarks.add(currentTabUrl, title);
                     }, '', { accelerator: 'CmdOrCtrl+D' }],
-                    ['Reopen closed tab', () => window.tabsUI.reopenClosed(), '', { accelerator: 'CmdOrCtrl+Shift+T' }],
                     ['Bookmark all tabs', () => window.browserBookmarks.addAllTabs?.(), '', { accelerator: 'CmdOrCtrl+Shift+D' }],
                     ['sep'],
                     /* The sidebar you right-clicked belongs to a space, so this
-                       edits THAT space's theme — same as the space menu. Passing
-                       nothing meant this one entry quietly edited the global
-                       setting instead, which is indistinguishable from per-space
-                       theming being broken. */
-                    ['Edit theme…', () => openThemePanel(activeWorkspace)],
+                       sets THAT space's accent — same as the space menu. */
+                    ['Customize look…', () => openThemePanel(activeWorkspace), '', { glyph: 'palette' }],
                 );
                 openCtxMenu(e.clientX, e.clientY, rows);
             };
@@ -2582,11 +2707,14 @@
                     catch (e) { window.northstarLog?.debug('renderer', 'render: ' + e); }
                     const fb = document.createElement('span');
                     fb.className = 'ess-fallback';
-                    fb.textContent = letter;
+                    // An IP or a bare host has no initial worth showing: the globe.
+                    if (/^[A-Z]$/.test(letter)) fb.textContent = letter;
+                    else fb.classList.add('globe');
                     if (it.icon) {
                         // A pinned icon overrides the site's favicon and never
                         // changes when the site's does.
                         fb.textContent = it.icon;
+                        fb.classList.remove('globe');
                         fb.classList.add('ess-icon');
                         tile.appendChild(fb);
                     }
@@ -2780,23 +2908,29 @@
             for (const a of avatars) a.style.display = '';
             if (chip) chip.style.display = 'none';
             const room = row.clientWidth;
-            const step = avatars[0].getBoundingClientRect().width + 4; // + gap
-            if (!room || !step)
+            const GAP = 4;
+            // Each avatar's own width: the active one is a wide pill with its
+            // name, the rest are icons. Sizing every slot like the first (the
+            // pill) hid a space that had room and showed a "+1" in its place.
+            const widths = avatars.map(a => a.getBoundingClientRect().width);
+            if (!room || !widths.some(Boolean))
                 return;
-            let fit = Math.floor((room + 4) / step);
-            if (fit >= avatars.length) {
+            const total = widths.reduce((s, x) => s + x, 0) + GAP * (widths.length - 1);
+            if (total <= room) {
                 row.classList.remove('has-more');
                 return;
             }
-            // One slot goes to the chip.
-            fit = Math.max(1, fit - 1);
-            const activeIdx = avatars.findIndex(a => a.classList.contains('active'));
-            const shown = new Set();
-            for (let i = 0; i < fit; i++) shown.add(i);
-            if (activeIdx >= 0 && !shown.has(activeIdx)) {
-                shown.delete(Math.max(...shown));   // drop the last to make room
-                shown.add(activeIdx);
-            }
+            // The active space always shows; the others fill what is left in
+            // their order, leaving a slot for the chip.
+            const icon = Math.min(...widths.filter(Boolean));
+            const activeIdx = Math.max(0, avatars.findIndex(a => a.classList.contains('active')));
+            const shown = new Set([activeIdx]);
+            let used = widths[activeIdx] + GAP + icon;
+            avatars.forEach((_, i) => {
+                if (i === activeIdx || used + widths[i] + GAP > room) return;
+                shown.add(i);
+                used += widths[i] + GAP;
+            });
             avatars.forEach((a, i) => { a.style.display = shown.has(i) ? '' : 'none'; });
             const hidden = avatars.length - shown.size;
             if (chip) {
@@ -2892,92 +3026,8 @@
                 });
             }
             // (openProfileModal / openCreateSpace are declared at module scope —
-            // spaceContextMenu() needs them and lives outside this function.)
-            // Create a Space: an in-sidebar form (reference) rather than a modal.
-            // The space is created only on submit, so cancelling leaves nothing behind.
-            function initCreateSpace() {
-                const panel = document.getElementById('space-create');
-                const bar = document.getElementById('tab-bar');
-                if (!panel || !bar) return;
-                const nameEl = document.getElementById('sc-name');
-                const emojiEl = document.getElementById('sc-emoji');
-                const pickerEl = document.getElementById('sc-emoji-picker');
-                let chosen = '';
-                const setEmoji = (e) => {
-                    chosen = e || '';
-                    if (window.Northstar?.spaceGlyphs) window.Northstar.spaceGlyphs.render(emojiEl, chosen);
-                    else emojiEl.textContent = chosen;
-                    emojiEl.classList.toggle('has-emoji', !!chosen);
-                };
-                const close = () => {
-                    panel.classList.add('hidden');
-                    bar.classList.remove('creating-space');
-                    pickerEl?.classList.add('hidden');
-                };
-                openCreateSpace = () => {
-                    setEmoji('');
-                    setContainer(null, 'Own');
-                    nameEl.value = '';
-                    panel.classList.remove('hidden');
-                    bar.classList.add('creating-space');
-                    try { window.tabsUI.focusChrome(); } catch (e) { window.northstarLog?.debug('renderer', 'close: ' + e); }
-                    nameEl.focus();
-                };
-                emojiEl.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    const r = emojiEl.getBoundingClientRect();
-                    openEmojiPicker(r.left, r.bottom + 4, setEmoji, false, true);
-                });
-                /* Theming a space you are creating happens HERE, not on a trip
-                   to Settings — the whole point of a space's theme is that you
-                   pick it while you are deciding what the space is. The panel
-                   is scoped to the space being edited; while CREATING one there
-                   is no id yet, so it edits the global theme and the new space
-                   inherits it. */
-                document.getElementById('sc-theme')?.addEventListener('click', (e) => {
-                    /* ONE rule: the theme panel always edits a space. There is no
-                       id for the space being created yet, so this edits the one
-                       you are in — the alternative was editing the global
-                       setting from a per-space UI, which is the inconsistency
-                       that made per-space theming look broken everywhere else. */
-                    const r = e.currentTarget.getBoundingClientRect();
-                    lastCtxPoint = { x: r.right, y: r.top };
-                    openThemePanel(activeWorkspace);
-                });
-                // The new space's profile: the shared Default unless you pick one.
-                let container = 'default';
-                const valEl = document.getElementById('sc-profile-val');
-                const setContainer = (id, label) => { container = id; valEl.textContent = label; };
-                setContainer('default', 'Default');
-                document.getElementById('sc-profile')?.addEventListener('click', async (e) => {
-                    e.stopPropagation();
-                    // currentTarget is cleared once dispatch ends — read the rect
-                    // before the first await or it is null by the time we need it.
-                    const r = e.currentTarget.getBoundingClientRect();
-                    try { const p = await window.containers.profiles(); if (Array.isArray(p) && p.length) _loginProfiles = p; }
-                    catch (err) { window.northstarLog?.debug('renderer', 'space profile picker: ' + err); }
-                    openCtxMenu(r.right - 8, r.bottom + 4, profilePickerRows(container, setContainer));
-                });
-                const create = async () => {
-                    const name = nameEl.value.trim();
-                    const p = await window.profiles.create();
-                    if (p?.id && (name || chosen || container)) {
-                        const patch = {};
-                        if (name) patch.name = name;
-                        if (chosen) patch.emoji = chosen;
-                        if (container) patch.container = container;
-                        try { await window.profiles.update(p.id, patch); } catch (e) { window.northstarLog?.debug('renderer', 'create: ' + e); }
-                    }
-                    close();
-                    if (p?.id) window.profiles.switch(p.id);
-                };
-                document.getElementById('sc-create')?.addEventListener('click', create);
-                document.getElementById('sc-cancel')?.addEventListener('click', close);
-                nameEl.addEventListener('keydown', (e) => {
-                    if (e.key === 'Enter') create();
-                    if (e.key === 'Escape') close();
-                });
-            }
+            // spaceContextMenu() needs them and lives outside this function.
+            // Both open the one space dialog, wired below.)
             const refresh = async () => {
                 let cur = null, all = [];
                 try { cur = await window.profiles.current(); }
@@ -3080,7 +3130,6 @@
                 }
             };
             initSpaceRowGestures();
-            initCreateSpace();
             refresh();
             try { window.profiles.onChanged(refresh); }
             catch (e) { window.northstarLog?.debug('renderer', 'refresh: ' + e); }
@@ -3134,7 +3183,7 @@
                 }
                 if (rows.length)
                     rows.push(['sep']);
-                rows.push(['Rename this space…', () => openProfileModal(activeWorkspace)]);
+                rows.push(['Edit space…', () => openProfileModal(activeWorkspace)]);
                 rows.push(['New space…', () => openCreateSpace()]);
                 openCtxMenu(r.left, below ? r.bottom + 4 : r.top - 8, rows);
             }
@@ -3187,14 +3236,19 @@
             // initDownloads alongside the toolbar one — see there. Keeping both in
             // one owner is what lets the auto-open / 5 s auto-close / progress ring
             // behave identically whichever button the layout is showing (P1-4).
-            // Edit-profile modal (name + emoji)
+            // The space dialog: one for a new space and an existing one (icon,
+            // name, profile). Esc, Cancel or a click outside leaves it with no
+            // change; a new space is made only on Create.
             const modal = document.getElementById('profile-rename-modal');
             const input = document.getElementById('prf-input');
             const emojiBtn = document.getElementById('prf-emoji');
             const picker = document.getElementById('prf-emoji-picker');
+            const titleEl = document.getElementById('prf-title');
+            const saveBtn = document.getElementById('prf-save');
+            const profileBtn = document.getElementById('prf-profile');
+            const profileVal = document.getElementById('prf-profile-val');
             if (!modal || !input)
                 return;
-            // Render the chosen emoji (or a dot when opted out) onto the field.
             // The space's icon is drawn (renderer/lib/space-glyphs.js), on the
             // field and in the grid alike; the stored value is the icon's key.
             const glyphs = window.Northstar?.spaceGlyphs;
@@ -3205,10 +3259,9 @@
                 emojiBtn.classList.toggle('is-dot', !val);
             };
             // Build the picker grid once: a "dot" (no icon) option, then every
-            // drawn Phosphor icon — the same set the create-space picker offers.
+            // drawn Phosphor icon.
             if (picker && !picker.dataset.built) {
                 picker.dataset.built = '1';
-                picker.setAttribute('aria-label', 'Icon');
                 const none = document.createElement('button');
                 none.type = 'button'; none.className = 'emoji-opt emoji-none';
                 none.setAttribute('aria-label', 'No icon (dot)'); none.tabIndex = -1;
@@ -3222,56 +3275,112 @@
                     b.addEventListener('click', () => { setEmojiField(e); picker.classList.add('hidden'); });
                     picker.appendChild(b);
                 }
-                // One tab stop for the whole grid; arrows move within it, so a
-                // keyboard can pick an icon instead of the grid being a
-                // mouse-only feature.
+                // One tab stop for the whole grid; arrows move within it.
                 window.Northstar?.keys?.rows(picker, {
                     selector: '.emoji-opt',
                     typeahead: false,
-                    onEscape: () => picker.classList.add('hidden'),
+                    onEscape: () => { picker.classList.add('hidden'); emojiBtn.focus(); },
                 });
             }
             emojiBtn?.addEventListener('click', (e) => { e.stopPropagation(); picker?.classList.toggle('hidden'); });
+            // The profile (who the space is signed in as): the shared Default
+            // unless another is picked. Applied on Save, like the rest.
+            let profileId = 'default';
+            const setProfile = (id, name) => {
+                profileId = id || 'default';
+                const known = (_loginProfiles || []).find(p => String(p.id) === String(profileId));
+                profileVal.textContent = name || known?.name || 'Default';
+            };
+            profileBtn?.addEventListener('click', async (e) => {
+                e.stopPropagation();
+                // currentTarget is cleared once dispatch ends: read the rect first.
+                const r = e.currentTarget.getBoundingClientRect();
+                try { const p = await window.containers.profiles(); if (Array.isArray(p) && p.length) _loginProfiles = p; }
+                catch (err) { window.northstarLog?.debug('renderer', 'space profile picker: ' + err); }
+                openCtxMenu(r.right - 8, r.bottom + 4, profilePickerRows(profileId, setProfile));
+            });
+            let editing = null;   // the space being edited; null while creating
+            let startProfile = 'default';
+            const isOpen = () => !modal.classList.contains('hidden');
             const close = () => {
+                if (!isOpen())
+                    return;
                 modal.classList.add('hidden');
                 picker?.classList.add('hidden');
                 modal.dataset.editId = '';
+                editing = null;
                 // Bring the page (native view) back up from behind the chrome.
                 try { window.focusMode.overlayClose(); }
-                catch (e) { window.northstarLog?.debug('renderer', 'close: ' + e); }
+                catch (e) { window.northstarLog?.debug('renderer', 'space dialog close: ' + e); }
             };
             const save = async () => {
-                const id = modal.dataset.editId;
-                if (id)
-                    await window.profiles.update(id, {
-                        name: input.value.trim(),
-                        emoji: emojiBtn?.dataset.emoji || '', // empty → coloured dot
-                    });
+                const name = input.value.trim();
+                const emoji = emojiBtn?.dataset.emoji || '';
+                const id = editing;
                 close();
+                try {
+                    if (id) {
+                        const patch = { name, emoji };   // empty emoji: a coloured dot
+                        if (String(profileId) !== String(startProfile)) patch.container = profileId;
+                        await window.profiles.update(id, patch);
+                        if (patch.container) pullContainers();
+                        return;
+                    }
+                    const p = await window.profiles.create();
+                    if (!p?.id) return;
+                    const patch = { container: profileId, emoji };
+                    if (name) patch.name = name;
+                    await window.profiles.update(p.id, patch);
+                    pullContainers();
+                    window.profiles.switch(p.id);
+                }
+                catch (e) { window.northstarLog?.warn?.('renderer', 'space dialog save: ' + e); }
             };
-            // Reused by double-click on an avatar and the context-menu "Rename".
-            openProfileModal = async (id) => {
-                modal.dataset.editId = String(id);
+            // id: the space to edit; null opens it for a new space.
+            const openSpaceDialog = async (id) => {
+                editing = id == null ? null : String(id);
+                modal.dataset.editId = editing || '';
                 let p = null;
-                try { p = ((await window.profiles.list()) || []).find(x => x.id === String(id)); }
-                catch (e) { window.northstarLog?.debug('renderer', 'save: ' + e); }
+                if (editing) {
+                    try { p = ((await window.profiles.list()) || []).find(x => String(x.id) === editing); }
+                    catch (e) { window.northstarLog?.debug('renderer', 'space dialog: ' + e); }
+                }
+                titleEl.textContent = editing ? 'Edit space' : 'New space';
+                saveBtn.textContent = editing ? 'Save' : 'Create';
                 input.value = p?.name || '';
                 setEmojiField(p?.emoji || '');
+                startProfile = p?.container || 'default';
+                setProfile(startProfile);
                 picker?.classList.add('hidden');
                 modal.classList.remove('hidden');
                 // The page is a native view that paints OVER the chrome DOM, so
-                // collapse it while the modal is up or the modal hides behind it.
+                // collapse it while the dialog is up or it hides behind it; and
+                // take the keyboard, so Esc reaches the dialog.
                 try { window.focusMode.overlayOpen(); }
-                catch (e) { window.northstarLog?.debug('renderer', 'save: ' + e); }
+                catch (e) { window.northstarLog?.debug('renderer', 'space dialog: ' + e); }
+                try { window.tabsUI.focusChrome(); }
+                catch (e) { window.northstarLog?.debug('renderer', 'space dialog focus: ' + e); }
                 input.focus(); input.select();
             };
-            try { window.profiles.onRename((id) => openProfileModal(id)); }
-            catch (e) { window.northstarLog?.debug('renderer', 'save: ' + e); }
-            document.getElementById('prf-save')?.addEventListener('click', save);
+            openProfileModal = (id) => openSpaceDialog(id);
+            openCreateSpace = () => openSpaceDialog(null);
+            try { window.profiles.onRename((id) => openSpaceDialog(id)); }
+            catch (e) { window.northstarLog?.debug('renderer', 'space dialog: ' + e); }
+            saveBtn?.addEventListener('click', save);
             document.getElementById('prf-cancel')?.addEventListener('click', close);
-            input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') close(); });
+            input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+            // Esc from anywhere in the dialog: closes the icon grid first if
+            // it is open, else leaves the dialog without a change.
+            document.addEventListener('keydown', (e) => {
+                if (e.key !== 'Escape' || !isOpen())
+                    return;
+                e.preventDefault();
+                e.stopPropagation();
+                if (picker && !picker.classList.contains('hidden')) { picker.classList.add('hidden'); emojiBtn.focus(); }
+                else close();
+            }, true);
             modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
-            // Any click in the card that isn't the emoji field or the picker dismisses it.
+            // A click in the card away from the icon field or grid closes the grid.
             modal.querySelector('.ri-card')?.addEventListener('click', (e) => {
                 if (e.target !== emojiBtn && !e.target.closest('#prf-emoji-picker'))
                     picker?.classList.add('hidden');
@@ -4051,6 +4160,16 @@
                 for (const el of document.querySelectorAll('#space-header, #profile-btn, #sb-workspaces, #sb-workspaces .sb-ws'))
                     if (el.getAttribute('aria-expanded') === 'true') el.setAttribute('aria-expanded', 'false');
                 if (fn) fn(result);
+                // A menu opened from the space dialog (its profile picker) hands
+                // the keyboard back to the dialog, so Esc still closes it.
+                const dlg = document.getElementById('profile-rename-modal');
+                // Deferred: closing the menu hands focus back on its own first.
+                if (dlg && !dlg.classList.contains('hidden')) setTimeout(() => {
+                    if (dlg.classList.contains('hidden')) return;
+                    try { window.tabsUI.focusChrome(); }
+                    catch (e) { window.northstarLog?.debug('renderer', 'space dialog refocus: ' + e); }
+                    document.getElementById('prf-profile')?.focus();
+                }, 60);
             });
         }
         catch (e) { window.northstarLog?.debug('renderer', 'onKey: ' + e); }
@@ -4159,9 +4278,8 @@
             if (p.id !== activeWorkspace)
                 rows.push(['Switch to this space', () => window.profiles.switch(p.id), '', { glyph: 'switch' }], ['sep']);
             rows.push(
-                ['Change name…', () => openProfileModal(p.id), '', { glyph: 'edit' }],
-                ['Change icon…', () => openProfileModal(p.id), '', { glyph: 'icon' }],
-                ['Edit theme…', () => openThemePanel(p.id), '', { glyph: 'palette' }],
+                ['Edit space…', () => openProfileModal(p.id), '', { glyph: 'edit' }],
+                ['Customize look…', () => openThemePanel(p.id), '', { glyph: 'palette' }],
                 ['Unload space', () => window.tab.unloadWorkspace(p.id), '', { glyph: 'unload' }],
                 // Who this space is signed in as. Switching moves its open tabs.
                 ['Profile', profilePickerRows(p.container, async (id) => {
@@ -5455,6 +5573,8 @@
                     else {
                         btn.textContent = label;
                     }
+                    // No focus on press: the field the menu acts on keeps it.
+                    btn.addEventListener('mousedown', (e) => e.preventDefault());
                     btn.addEventListener('click', (e) => { e.stopPropagation(); openMenu(index); });
                     bar.appendChild(btn);
                 });

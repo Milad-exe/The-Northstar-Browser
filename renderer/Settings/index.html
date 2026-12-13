@@ -6,7 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'none'; script-src 'self';" />
   <title>Settings</title>
   <link rel="stylesheet" href="../styles/ui.css">
-  <link rel="stylesheet" href="../styles/theme-editor.css">
+  <link rel="stylesheet" href="../styles/look.css">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -204,104 +204,53 @@
           <div class="spell-chips" id="spell-words"></div>
         </div>
 
-        <div class="card">
-          <div class="card-title" data-i18n="settings.theme">Theme</div>
-          <div class="card-desc" data-i18n="settings.themeDesc">The colors of this window's space. Each space can have its own; edit another space's from its menu in the sidebar.</div>
-
-          <!-- Theme editor.
-
-               Laid out as one instrument rather than a form: the field you drag
-               in, what the dots MEAN and the actions on them directly
-               underneath, then the three amounts. Colours are placed as DOTS —
-               angle is hue, distance from the centre is saturation — which
-               never asks what a "ground" or an "ink" is. The ramp in
-               features/theme-derive.js turns one to three dots plus those
-               amounts into the whole palette, with the elevation the right way
-               up and the contrast floors met.
-
-               The markup is duplicated in renderer/ThemePanel/index.html rather
-               than templated because it is markup, not logic: one script drives
-               both copies and is the single place any behaviour lives. -->
-          <div class="theme-editor" id="theme-editor" hidden>
-            <div class="te-stage">
-              <!-- Mode sits above the field, as a property of what you are
-                   looking at rather than as another form row. -->
-              <div class="te-modes" id="te-mode-seg" role="radiogroup" aria-label="Mode">
-                <button type="button" data-m="dark" class="on" role="radio" aria-checked="true" title="Dark" aria-label="Dark">
-                  <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M233.54,142.23a8,8,0,0,0-8-2,88.08,88.08,0,0,1-109.8-109.8,8,8,0,0,0-10-10,104.84,104.84,0,0,0-52.91,37A104,104,0,0,0,136,224a103.09,103.09,0,0,0,62.52-20.88,104.84,104.84,0,0,0,37-52.91A8,8,0,0,0,233.54,142.23ZM188.9,190.34A88,88,0,0,1,65.66,67.11a89,89,0,0,1,31.4-26A106,106,0,0,0,96,56,104.11,104.11,0,0,0,200,160a106,106,0,0,0,14.92-1.06A89,89,0,0,1,188.9,190.34Z"/></svg>
-                </button>
-                <button type="button" data-m="light" role="radio" aria-checked="false" tabindex="-1" title="Light" aria-label="Light">
-                  <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M120,40V16a8,8,0,0,1,16,0V40a8,8,0,0,1-16,0Zm72,88a64,64,0,1,1-64-64A64.07,64.07,0,0,1,192,128Zm-16,0a48,48,0,1,0-48,48A48.05,48.05,0,0,0,176,128ZM58.34,69.66A8,8,0,0,0,69.66,58.34l-16-16A8,8,0,0,0,42.34,53.66Zm0,116.68-16,16a8,8,0,0,0,11.32,11.32l16-16a8,8,0,0,0-11.32-11.32ZM192,72a8,8,0,0,0,5.66-2.34l16-16a8,8,0,0,0-11.32-11.32l-16,16A8,8,0,0,0,192,72Zm5.66,114.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32-11.32ZM48,128a8,8,0,0,0-8-8H16a8,8,0,0,0,0,16H40A8,8,0,0,0,48,128Zm80,80a8,8,0,0,0-8,8v24a8,8,0,0,0,16,0V216A8,8,0,0,0,128,208Zm112-88H216a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16Z"/></svg>
-                </button>
-              </div>
-
-              <div class="te-canvas" id="te-canvas" role="application"
-                   aria-label="Gradient field — drag a colour to move where it pools">
-                <div class="te-dots" id="te-dots"></div>
-              </div>
-
-              <!-- The palette: pick the selected pool's colour. Filled by the
-                   script; the native picker at the end covers anything off-row. -->
-              <div class="te-palette" id="te-palette" role="group" aria-label="Pool colour"></div>
-
-              <!-- What each dot IS on the left, what you can do to the set on
-                   the right. The roles are filled in by the script, because
-                   which dot becomes the accent depends on where they sit. -->
-              <div class="te-bar">
-                <div class="te-roles" id="te-roles"></div>
-                <div class="te-tools">
-                  <button type="button" id="te-add" title="Add a colour" aria-label="Add a colour">
-                    <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg>
-                  </button>
-                  <button type="button" id="te-remove" title="Remove the last colour" aria-label="Remove the last colour">
-                    <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z"/></svg>
-                  </button>
-                  <button type="button" id="te-scatter" title="Spread the colours out" aria-label="Spread the colours out evenly">
-                    <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M136,40V216a8,8,0,0,1-16,0V40a8,8,0,0,1,16,0ZM96,120H35.31l18.35-18.34A8,8,0,0,0,42.34,90.34l-32,32a8,8,0,0,0,0,11.32l32,32a8,8,0,0,0,11.32-11.32L35.31,136H96a8,8,0,0,0,0-16Zm149.66,2.34-32-32a8,8,0,0,0-11.32,11.32L220.69,120H160a8,8,0,0,0,0,16h60.69l-18.35,18.34a8,8,0,0,0,11.32,11.32l32-32A8,8,0,0,0,245.66,122.34Z"/></svg>
-                  </button>
-                </div>
-              </div>
+        <div class="card" id="look-card">
+          <div class="card-title">Look</div>
+          <div class="card-desc">How Northstar looks in every space. A space can wear its own accent: right-click it in the sidebar and choose Customize look.</div>
+          <div class="toggle-row">
+            <div>
+              <div class="row-label">Mode</div>
+              <div class="row-desc">System follows your computer's light or dark setting.</div>
             </div>
-
-            <!-- Three amounts, one anatomy: name, track, value. Each track IS
-                 its own range — Shade runs through the grounds you are choosing
-                 between, Intensity from neutral to the fullest tint that
-                 survives the chroma ceiling, Grain draws the texture it sets.
-                 The gradients are painted by the script from the current dots. -->
-            <div class="te-controls">
-              <label class="te-ctl">
-                <span class="te-ctl-name">Shade</span>
-                <span class="te-ctl-track" id="te-shade-track">
-                  <input id="te-shade" type="range" min="0" max="100" value="50" aria-label="Shade">
-                </span>
-                <span class="te-ctl-val" id="te-shade-val">50</span>
-              </label>
-              <label class="te-ctl">
-                <span class="te-ctl-name">Intensity</span>
-                <span class="te-ctl-track" id="te-intensity-track">
-                  <input id="te-intensity" type="range" min="0" max="100" value="70" aria-label="Intensity">
-                </span>
-                <span class="te-ctl-val" id="te-intensity-val">70</span>
-              </label>
-              <label class="te-ctl">
-                <span class="te-ctl-name">Grain</span>
-                <span class="te-ctl-track te-wave">
-                  <svg class="te-wave-art" viewBox="0 0 240 24" aria-hidden="true" preserveAspectRatio="none">
-                    <path d="M0 12 L240 12"/>
-                  </svg>
-                  <input id="te-grain" type="range" min="0" max="100" value="0" aria-label="Grain">
-                </span>
-                <span class="te-ctl-val" id="te-grain-val">0</span>
-              </label>
+            <div class="lk-seg" id="look-mode" role="radiogroup" aria-label="Mode">
+              <button type="button" data-v="dark" role="radio">Dark</button>
+              <button type="button" data-v="light" role="radio">Light</button>
+              <button type="button" data-v="system" role="radio">System</button>
             </div>
-
-            <!-- Why a drag stopped painting anything. Hidden until it happens. -->
-            <p class="te-warn" id="te-warn" role="status" hidden></p>
-
-            <!-- No "Done" here: on the Settings page the editor is a permanent
-                 section, not a popup, so there is nothing to dismiss. (The
-                 sidebar popup keeps its Done — see renderer/ThemePanel.) -->
-
+          </div>
+          <div class="toggle-row look-accent-row">
+            <div>
+              <div class="row-label">Accent</div>
+              <div class="row-desc">Marks where you are: the open tab, the selected item, the main button.</div>
+            </div>
+            <div class="lk-swatches" id="look-accent" role="radiogroup" aria-label="Accent"></div>
+          </div>
+          <!-- Shown when this window's space wears an accent of its own, which
+               wins over the one picked here. -->
+          <div class="look-override" id="look-override" hidden>
+            <span class="look-override-dot" aria-hidden="true"></span>
+            <span class="look-override-text" id="look-override-text"></span>
+            <button type="button" class="btn btn-sm" id="look-override-clear">Use this look there too</button>
+          </div>
+          <!-- The wheel behind the last ("Custom") swatch. -->
+          <div class="look-wheel" id="look-wheel" hidden></div>
+          <div class="toggle-row">
+            <div>
+              <div class="row-label">Glow</div>
+              <div class="row-desc">How much the accent lights up what it marks.</div>
+            </div>
+            <div class="lk-seg" id="look-glow" role="radiogroup" aria-label="Glow">
+              <button type="button" data-v="off" role="radio">Off</button>
+              <button type="button" data-v="subtle" role="radio">Subtle</button>
+              <button type="button" data-v="full" role="radio">Full</button>
+            </div>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div class="row-label">Base</div>
+              <div class="row-desc">The grey everything sits on.</div>
+            </div>
+            <div class="lk-tints" id="look-tint" role="radiogroup" aria-label="Base"></div>
           </div>
         </div>
 
@@ -811,9 +760,9 @@
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <!-- The theme instrument is shared with the sidebar's popup; it registers
-       Northstar.themeEditor and must load BEFORE the page script that mounts it. -->
-  <script src="../lib/theme-editor.js"></script>
+  <!-- The look's pickers, shared with the space accent popup; they register
+       Northstar.lookPicker and must load BEFORE the page script that uses them. -->
+  <script src="../lib/look-picker.js"></script>
   <script src="settings.js"></script>
 </body>
 </html>

@@ -212,6 +212,11 @@
             return t; // internal-page scheme
         if (/^(file|about|data|blob):/i.test(t))
             return t; // dropped file:// etc.
+        // localhost[:port] and a bare IPv4 address are local servers, which
+        // rarely speak TLS: plain http, as other browsers do ("localhost:3000"
+        // was searched for).
+        if (/^(localhost|\d{1,3}(\.\d{1,3}){3})([:/].*)?$/i.test(t))
+            return 'http://' + t;
         if (t.includes('.') && !/\s/.test(t))
             return 'https://' + t;
         return searchUrl(t, engines, defaultId);
@@ -450,32 +455,101 @@
 
     /**
      * The new-tab page's most-visited tiles from newest-first history (one entry
-     * per visit): count visits per url, ties broken by recency, search-result
-     * pages skipped (they are queries, not places), `exclude` urls left out.
+     * per visit): one tile per site (host, without www.), showing its most
+     * visited page, sites ranked by all their visits, ties broken by recency;
+     * search-result pages skipped (they are queries, not places), `exclude`
+     * urls left out. (One tile per page showed a site twice — "science.org"
+     * and its /content page — under the same name.)
      */
+    /** A site's front page: no path beyond "/" and no query. */
+    function isRootPage(url) {
+        try {
+            const u = new URL(url);
+            return (u.pathname === '/' || u.pathname === '') && !u.search;
+        }
+        catch {
+            return false;
+        }
+    }
+    /**
+     * A site's name from its host, for a tile with no page title to borrow:
+     * "en.wikipedia.org" → "Wikipedia", "bbc.co.uk" → "Bbc".
+     */
+    function siteName(host) {
+        const labels = String(host || '').toLowerCase().replace(/^www\./, '').split('.').filter(Boolean);
+        if (labels.length < 2)
+            return host || '';
+        let i = labels.length - 2;
+        if (i > 0 && labels[i].length <= 3 && ['co', 'com', 'org', 'net', 'gov', 'ac', 'edu', 'ne', 'or'].includes(labels[i]))
+            i--;
+        const name = labels[i];
+        return name.charAt(0).toUpperCase() + name.slice(1);
+    }
     function mostVisited(history, n = 8, exclude = null) {
-        const stats = new Map();
+        const pages = new Map();
         (history || []).forEach((e, i) => {
             if (!e || !/^https?:/i.test(e.url || ''))
                 return;
             if (exclude && exclude.has(e.url))
                 return;
+            // Sign-in screens and redirect hops are places you pass through,
+            // not places you go: never a tile.
+            if (isLowValueMatch(e.url, 2))
+                return;
+            let host;
             try {
                 const u = new URL(e.url);
                 if (/\/search$/.test(u.pathname) && u.searchParams.has('q'))
                     return;
+                host = u.hostname.toLowerCase().replace(/^www\./, '');
             }
             catch { return; }
-            const s = stats.get(e.url);
+            // History keeps one entry per page with its visit counts; visits
+            // made by typing the address weigh more, and old ones fade (an
+            // entry without counts is one visit). Counting entries instead
+            // ranked a site by how many different pages it had.
+            const visits = Math.max(1, Number(e.visitCount) || 0);
+            const typed = Math.max(0, Number(e.typedCount) || 0);
+            const age = e.timestamp ? (Date.now() - Date.parse(e.timestamp)) / 86400000 : 0;
+            const fade = !(age >= 0) ? 1 : age < 4 ? 1 : age < 14 ? 0.7 : age < 31 ? 0.5 : age < 90 ? 0.3 : 0.1;
+            const weight = (visits + 4 * typed) * fade;
+            const s = pages.get(e.url);
             if (s)
-                s.count++;
+                s.count += weight;
             else
-                stats.set(e.url, { url: e.url, title: e.title || '', count: 1, first: i });
+                pages.set(e.url, { url: e.url, title: e.title || '', host, count: weight, first: i });
         });
-        return [...stats.values()]
-            .sort((a, b) => (b.count - a.count) || (a.first - b.first))
+        const byCount = (a, b) => (b.count - a.count) || (a.first - b.first);
+        const sites = new Map();
+        for (const p of [...pages.values()].sort(byCount)) {
+            const site = sites.get(p.host);
+            const isRoot = isRootPage(p.url);
+            if (site) {
+                site.count += p.count; // the site's visits rank it
+                site.first = Math.min(site.first, p.first);
+                if (isRoot && !site.root)
+                    site.root = p;
+            }
+            else
+                sites.set(p.host, { ...p, best: p, root: isRoot ? p : null });
+        }
+        // A tile is a SITE: it opens the site's front page under the site's
+        // name, unless your visits there are mostly to one page (a mail inbox,
+        // a dashboard), which then is the tile. It used to be whichever page
+        // ranked first — "Cherry - Wikipedia" standing for all of Wikipedia.
+        return [...sites.values()]
+            .sort(byCount)
             .slice(0, n)
-            .map(({ url, title }) => ({ url, title }));
+            .map((site) => {
+                if (site.best.count >= 0.6 * site.count || site.root === site.best)
+                    return { url: site.best.url, title: site.best.title || siteName(site.host) };
+                let origin = site.best.url;
+                try { origin = new URL(site.best.url).origin + '/'; }
+                catch { /* keep the page */ }
+                return site.root
+                    ? { url: site.root.url, title: site.root.title || siteName(site.host) }
+                    : { url: origin, title: siteName(site.host) };
+            });
     }
 
     return {

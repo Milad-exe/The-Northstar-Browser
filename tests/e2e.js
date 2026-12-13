@@ -297,18 +297,17 @@ async function omniboxNavigate(page, text) {
                 await sleep(900);
                 return ok;
             };
-            await invoke('Change name…');
-            const modal = await chrome.evaluate(() => {
+            // Both open the one space dialog: "Edit space" / "New space".
+            const dialogTitle = () => chrome.evaluate(() => {
                 const el = document.getElementById('profile-rename-modal');
-                return !!el && !el.classList.contains('hidden');
+                return el && !el.classList.contains('hidden') ? document.getElementById('prf-title').textContent : '';
             });
+            await invoke('Edit space…');
+            const modal = (await dialogTitle()) === 'Edit space';
             await chrome.keyboard.press('Escape');
             await sleep(400);
             await invoke('New space…');
-            const creator = await chrome.evaluate(() => {
-                const el = document.querySelector('.space-create');
-                return !!el && getComputedStyle(el).display !== 'none' && !el.classList.contains('hidden');
-            });
+            const creator = (await dialogTitle()) === 'New space';
             await chrome.keyboard.press('Escape');
             await sleep(300);
             return modal && creator ? 'rename + create both open' : `rename:${modal} create:${creator}`;

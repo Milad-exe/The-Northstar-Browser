@@ -17,14 +17,13 @@ ipcRenderer.on('theme-changed', (_e, theme) => {
         document.documentElement.removeAttribute('data-theme');
 });
 
-contextBridge.exposeInMainWorld('northstarThemes', {
-    list: () => ipcRenderer.invoke('themes-list'),
-    preview: (seed) => ipcRenderer.invoke('theme-preview', seed),
-    // Paint a seed on screen without saving it — what a drag uses.
-    live: (seed) => ipcRenderer.invoke('theme-live', seed),
-    save: (theme) => ipcRenderer.invoke('theme-save', theme),
-    remove: (id) => ipcRenderer.invoke('theme-delete', id),
-    onChanged: (fn) => ipcRenderer.on('themes-changed', () => fn()),
+contextBridge.exposeInMainWorld('northstarAppearance', {
+    // { appearance, mode, accents, tints } — Halo's options and what is chosen.
+    get: () => ipcRenderer.invoke('appearance-get'),
+    // A wheel colour (#rrggbb) or curated id → { id, name, dark, light, custom }:
+    // the accent each mode would wear.
+    accent: (v) => ipcRenderer.invoke('appearance-accent', v),
+    onChanged: (fn) => ipcRenderer.on('appearance-changed', (_e, now) => fn(now)),
 });
 
 contextBridge.exposeInMainWorld('northstarSettings', {
@@ -37,6 +36,8 @@ contextBridge.exposeInMainWorld('overlayThemePanel', {
     // Which theme this panel edits: { scope: <space id> | null }.
     context: () => ipcRenderer.invoke('theme-panel-context'),
     onScope: (fn) => ipcRenderer.on('theme-panel-scope', (_e, scope) => fn(scope)),
+    // The wheel opened or closed: fit the view to the card (CSS px).
+    resize: (h) => ipcRenderer.invoke('theme-panel-resize', h),
 });
 
 contextBridge.exposeInMainWorld('northstarProfiles', {

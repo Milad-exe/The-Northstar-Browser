@@ -1,0 +1,38 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Page dialog</title>
+  <!-- A page's alert / confirm / prompt, the leave-page question and a site's
+       or proxy's sign-in request, as Northstar's own card
+       (features/page-dialogs.js) rather than a system box. Built on the hang
+       prompt's surface and buttons. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; font-src 'self'; img-src data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <link rel="stylesheet" href="../styles/ui.css">
+  <link rel="stylesheet" href="../styles/surface.css">
+  <link rel="stylesheet" href="../HangPrompt/styles.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="panel" class="surface-card" role="alertdialog" aria-labelledby="title" aria-describedby="msg">
+    <div class="hang-msg" id="title"></div>
+    <div class="hang-detail dlg-msg" id="msg"></div>
+    <div class="hang-detail dlg-note" id="realm"></div>
+    <div class="hang-detail dlg-note" id="insecure"></div>
+    <input id="input" type="text" spellcheck="false" hidden>
+    <div class="signin" id="signin" hidden>
+      <label for="user" id="user-label"></label>
+      <input id="user" type="text" spellcheck="false" autocomplete="off">
+      <label for="pass" id="pass-label"></label>
+      <input id="pass" type="password" autocomplete="off">
+    </div>
+    <div class="hang-actions">
+      <button id="cancel" class="hang-btn"></button>
+      <button id="ok" class="hang-btn primary"></button>
+    </div>
+  </div>
+  <script src="../lib/i18n.js"></script>
+  <script src="../lib/surface-anim.js"></script>
+  <script src="dialog.js"></script>
+</body>
+</html>

@@ -142,7 +142,6 @@ const permissionUI = require('./features/permission-ui');
 const privateSessions = require('./features/private-session');
 const downloadManager = require('./features/download-manager');
 const appIcon = require('./features/app-icon');
-const themes = require('./features/themes');
 const themeRuntime = require('./features/theme-runtime');
 const extensionManager = require('./features/extensions');
 // IPC feature modules
@@ -221,16 +220,12 @@ class Northstar {
             // The settings were decrypted before ready, when Windows' secure
             // store can't wrap a key yet — wrap it now (features/encryption.js).
             require('./features/encryption').upgradeProtection();
-            themes.bind(this.windowManager.persistence);
-            // Spaces can carry their own theme, so a surface resolves through
-            // the window it belongs to before falling back to the global one.
+            // The look (Halo): migrates an old theme on first run, and resolves
+            // each surface through its window's space before the global look.
             themeRuntime.bind({ wm: this.windowManager, profiles: require('./features/profiles') });
             const savedTheme = this.windowManager.persistence.get('theme');
-            // `mode` comes from the registry now: it used to be a hardcoded
-            // list of two ids, so any theme added after it — and every theme a
-            // user makes — booted with the wrong nativeTheme and native
-            // widgets (scrollbars, pickers) came up in the wrong scheme.
-            nativeTheme.themeSource = themes.modeOf(savedTheme) === 'light' ? 'light' : 'dark';
+            // Native widgets (scrollbars, pickers) start in the mode shown.
+            nativeTheme.themeSource = themeRuntime.globalMode() === 'light' ? 'light' : 'dark';
             /* The icon follows the theme (features/app-icon.js), and it is set
                FIRST — before Widevine, before any window. Two things used to
                leave the wrong mark in the dock at launch:
@@ -254,8 +249,8 @@ class Northstar {
                built from `default`. On a non-default theme that flash is the
                OS's, not ours. */
             appIcon.apply(savedTheme || 'default', this.windowManager);
-            // Derived + user themes have no CSS in the stylesheets; every surface
-            // gets its tokens injected as it loads (features/theme-runtime.js).
+            // What a person tuned in the look is one injected rule; every app
+            // surface gets it as it loads (features/theme-runtime.js).
             app.on('web-contents-created', (_ev, wc) => themeRuntime.attach(wc));
             // Widevine CDM (castlabs Electron build) — required to decrypt DRM
             // video such as Crunchyroll / Netflix / Spotify. No-op on a vanilla
@@ -365,7 +360,7 @@ class Northstar {
                     if (importer.detectSources().length) {
                         const wd = this.windowManager.getPrimaryWindow();
                         if (wd?.window && !wd.window.isDestroyed())
-                            require('./ipc/import-wizard').open(wd);
+                            require('./ipc/import-wizard').openFirstRun(wd);
                     }
                     p.set('importPrompted', true);
                 }

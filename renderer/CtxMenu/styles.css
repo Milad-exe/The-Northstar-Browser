@@ -24,15 +24,17 @@ html, body {
      placed rather than switched on. Transform is visual only, so place()'s
      offset-size clamping is unaffected. */
   transform-origin: top left;
-  animation: ctx-in var(--dur-1) var(--ease-decel);
+  animation: ctx-in var(--dur-panel) var(--ease-decel);
 }
 @keyframes ctx-in {
-  from { opacity: 0; transform: translateY(-3px); } /* translate only: never scale a surface card */
-  to   { opacity: 1; transform: none; }
+  from { opacity: 0; } /* fade only, as every panel: no slide, never a scale */
+  to   { opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) { .ctx-menu { animation: none; } }
 .ctx-menu-item:hover,
-.ctx-menu-item.kbd-sel { background: var(--hover); }
+.ctx-menu-item.kbd-sel,
+/* The row whose submenu is open stays lit while the pointer is in it. */
+.ctx-menu-item.sub-open { background: var(--hover); }
 .ctx-menu-item:focus-visible {
   outline: none; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
 }

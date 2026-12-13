@@ -34,8 +34,8 @@
     const EXIT_FALLBACK_MS = 400; // if transitionend never fires, don't hang
 
     /**
-     * Fade a freshly-shown card in: start at opacity 0 / -4px, then on the next
-     * painted frame transition to resting. No-op (card simply shown) under
+     * Fade a freshly-shown card in (opacity only, --dur-panel): start at 0,
+     * then on the next painted frame transition to resting. No-op (card simply shown) under
      * reduced motion or without a card.
      */
     function enterCard(el) {
@@ -64,29 +64,15 @@
     }
 
     /**
-     * Play the close fade, then call `done` so main can setVisible(false). Under
-     * reduced motion (or no card) `done` fires immediately. A timeout guarantees
-     * `done` is always called, so a dropped transitionend can never leave a
-     * panel stuck on screen.
+     * A panel hides at once, as in the native build (no close fade): clear any
+     * entrance still running and call `done` right away so main can
+     * setVisible(false).
      */
     function exitCard(el, done) {
         const finish = typeof done === 'function' ? done : function () {};
-        if (!el || reducedMotion()) {
-            finish();
-            return;
-        }
-        el.classList.remove('surface-enter', 'surface-in');
-        el.classList.add('surface-out');
-        let fired = false;
-        const end = () => {
-            if (fired) return;
-            fired = true;
-            el.removeEventListener && el.removeEventListener('transitionend', end);
-            el.classList.remove('surface-out');
-            finish();
-        };
-        el.addEventListener && el.addEventListener('transitionend', end);
-        setTimeout(end, EXIT_FALLBACK_MS);
+        if (el)
+            el.classList.remove('surface-enter', 'surface-in', 'surface-out');
+        finish();
     }
 
     return { enterCard, exitCard, reducedMotion };

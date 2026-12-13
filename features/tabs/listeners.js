@@ -31,6 +31,27 @@ module.exports = {
     setupTabListeners(tabIndex, tab) {
         let isNavigatingProgrammatically = false;
         let lastAddedUrl = null;
+        /* The mouse came onto the page: the chrome's hover label goes. The page
+           is a view of its own, so the chrome's document may never hear the
+           pointer leave and a label stayed up (as the native build's
+           "pointer-on-page"). At most once a half-second, only while moving. */
+        let pagePointerAt = 0;
+        try {
+            tab.webContents.on('input-event', (_e, input) => {
+                if (input.type !== 'mouseMove' && input.type !== 'mouseEnter')
+                    return;
+                const now = Date.now();
+                if (now - pagePointerAt < 500)
+                    return;
+                pagePointerAt = now;
+                const chrome = this.mainWindow?.webContents;
+                if (!chrome || chrome.isDestroyed())
+                    return;
+                chrome.executeJavaScript('window.Northstar && window.Northstar.hoverLabel && window.Northstar.hoverLabel.hide()')
+                    .catch(e => log.debug('listeners', 'hiding the hover label', e));
+            });
+        }
+        catch (e) { log.debug('listeners', 'pointer-on-page', e); }
         /* Chromium's own session history as of the last commit: the addresses
            and which one was showing. Compared on the next commit to tell a
            Back/Forward the PAGE made (history.back(), a site's own Back button,
@@ -472,6 +493,13 @@ module.exports = {
         tab.webContents.on('unresponsive', () => {
             if (this.activeTabIndex !== tabIndex || tab._hangPrompt)
                 return;
+            // A page waiting on its alert/confirm/prompt card is blocked on
+            // purpose, not hung (features/page-dialogs.js).
+            try {
+                if (require('../page-dialogs').isWaiting(tab.webContents))
+                    return;
+            }
+            catch (e) { log.warn('tabs', 'page dialog check', e); }
             tab._hangPrompt = true;
             const host = (() => {
                 try { return new URL(this.tabUrls.get(tabIndex) || '').host; }

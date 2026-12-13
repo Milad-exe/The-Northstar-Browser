@@ -35,8 +35,12 @@ function canRunJs(wc) {
 }
 // Reads playback state from the page. Prefers MediaSession metadata (YouTube,
 // Spotify, SoundCloud all set it) and falls back to the document title.
+// With the page's media bridge (preload/preload.js, window.__nsMedia), the
+// state includes the site's own Media Session controls (next / previous track,
+// seek) — the CEF build's assets/page/media.js.
 const READ_STATE_JS = `(() => {
   try {
+    if (window.__nsMedia) return window.__nsMedia.state();
     const els = [...document.querySelectorAll('video,audio')].filter(m => (m.duration || 0) > 0 || !m.paused);
     const m = els.find(x => !x.paused) || els[0];
     const md = (navigator.mediaSession && navigator.mediaSession.metadata) || null;
@@ -49,12 +53,16 @@ const READ_STATE_JS = `(() => {
       dur:    (m && m.duration && isFinite(m.duration)) ? m.duration : 0,
       vol:    m ? (typeof m.volume === 'number' ? m.volume : 1) : 1,
       paused: m ? m.paused : false,
+      canPrev: false,
+      canNext: false,
+      canSeek: !!(m && m.seekable && m.seekable.length),
     };
   } catch { return null; }
 })()`;
 // frac / vol are numbers injected after validation (never user strings).
 const SEEK_JS = (frac) => `(() => {
   try {
+    if (window.__nsMedia) return window.__nsMedia.act('seek', ${frac});
     const els = [...document.querySelectorAll('video,audio')].filter(m => (m.duration || 0) > 0 || !m.paused);
     const m = els.find(x => !x.paused) || els[0];
     if (m && m.duration && isFinite(m.duration)) m.currentTime = ${frac} * m.duration;
@@ -63,12 +71,14 @@ const SEEK_JS = (frac) => `(() => {
 })()`;
 const VOLUME_JS = (vol) => `(() => {
   try {
+    if (window.__nsMedia) return window.__nsMedia.act('volume', ${vol});
     [...document.querySelectorAll('video,audio')].forEach(m => { m.volume = ${vol}; });
     return true;
   } catch { return false; }
 })()`;
 const TOGGLE_JS = `(() => {
   try {
+    if (window.__nsMedia) return window.__nsMedia.act('toggle') ? 'ok' : 'none';
     const els = [...document.querySelectorAll('video,audio')].filter(m => (m.duration || 0) > 0 || !m.paused);
     const playing = els.filter(m => !m.paused);
     if (playing.length) { playing.forEach(m => m.pause()); return 'paused'; }
@@ -76,10 +86,27 @@ const TOGGLE_JS = `(() => {
     return 'none';
   } catch { return 'err'; }
 })()`;
+// The site's next / previous track (its Media Session handlers).
+const TRACK_JS = (dir) => `(() => {
+  try { return !!(window.__nsMedia && window.__nsMedia.act('${dir === 'next' ? 'next' : 'prev'}')); }
+  catch { return false; }
+})()`;
+/* Over the page card, centred on it — the sidebar is not under it (the CEF
+   build's mini.rs). Falls back to the window's content area. */
 function panelBounds(wd) {
-    const b = wd.window.getBounds();
-    const w = Math.min(BAR_MAXW, b.width - 2 * MARGIN);
-    return { x: Math.max(0, Math.round((b.width - w) / 2)), y: Math.max(0, b.height - BAR_H - MARGIN), width: w, height: BAR_H };
+    let page = null;
+    try { page = wd.tabs?.getTabBounds?.() || null; }
+    catch (e) { log.debug('mini-player', 'page bounds', e); }
+    if (!page || !(page.width > 0) || !(page.height > 0)) {
+        const c = wd.window.getContentBounds();
+        page = { x: 0, y: 0, width: c.width, height: c.height };
+    }
+    const w = Math.max(0, Math.min(BAR_MAXW, page.width - 2 * MARGIN));
+    return {
+        x: page.x + Math.max(0, Math.round((page.width - w) / 2)),
+        y: page.y + Math.max(0, page.height - BAR_H - MARGIN),
+        width: w, height: BAR_H,
+    };
 }
 function isEnabled(wd) {
     try {
@@ -148,7 +175,17 @@ function show(wd, tabIndex) {
     }
     catch (e) { log.debug('mini-player', 'onResize', e); } };
     wd.window.on('resize', onResize);
-    const poll = setInterval(() => pushState(wd), 1000);
+    // The page card also moves without a window resize (sidebar, compact,
+    // focus mode): follow it on the poll.
+    const poll = setInterval(() => {
+        try {
+            const want = panelBounds(wd), now = view.getBounds();
+            if (want.x !== now.x || want.y !== now.y || want.width !== now.width)
+                view.setBounds(want);
+        }
+        catch (e) { log.debug('mini-player', 'follow page card', e); }
+        pushState(wd);
+    }, 1000);
     wd.miniPlayerCleanup = () => {
         try {
             wd.window.removeListener('resize', onResize);
@@ -283,6 +320,15 @@ async function action(wd, act, value) {
                 await tab.webContents.executeJavaScript(TOGGLE_JS, true);
             }
             catch (e) { log.debug('mini-player', 'if', e); }
+        }
+        pushState(wd);
+    }
+    else if (act === 'next' || act === 'prev') {
+        if (canRunJs(tab.webContents)) {
+            try {
+                await tab.webContents.executeJavaScript(TRACK_JS(act), true);
+            }
+            catch (e) { log.debug('mini-player', act, e); }
         }
         pushState(wd);
     }

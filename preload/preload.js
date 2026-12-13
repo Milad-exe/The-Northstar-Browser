@@ -500,6 +500,8 @@ exposeInternal("appMenuBar", {
 exposeInternal("browserHistory", {
     get: () => ipcRenderer.invoke('history-get'),
     search: (query, limit) => ipcRenderer.invoke('history-search', query, limit),
+    // The address bar's ranked local rows (open tabs, bookmarks, history).
+    rank: (query, tabs, limit) => ipcRenderer.invoke('omnibox-rank', query, tabs, limit),
     remove: (url, timestamp) => ipcRenderer.invoke('remove-history-entry', url, timestamp),
     // The history page's "Clear history" — same handler Settings uses.
     clear: () => ipcRenderer.invoke('settings-clear-history'),
@@ -519,6 +521,14 @@ exposeInternal('suggestions', {
     open: (bounds, items, activeIndex, query, engine) => ipcRenderer.invoke('suggestions-open', { bounds, items, activeIndex, query, engine }),
     update: (bounds, items, activeIndex, query, engine) => ipcRenderer.invoke('suggestions-update', { bounds, items, activeIndex, query, engine }),
     close: () => ipcRenderer.invoke('suggestions-close'),
+    // The local suggestion engine (ipc/omnibox.js): ranked rows, the sites
+    // sure enough to complete inline, and "the next visit was typed".
+    rank: (query, tabs, limit) => ipcRenderer.invoke('omnibox-rank', query, tabs, limit),
+    sites: () => ipcRenderer.invoke('omnibox-sites'),
+    typed: (url) => ipcRenderer.invoke('omnibox-typed', url),
+    // The engine's search suggestions, fetched by main (the engines' CORS
+    // rules refuse the chrome's own fetch; private windows get nothing).
+    remote: (url) => ipcRenderer.invoke('search-suggest', url),
     onSelected: (handler) => ipcRenderer.on('suggestion-selected', (_e, item) => handler(item)),
     onPointerDown: (handler) => ipcRenderer.on('suggestions-pointer-down', () => handler()),
     onCreated: (handler) => ipcRenderer.on('suggestions-created', () => handler()),
@@ -834,4 +844,134 @@ exposeInternal('urlUtils', {
     const pip = (active) => { try { ipcRenderer.send('page-pip', active); } catch { } };
     document.addEventListener('enterpictureinpicture', () => pip(true), { capture: true });
     document.addEventListener('leavepictureinpicture', () => pip(false), { capture: true });
+})();
+/* The page's media for the mini player (features/mini-player.js reads
+   window.__nsMedia): the site's own Media Session handlers where it set them
+   (play, pause, next and previous track, seek), as the media controls in
+   other browsers do, and the element itself otherwise. Runs in the page's
+   world at document start, so handlers a site sets early are seen. The CEF
+   build's assets/page/media.js (its `expose` half). */
+(() => {
+    if (location.protocol !== 'http:' && location.protocol !== 'https:')
+        return;
+    try {
+        contextBridge.executeInMainWorld({ func: () => {
+            if (window.__nsMedia) return;
+            const define = (o, k, v) => Object.defineProperty(o, k, { value: v, writable: true, configurable: true });
+            // Every media element that played, in the document or not (a
+            // site's `new Audio()` never is): play() is the one door.
+            const refs = new Set();
+            const known = new WeakSet();
+            let lastPlayed = null;
+            const watch = (m) => { if (m && !known.has(m)) { known.add(m); refs.add(new WeakRef(m)); } };
+            const live = () => { const out = []; for (const r of refs) { const m = r.deref(); if (m) out.push(m); else refs.delete(r); } return out; };
+            const MP = window.HTMLMediaElement && HTMLMediaElement.prototype;
+            if (MP && typeof MP.play === 'function') {
+                const realPlay = MP.play;
+                define(MP, 'play', { play() { watch(this); lastPlayed = new WeakRef(this); return realPlay.apply(this, arguments); } }.play);
+            }
+            document.addEventListener('play', (e) => { if (e.target instanceof HTMLMediaElement) { watch(e.target); lastPlayed = new WeakRef(e.target); } }, true);
+            const handlers = new Map();
+            let position = null;
+            const session = navigator.mediaSession;
+            if (session) {
+                const SP = Object.getPrototypeOf(session);
+                const realSet = SP.setActionHandler;
+                if (typeof realSet === 'function') {
+                    define(SP, 'setActionHandler', { setActionHandler(action, handler) {
+                        if (typeof handler === 'function') handlers.set(action, handler); else handlers.delete(action);
+                        return realSet.apply(this, arguments);
+                    } }.setActionHandler);
+                }
+                const realPos = SP.setPositionState;
+                if (typeof realPos === 'function') {
+                    define(SP, 'setPositionState', { setPositionState(st) {
+                        position = st && typeof st.duration === 'number' ? { duration: st.duration, position: st.position || 0, rate: st.playbackRate || 1, at: performance.now() } : null;
+                        return realPos.apply(this, arguments);
+                    } }.setPositionState);
+                }
+            }
+            const call = (action, extra) => {
+                const h = handlers.get(action);
+                if (!h) return false;
+                try { h(Object.assign({ action }, extra || {})); } catch (e) { /* the site's handler threw */ }
+                return true;
+            };
+            // The element the panel is about: playing, else the last one
+            // started, else any with a length.
+            const primary = () => {
+                for (const m of document.querySelectorAll('audio, video')) watch(m);
+                const all = live();
+                const playing = all.filter((m) => !m.paused && !m.ended);
+                if (playing.length) return playing.find((m) => !m.muted && m.volume > 0) || playing[0];
+                const last = lastPlayed && lastPlayed.deref();
+                if (last) return last;
+                return all.find((m) => (m.duration || 0) > 0) || null;
+            };
+            const state = () => {
+                const m = primary();
+                const md = session && session.metadata;
+                if (!m && !md && !handlers.size) return null;
+                let paused = m ? m.paused : true;
+                if (session && session.playbackState === 'playing') paused = false;
+                else if (session && session.playbackState === 'paused') paused = true;
+                let cur = m ? m.currentTime || 0 : 0;
+                let dur = m && isFinite(m.duration) ? m.duration || 0 : 0;
+                if (position && position.duration > 0 && isFinite(position.duration)) {
+                    dur = position.duration;
+                    const run = paused ? 0 : ((performance.now() - position.at) / 1000) * position.rate;
+                    cur = Math.min(dur, Math.max(0, position.position + run));
+                }
+                const art = md && md.artwork && md.artwork.length ? md.artwork[md.artwork.length - 1].src || null : null;
+                return {
+                    title: (md && md.title) || document.title || '',
+                    artist: (md && md.artist) || '',
+                    art, cur, dur,
+                    vol: m && typeof m.volume === 'number' ? m.volume : 1,
+                    paused,
+                    canPrev: handlers.has('previoustrack'),
+                    canNext: handlers.has('nexttrack'),
+                    canSeek: handlers.has('seekto') || !!(m && m.seekable && m.seekable.length),
+                };
+            };
+            const act = (what, value) => {
+                const m = primary();
+                switch (what) {
+                    case 'toggle': {
+                        const s = state();
+                        if (s && !s.paused) {
+                            if (!call('pause')) for (const x of live()) if (!x.paused) x.pause();
+                        }
+                        else if (!call('play') && m) {
+                            const p = m.play();
+                            if (p && p.catch) p.catch(() => {});
+                        }
+                        return true;
+                    }
+                    case 'next': return call('nexttrack');
+                    case 'prev': return call('previoustrack');
+                    case 'seek': {
+                        const s = state();
+                        if (!s || !(s.dur > 0)) return false;
+                        const t = Math.min(1, Math.max(0, Number(value) || 0)) * s.dur;
+                        if (call('seekto', { seekTime: t, fastSeek: false })) return true;
+                        if (m) m.currentTime = t;
+                        return !!m;
+                    }
+                    case 'volume': {
+                        const v = Math.min(1, Math.max(0, Number(value) || 0));
+                        for (const x of live()) x.volume = v;
+                        return true;
+                    }
+                    default: return false;
+                }
+            };
+            Object.defineProperty(window, '__nsMedia', { value: Object.freeze({ state, act }), enumerable: false });
+        } });
+    }
+    catch (e) {
+        // The mini player falls back to the page's elements without it. A web
+        // page may not write the browser's log, so this goes to its console.
+        console.warn('[northstar] media bridge:', e);
+    }
 })();

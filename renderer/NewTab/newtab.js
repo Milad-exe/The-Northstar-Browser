@@ -230,6 +230,20 @@
         render();
         if (!q.trim() || PRIVATE || !window.browserHistory?.search)
             return;
+        // The address bar's engine: every word matched, ranked by how you use
+        // each place, open tabs first for their address.
+        if (window.browserHistory.rank) {
+            const tabsIn = openTabs.filter(t => t && /^https?:/i.test(t.url || '')).map(t => ({ index: t.index, url: t.url, title: t.title || '' }));
+            window.browserHistory.rank(q.trim(), tabsIn, 6).then((ranked) => {
+                if (mine !== seq || !Array.isArray(ranked)) return;
+                rows = ranked.map(r => r.type === 'switch-tab'
+                    ? { kind: 'tab', url: r.url, title: r.title || '', index: r.tabIndex }
+                    : { kind: r.type === 'bookmark' ? 'bookmark' : 'history', url: r.url, title: r.title || '' });
+                if (!rows.some(r => rowKey(r) === activeKey)) activeKey = null;
+                render();
+            }).catch((e) => log('rank: ' + e));
+            return;
+        }
         window.browserHistory.search(q.trim(), 12).then((hist) => {
             if (mine !== seq) return; // a newer keystroke owns the list
             rows = util.ntpSuggestions(q, { tabs: openTabs, bookmarks, history: hist || [] }, 6);
@@ -472,12 +486,19 @@
         const seen = new Set();
         recentList.innerHTML = '';
         let n = 0;
+        const perSite = new Map();
         for (const h of history) {
             if (!h?.url || !/^https?:/i.test(h.url) || seen.has(h.url)) continue;
+            // Not sign-in screens or redirect hops, and at most two pages of
+            // one site, so a run of videos or articles doesn't fill the list.
+            if (util.isLowValueMatch(h.url, 2)) continue;
+            let site = '';
+            try { site = new URL(h.url).hostname.replace(/^www\./, ''); } catch { continue; }
+            if ((perSite.get(site) || 0) >= 2) continue;
+            perSite.set(site, (perSite.get(site) || 0) + 1);
             seen.add(h.url);
             const row = document.createElement('button');
             row.className = 'ntp-recent-row';
-            row.title = h.url;
             const text = window.Northstar.rowText(h.title, h.url);
             const t = document.createElement('span');
             t.className = 'ntp-recent-title';

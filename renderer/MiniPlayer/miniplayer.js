@@ -34,6 +34,10 @@
         }
         else
             art.style.display = 'none';
+        // The site's own next / previous track, where it offers them.
+        document.getElementById('x-prev').style.display = s.canPrev ? '' : 'none';
+        document.getElementById('x-next').style.display = s.canNext ? '' : 'none';
+        document.getElementById('x-track').classList.toggle('noseek', s.canSeek === false);
         setIcon('ic-toggle', s.paused ? 'tpl-play' : 'tpl-pause');
         setIcon('ic-mute', s.muted ? 'tpl-muted' : 'tpl-vol');
         const vol = document.getElementById('x-vol');
@@ -42,14 +46,21 @@
     });
     // ── Actions ────────────────────────────────────────────────────────────────
     const on = (id, fn) => document.getElementById(id).addEventListener('click', fn);
-    on('x-toggle', () => api.action('toggle'));
+    on('x-toggle', () => {
+        // Answer the press at once; the next state read confirms it.
+        last.paused = !last.paused;
+        setIcon('ic-toggle', last.paused ? 'tpl-play' : 'tpl-pause');
+        api.action('toggle');
+    });
+    on('x-prev', () => api.action('prev'));
+    on('x-next', () => api.action('next'));
     on('x-mute', () => api.action('mute'));
     on('x-goto', () => api.action('goto'));
     on('x-close', () => api.action('close'));
     // Seek: click position on the track = fraction of duration.
     document.getElementById('x-track').addEventListener('click', (e) => {
         const r = e.currentTarget.getBoundingClientRect();
-        if (r.width > 0)
+        if (r.width > 0 && !e.currentTarget.classList.contains('noseek'))
             api.action('seek', (e.clientX - r.left) / r.width);
     });
     // Volume: throttle drags to ~6 updates/sec.

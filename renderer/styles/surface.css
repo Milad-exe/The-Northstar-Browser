@@ -56,21 +56,17 @@
     font-family: var(--font);
     -webkit-font-smoothing: antialiased;
   }
-  /* Enter / exit motion (P1-6), driven by renderer/lib/surface-anim.js. The
-     default card is fully visible, so a page that never animates is unaffected.
-     Opt-in classes only: .surface-enter is the start state (and .surface-in the
-     transition toward resting) on open; .surface-out is the close fade. Translate
-     only, ≤4px — NEVER scale: the dropdown's shadow gutter is measured exactly
-     and scaling would clip it. */
-  .surface-card.surface-enter { opacity: 0; transform: translateY(-4px); }
+  /* Enter motion (P1-6), driven by renderer/lib/surface-anim.js — as the
+     native build: a short opacity fade-in as the panel shows (--dur-panel), no
+     slide, and no exit fade (a panel hides at once). The default card is fully
+     visible, so a page that never animates is unaffected. NEVER scale: the
+     dropdown's shadow gutter is measured exactly and scaling would clip it. */
+  .surface-card.surface-enter { opacity: 0; }
   .surface-card.surface-in {
-    opacity: 1; transform: translateY(0);
-    transition: opacity var(--dur-2) var(--ease-decel), transform var(--dur-2) var(--ease-decel);
+    opacity: 1;
+    transition: opacity var(--dur-panel) var(--ease-decel);
   }
-  .surface-card.surface-out {
-    opacity: 0; transform: translateY(-4px);
-    transition: opacity var(--dur-1) var(--ease-accel), transform var(--dur-1) var(--ease-accel);
-  }
+  .surface-card.surface-out { opacity: 0; }
 
   /* The scrim behind a modal surface. Dark enough to detach the card from the
      page, light enough that the page is still legible behind it. */

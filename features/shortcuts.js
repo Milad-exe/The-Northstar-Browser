@@ -28,7 +28,20 @@ class Shortcuts {
     // Ctrl+, worked only while a TAB held focus: open the hamburger menu or click
     // into the address bar and the focused overlay, having no listener, swallowed
     // the key. These methods are kept as no-ops for their existing call sites.
-    setupEventListeners() { }
+    setupEventListeners() {
+        /* Alt held as the window loses focus is forgotten: Alt+Tab sends the
+           Alt keyDown here and its keyUp to the window switched to, so the
+           Alt keyUp on the way BACK read as a bare tap and opened the menu bar
+           (the native build's menubar forget_alt). */
+        try {
+            this.mainWindow?.on?.('blur', () => this.forgetAlt());
+        }
+        catch (e) { log.warn('shortcuts', 'watching window blur for Alt', e); }
+    }
+    forgetAlt() {
+        this._altHeld = false;
+        this._altTapValid = false;
+    }
     setupAllTabListeners() { }
     setupTabListener(_tab) { }
     onTabCreated(_tab) { }
@@ -340,8 +353,37 @@ class Shortcuts {
         // Stop loading — only intercepts when the page is actually loading;
         // returns false otherwise so Escape reaches the web page normally.
         this.registerShortcut('Escape', () => {
-            if (this.tabManager?.isHtmlFullScreen)
+            // A page dialog is up: Escape is its answer (features/page-dialogs.js).
+            if (this.getWindowData?.()?.pageDialogShown != null)
                 return false;
+            /* Escape always leaves a page's own full screen (a video's), even
+               when the page keeps the key to itself — YouTube does. Chromium's
+               exclusive-access handler sees the key too (so it still passes
+               through), but exiting from here does not depend on it. */
+            if (this.tabManager?.isHtmlFullScreen) {
+                const wc = this.activeTab()?.webContents;
+                const tm = this.tabManager;
+                // The page never reached its full screen (the request still
+                // pending, or it went away): leave the window's side of it.
+                const force = () => {
+                    if (!tm.isHtmlFullScreen || this.mainWindow.isDestroyed())
+                        return;
+                    const ownWindowFs = tm.htmlFullScreenRequested;
+                    tm.isHtmlFullScreen = false;
+                    if (ownWindowFs && this.mainWindow.isFullScreen())
+                        this.mainWindow.setFullScreen(false);
+                    else
+                        tm.resizeAllTabs();
+                };
+                if (wc && !wc.isDestroyed()) {
+                    wc.executeJavaScript('(() => { const f = !!document.fullscreenElement; if (f) document.exitFullscreen().catch(() => {}); return f; })()', true)
+                        .then(had => { if (!had) force(); })
+                        .catch(e => { log.debug('shortcuts', 'leaving page full screen', e); force(); });
+                }
+                else
+                    force();
+                return false;
+            }
             const tab = this.activeTab();
             if (tab && tab.webContents.isLoading()) {
                 tab.webContents.stop();
@@ -791,7 +833,9 @@ class Shortcuts {
         const tab = this.activeTab();
         if (!tab)
             return;
-        const clamped = Math.max(-3, Math.min(5, level));
+        // Within Chrome's 25%–500% (the preset ends, zoom.ZOOM_FACTORS).
+        const lo = zoom.stepLevel(-100, 'out'), hi = zoom.stepLevel(100, 'in');
+        const clamped = Math.max(lo, Math.min(hi, level));
         tab.webContents.setZoomLevel(clamped);
         const idx = this.tabManager?.activeTabIndex;
         const url = this.tabManager?.tabUrls?.get(idx) || '';
@@ -800,18 +844,27 @@ class Shortcuts {
     zoomIn() {
         const tab = this.activeTab();
         if (tab)
-            this._setZoom(tab.webContents.getZoomLevel() + 0.5);
+            this._setZoom(zoom.stepLevel(tab.webContents.getZoomLevel(), 'in'));
     }
     zoomOut() {
         const tab = this.activeTab();
         if (tab)
-            this._setZoom(tab.webContents.getZoomLevel() - 0.5);
+            this._setZoom(zoom.stepLevel(tab.webContents.getZoomLevel(), 'out'));
     }
     resetZoom() {
         this._setZoom(0);
     }
+    /* F11 gives the PAGE the whole screen, as in other browsers (and the
+       native build's "fullscreen" action): the sidebar and toolbar go too —
+       they stayed, the window merely grown. F11 again brings them back
+       (leave-full-screen clears the flag in features/tabs.js). */
     toggleFullScreen() {
-        this.mainWindow.setFullScreen(!this.mainWindow.isFullScreen());
+        const on = !this.mainWindow.isFullScreen();
+        if (this.tabManager)
+            this.tabManager.pageFullScreen = on;
+        this.mainWindow.setFullScreen(on);
+        try { this.tabManager?.resizeAllTabs(); }
+        catch (e) { log.warn('shortcuts', 'full screen relayout', e); }
     }
     // ── Lifecycle ──────────────────────────────────────────────────────────────
     unregisterAllShortcuts() {

@@ -245,6 +245,7 @@ class Tabs {
             const wasHtmlRequested = this.htmlFullScreenRequested;
             this.userFullScreenActive = false;
             this.isHtmlFullScreen = false;
+            this.pageFullScreen = false;
             this.htmlFullScreenRequested = false;
             this.resizeAllTabs();
             if (!wasHtmlRequested) {
@@ -871,7 +872,7 @@ class Tabs {
     // adds a tab — they are destinations. It used to also replace whenever the
     // active tab's url token was 'newtab', which createTab() stores for any
     // tab opened without a url, so a fresh tab was silently consumed.
-    openInternalPage(type, section = null, replaceActive = false) {
+    openInternalPage(type, section = null, replaceActive = false, { background = false } = {}) {
         const page = INTERNAL_PAGES[type];
         if (!page)
             return null;
@@ -893,6 +894,7 @@ class Tabs {
         const newIdx = this.createTabWithPage(page.file, type, page.title, {
             section,
             insertAfter: canReplace ? activeIdx : null,
+            background: background && !canReplace,
         });
         if (canReplace && newIdx !== activeIdx)
             this.removeTab(activeIdx);
@@ -952,7 +954,13 @@ class Tabs {
             this.tabOrder.splice(afterPos + 1, 0, tabIndex);
         else
             this.tabOrder.push(tabIndex);
-        this.activeTabIndex = tabIndex;
+        // opts.background: added behind the active tab (the first-run Import
+        // page while you are already busy), not shown.
+        const background = !!opts.background && this.tabMap.has(this.activeTabIndex);
+        if (background)
+            tab.setVisible(false);
+        else
+            this.activeTabIndex = tabIndex;
         this.navigationHistory.initializeTab(tabIndex, token);
         this.setupTabListeners(tabIndex, tab);
         this.mainWindow.webContents.send('tab-created', {
@@ -961,9 +969,11 @@ class Tabs {
             totalTabs: this.tabMap.size,
             afterIndex: afterPos !== -1 ? opts.insertAfter : null,
             workspace: this.profileId,
+            active: !background,
         });
         this.sendTabUpdate(tabIndex, tab, token, pageTitle);
-        this.showTab(tabIndex);
+        if (!background)
+            this.showTab(tabIndex);
         tab.webContents.on('did-finish-load', () => {
             const windowData = this.getWindowData();
             if (windowData) {
@@ -1057,45 +1067,29 @@ class Tabs {
         const internal = t === 'newtab' || t === 'settings' || t === 'history' || t === 'bookmarks' ||
             (typeof t === 'string' && /\/(Settings|History|Bookmarks)\//.test(t));
         try {
-            /* A web page's view paints this before the site paints anything, so
-               it is what you see for the length of a navigation. Hardcoded white
-               meant a white flash on every load of every dark theme — the single
-               most visible thing the browser did. It is the theme's page colour
-               now, which is also what the card around it is. */
-            tab.setBackgroundColor(internal ? '#00000000' : this._pageColor());
+            /* A web page keeps the engine's white ground, as in Chrome: a site
+               that sets no background of its own is drawn for white, and the
+               theme's dark ground behind it made dark text look dimmed. Pages
+               are told prefers-color-scheme and nothing else. App surfaces stay
+               see-through over the card. */
+            tab.setBackgroundColor(internal ? '#00000000' : '#ffffff');
         }
         catch (e) { log.debug('tabs', '_applyTabBackground', e); }
     }
 
-    /** The current theme's page colour, resolved for THIS window's space. */
-    _pageColor() {
-        try {
-            const themeRuntime = require('./theme-runtime');
-            const themes = require('./themes');
-            return themes.pageColorOf(themeRuntime.themeFor(this.mainWindow.webContents));
-        }
-        catch (e) {
-            log.debug('tabs', '_pageColor', e);
-            return '#121213';
-        }
-    }
-
     /** Re-tint every open page view — called when the theme changes. */
     repaintTabBackgrounds() {
-        const color = this._pageColor();
         for (const [idx, tab] of this.tabMap) {
             const url = this.tabUrls.get(idx) || '';
             const internal = url === 'newtab' || /^(settings|history|bookmarks)(\/|$)/.test(url);
-            try { tab.setBackgroundColor(internal ? '#00000000' : color); }
+            try { tab.setBackgroundColor(internal ? '#00000000' : '#ffffff'); }
             catch (e) { log.debug('tabs', 'repaintTabBackgrounds', e); }
         }
     }
 
     _colorSchemeMode() {
         try {
-            const themeRuntime = require('./theme-runtime');
-            const themes = require('./themes');
-            return themes.modeOf(themeRuntime.themeFor(this.mainWindow.webContents)) === 'light' ? 'light' : 'dark';
+            return require('./theme-runtime').lookForWc(this.mainWindow.webContents).mode === 'light' ? 'light' : 'dark';
         }
         catch (e) { log.debug('tabs', '_colorSchemeMode', e); return 'dark'; }
     }
@@ -1144,7 +1138,7 @@ class Tabs {
     // Browser/styles.css). The page floats in a rounded card on a tinted shell
     // instead of filling the window edge-to-edge.
     static SHELL_PAD = 8;
-    static PAGE_RADIUS = 10;   // = --card-radius (themes.css / ui.css)
+    static PAGE_RADIUS = 12;   // = --card-radius (themes.css / ui.css)
     // Width of the left tab sidebar (tabBarSide: 'side').
     static SIDEBAR_W = 256;
     static SIDEBAR_MAX = 460; // resize clamp (min 180)
@@ -1167,7 +1161,7 @@ class Tabs {
     // 0 while a video (or the OS) is truly fullscreen — the page must be
     // edge-to-edge and square there; otherwise the rounded floating card.
     _pageRadius() {
-        const fs = this.isHtmlFullScreen || (this.mainWindow && this.mainWindow.isSimpleFullScreen && this.mainWindow.isSimpleFullScreen());
+        const fs = this.isHtmlFullScreen || this.pageFullScreen || (this.mainWindow && this.mainWindow.isSimpleFullScreen && this.mainWindow.isSimpleFullScreen());
         // Top strip: the page is flush with the window under the toolbar band,
         // square like any top-tabs browser (Browser/styles.css mirrors this on
         // #content-area). Only the sidebar layout keeps the rounded card.
@@ -1189,7 +1183,9 @@ class Tabs {
 
     getTabBounds() {
         const contentBounds = this.mainWindow.getContentBounds();
-        if (this.mainWindow && (this.isHtmlFullScreen || this.mainWindow.isSimpleFullScreen())) {
+        // F11 (pageFullScreen) gives the page the whole screen too, as a
+        // video's own full screen does: sidebar and toolbar go.
+        if (this.mainWindow && (this.isHtmlFullScreen || this.pageFullScreen || this.mainWindow.isSimpleFullScreen())) {
             return { x: 0, y: 0, width: contentBounds.width, height: contentBounds.height };
         }
         const pad = Tabs.SHELL_PAD;
@@ -1398,19 +1394,6 @@ class Tabs {
     // prototype at the bottom of the file — this class was 3k lines and the
     // three of them are self-contained.
     /**
-     * The last tab in the window just closed.
-     *
-     * In the TOP STRIP the window *is* the tab strip, so it goes with the last
-     * tab — what most browsers do. In SIDEBAR mode the window is a
-     * workspace that happens to hold tabs, so it stays: closing your last tab
-     * should not throw away the window, its size, its space or its session.
-     * It stays EMPTY — no blank tab, and no new-tab page until you ask for one.
-     *
-     * Deferred and re-checked on the next tick either way: rapid tab operations
-     * (double-close races) pass through a transient empty state, and acting on
-     * that closed the window spuriously.
-     */
-    /**
      * The window has no tab to show: hand the keyboard to the chrome. The tab
      * that held focus has just been hidden or closed, and Chromium does not
      * pass focus on — so NOTHING in the window had it, and every shortcut
@@ -1419,25 +1402,36 @@ class Tabs {
      * (window-manager _routeShortcuts), so the chrome must be that surface.
      */
     _focusChromeWhenEmpty() {
+        this._refreshPageDialog();
         try {
             if (!this.mainWindow.isDestroyed() && this.activeTabIndex === -1)
                 this.mainWindow.webContents.focus();
         }
         catch (e) { log.debug('tabs', 'focus chrome when empty', e); }
     }
+    /**
+     * The last tab in the window (every space) just closed: the window goes
+     * with it, in BOTH layouts — as in Chrome and the native build
+     * (ops.rs close_tab_by_user). Left open, the window sat with no tab at
+     * all. (A space that empties while others still hold tabs is not this:
+     * that window stays, on the empty space.)
+     *
+     * Deferred and re-checked on the next tick: rapid tab operations
+     * (double-close races) pass through a transient empty state, and acting on
+     * that closed the window spuriously.
+     */
+    /** Match the page-dialog card to the active tab (features/page-dialogs.js). */
+    _refreshPageDialog() {
+        try { require('./page-dialogs').refresh(this.getWindowData()); }
+        catch (e) { log.warn('tabs', 'page dialog refresh', e); }
+    }
     _onEmptied() {
         setImmediate(() => {
             if (this.mainWindow.isDestroyed() || this.tabMap.size !== 0)
                 return;
-            if ((this.persistence?.get('tabBarSide') ?? 'side') === 'top') {
-                this.allowClose = true;
-                this.mainWindow.close();
-                return;
-            }
-            this.activeTabIndex = -1;
-            try { this.mainWindow.webContents.send('tab-switched', { index: -1 }); }
-            catch (e) { log.debug('tabs', '_onEmptied', e); }
-            this._focusChromeWhenEmpty();
+            this.allowClose = true;
+            try { this.mainWindow.close(); }
+            catch (e) { log.error('tabs', 'closing the window after its last tab', e); }
         });
     }
     showTab(index) {
@@ -1534,6 +1528,8 @@ class Tabs {
                 totalTabs: this.tabMap.size
             });
             this.sendNavigationUpdate(index);
+            // A page dialog waits on its own tab: show it (or hide another's).
+            this._refreshPageDialog();
             // Reflect the newly active tab's loading state on the reload button.
             try {
                 this.sendLoadingState(index, tab.webContents.isLoading());
@@ -1905,6 +1901,7 @@ class Tabs {
             catch (e) { log.debug('tabs', 'resizeAllTabs', e); }
         if (this.glanceView)
             this._layoutGlance();
+        this._refreshPageDialog();
         this.findDialog?.layout();
         // Every bounds change funnels through here — window resize, sidebar
         // drag, side panel, fullscreen exit — so this is the one place that has

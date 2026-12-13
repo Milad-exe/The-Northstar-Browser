@@ -41,4 +41,14 @@ contextBridge.exposeInMainWorld('overlayMenu', {
     ready: () => ipcRenderer.invoke('ctxmenu:ready'),
     pick: (result) => ipcRenderer.send('ctxmenu:pick', result),
     dismiss: () => ipcRenderer.send('ctxmenu:dismiss'),
+    // Submenus: each level is a window of its own (overlays.rs SUBMENUS).
+    // Open level `level` beside a row, close it (and deeper), and pass a
+    // message to another level of the same menu.
+    sub: (data) => ipcRenderer.send('ctxmenu:sub', data),
+    subClose: (level) => ipcRenderer.send('ctxmenu:sub-close', level),
+    relay: (level, msg) => ipcRenderer.send('ctxmenu:relay', level, msg),
+    onRelay: (cb) => ipcRenderer.on('ctxmenu:relay', (_e, msg) => cb(msg)),
+    // A submenu's card box once placed ({ seq, x, y, w, h }, window
+    // coordinates): main cuts that level's view to it and shows it.
+    fit: (box) => ipcRenderer.send('ctxmenu:sub-fit', box),
 });

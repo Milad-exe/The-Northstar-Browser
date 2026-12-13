@@ -359,6 +359,14 @@ module.exports = {
             this.activeTabIndex = -1;
             try { this.mainWindow.webContents.send('tab-switched', { index: -1 }); }
             catch (e) { log.debug('organize', 'applyWorkspace', e); }
+            // A space with no tab opens on a new-tab page, as a new window does
+            // (an empty card had nothing to type into). Same as the native
+            // build's switch; the hide above still runs first.
+            try {
+                if (this.openInternalPage('home') != null)
+                    return;
+            }
+            catch (e) { log.warn('organize', 'applyWorkspace new-tab page', e); }
             // Its tab views are all hidden now, focused one included — without
             // this the keyboard went nowhere and Ctrl+Alt+1–9 stopped working.
             this._focusChromeWhenEmpty();
