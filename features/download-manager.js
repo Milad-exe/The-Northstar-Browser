@@ -59,7 +59,9 @@ class DownloadManager {
                 // "Save As…" — show the native save dialog. The real path isn't
                 // known until the user confirms, so we refresh it from
                 // item.getSavePath() on the first update / done event below.
-                item.setSaveDialogOptions({ defaultPath: path.join(dir, filename) });
+                // Titled like every Save As dialog (it took the URL as its title).
+                // It opens where the last Save As saved (this session), as Chrome's does.
+                item.setSaveDialogOptions({ title: 'Save As', defaultPath: path.join(this.lastSaveDir || dir, filename) });
                 savePath = path.join(dir, filename); // placeholder until confirmed
             }
             else {
@@ -81,9 +83,26 @@ class DownloadManager {
                 // needs a confirmed second click (P1-5).
                 dangerous: isDangerousFile(path.basename(savePath)),
             };
-            this.items.set(id, rec);
+            // A Save As download isn't a download until the user picks a
+            // place: listed on its first progress (or completion) with a path,
+            // and never at all if the dialog is cancelled — Chrome records
+            // nothing then, where this used to leave a "Cancelled" row.
+            let listed = !promptForPath;
+            const list = () => {
+                if (listed)
+                    return true;
+                if (!item.getSavePath())
+                    return false;
+                listed = true;
+                this.items.set(id, rec);
+                this.lastSaveDir = path.dirname(item.getSavePath());
+                return true;
+            };
             this.handles.set(id, item);
-            this._emit(rec);
+            if (listed) {
+                this.items.set(id, rec);
+                this._emit(rec);
+            }
             const refreshPath = () => {
                 const actual = item.getSavePath();
                 if (actual && actual !== rec.savePath) {
@@ -93,6 +112,8 @@ class DownloadManager {
                 }
             };
             item.on('updated', (_e, state) => {
+                if (!list())
+                    return;
                 refreshPath();
                 rec.receivedBytes = item.getReceivedBytes();
                 rec.totalBytes = item.getTotalBytes();
@@ -101,6 +122,10 @@ class DownloadManager {
                 this._emit(rec);
             });
             item.once('done', (_e, state) => {
+                if (!list()) {
+                    this.handles.delete(id); // the Save As dialog was cancelled
+                    return;
+                }
                 refreshPath();
                 rec.state = state; // completed | cancelled | interrupted
                 rec.receivedBytes = item.getReceivedBytes();

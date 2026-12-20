@@ -82,6 +82,10 @@ html::after {
    body draggable turns every chrome element without an explicit no-drag into a
    window-drag handle, so left-clicks drag the window instead of clicking. */
 body { display: flex; flex-direction: column; padding-top: var(--shell-top, 6px); }
+/* The chrome is controls, not a document: a drag across it (the notice bar, a
+   tab row, a label) selected its text. Fields stay selectable — an editable
+   element's `auto` computes to `contain`, whatever its ancestors say. */
+body { user-select: none; -webkit-user-select: none; }
 
 /* macOS vibrancy: let a whisper of the window material through the shell. */
 html[data-vibrancy="true"],
@@ -106,27 +110,25 @@ html[data-vibrancy="true"] #content-area {
 }
 
 /* ── Menu bar (Firefox-style Alt bar; frameless Windows only) ───────────────
-   A full-width strip at the very top holding the eight menus. Hidden until Alt
-   is tapped; when shown it reflows the page card down through the shared
-   reportChromeHeight channel (its measured height is added there). The empty
-   parts stay a window-drag region so the top edge is still a title bar; the
-   menu labels themselves are not. */
+   Tapping Alt lays the eight menus OVER the top row (the toolbar in side
+   mode, the tab strip in top mode), up to the window controls, which stay
+   where they are. It used to insert a row and push the toolbar, sidebar and
+   page down 42px — every stray Alt (an aborted Alt+Tab, AltGr) jolted the
+   whole window. Nothing under it moves now, and the page card stays put (it
+   is not counted in the chrome height). The empty parts stay a window-drag
+   region so the top edge is still a title bar; the menu labels are not. */
 .menu-bar {
+  position: fixed; top: 0; left: 0; z-index: 40;
+  right: calc(46px * 3); /* the three caption buttons (.wc-win .wc-btn) */
   display: flex; align-items: center; gap: 2px;
-  height: var(--menubar-h, 28px); width: 100%;
-  padding: 0 var(--sp-2); box-sizing: border-box;
+  height: calc(var(--shell-top) + var(--bar-h)); padding: var(--shell-top) var(--sp-2) 0;
+  box-sizing: border-box;
   background: var(--shell); color: var(--text);
   -webkit-app-region: drag; user-select: none; -webkit-user-select: none;
 }
+html[data-tabbar="top"] .menu-bar { height: calc(var(--shell-top) + var(--tabstrip-h)); }
+html[data-platform="darwin"] .menu-bar { right: 0; }
 .menu-bar.hidden { display: none; }
-/* Keep the window controls pinned to the very top-right while the Alt bar is up,
-   rather than letting them ride down with the toolbar. The bar's items are
-   left-aligned, so the controls sit over its empty right end. */
-html[data-menubar="on"][data-platform="win32"] #window-controls,
-html[data-menubar="on"][data-platform="linux"] #window-controls {
-  position: fixed; top: 0; right: 0; z-index: 50;
-  height: var(--menubar-h, 28px); -webkit-app-region: no-drag;
-}
 .menu-bar-item {
   -webkit-app-region: no-drag;
   height: 22px; padding: 0 var(--sp-3);
@@ -142,9 +144,6 @@ html[data-menubar="on"][data-platform="linux"] #window-controls {
 .menu-bar-item:focus-visible { outline: none; background: var(--hover); }
 /* The mnemonic letter, underlined (Firefox-style access key). */
 .menu-bar-item u { text-decoration-thickness: 1px; text-underline-offset: 2px; }
-/* Top-tabs: sit above the tab strip (flex column; page offset is a sum of
-   heights, so only the visual order matters here). */
-html[data-tabbar="top"] #menu-bar { order: -1; }
 
 /* ── Window Controls ─────────────────────── */
 .window-controls { display: flex; align-items: center; flex-shrink: 0; -webkit-app-region: no-drag; }
@@ -160,6 +159,13 @@ html[data-tabbar="top"] #menu-bar { order: -1; }
 .wc-mac .wc-btn:hover { filter: brightness(0.82); }
 
 .wc-win { margin-left: auto; order: 999; }
+/* Windows: the system's caption buttons sit here (titleBarOverlay). This only
+   holds their room: the overlay's width when the page knows it, else the
+   three 46px buttons. */
+.wc-native {
+  margin-left: auto; order: 999; align-self: stretch;
+  width: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 46px * 3)));
+}
 .wc-win .wc-btn {
   width: 46px; height: 42px; border: none;
   background: transparent; color: var(--text-2); cursor: pointer;
@@ -508,7 +514,10 @@ html[data-tabbar="side"]:not([data-compact="on"]) .sidebar-resizer {
   /* A wider grab band that reaches further INTO the sidebar (never past its right
      edge), so the pointer lands on chrome rather than on the native page view's
      first column at the seam — where clicks were being swallowed. */
-  width: 16px; z-index: 30; cursor: col-resize; -webkit-app-region: no-drag !important;
+  /* 10px: wide enough to grab, and clear of the tab list's scrollbar (which
+     sits just inside it, see #tabs-container) — at 16px the band covered the
+     scrollbar, so dragging the thumb resized the sidebar instead. */
+  width: 10px; z-index: 30; cursor: col-resize; -webkit-app-region: no-drag !important;
 }
 /* The drag target stays full-height, but the visible indicator is a short grip
    pinned to the seam — a full-height rule read as a border, not a handle. */
@@ -537,16 +546,6 @@ html[data-tabbar="side"] #content-area {
   box-shadow: var(--ring), var(--shadow-card);
   border-radius: var(--card-radius); grid-column: 2; grid-row: 3; }
 
-/* Menu bar shown (Alt tapped): insert a full-width row at the very top and push
-   the utility bar, sidebar, bookmark bar and page down one row. Gated on
-   data-menubar so the DEFAULT side layout above is untouched — the bar only ever
-   changes the grid while it is actually open. renderer.js sets data-menubar. */
-html[data-tabbar="side"][data-menubar="on"] body { grid-template-rows: auto auto auto minmax(0, 1fr); }
-html[data-tabbar="side"][data-menubar="on"] #menu-bar    { grid-column: 1 / -1; grid-row: 1; }
-html[data-tabbar="side"][data-menubar="on"] #utility-bar { grid-row: 2; }
-html[data-tabbar="side"][data-menubar="on"] #tab-bar     { grid-row: 3 / span 2; }
-html[data-tabbar="side"][data-menubar="on"] .bookmark-bar { grid-row: 3; }
-html[data-tabbar="side"][data-menubar="on"] #content-area { grid-row: 4; }
 /* In side mode the strip is a full-height working column, not a title bar, so
    it must NOT be a window-drag region — everything without an explicit no-drag
    (folder headers, the empty tab area, the space label) would otherwise swallow
@@ -581,7 +580,12 @@ html[data-tabbar="side"] #tabs-container {
   align-content: start; gap: var(--sp-1);
   height: auto; width: auto; flex: 0 1 auto; min-height: 0;
   overflow-x: hidden; overflow-y: auto; padding: 0;
-  scrollbar-width: thin; scrollbar-color: var(--border-2) transparent;
+  /* Clear of the resize band (.sidebar-resizer, 10px from the edge; the
+     column's own inset is 6px), so the scrollbar can be grabbed. No
+     scrollbar-width / scrollbar-color here: setting either makes Chromium
+     drop the ::-webkit-scrollbar styling below for the native bar, arrows
+     and all, always visible. */
+  margin-right: 4px;
 }
 html[data-tabbar="side"] #tabs-container::-webkit-scrollbar { width: 7px; }
 html[data-tabbar="side"] #tabs-container::-webkit-scrollbar-thumb {
@@ -649,12 +653,14 @@ html[data-tabbar="side"] .tab-favicon {
 html[data-tabbar="side"] .tab-button:not(.has-favicon)::before {
   content: ''; width: var(--icon); flex: 0 0 var(--icon);
 }
-/* A new-tab page shows the app's mark in that column (both tab layouts): the
-   globe sticker at the sizes hand-drawn for small icons (thicker ink, bigger
-   star), extracted from icons/icon.ico. */
+/* A new-tab page shows a plain compass glyph in that column (both tab
+   layouts), in the same secondary ink as the no-favicon globe. The app's
+   sticker mark is for the app itself, not a page in the list. */
 .tab-button[data-home="1"]:not(.has-favicon)::before {
   content: ''; width: var(--icon); height: var(--icon); flex: 0 0 var(--icon);
-  background: image-set(url('../assets/mark-16.png') 1x, url('../assets/mark-32.png') 2x) center / contain no-repeat;
+  background: var(--text-2);
+  -webkit-mask: url('../assets/compass-mask.svg') center / 88% no-repeat;
+          mask: url('../assets/compass-mask.svg') center / 88% no-repeat;
 }
 /* No favicon: a globe glyph in the secondary ink, not a lettered tile. */
 html[data-tabbar] .tab-favicon.default.globe {
@@ -1300,8 +1306,10 @@ html[data-tabbar="top"] #profile-btn .profile-name {
 .tab-title { flex: 1; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 
 /* Audio / muted / recording indicator — on the TRAILING side, before ✕, so a
-   playing tab's title starts where its neighbours' do. In the sidebar it holds
-   ✕'s slot at rest; on hover ✕ joins it (the speaker stays clickable to mute). */
+   playing tab's title starts where its neighbours' do. In the sidebar ✕ keeps
+   its slot (hidden, not removed) while the row is at rest, so the speaker
+   never moves: when it gave ✕ its place on hover, the speaker you aimed at
+   slid left and the click landed on ✕ and closed the tab. */
 .tab-indicator {
   display: flex; align-items: center; justify-content: center; flex-shrink: 0;
   width: 18px; height: 18px; color: var(--text-2);
@@ -1309,7 +1317,7 @@ html[data-tabbar="top"] #profile-btn .profile-name {
 .tab-indicator.rec { color: var(--danger); }
 .tab-indicator.clickable { cursor: pointer; }
 .tab-indicator.clickable:hover { color: var(--text); }
-html[data-tabbar="side"] .tab-button.has-indicator:not(:hover) .tab-close { display: none; }
+html[data-tabbar="side"] .tab-button.has-indicator:not(:hover) .tab-close { visibility: hidden; }
 /* Top-strip pinned tiles are icon-only, so sound takes the favicon's place, as
    on a pinned tab in Chromium: you see WHICH pin is playing, and the icon you
    see is the one you click to mute. (Sidebar pinned rows show their title, so
@@ -1801,7 +1809,7 @@ html[data-tabbar="top"] .omnibox:hover:not(:has(#searchBar:focus, :focus-visible
    the way current browsers show it — keeps --danger meaning "not secure". */
 .omnibox[data-omni="secure"]   .omni-icon { color: var(--text-2); cursor: pointer; }
 .omnibox[data-omni="insecure"] .omni-icon { color: var(--danger); cursor: pointer; }
-.omnibox:is(:has(#searchBar:focus), :has(:focus-visible)) .omni-icon { color: var(--accent); }
+.omnibox:is(:has(#searchBar:focus), :has(:focus-visible)) .omni-icon { color: var(--text-2); }
 .omnibox[data-omni="secure"]   .omni-icon:hover,
 .omnibox[data-omni="insecure"] .omni-icon:hover { filter: brightness(1.15); }
 
@@ -2218,6 +2226,11 @@ html[data-tabbar="side"] .tab-button.multi-selected { box-shadow: inset 0 0 0 1.
   outline-offset: -2px;
   z-index: 10;
 }
+/* Rows at the sidebar's edge draw their ring INSIDE: outside, the strip's
+   clipping cut its top off. */
+.tab-add:focus-visible { outline-offset: -2px; }
+/* The caption buttons had only the faint native outline. */
+.wc-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
 
 /* ── Notice bar ────────────────────────────────────────────────────────────
    A browser-level message, in the strip above the page card. Same height as a
@@ -2295,3 +2308,26 @@ html[data-tabbar="side"] .tab-button.multi-selected { box-shadow: inset 0 0 0 1.
   box-shadow: inset 0 0 0 1.5px var(--accent);
   color: var(--text);
 }
+
+/* Dev chip: local dev pages only (features/dev-mode.js). A quiet label, with
+   the page's console-error count beside it when there are any. */
+.dev-chip {
+  display: flex; align-items: center; gap: 4px; flex-shrink: 0;
+  height: 22px; padding: 0 7px; border: none; border-radius: var(--r-sm);
+  background: var(--hover); color: var(--text-2); cursor: pointer;
+  font: inherit; font-size: var(--fs-micro); font-weight: 600;
+  transition: color var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
+}
+.dev-chip.hidden { display: none; }
+.dev-chip:hover { background: var(--active-bg); color: var(--text); }
+.dev-chip:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.dev-chip-count { color: var(--text); font-variant-numeric: tabular-nums; }
+.dev-chip-count.hidden { display: none; }
+
+/* Periodic reload countdown in a tab row (features/tabs/auto-reload.js). */
+.tab-reload-countdown {
+  flex-shrink: 0; margin-left: auto; padding: 0 var(--sp-2);
+  font-size: var(--fs-micro); font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+}
+.tab-button:hover .tab-reload-countdown { color: var(--text-2); }

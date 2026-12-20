@@ -15,9 +15,9 @@
  * (debounced) so it survives restarts.
  */
 const log = require('./log');
-const fs = require('fs');
 const path = require('path');
 const { app, net } = require('electron');
+const { createJsonStore } = require('./json-store');
 const { getDomain } = require('tldts');
 
 // Key by registrable domain (eTLD+1), not the full host, so youtube.com,
@@ -40,32 +40,22 @@ const FETCH_CAP = 256 * 1024; // ignore anything larger than a real favicon
 const store = new Map();     // host → data-URL
 const inflight = new Set();  // hosts currently being fetched (dedupe)
 let loaded = false;
-let saveTimer = null;
+const SAVE_DELAY_MS = 3000; // trailing: a run of visits is one write
+const diskCache = createJsonStore({
+    name: 'favicon-store',
+    file: () => path.join(app.getPath('userData'), 'northstar', 'favicons.json'),
+    serialize: () => Object.fromEntries(store),
+    delayMs: SAVE_DELAY_MS,
+});
 
-function file() {
-    return path.join(app.getPath('userData'), 'northstar', 'favicons.json');
-}
 function load() {
     if (loaded)
         return;
     loaded = true;
-    try {
-        const obj = JSON.parse(fs.readFileSync(file(), 'utf-8'));
-        for (const [h, d] of Object.entries(obj))
-            store.set(h, d);
-    }
-    catch (e) { log.debug('favicon-store', 'load', e); }
+    for (const [h, d] of Object.entries(diskCache.load(null) || {}))
+        store.set(h, d);
 }
-function save() {
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-        try {
-            fs.mkdirSync(path.dirname(file()), { recursive: true });
-            fs.writeFileSync(file(), JSON.stringify(Object.fromEntries(store)));
-        }
-        catch (e) { log.warn('favicon-store', 'favicon cache could not be written', e); }
-    }, 3000);
-}
+function save() { diskCache.save(); }
 /** Cached favicon for a host (matched by registrable domain), or '' — never
  *  triggers a fetch. */
 function getForHost(host) {

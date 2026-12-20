@@ -7,9 +7,9 @@
  * (toolbar button state) and to the open panel (list rows).
  */
 const log = require('../features/log');
-const path = require('path');
-const { resolveAppFile } = require('../app-paths');
-const { WebContentsView, shell, app } = require('electron');
+const { shell, app } = require('electron');
+const { createOverlayView } = require('../features/overlay-view');
+const popupDismiss = require('../features/popup-dismiss');
 const downloadManager = require('../features/download-manager');
 const { signalEnter, playOutThenHide } = require('../features/overlay-anim');
 const { panelBounds, PANEL_RADIUS, W_MD } = require('../features/overlay-bounds');
@@ -37,19 +37,14 @@ async function ensurePanel(wd) {
             await wd.downloadsPanelReady;
         return wd.downloadsPanel;
     }
-    const view = new WebContentsView({
-        webPreferences: {
-            preload: path.join(__dirname, '../preload/downloads-preload.js'),
-            contextIsolation: true,
-            nodeIntegration: false,
-        },
+    const view = createOverlayView(wd.window, {
+        preload: 'downloads-preload.js',
+        page: 'renderer/Downloads/index.html',
+        radius: PANEL_RADIUS,
+        hidden: true,
+        logTag: 'downloads',
     });
-    view.setBackgroundColor('#00000000');
-    try { view.setBorderRadius(PANEL_RADIUS) } catch (e) { log.debug('downloads', 'if', e); }
-    view.setVisible(false);
     wd.downloadsPanel = view;
-    wd.window.contentView.addChildView(view);
-    view.webContents.loadFile(resolveAppFile('renderer/Downloads/index.html'));
     wd.downloadsPanelReady = new Promise(res => view.webContents.once('did-finish-load', () => res()));
     await wd.downloadsPanelReady;
     return view;
@@ -60,9 +55,13 @@ function hidePanel(wd) {
     // Play the close fade inside the page, then hide the view (P1-6). The flag
     // flips now so a re-click reopens cleanly; the chrome is told once hidden.
     wd.downloadsPanelOpen = false;
-    playOutThenHide(wd.downloadsPanel, () => {
+    const view = wd.downloadsPanel;
+    playOutThenHide(view, () => {
         try { wd.window.webContents.send('downloads-panel-closed'); }
         catch (e) { log.debug('downloads', 'hidePanel', e); }
+        // A hidden view keeps the keyboard (Esc closed it, and every key
+        // after went nowhere): hand it back, as the native build does.
+        require('../features/focus-return').handBack(wd, view);
     });
     return true;
 }
@@ -107,6 +106,20 @@ function register(ipcMain, { wm }) {
         }
     });
     ipcMain.handle('downloads-get', (e) => listFor(wm.getWindowByWebContents(e.sender)));
+    // A finished file dragged out of the panel: the OS drag carries the file
+    // itself, so a folder copies it and an app opens it (Chrome's behaviour).
+    ipcMain.on('downloads-drag-out', (e, id) => {
+        try {
+            const rec = listFor(wm.getWindowByWebContents(e.sender)).find(r => r.id === id);
+            if (!rec || rec.state !== 'completed' || rec.dangerous || !require('fs').existsSync(rec.savePath))
+                return;
+            const { nativeImage } = require('electron');
+            const iconPath = require('path').join(__dirname, '..', process.platform === 'win32' ? 'logo-win.png' : 'logo.png');
+            const icon = nativeImage.createFromPath(iconPath).resize({ width: 32, height: 32 });
+            e.sender.startDrag({ file: rec.savePath, icon });
+        }
+        catch (err) { log.warn('downloads', 'drag out', err); }
+    });
     // When the last private window closes, its downloads are forgotten.
     const forgetIfNoPrivate = () => setImmediate(() => {
         try {
@@ -162,11 +175,11 @@ function register(ipcMain, { wm }) {
             const view = await ensurePanel(wd);
             const items = listFor(wd);
             view.setBounds(boundsFor(wd.window, anchor, items.length));
-            wd.downloadsPanelAnchor = anchor || null; // its toggle button (ipc/popup-dismiss.js)
+            wd.downloadsPanelAnchor = anchor || null; // its toggle button (features/popup-dismiss.js)
             view.webContents.send('downloads-data', items);
             view.setVisible(true);
             wd.downloadsPanelOpen = true;
-            require('./popup-dismiss').arm(wd); // watch for a press outside it
+            popupDismiss.arm(wd); // watch for a press outside it
             signalEnter(view); // P1-6 fade-in
             return true;
         }

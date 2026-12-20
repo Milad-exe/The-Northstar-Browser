@@ -81,4 +81,23 @@ body {
 body { user-select: none; -webkit-user-select: none; }
 input, textarea { user-select: text; -webkit-user-select: text; }
 
+
+/* ── Site style ─────────────────────────────────────────────────────────────
+   Your own CSS for the host (features/site-styles.js): a plain code field on
+   the panel's own ground, the edge carried by the hairline ring. */
+.style-section { border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent); }
+.style-field {
+  display: block; width: 100%; resize: none;
+  min-height: 84px; padding: var(--sp-3) var(--sp-4);
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: var(--fs-small); line-height: 1.45;
+  color: var(--text); background: var(--hover);
+  border: none; border-radius: var(--r-md); box-shadow: var(--ring-2);
+  outline: none;
+}
+.style-field::placeholder { color: var(--text-3); }
+.style-field:focus-visible { box-shadow: var(--focus-ring); }
+.style-field[readonly] { color: var(--text-2); }
+.style-note { font-size: var(--fs-micro); color: var(--text-3); padding: var(--sp-3) 0 var(--sp-2); }
+
 }

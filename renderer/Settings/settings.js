@@ -14,7 +14,7 @@
         // northstar://settings/<section> url and typing one lands on that section.
         const navItems = document.querySelectorAll('.nav-item');
         const sections = document.querySelectorAll('.section');
-        const VALID = ['general', 'appearance', 'focus', 'privacy', 'profiles', 'passwords', 'extensions', 'data', 'import', 'about'];
+        const VALID = ['general', 'appearance', 'focus', 'privacy', 'profiles', 'passwords', 'extensions', 'shortcuts', 'data', 'import', 'about'];
         function activateSection(section) {
             if (!VALID.includes(section))
                 section = 'general';
@@ -36,8 +36,33 @@
         if (initial !== 'general' && (location.hash || '').replace(/^#/, '') !== initial)
             location.hash = initial;
         activateSection(initial);
+        // Keyboard: each section is a Tab stop (they were click-only <li>s),
+        // Enter/Space opens it, Up/Down move between sections.
+        const navList = [...navItems];
+        const markCurrent = () => navList.forEach(i => {
+            if (i.classList.contains('active')) i.setAttribute('aria-current', 'page');
+            else i.removeAttribute('aria-current');
+        });
+        navList.forEach((item, n) => {
+            item.tabIndex = 0;
+            item.setAttribute('role', 'link');
+            item.setAttribute('aria-label', item.textContent.trim());
+            item.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    item.click();
+                }
+                else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    navList[(n + (e.key === 'ArrowDown' ? 1 : navList.length - 1)) % navList.length].focus();
+                }
+            });
+        });
+        markCurrent();
+        window.addEventListener('hashchange', () => setTimeout(markCurrent, 0));
         navItems.forEach(item => {
             item.addEventListener('click', () => {
+                setTimeout(markCurrent, 0);
                 const s = item.dataset.section;
                 if (s === 'general') {
                     if (location.hash)
@@ -214,6 +239,14 @@
                 const v = Math.max(5, Math.min(480, parseInt(tabSleepMins.value, 10) || 30));
                 tabSleepMins.value = v;
                 await save('tabSleepMinutes', v);
+            });
+        }
+        // ── General: Performance (auto-archive, features/tabs/archive.js) ──────
+        const archiveHours = document.getElementById('archive-hours');
+        if (archiveHours) {
+            archiveHours.value = String([0, 12, 24, 168].includes(Number(settings.tabArchiveHours)) ? Number(settings.tabArchiveHours) : 0);
+            archiveHours.addEventListener('change', async () => {
+                await save('tabArchiveHours', Number(archiveHours.value) || 0);
             });
         }
         // ── General: Performance (graphics acceleration) ──────────────────────
@@ -1321,5 +1354,174 @@
         });
         window.userData.onUpdateState?.(renderUpdate);
         window.userData.updateState?.().then(renderUpdate).catch((e) => window.northstarLog?.debug('settings', 'update state: ' + e));
+
+        // ── Shortcuts (features/commands.js shortcutSheet / customShortcuts) ──
+        initShortcuts();
+        function initShortcuts() {
+            const list = document.getElementById('sc-list');
+            const search = document.getElementById('sc-search');
+            if (!list || !window.northstarSettings.shortcutSheet)
+                return;
+            const mac = /Mac/i.test(navigator.platform);
+            let sheet = [];
+            let recording = null; // { id, index, button }
+            const pretty = (a) => String(a).split('+').map((p) => ({
+                CmdOrCtrl: mac ? '⌘' : 'Ctrl', Cmd: '⌘', Ctrl: 'Ctrl', Alt: mac ? '⌥' : 'Alt', Shift: mac ? '⇧' : 'Shift',
+                Plus: '+', Escape: 'Esc', Left: '←', Right: '→', Up: '↑', Down: '↓', Delete: 'Del',
+            }[p] || p)).join(mac ? '' : '+');
+            const norm = (a) => String(a).split('+').map((p) => p.toLowerCase()).map((p) => (p === 'cmdorctrl' ? 'ctrl' : p)).sort().join('+');
+            const overrides = () => ({ ...(settings.customShortcuts || {}) });
+            async function load() {
+                try { sheet = await window.northstarSettings.shortcutSheet(); }
+                catch (e) { window.northstarLog?.warn('settings', 'shortcut sheet: ' + e); sheet = []; }
+                render();
+            }
+            async function store(next) {
+                settings.customShortcuts = next;
+                await save('customShortcuts', next);
+                await load();
+            }
+            function setKeys(id, keys) {
+                const o = overrides();
+                o[id] = keys;
+                return store(o);
+            }
+            function resetOne(id) {
+                const o = overrides();
+                delete o[id];
+                return store(o);
+            }
+            /** Keyboard event → accelerator ('CmdOrCtrl+Shift+K'), or null for a bare modifier. */
+            function accelOf(e) {
+                const k = e.key;
+                if (['Control', 'Shift', 'Alt', 'Meta', 'OS'].includes(k))
+                    return null;
+                const code = e.code || '';
+                let key = /^Key[A-Z]$/.test(code) ? code.slice(3) : /^Digit\d$/.test(code) ? code.slice(5)
+                    : /^F\d{1,2}$/.test(k) ? k
+                    : ({ ArrowLeft: 'Left', ArrowRight: 'Right', ArrowUp: 'Up', ArrowDown: 'Down', ' ': 'Space', '+': 'Plus', '=': '=' }[k] || k);
+                if (key.length === 1) key = key.toUpperCase();
+                const mods = [];
+                if (e.ctrlKey || e.metaKey) mods.push('CmdOrCtrl');
+                if (e.altKey) mods.push('Alt');
+                if (e.shiftKey) mods.push('Shift');
+                return [...mods, key].join('+');
+            }
+            function stopRecording() {
+                if (!recording)
+                    return;
+                recording.button.classList.remove('recording');
+                recording = null;
+                window.northstarSettings.shortcutRecording?.(false);
+                render();
+            }
+            function startRecording(id, index, button) {
+                stopRecording();
+                recording = { id, index, button };
+                button.classList.add('recording');
+                button.textContent = 'Press keys…';
+                window.northstarSettings.shortcutRecording?.(true);
+                button.focus();
+            }
+            document.addEventListener('keydown', async (e) => {
+                if (!recording)
+                    return;
+                e.preventDefault();
+                e.stopPropagation();
+                const { id, index } = recording;
+                if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+                    stopRecording();
+                    return;
+                }
+                const row = sheet.find((r) => r.id === id);
+                const keys = [...(row?.keys || [])];
+                if (e.key === 'Backspace' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+                    keys.splice(index, 1);
+                    stopRecording();
+                    await setKeys(id, keys);
+                    showToast('Shortcut removed');
+                    return;
+                }
+                const a = accelOf(e);
+                if (!a)
+                    return; // still holding modifiers
+                const plain = !(e.ctrlKey || e.metaKey || e.altKey) && !/^F\d{1,2}$/.test(e.key);
+                if (plain) {
+                    recording.button.textContent = 'Add Ctrl or Alt';
+                    return;
+                }
+                keys[index] = a;
+                const other = sheet.find((r) => r.id !== id && r.keys.some((k) => norm(k) === norm(a)));
+                stopRecording();
+                await setKeys(id, [...new Set(keys)]);
+                showToast(other ? `${pretty(a)} now does "${row?.label}" instead of "${other.label}"` : `${row?.label}: ${pretty(a)}`);
+            }, true);
+            function keyButton(row, key, index) {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'sc-key' + (key ? '' : ' none');
+                b.textContent = key ? pretty(key) : 'Add key';
+                b.setAttribute('aria-label', key ? `${row.label}: ${pretty(key)}. Change` : `Add a key for ${row.label}`);
+                b.addEventListener('click', () => startRecording(row.id, index, b));
+                return b;
+            }
+            function render() {
+                const q = (search.value || '').trim().toLowerCase();
+                list.textContent = '';
+                const rows = sheet.filter((r) => !q || r.label.toLowerCase().includes(q) ||
+                    r.keys.some((k) => pretty(k).toLowerCase().includes(q) || k.toLowerCase().includes(q)));
+                if (!rows.length) {
+                    const empty = document.createElement('div');
+                    empty.className = 'sc-note';
+                    empty.textContent = q ? 'No shortcut matches that.' : 'No shortcuts.';
+                    list.append(empty);
+                    return;
+                }
+                const groups = new Map();
+                for (const r of rows) {
+                    if (!groups.has(r.group)) groups.set(r.group, []);
+                    groups.get(r.group).push(r);
+                }
+                for (const [name, items] of groups) {
+                    const g = document.createElement('div');
+                    g.className = 'sc-group';
+                    const t = document.createElement('div');
+                    t.className = 'sc-group-title';
+                    t.textContent = name;
+                    g.append(t);
+                    for (const r of items) {
+                        const el = document.createElement('div');
+                        el.className = 'sc-row';
+                        const label = document.createElement('span');
+                        label.className = 'sc-label';
+                        label.textContent = r.label;
+                        const keys = document.createElement('span');
+                        keys.className = 'sc-keys';
+                        r.keys.forEach((k, i) => keys.append(keyButton(r, k, i)));
+                        if (r.keys.length < 3) {
+                            const add = keyButton(r, '', r.keys.length);
+                            if (!r.keys.length) add.classList.add('only');
+                            keys.append(add);
+                        }
+                        const reset = document.createElement('button');
+                        reset.type = 'button';
+                        reset.className = 'sc-reset';
+                        reset.hidden = !r.custom;
+                        reset.setAttribute('aria-label', `Reset ${r.label}`);
+                        reset.innerHTML = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M224,128a96,96,0,0,1-94.71,96H128A95.38,95.38,0,0,1,62.1,197.8a8,8,0,0,1,11-11.63A80,80,0,1,0,71.43,71.39a3.07,3.07,0,0,1-.26.25L44.59,96H72a8,8,0,0,1,0,16H24a8,8,0,0,1-8-8V56a8,8,0,0,1,16,0V85.8L60.25,60A96,96,0,0,1,224,128Z"/></svg>';
+                        reset.addEventListener('click', async () => { await resetOne(r.id); showToast(`${r.label}: back to its usual key`); });
+                        el.append(label, keys, reset);
+                        g.append(el);
+                    }
+                    list.append(g);
+                }
+            }
+            search.addEventListener('input', render);
+            document.getElementById('sc-reset-all')?.addEventListener('click', async () => {
+                await store({});
+                showToast('Every shortcut is back to its usual key');
+            });
+            load();
+        }
     });
 })();

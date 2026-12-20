@@ -219,6 +219,23 @@ class NavigationHistory {
         const tabHistory = this.tabHistories.get(tabIndex);
         return tabHistory.tree.getSize();
     }
+    /* A load that never committed (stopped with Esc, or aborted) leaves the
+       entry addEntry pushed for it on top: drop it, so Back and the address
+       bar are about the page actually shown. Only the newest entry, and only
+       when it is the one named. */
+    abandonCurrent(tabIndex, url) {
+        const h = this.tabHistories.get(tabIndex);
+        if (!h || h.currentIndex === 0 || h.currentIndex !== h.maxIndex)
+            return false;
+        const node = h.tree.find(h.currentIndex);
+        if (!node || node.data !== url)
+            return false;
+        h.tree.delete(h.currentIndex);
+        h.titles?.delete(h.currentIndex);
+        h.currentIndex -= 1;
+        h.maxIndex -= 1;
+        return true;
+    }
     replaceCurrentEntry(tabIndex, url) {
         if (!this.tabHistories.has(tabIndex)) {
             this.initializeTab(tabIndex, url);

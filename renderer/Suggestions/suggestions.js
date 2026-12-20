@@ -110,7 +110,11 @@
                     main.appendChild(sec);
                 };
                 if (search) {
-                    primary.appendChild(highlight(item.query || '', query, '', 'completion'));
+                    // A leading "?" (Ctrl+E's search mode) is the mode marker, not
+                    // part of what gets searched: the row shows the words alone.
+                    const forced = item.type === 'action' && /^\?\s*/.test(item.query || '');
+                    const shownQuery = forced ? item.query.replace(/^\?\s*/, '') : (item.query || '');
+                    primary.appendChild(highlight(shownQuery, forced ? shownQuery : query, '', 'completion'));
                     main.appendChild(primary);
                     if (item.type === 'action')
                         addSecondary('Search with ' + (ENGINE_NAME[engine] || 'Google'));

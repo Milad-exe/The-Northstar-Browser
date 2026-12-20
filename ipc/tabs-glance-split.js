@@ -1,0 +1,98 @@
+/**
+ * IPC handlers — Glance (a page previewed over the current tab) and split
+ * view (divider resize, pane moves, drop zones).
+ *
+ * Split out of the former ipc/tabs.js; channel names are unchanged.
+ */
+const log = require('../features/log');
+const { sanitizeUrl } = require('../features/url-security');
+const { senderLookup } = require('./sender');
+function register(ipcMain, { wm }) {
+    const { windowOf, forWindow } = senderLookup(wm);
+    // ── Glance: peek a page in a floating preview over the current tab ──────────
+    // Alt+click a link in a PAGE — the reference's primary Glance trigger. The
+    // sender is the tab's webContents, not the chrome, so resolve its window.
+    ipcMain.on('glance:from-page', (_e, url) => {
+        const wd = windowOf(_e);
+        if (wd?.tabs && /^https?:/i.test(url || '')) wd.tabs.openGlance(sanitizeUrl(url));
+    });
+    ipcMain.handle('glance:open', (_e, url) => {
+        const wd = windowOf(_e);
+        if (wd?.tabs && url) wd.tabs.openGlance(url);
+    });
+    ipcMain.handle('glance:close', forWindow((wd) => {
+        wd.tabs?.closeGlance();
+    }));
+    // The glance header strip's two buttons.
+    ipcMain.on('glance:bar-close', forWindow((wd) => {
+        wd.tabs?.closeGlance();
+    }));
+    ipcMain.on('glance:bar-promote', forWindow((wd) => {
+        wd.tabs?.promoteGlance();
+    }));
+    ipcMain.handle('tab:split', forWindow((wd, index, position) => {
+        wd.tabs?.splitWithActive(Number(index), position || 'right');
+    }));
+    ipcMain.handle('tab:closeSplit', forWindow((wd) => {
+        wd.tabs?.closeSplit();
+    }));
+    // ── Split view: divider resize, pane reposition, drop zones ───────────────
+    // The divider is a thin overlay view, so the pointer is over a PAGE view for
+    // all but the first pixel of the drag. Same trick as the sidebar resizer:
+    // watch the panes' raw input streams and drive the ratio from there.
+    function endSplitResize(t) {
+        if (!t?._splitResize)
+            return;
+        for (const { wc, onInput } of t._splitResize)
+            try { wc.removeListener('input-event', onInput); } catch (e) { log.debug('tabs', 'endSplitResize', e); }
+        t._splitResize = null;
+    }
+    ipcMain.on('split:resize-start', (_e) => {
+        const wd = windowOf(_e);
+        const t = wd?.tabs;
+        if (!t?.splitPair)
+            return;
+        endSplitResize(t);
+        const hooks = [];
+        t.splitPair.forEach((idx, i) => {
+            const wc = t.tabMap.get(idx)?.webContents;
+            if (!wc)
+                return;
+            // input.x/y are relative to that pane's own top-left corner — and the
+            // pane moves as the ratio changes, so re-read its bounds every event.
+            const onInput = (_ev, input) => {
+                if (input.type === 'mouseMove') {
+                    const pane = t._splitHalves()[i];
+                    const page = t.getTabBounds();
+                    const r = t.splitOrient === 'col'
+                        ? (pane.y + input.y - page.y) / Math.max(1, page.height)
+                        : (pane.x + input.x - page.x) / Math.max(1, page.width);
+                    t.setSplitRatio(r);
+                }
+                else if (input.type === 'mouseUp' || input.type === 'mouseLeave') {
+                    endSplitResize(t);
+                }
+            };
+            try { wc.on('input-event', onInput); } catch (e) { log.debug('tabs', 'onInput', e); }
+            hooks.push({ wc, onInput });
+        });
+        t._splitResize = hooks.length ? hooks : null;
+    });
+    ipcMain.on('split:resize-end', (_e) => {
+        endSplitResize(windowOf(_e)?.tabs);
+    });
+    ipcMain.on('split:move', forWindow((wd, pane, dir) => {
+        wd.tabs?.moveSplitPane(Number(pane), dir);
+    }));
+    // A tab drag released over the page card (the chrome never sees that release
+    // — the drop overlay does).
+    ipcMain.on('split-drop:drop', (_e, zone) => {
+        const wd = windowOf(_e);
+        if (!wd?.tabs)
+            return;
+        wd.tabs.handleSplitDrop(zone);
+        try { wd.window.webContents.send('tab-drag-ended'); } catch (e) { log.debug('tabs', 'split-drop:drop', e); }
+    });
+}
+
+module.exports = { register };

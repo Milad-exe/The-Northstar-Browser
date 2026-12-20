@@ -117,7 +117,14 @@ function build() {
 }
 
 function write() {
-    fs.writeFileSync(OUT, build());
+    const text = build();
+    // Unchanged apart from line endings (a Windows checkout has CRLF): leave
+    // the file alone, or every build marks it modified in git for nothing.
+    let current = null;
+    try { current = fs.readFileSync(OUT, 'utf8'); }
+    catch (e) { if (e.code !== 'ENOENT') throw e; }
+    if (current === null || current.replace(/\r\n/g, '\n') !== text.replace(/\r\n/g, '\n'))
+        fs.writeFileSync(OUT, text);
     return OUT;
 }
 

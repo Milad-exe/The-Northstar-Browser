@@ -14,7 +14,7 @@
  *
  * It animates without making the page relayout on every frame (a resize
  * relayouts synchronously, which stutters on a heavy page — see applyWidthBlank
- * in ipc/tabs.js): opening slides the page view right at its compact width
+ * in ipc/tabs-sidebar.js): opening slides the page view right at its compact width
  * (moving a view is cheap) and sets the docked width once at the end; closing
  * sets the compact width once and then slides it back. The chrome runs its own
  * half of the motion (renderer.js initSidebarPeek) with the same tokens, which
@@ -213,7 +213,7 @@ module.exports = {
         // A menu or panel opened from the sidebar (right-click a tab, …) is
         // still the sidebar being used.
         if (!inside) {
-            try { inside = require('../../ipc/popup-dismiss').anyOpen(this.getWindowData()); }
+            try { inside = require('../popup-dismiss').anyOpen(this.getWindowData()); }
             catch (e) { log.debug('sidebar-peek', 'popup check', e); }
         }
         if (inside) {

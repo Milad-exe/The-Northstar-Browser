@@ -408,6 +408,14 @@ test('a one-letter query does not match by substring', () => {
     assert.strictEqual(chromeUtil.linkScore({ url: 'https://youtube.com/', title: 'YouTube' }, 'y'), 0);
 });
 
+test('a typed host:port/path address matches the history page it names', () => {
+    const page = { url: 'http://127.0.0.1:8765/app/page?x=1', title: 'App' };
+    for (const q of ['127.0.0.1:8765/app', '127.0.0.1:8765', 'http://127.0.0.1:8765/app'])
+        assert.strictEqual(chromeUtil.linkScore(page, q), 0, q);
+    assert.strictEqual(chromeUtil.linkScore(page, '127.0.0.1:9999'), -1);
+    assert.strictEqual(chromeUtil.linkScore({ url: 'https://www.github.com/electron/electron', title: '' }, 'github.com/electron'), 0);
+});
+
 test('weak matches on login redirects and giant URLs are dropped', () => {
     assert.strictEqual(chromeUtil.isLowValueMatch('https://accounts.example.com/signin?continue=x', 2), true);
     assert.strictEqual(chromeUtil.isLowValueMatch('https://example.com/' + 'a'.repeat(120), 2), true);
@@ -835,7 +843,9 @@ test('the limits scale with the window but keep absolute floors', () => {
     assert.ok(wide.min > 178 && wide.max > 426, 'a wide window gets a wider band');
     const tiny = chromeUtil.sidebarLimits(600);
     assert.strictEqual(tiny.min, 178, 'never narrower than usable');
-    assert.strictEqual(tiny.max, 320, 'never wider than the floor on a small window');
+    assert.strictEqual(tiny.max, 178, 'a narrow window caps the sidebar at its floor');
+    assert.strictEqual(chromeUtil.sidebarLimits(800).max, 200, 'a quarter of a narrow window');
+    assert.strictEqual(chromeUtil.sidebarLimits(1100).max, 326, 'the full band from 1100 up');
 });
 
 test('a width inside the band is left alone', () => {
@@ -1139,15 +1149,15 @@ for (const [name, selector] of Object.entries(THEMES)) {
 }
 
 // ── The look (Halo) ──────────────────────────────────────────────────────────
-// features/theme-derive.js is a port of the Rust build's ns-theme crate, and
-// both builds must paint byte-identical tokens. HALO_RUST_SHA256 is the hash of
-// the Rust crate's own output for the grid below (every curated accent and a
-// set of wheel colours × both modes × every glow × every tint, choose() and
-// nearest_accent() over a 512-colour cube, migrate() and Appearance
-// round-trips), printed by a throwaway `cargo run` against ns-theme. Any drift
-// in the tables, the OKLCH maths or the string formatting changes the hash.
+// features/theme-derive.js began as a port of the Rust build's ns-theme crate
+// (retired with the CEF build). HALO_SHA256 pins its output for the grid below
+// (every curated accent and a set of wheel colours × both modes × every glow ×
+// every tint, choose() and nearestAccent() over a 512-colour cube, migrate()
+// and appearance round-trips), so any drift in the tables, the OKLCH maths or
+// the string formatting is caught. A deliberate palette change updates it
+// (last: the calmer dark accents, blue default and glow off by default).
 const halo = require(path.join(root, 'features/theme-derive'));
-const HALO_RUST_SHA256 = 'f6ed0372243ce9cea5ce334ee3a624d1972778b602c3675693a43726af446e22';
+const HALO_SHA256 = '0710cffd584a6edf2faf6b72008794011393a00f58cfdb69a927b77ad91a73ef';
 
 function haloDump() {
     const out = [];
@@ -1183,21 +1193,23 @@ function haloDump() {
     return out.join('\n') + '\n';
 }
 
-test('Halo tokens are byte-identical to the Rust build', () => {
+test('Halo tokens match their pinned snapshot', () => {
     const sha = require('crypto').createHash('sha256').update(haloDump()).digest('hex');
-    assert.strictEqual(sha, HALO_RUST_SHA256, 'theme-derive.js drifted from ns-theme');
+    assert.strictEqual(sha, HALO_SHA256, 'theme-derive.js output changed');
 });
 
 test('the default look is exactly the stylesheet\'s own Halo', () => {
     const a = halo.defaultAppearance();
-    assert.deepStrictEqual(halo.appearanceToJson(a), { mode: 'dark', accent: 'magenta', glow: 'subtle', tint: 'neutral' });
+    // Blue, and nothing glows unless asked to.
+    assert.deepStrictEqual(halo.appearanceToJson(a), { mode: 'dark', accent: 'blue', glow: 'off', tint: 'neutral' });
     const s = halo.css('dark', a.accent, a.glow, a.tint);
     assert.ok(s.startsWith(halo.SELECTOR + '{'));
-    assert.ok(s.includes('--accent:#ff3d8b;'));
-    assert.ok(s.includes('--glow:rgba(255,61,139,0.6);'));
-    assert.ok(s.includes('--glow-wash:rgba(255,61,139,0.11);'));
+    assert.ok(s.includes('--accent:#71adfb;'));
+    assert.ok(s.includes('--glow:rgba(113,173,251,0);'));
+    assert.ok(s.includes('--glow-wash:rgba(113,173,251,0);'));
     assert.ok(s.includes('--shell:#0e0e10;'));
-    assert.ok(halo.css('light', a.accent, 'off', a.tint).includes('--glow:rgba(216,27,106,0);'));
+    assert.ok(halo.css('dark', a.accent, 'subtle', a.tint).includes('--glow:rgba(113,173,251,0.6);'));
+    assert.ok(halo.css('light', a.accent, 'off', a.tint).includes('--glow:rgba(31,104,224,0);'));
     // The stylesheet blocks carry the same defaults the rule writes over them.
     for (const f of ['renderer/styles/themes.css', 'renderer/styles/ui.css']) {
         const css = fs.readFileSync(path.join(root, f), 'utf8');
@@ -1256,7 +1268,7 @@ test('old themes move to the nearest Halo look', () => {
         const spaces = [{ id: '1', theme: null }, { id: '2', theme: 'ember' }, { id: '3', theme: 'custom:x' }, { id: '4', theme: 'teal' }];
         const wm = { persistence: store, getAllWindows: () => [], getWindowByWebContents: () => null };
         themeRuntime.bind({ wm, profiles: fakeSpaces(spaces) });
-        assert.deepStrictEqual(store.s.appearance, { mode: 'light', accent: 'blue', glow: 'subtle', tint: 'neutral' });
+        assert.deepStrictEqual(store.s.appearance, { mode: 'light', accent: 'blue', glow: 'off', tint: 'neutral' });
         assert.strictEqual(store.s.theme, 'halo-light');
         assert.deepStrictEqual(store.s.customThemes, []);
         assert.strictEqual(spaces[1].theme, 'coral', 'ember keeps its own accent');
@@ -1283,7 +1295,7 @@ test('old themes move to the nearest Halo look', () => {
         assert.strictEqual(s.css, halo.css('light', halo.choose('#ff8800'), 'full', halo.tintById('warm')));
         const o = themeRuntime.options();
         assert.deepStrictEqual(o.appearance, { mode: 'dark', accent: 'green', glow: 'off', tint: 'warm' });
-        assert.deepStrictEqual(o.current, { id: 'green', name: 'Green', dark: '#34d399', light: '#11865a', custom: false });
+        assert.deepStrictEqual(o.current, { id: 'green', name: 'Green', dark: '#4cc493', light: '#11865a', custom: false });
         assert.strictEqual(o.mode, 'dark');
         assert.strictEqual(o.accents.length, 8);
         assert.deepStrictEqual(o.tints[1], { id: 'warm', name: 'Warm', dark: '#100f0d', light: '#eeebe6', darkPage: '#171513', lightPage: '#fffdf9' });
@@ -2284,6 +2296,19 @@ test('extension events: a running worker is messaged, starts coalesce, nothing a
         assert.ok(x.includes('<text placement="attribution">example.com</text>'));
         assert.ok(x.includes('src="file:///C:/t/i.png"') && x.includes('<audio silent="true"/>'));
     });
+}
+
+// ── Test files by subject ────────────────────────────────────────────────────
+// tests/unit/*.test.js export a function that receives this harness (the same
+// `test`, `assert`, `root` and stubs), so each area keeps its tests in its own
+// file. Electron is already stubbed above when they load.
+{
+    const dir = path.join(__dirname, 'unit');
+    const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.test.js')).sort() : [];
+    for (const f of files) {
+        try { require(path.join(dir, f))({ test, assert, root, path, fs, electronStub, stubTabs }); }
+        catch (err) { failures.push({ name: `load ${f}`, err }); }
+    }
 }
 
 // ── Report ───────────────────────────────────────────────────────────────────

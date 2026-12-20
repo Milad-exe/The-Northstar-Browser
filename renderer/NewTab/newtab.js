@@ -89,8 +89,8 @@
         img.className = 'ntp-glyph';
         img.alt = '';
         const icons = window.Northstar.rowIcons || {};
-        img.src = r.kind === 'tab' ? icons.tab : r.kind === 'bookmark' ? icons.bkmk : r.kind === 'history' ? icons.hist : icons.globe;
-        const host = hostOf(r.url);
+        img.src = r.kind === 'cmd' ? icons.cmd : r.kind === 'session' ? icons.stack : r.kind === 'archived' ? icons.archive : r.kind === 'tab' ? icons.tab : r.kind === 'bookmark' ? icons.bkmk : r.kind === 'history' ? icons.hist : icons.globe;
+        const host = (r.kind === 'cmd' || r.kind === 'session') ? '' : hostOf(r.url);
         if (host && window.faviconCache?.get) {
             window.faviconCache.get(host).then((data) => { if (data) img.src = data; })
                 .catch((e) => log('favicon: ' + e));
@@ -109,9 +109,19 @@
     };
     let bookmarks = [];
     let openTabs = [];
+    let commands = [];      // the command bar's actions (tab-search mode only)
+    let shelf = { archive: [], sessions: [] }; // archived tabs + saved sessions (tab-search mode)
     async function loadBookmarks() {
         try { bookmarks = flatBookmarks(await window.browserBookmarks?.getAll?.()); }
         catch (e) { log('bookmarks: ' + e); bookmarks = []; }
+    }
+    async function loadCommands() {
+        try { commands = (await window.tab?.listCommands?.()) || []; }
+        catch (e) { log('commands: ' + e); commands = []; }
+    }
+    async function loadShelf() {
+        try { shelf = (await window.tab?.shelfList?.()) || { archive: [], sessions: [] }; }
+        catch (e) { log('shelf: ' + e); shelf = { archive: [], sessions: [] }; }
     }
     async function loadOpenTabs() {
         try { openTabs = (await window.tab?.listOpen?.()) || []; }
@@ -125,9 +135,16 @@
     let rows = [];          // current suggestion rows
     let activeKey = null;   // selection held by identity (rowKey), not index
     // A tab row is its tab (two tabs can share a url); anything else, its url.
-    const rowKey = (r) => (r.kind === 'tab' ? 'tab:' + r.index : r.url);
+    const rowKey = (r) => (r.kind === 'tab' ? 'tab:' + r.index : r.kind === 'cmd' ? 'cmd:' + r.id
+        : (r.kind === 'archived' || r.kind === 'session') ? 'shelf:' + r.id : r.url);
     let seq = 0;            // guards the async history merge against stale replies
 
+    // A command row's trailing hint: its shortcut in this platform's words.
+    const MAC = /Mac/i.test(navigator.platform || '');
+    function keyHint(acc) {
+        if (!acc) return '';
+        return String(acc).replace(/CmdOrCtrl/g, MAC ? 'Cmd' : 'Ctrl').replace(/Escape$/, 'Esc').replace(/Plus$/, '+');
+    }
     const KIND_LABEL = {
         tab: () => T('ntp.switchTab', 'Switch to tab'),
         bookmark: () => T('ntp.bookmark', 'Bookmark'),
@@ -155,7 +172,7 @@
             // Same anatomy as the address-bar dropdown (ui-polish U1-4):
             // icon · title — secondary. A tab row's secondary says what Enter
             // does; any other row's is its displayUrl (no scheme, www. or query).
-            const text = window.Northstar.rowText(r.title, r.url);
+            const text = r.kind === 'session' ? { primary: r.title, secondary: '' } : window.Northstar.rowText(r.title, r.url);
             const main = document.createElement('span');
             main.className = 'ntp-sug-main';
             const title = document.createElement('span');
@@ -170,7 +187,13 @@
                 title.appendChild(s);
             }
             main.appendChild(title);
-            const secondary = r.kind === 'tab' ? KIND_LABEL.tab() : text.secondary;
+            const secondary = r.kind === 'cmd' ? keyHint(r.accelerator)
+                : r.kind === 'session' ? (r.count === 1 ? T('ntp.sessionRowOne', 'Saved session · 1 tab')
+                    : T('ntp.sessionRow', 'Saved session · {n} tabs').replace('{n}', r.count))
+                : r.kind === 'archived' ? T('ntp.archivedRow', 'Archived · {ago}').replace('{ago}', util.timeAgo(r.at, Date.now(), document.documentElement.lang || 'en'))
+                // In tab search every row is a tab, so "Switch to tab" told
+                // nothing and same-titled tabs looked identical: show where it is.
+                : r.kind === 'tab' ? (TABS ? (text.secondary || KIND_LABEL.tab()) : KIND_LABEL.tab()) : text.secondary;
             if (secondary) {
                 const sep = document.createElement('span');
                 sep.className = 'ntp-sug-sep';
@@ -180,7 +203,7 @@
                 url.textContent = secondary;
                 main.append(sep, url);
             }
-            el.title = r.url;
+            if (r.url) el.title = r.url;
             el.append(rowIcon(r), main);
             el.addEventListener('mousedown', (e) => e.preventDefault()); // keep focus in the field
             el.addEventListener('click', (e) => choose(r, e));
@@ -195,6 +218,18 @@
         else input.removeAttribute('aria-activedescendant');
     }
     function choose(r, ev) {
+        if (r.kind === 'cmd' && r.id === 'saveSession') {
+            saveSessionHere();
+            return;
+        }
+        if (r.kind === 'cmd') {
+            window.tab?.runCommand?.(r.id);
+            return;
+        }
+        if (r.kind === 'archived' || r.kind === 'session') {
+            window.tab?.shelfOpen?.(r.id);
+            return;
+        }
         if (TABS) {
             window.tab?.searchDone?.(r.index);
             return;
@@ -205,6 +240,24 @@
             return;
         }
         open(r.url, ev);
+    }
+    // "Save tabs as session" stays on the page and shows what it saved: the
+    // field fills with the session's name and its row is selected.
+    async function saveSessionHere() {
+        let saved = null;
+        try { saved = await window.tab?.saveSession?.(); }
+        catch (e) { log('save session: ' + e); }
+        await loadShelf();
+        if (!saved) {
+            input.value = '';
+            input.placeholder = T('ntp.sessionNothing', 'No web pages to save in this space');
+            rows = []; activeKey = null; render();
+            return;
+        }
+        input.value = saved.name;
+        update();
+        activeKey = 'shelf:' + saved.id;
+        render();
     }
     function clearField() {
         input.value = '';
@@ -219,7 +272,10 @@
         const mine = ++seq;
         if (TABS) {
             // Every tab before you type; the top row is always ready for Enter.
-            rows = util.tabSearchRows(q, openTabs, 12);
+            // Typed words also find commands (the command bar), listed after
+            // the tabs that match — or first when no tab does.
+            rows = [...util.tabSearchRows(q, openTabs, 12), ...util.commandRows(q, commands, 5),
+                ...util.shelfRows(q, shelf, 6)];
             if (!rows.some(r => rowKey(r) === activeKey)) activeKey = rows[0] ? rowKey(rows[0]) : null;
             render();
             return;
@@ -268,6 +324,14 @@
             activeKey = (next >= 0 && next < n) ? rowKey(rows[next]) : null; // n / -1 = back to the typed text
             render();
         }
+        else if (e.key === 'Delete' && e.shiftKey && TABS) {
+            // Shift+Delete forgets the selected archived tab or saved session.
+            const sel = rows[activeIndex()];
+            if (!sel || (sel.kind !== 'archived' && sel.kind !== 'session')) return;
+            e.preventDefault();
+            window.tab?.shelfRemove?.(sel.id).then(loadShelf).then(update)
+                .catch((err) => log('shelf remove: ' + err));
+        }
         else if (e.key === 'Escape') {
             if (TABS) { // dismiss: back to the tab the search was opened from
                 e.preventDefault();
@@ -298,9 +362,10 @@
     if (TABS) {
         document.body.classList.add('ntp-tabsearch');
         document.getElementById('customise').hidden = true;
-        input.placeholder = T('ntp.searchTabs', 'Search open tabs');
+        input.placeholder = T('ntp.searchTabsCommands', 'Search tabs and commands');
         input.setAttribute('aria-label', input.placeholder);
         document.title = T('ntp.searchTabs', 'Search open tabs');
+        Promise.all([loadCommands(), loadShelf()]).then(() => { if (input.value.trim()) update(); });
     }
 
     // ── Settings: sections + the user's own tiles ────────────────────────────
@@ -331,7 +396,8 @@
     const grid = document.getElementById('links-grid');
     const linksSection = document.getElementById('links');
     const MAX_TILES = 10;
-    let lastHistory = [];
+    const MAX_RECENT = 8; // rows in the recent list
+    let lastFrequent = []; // most-visited sites, worked out in main (history-top-sites)
     let lastEssentials = [];
     function iconButton(cls, label, glyph, onClick) {
         const b = document.createElement('button');
@@ -384,15 +450,15 @@
     function renderTiles() {
         const items = util.ntpTiles(cfg, {
             essentials: lastEssentials,
-            frequent: util.mostVisited(lastHistory, MAX_TILES * 2),
+            frequent: lastFrequent,
         }, MAX_TILES);
         grid.innerHTML = '';
         for (const it of items) grid.appendChild(tile(it));
         if (cfg.tiles.length < MAX_TILES) grid.appendChild(addTile());
         linksSection.hidden = !cfg.shortcuts;
     }
-    async function loadLinks(history) {
-        lastHistory = history || [];
+    async function loadLinks(frequent) {
+        lastFrequent = frequent || [];
         try { lastEssentials = ((await window.essentials?.list?.()) || []).filter(e => e && e.url); }
         catch (e) { log('essentials: ' + e); lastEssentials = []; }
         renderTiles();
@@ -482,21 +548,12 @@
     // ── Recent pages ──────────────────────────────────────────────────────────
     const recentList = document.getElementById('recent-list');
     const recentSection = document.getElementById('recent');
-    function loadRecent(history) {
-        const seen = new Set();
+    // The rows come chosen from main (history-recent): newest first, each page
+    // once, no sign-in screens or redirect hops, at most two of one site.
+    function loadRecent(pages) {
         recentList.innerHTML = '';
         let n = 0;
-        const perSite = new Map();
-        for (const h of history) {
-            if (!h?.url || !/^https?:/i.test(h.url) || seen.has(h.url)) continue;
-            // Not sign-in screens or redirect hops, and at most two pages of
-            // one site, so a run of videos or articles doesn't fill the list.
-            if (util.isLowValueMatch(h.url, 2)) continue;
-            let site = '';
-            try { site = new URL(h.url).hostname.replace(/^www\./, ''); } catch { continue; }
-            if ((perSite.get(site) || 0) >= 2) continue;
-            perSite.set(site, (perSite.get(site) || 0) + 1);
-            seen.add(h.url);
+        for (const h of pages) {
             const row = document.createElement('button');
             row.className = 'ntp-recent-row';
             const text = window.Northstar.rowText(h.title, h.url);
@@ -509,7 +566,7 @@
             row.append(favicon(h.url), t, u);
             openable(row, h.url);
             recentList.appendChild(row);
-            if (++n >= 8) break;
+            n++;
         }
         recentSection.hidden = n === 0 || !cfg.recent;
     }
@@ -521,14 +578,20 @@
             return;
         }
         cfg = readCfg(); // another NTP may have changed it
-        let history = [];
+        let frequent = [];
+        let recent = [];
         if (!PRIVATE) {
-            try { history = (await window.browserHistory?.get?.()) || []; }
+            try {
+                [frequent, recent] = await Promise.all([
+                    window.browserHistory?.topSites?.(MAX_TILES * 2),
+                    window.browserHistory?.recent?.(MAX_RECENT),
+                ]);
+            }
             catch (e) { log('history: ' + e); }
         }
         await Promise.all([loadBookmarks(), loadOpenTabs()]);
-        await loadLinks(history);
-        loadRecent(history);
+        await loadLinks(frequent || []);
+        loadRecent(recent || []);
         applySections();
     }
     loadAll();

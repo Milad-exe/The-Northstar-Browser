@@ -179,10 +179,20 @@ module.exports = {
         this.sendTabUpdate(index, tab, this.tabUrls.get(index));
         this.sendNavigationUpdate(index);
     },
-    reload(index) {
+    reload(index, { ignoreCache = false } = {}) {
         if (this.tabMap.has(index)) {
             const tab = this.tabMap.get(index);
-            tab.webContents.reload();
+            // On the crash or error page, Reload means "try the site again":
+            // reloading the stand-in page itself just showed it again.
+            const failed = this._standInFor?.(tab);
+            if (failed) {
+                tab.webContents.loadURL(failed);
+                return;
+            }
+            if (ignoreCache)
+                tab.webContents.reloadIgnoringCache();
+            else
+                tab.webContents.reload();
             setTimeout(() => {
                 this.sendNavigationUpdate(index);
             }, 100);

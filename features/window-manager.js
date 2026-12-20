@@ -14,14 +14,6 @@ const log = require('./log');
 const { isOverlayOf } = require('./overlay-registry');
 const overlayMenu = require('./overlay-menu');
 const appIcon = require('./app-icon');
-// Windows 11 (build 22000+) can draw the native Mica backdrop behind the window,
-// the closest thing to macOS's vibrancy — a subtle desktop-tinted translucency
-// under the chrome. Older Windows and Linux have no such material and keep a
-// solid shell. Enabling Mica needs a transparent window backgroundColor, so it
-// must be gated strictly: a transparent background with no material behind it is
-// a broken (see-through) window.
-const IS_WIN11 = process.platform === 'win32'
-    && parseInt((require('os').release().split('.')[2] || '0'), 10) >= 22000;
 class WindowManager {
     windows; // windowId → { id, window, tabs, shortcuts, menu, … overlays }
     nextWindowId;
@@ -32,6 +24,13 @@ class WindowManager {
     cachedPersistence;
     constructor() {
         this.windows = new Map();
+        // Windows that are not browser windows but still host our overlays
+        // (an installed site app's window: its menu, its permission prompt).
+        // Kept OUT of `windows` so session restore, Ctrl+N focus and every
+        // tab walk never see them; only the webContents lookup does.
+        this.satellites = new Set();
+        // webContents → windowData, filled by getWindowByWebContents on a hit.
+        this._windowByWebContents = new WeakMap();
         this.cachedHistory = null;
         this.cachedBookmarks = null;
         this.nextWindowId = 0;
@@ -59,7 +58,18 @@ class WindowManager {
             return;
         wc.__nsShortcutRouted = true;
         wc.on('before-input-event', (event, input) => {
-            try { this.getWindowByWebContents(wc)?.shortcuts?.handleInput(event, input); }
+            // Settings › Shortcuts recording a key from this page: it's the new
+            // key, not a command (features/shortcuts.js recordingFrom).
+            if (require('./shortcuts').recordingFrom === wc.id)
+                return;
+            try {
+                // A guest inside a tab (the built-in PDF viewer) is no surface
+                // of its own: its keys are the tab's, so Alt+Left still goes
+                // back from inside a PDF.
+                const wd = this.getWindowByWebContents(wc)
+                    || (wc.hostWebContents && this.getWindowByWebContents(wc.hostWebContents));
+                wd?.shortcuts?.handleInput(event, input);
+            }
             catch (e) { log.debug('window-manager', 'route input', e); }
         });
         // The last surface you were EDITING in — the chrome or a tab, never a
@@ -70,8 +80,7 @@ class WindowManager {
                 const wd = this.getWindowByWebContents(wc);
                 if (!wd)
                     return;
-                const isTab = [...(wd.tabs?.tabMap?.values() || [])].some(t => t?.webContents === wc);
-                if (isTab || wc === wd.window?.webContents)
+                if (this._isTabOf(wd, wc) || wc === wd.window?.webContents)
                     wd.lastEditTarget = wc;
             }
             catch (e) { log.debug('window-manager', 'edit target', e); }
@@ -144,6 +153,19 @@ class WindowManager {
         id = String(id);
         if (!wd?.tabs || (wd.profileId || '1') === id)
             return;
+        // A locked space opens only after Windows Hello / Touch ID says so
+        // (features/space-lock.js); a failed or cancelled check stays put.
+        const spaceLock = require('./space-lock');
+        if (!spaceLock.isOpen(id)) {
+            let name = '';
+            try { name = require('./profiles').meta(id)?.name || ''; }
+            catch (e) { log.debug('window-manager', 'locked space name', e); }
+            spaceLock.unlock(id, name).then((ok) => {
+                if (ok && !wd.window?.isDestroyed?.())
+                    this.switchWorkspace(wd, id);
+            }).catch((e) => log.warn('window-manager', 'unlock space', e));
+            return;
+        }
         wd.profileId = id;
         wd.tabs.profileId = id;
         wd.tabs.history = this.historyFor(id);
@@ -185,6 +207,7 @@ class WindowManager {
         for (const w of this.windows.values()) {
             try {
                 w.window.webContents.send('tabbar-side-changed', v);
+                require('./theme-runtime').paintCaption(w, v);
                 w.tabs.resizeAllTabs();
             }
             catch (e) { log.debug('window-manager', 'setTabBarSide reflow', e); }
@@ -260,9 +283,33 @@ class WindowManager {
         const savedBounds = this.windows.size === 0
             ? (savedState?.normalBounds || savedState?.bounds || this.persistence.get('windowBounds'))
             : null;
-        const restoredBounds = (savedBounds && savedBounds.width > 0 && savedBounds.height > 0)
+        let restoredBounds = (savedBounds && savedBounds.width > 0 && savedBounds.height > 0)
             ? this._clampBoundsToDisplays(savedBounds)
             : null;
+        // Another window is open: the new one takes ITS size, cascaded down and
+        // right (Chrome). The fixed sizes callers pass (800x600, 1000x700) are
+        // only for when there is nothing to copy.
+        if (!restoredBounds && this.windows.size > 0) {
+            try {
+                const focused = BrowserWindow.getFocusedWindow();
+                const fromWd = (focused && this.getWindowByWebContents(focused.webContents))
+                    || this.windows.get(this.lastFocusedWindowId);
+                const src = fromWd?.window;
+                if (src && !src.isDestroyed()) {
+                    const nb = src.getNormalBounds();
+                    const wa = screen.getDisplayMatching(nb).workArea;
+                    const width = Math.min(nb.width, wa.width), height = Math.min(nb.height, wa.height);
+                    let x = nb.x + 24, y = nb.y + 24;
+                    // Off the work area's edge, the cascade starts over at its corner.
+                    if (x + width > wa.x + wa.width || y + height > wa.y + wa.height) {
+                        x = wa.x;
+                        y = wa.y;
+                    }
+                    restoredBounds = { x, y, width, height };
+                }
+            }
+            catch (e) { log.debug('window-manager', 'size from current window', e); }
+        }
         const window = new BrowserWindow({
             width: restoredBounds ? restoredBounds.width : width,
             height: restoredBounds ? restoredBounds.height : height,
@@ -275,7 +322,12 @@ class WindowManager {
             minHeight: 600,
             icon: path.join(__dirname, process.platform === 'win32' ? '../logo-win.png' : '../logo.png'),
             frame: process.platform === 'linux' ? true : false,
-            titleBarStyle: process.platform === 'win32' || process.platform === 'linux' ? 'default' : 'hiddenInset',
+            titleBarStyle: process.platform === 'linux' ? 'default' : (process.platform === 'win32' ? 'hidden' : 'hiddenInset'),
+            // Windows: the system's own caption buttons over the chrome's
+            // top-right corner, so the maximize button offers Snap Layouts
+            // (hand-drawn buttons can't). Coloured to the look and resized
+            // with the tab-bar mode by theme-runtime.paintCaption.
+            ...(process.platform === 'win32' ? { titleBarOverlay: require('./theme-runtime').captionOverlay(null, this.persistence?.get('tabBarSide')) } : {}),
             // Native auto-hide menu bar (revealed by Alt) only on LINUX, where the
             // window is framed and Electron can actually draw it. NOT on Windows:
             // the window is frameless so there is no bar to draw, and leaving
@@ -294,16 +346,16 @@ class WindowManager {
             // another app, or after focus has moved into a page view. Browsers
             // deliver that first click, so this does too.
             acceptFirstMouse: true,
-            // Native window material shows through the translucent chrome (the
-            // renderer paints the chrome with alpha under [data-vibrancy]):
-            //   macOS      — NSVisualEffectView vibrancy
-            //   Windows 11 — Mica (needs a transparent backgroundColor)
-            //   otherwise  — a solid shell fill (no material available)
+            // macOS: the NSVisualEffectView material shows through the
+            // translucent chrome ([data-vibrancy]). Everywhere else the window
+            // is grounded in the look's own shell colour, as the native build
+            // paints its chrome view: no Mica (it tinted the shell a shade off
+            // and showed the desktop through before the chrome painted), and
+            // no fixed colour that is wrong for every light look. theme-runtime
+            // repaints it when the look changes (paintWindowGround).
             ...(process.platform === 'darwin'
                 ? { vibrancy: 'under-window', visualEffectState: 'active', backgroundColor: '#00000000' }
-                : IS_WIN11
-                    ? { backgroundMaterial: 'mica', backgroundColor: '#00000000' }
-                    : { backgroundColor: '#0e0f11' }), // --shell (themes.css)
+                : { backgroundColor: require('./theme-runtime').groundOf(null) || '#0e0e10' }),
             webPreferences: {
                 preload: path.join(__dirname, "../preload/preload.js"),
                 // The chrome UI loads only trusted local files, and its preload
@@ -313,10 +365,8 @@ class WindowManager {
                 contextIsolation: true,
             }
         });
-        // The `icon:` above is the default-theme mark; a window opened while a
-        // different theme is selected needs the matching one. No-op on macOS,
-        // where the icon belongs to the app rather than the window.
-        appIcon.applyToWindow(window, this.persistence.get('theme'));
+        // (No appIcon.applyToWindow here: there is one icon now, and `icon:`
+        // above already set it — setting it again decoded it twice per window.)
         // ── Gesture / hardware navigation ────────────────────────────────────
         // Neither of these existed, so two habits that work in every other
         // browser silently did nothing here: the macOS swipe gesture, and the
@@ -372,8 +422,8 @@ class WindowManager {
                 window.hookWindowMessage(0x00A1 /* WM_NCLBUTTONDOWN */, () => {
                     const wd = this.getWindowByWebContents(window.webContents);
                     if (!wd) return;
-                    // Every popup (menu, downloads, extensions, …) — ipc/popup-dismiss.js.
-                    try { require('../ipc/popup-dismiss').dismissAll(wd); }
+                    // Every popup (menu, downloads, extensions, …) — features/popup-dismiss.js.
+                    try { require('./popup-dismiss').dismissAll(wd); }
                     catch (e) { log.debug('window-manager', 'caption click: popups', e); }
                     try { require('./overlay-menu').hide(wd); }
                     catch (e) { log.debug('window-manager', 'caption click: overlay menu', e); }
@@ -425,6 +475,7 @@ class WindowManager {
                 options?.inactive ? window.showInactive() : window.show();
             }
             catch (e) { log.debug('window-manager', 'navigate', e); }
+            require('./startup-trace').done(); // first window shown: log the launch time
         });
         window.loadFile(resolveAppFile('renderer/Browser/index.html'));
         // Safety net: if the renderer never signals ready-to-show (load error),
@@ -520,7 +571,10 @@ class WindowManager {
         });
         // Each window belongs to one profile: its tabs browse on that profile's
         // session and record into that profile's history/bookmarks.
-        const profileId = String(options?.profile || '1');
+        // A window never opens INTO a locked space (restore, a new window):
+        // it starts in space 1 and the space asks when you go to it.
+        const requestedProfile = String(options?.profile || '1');
+        const profileId = require('./space-lock').safeSpace(requestedProfile);
         const tabs = new Tabs(window, this.historyFor(profileId), this.persistence, { private: !!options?.private, profile: profileId, windowKey: windowId });
         const shortcuts = new Shortcuts(window, tabs, this);
         tabs.setShortcuts(shortcuts);
@@ -585,7 +639,7 @@ class WindowManager {
             // "New tab" must never come back on load, even from an existing state file.
             if (state && Array.isArray(state.tabs))
                 state.tabs = state.tabs.filter(t => t && t.url && t.url !== 'newtab');
-            if (state && state.tabs && state.tabs.length > 0 && String(state.profile || '1') === profileId) {
+            if (state && state.tabs && state.tabs.length > 0 && String(state.profile || '1') === requestedProfile) {
                 try {
                     // Rebuild every workspace's tabs (each tagged with its own
                     // workspace + container); only the active workspace's show.
@@ -634,7 +688,9 @@ class WindowManager {
                             resendCustomised();
                     }
                     catch (e) { log.debug('window-manager', 'resendCustomised', e); }
-                    const activeWs = String(state.activeWorkspace || state.profile || '1');
+                    let activeWs = String(state.activeWorkspace || state.profile || '1');
+                    if (!require('./space-lock').isOpen(activeWs))
+                        activeWs = profileId; // last session ended in a locked space
                     if (activeWs !== profileId) {
                         tabs.profileId = activeWs;
                         windowData.profileId = activeWs;
@@ -712,6 +768,10 @@ class WindowManager {
                 shortcuts.unregisterAllShortcuts();
             }
             this.windows.delete(windowId);
+            // Forget every remembered lookup; the closed window's contents
+            // must never resolve again (getWindowByWebContents re-validates
+            // anyway, this just drops the stale entries at once).
+            this._windowByWebContents = new WeakMap();
             // If other windows remain, move focus to the most recently focused one (or any)
             if (this.windows.size > 0) {
                 // Micro-UX tweak: only bring a window forward if one of ours isn't already focused
@@ -757,32 +817,69 @@ class WindowManager {
         try { w.show(); w.focus(); return true; }
         catch (e) { log.debug('window-manager', 'reveal', e); return false; }
     }
+    /* The window a webContents belongs to: its chrome, an overlay, a popup or
+       a tab. This runs on every keystroke (_routeShortcuts) and on most IPC
+       calls, so a hit is remembered per webContents. The remembered window is
+       not trusted blindly: it must still be open and still own the
+       webContents by the same checks the full scan uses (_owns), so a tab
+       that moved or an overlay that was replaced falls through to the scan.
+       The overlay registry stays the single source of truth (invariant 4). */
     getWindowByWebContents(webContents) {
-        for (const [id, windowData] of this.windows) {
-            if (windowData.window.webContents === webContents)
+        const isKey = webContents !== null && typeof webContents === 'object';
+        if (isKey) {
+            const cached = this._windowByWebContents.get(webContents);
+            if (cached && (this.windows.get(cached.id) === cached || this.satellites.has(cached)) && this._owns(cached, webContents))
+                return cached;
+        }
+        for (const windowData of [...this.windows.values(), ...this.satellites]) {
+            if (this._owns(windowData, webContents)) {
+                if (isKey)
+                    this._windowByWebContents.set(webContents, windowData);
                 return windowData;
-            // Any overlay view (menu, panel, prompt, split/glance furniture)
-            // resolves to its window through the ONE shared set — see
-            // features/overlay-registry.js. Previously every view was named
-            // here AND in Tabs.raiseFloatingViews, and the two drifted.
-            if (isOverlayOf(windowData, webContents))
-                return windowData;
-            // A popup opened by a page in this window (window.open) has no
-            // chrome of its own; resolve it to its opener.
-            if (windowData.popups && [...windowData.popups].some(w => !w.isDestroyed?.() && w.webContents === webContents))
-                return windowData;
-            // And the tabs themselves — a tab's own WebContentsView resolves to
-            // its window. (This is the branch the overlay-registry refactor must
-            // not drop: without it a page cannot resolve its window for
-            // permissions, context menus, downloads.)
-            if (windowData.tabs) {
-                for (const [, tab] of windowData.tabs.tabMap) {
-                    if (tab && tab.webContents === webContents)
-                        return windowData;
-                }
             }
         }
         return null;
+    }
+    /** Register a satellite window record ({ satellite: true, window, appView,
+     *  profileId }); it is dropped when its window closes. */
+    addSatellite(wd) {
+        if (!wd?.window)
+            return;
+        this.satellites.add(wd);
+        wd.window.once('closed', () => this.satellites.delete(wd));
+    }
+    /** Does `webContents` belong to `windowData`? The checks, in scan order. */
+    _owns(windowData, webContents) {
+        if (windowData.window.webContents === webContents)
+            return true;
+        // A satellite's one page (an installed site app).
+        if (windowData.appView && windowData.appView.webContents === webContents)
+            return true;
+        // Any overlay view (menu, panel, prompt, split/glance furniture)
+        // resolves to its window through the ONE shared set — see
+        // features/overlay-registry.js. Previously every view was named
+        // here AND in Tabs.raiseFloatingViews, and the two drifted.
+        if (isOverlayOf(windowData, webContents))
+            return true;
+        // A popup opened by a page in this window (window.open) has no
+        // chrome of its own; resolve it to its opener.
+        if (windowData.popups && [...windowData.popups].some(w => !w.isDestroyed?.() && w.webContents === webContents))
+            return true;
+        // And the tabs themselves — a tab's own WebContentsView resolves to
+        // its window. (This is the branch the overlay-registry refactor must
+        // not drop: without it a page cannot resolve its window for
+        // permissions, context menus, downloads.)
+        return this._isTabOf(windowData, webContents);
+    }
+    /** Is `webContents` one of `windowData`'s tab views? */
+    _isTabOf(windowData, webContents) {
+        if (!windowData.tabs)
+            return false;
+        for (const [, tab] of windowData.tabs.tabMap) {
+            if (tab && tab.webContents === webContents)
+                return true;
+        }
+        return false;
     }
     getAllWindows() {
         return Array.from(this.windows.values());

@@ -25,13 +25,13 @@
  * The card view is one per window, created lazily (wd.pageDialog, listed in
  * features/overlay-registry.js — CLAUDE.md invariant 4).
  */
-const path = require('path');
-const { WebContentsView, dialog } = require('electron');
+const { dialog } = require('electron');
 const { resolveAppFile } = require('../app-paths');
 const log = require('./log');
 const { SHELL_PAD, PANEL_RADIUS } = require('./overlay-bounds');
 const { signalEnter } = require('./overlay-anim');
 const focusReturn = require('./focus-return');
+const { createOverlayView } = require('./overlay-view');
 
 const W = 420;
 const H_MAX = 300; // the view's ceiling; the card reports its own height
@@ -189,21 +189,16 @@ function boundsFor(wd) {
 function ensureView(wd) {
     if (wd.pageDialog)
         return wd.pageDialog;
-    const view = new WebContentsView({
-        webPreferences: {
-            preload: path.join(__dirname, '../preload/page-dialog-preload.js'),
-            contextIsolation: true,
-            nodeIntegration: false,
-            sandbox: true,
-        },
+    // Its page is loaded below, once the listeners are on (and its load error logged).
+    const view = createOverlayView(wd.window, {
+        preload: 'page-dialog-preload.js',
+        radius: PANEL_RADIUS,
+        hidden: true,
+        webPreferences: { sandbox: true },
+        logTag: 'page-dialogs',
     });
-    view.setBackgroundColor('#00000000');
-    try { view.setBorderRadius(PANEL_RADIUS); }
-    catch (e) { log.debug('page-dialogs', 'radius', e); }
-    view.setVisible(false);
     wd.pageDialog = view;
     wd.pageDialogLoaded = false;
-    wd.window.contentView.addChildView(view);
     const ipc = view.webContents.ipc;
     ipc.on('dialog:answer', (_e, ok, text, password) => answer(wd, !!ok,
         typeof text === 'string' ? text : null, typeof password === 'string' ? password : null));
@@ -329,7 +324,9 @@ function wrapIntent(wc) {
     if (!wc || wc.__nsIntentWrapped)
         return;
     wc.__nsIntentWrapped = true;
-    for (const m of ['loadURL', 'loadFile', 'reload', 'reloadIgnoringCache']) {
+    // 'close' too: closing a tab (Tabs.askToClose) asks like leaving does,
+    // and "Leave" must close it, not just let the next try through.
+    for (const m of ['loadURL', 'loadFile', 'reload', 'reloadIgnoringCache', 'close']) {
         const orig = wc[m];
         if (typeof orig !== 'function')
             continue;
@@ -359,8 +356,16 @@ function onWillPreventUnload(wc, e) {
     wc.__nsIntent = null;
     const kind = intent?.kind === 'reload' ? 'reload' : 'leave';
     open(wc, { kind, host: asker((() => { try { return wc.getURL(); } catch { return ''; } })()) }, (ok) => {
-        if (!ok || wc.isDestroyed())
+        if (wc.isDestroyed())
             return;
+        if (!ok) {
+            // "Stay": the address typed for the navigation that didn't happen
+            // must not stay in the bar or on the tab.
+            const t = tabOf(wc);
+            try { t?.wd?.tabs?.revertToCommitted?.(t.index); }
+            catch (err) { log.debug('page-dialogs', 'revert after stay', err); }
+            return;
+        }
         wc.__nsUnloadPass = true;
         // If the page does not ask again, the pass must not linger.
         setTimeout(() => { if (!wc.isDestroyed()) wc.__nsUnloadPass = false; }, 10000).unref?.();

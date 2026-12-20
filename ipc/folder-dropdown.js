@@ -8,13 +8,13 @@
  */
 const log = require('../features/log');
 const overlayMenu = require('../features/overlay-menu');
-const path = require('path');
-const { resolveAppFile } = require('../app-paths');
 const { panelBounds, PANEL_RADIUS, W_SM } = require('../features/overlay-bounds');
-const { WebContentsView, Menu } = require('electron');
+const { Menu } = require('electron');
 const { closeFolderDropdown, destroyOverlayView, broadcastBookmarksChanged } = require('./utils');
 const { sanitizeUrl } = require('../features/url-security');
 const focusReturn = require('../features/focus-return');
+const { createOverlayView } = require('../features/overlay-view');
+const popupDismiss = require('../features/popup-dismiss');
 // Cursor-poll interval when dragging a bookmark out of the dropdown (ms)
 const EXTERN_DRAG_POLL_MS = 30;
 // Backstop: a drag whose end never reaches us (the page died, the drop landed
@@ -35,21 +35,16 @@ function register(ipcMain, { wm, screen, webContents }) {
         }
         closeFolderDropdown(wd);
         try {
-            const view = new WebContentsView({
-                webPreferences: {
-                    preload: path.join(__dirname, '../preload/folder-dropdown-preload.js'),
-                    contextIsolation: true,
-                    nodeIntegration: false,
-                },
+            const view = createOverlayView(wd.window, {
+                preload: 'folder-dropdown-preload.js',
+                page: 'renderer/FolderDropdown/index.html',
+                radius: PANEL_RADIUS,
+                logTag: 'folder-dropdown',
             });
-            view.setBackgroundColor('#00000000');
-            try { view.setBorderRadius(PANEL_RADIUS) } catch (e) { log.debug('folder-dropdown', 'folder-dropdown-open', e); }
-            wd.window.contentView.addChildView(view);
             wd.folderDropdown = view;
-            require('./popup-dismiss').arm(wd); // watch for a press outside it
+            popupDismiss.arm(wd); // watch for a press outside it
             wd.folderDropdownId = folderData.id;
             view.setBounds(initialBounds(anchorRect, folderData, wd.window));
-            view.webContents.loadFile(resolveAppFile('renderer/FolderDropdown/index.html'));
             await new Promise(res => {
                 view.webContents.once('did-finish-load', res);
                 view.webContents.once('destroyed', res);

@@ -145,7 +145,7 @@ module.exports = {
     /** Drop the split without changing which tab is showing. */
     _clearSplit() {
         this.splitPair = null;
-        // Any divider drag in flight is watching pane input streams (ipc/tabs.js).
+        // Any divider drag in flight is watching pane input streams (ipc/tabs-glance-split.js).
         if (this._splitResize) {
             for (const { wc, onInput } of this._splitResize)
                 try { wc.removeListener('input-event', onInput); } catch (e) { log.debug('split', '_clearSplit', e); }
@@ -292,7 +292,7 @@ module.exports = {
     /**
      * Same sheet, but for a window the drag is only VISITING: it gets no pointer
      * events of its own (the drag stays with the window it started in), so the
-     * cursor poll in ipc/tabs.js feeds it the zone. The drop itself is resolved
+     * cursor poll in ipc/tabs-drag.js feeds it the zone. The drop itself is resolved
      * by the source window in 'tab-drag-drop'.
      */
     hintSplitDrop(zone) {

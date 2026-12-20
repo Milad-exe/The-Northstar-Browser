@@ -19,6 +19,8 @@ const log = require('../log');
 
 const SCAN_INTERVAL_MS = 60_000;
 const DEFAULT_MINUTES = 30;
+const LOW_MEMORY_FRACTION = 0.1;
+const PRESSURE_MINUTES = 5;
 
 class TabSleeper {
     constructor(tabs) {
@@ -54,8 +56,8 @@ class TabSleeper {
         const p = t.persistence;
         if (p && p.get('tabSleepEnabled') === false)
             return;
-        const mins = Math.max(1, Number(p?.get('tabSleepMinutes')) || DEFAULT_MINUTES);
-        const cutoff = Date.now() - mins * 60_000;
+        const cutoff = Date.now() - this._sleepMinutes(p) * 60_000;
+        const eligible = new Map(); // webContents → tab index
         t.tabMap.forEach((tab, i) => {
             if (i === t.activeTabIndex || tab.slept)
                 return;
@@ -66,6 +68,8 @@ class TabSleeper {
             const url = t.tabUrls.get(i) || '';
             if (!/^https?:/i.test(url))
                 return; // only real web pages
+            if (require('../dev-mode').isDevUrl(url))
+                return; // a local dev server's tab keeps its state
             if ((t.tabLastActive.get(i) || 0) > cutoff)
                 return;
             // Chrome-parity protections (discard_eligibility_policy.cc), cheapest
@@ -93,38 +97,71 @@ class TabSleeper {
                     return;
                 if (wc.isDevToolsOpened())
                     return;
-                // Discarding kills the renderer PROCESS. Chromium can put two
-                // same-site tabs in one process, and crashing it then takes the
-                // other tab (possibly the one in use) down with it. Fails safe:
-                // an unknown pid means "don't discard".
-                if (this._sharesProcess(wc))
-                    return;
-                tab.slept = true;
-                // Tell the chrome so the row shows the slept state (dotted ring,
-                // dimmed favicon). Optional-chained so the stub Tabs in the unit
-                // tests — which has no real webContents — is unaffected (P1-8).
-                try { t.mainWindow.webContents?.send('tab-slept', { index: i }); }
-                catch (e) { log.debug('tab-sleep', 'tab-slept', e); }
-                wc.forcefullyCrashRenderer(); // frees the whole renderer process
+                eligible.set(wc, i);
             }
             catch (e) { log.debug('tab-sleep', 'scan tab', e); }
         });
+        // Discarding kills the renderer PROCESS. Chromium puts same-site tabs
+        // opened from each other in one process, and crashing it takes every
+        // tab in it down. So a shared process is discarded only when EVERY
+        // webContents in it may sleep — otherwise a heavy user's tabs of one
+        // site (most of them, often) never slept at all. Fails safe: an
+        // unknown pid, or a sharer that isn't an eligible tab here (another
+        // window, a panel), means "don't discard".
+        const done = new Set();
+        for (const wc of eligible.keys()) {
+            if (done.has(wc))
+                continue;
+            const group = this._processGroup(wc);
+            if (!group || group.some((other) => !eligible.has(other)))
+                continue;
+            for (const other of group) {
+                done.add(other);
+                const idx = eligible.get(other);
+                const tab = t.tabMap.get(idx);
+                if (!tab)
+                    continue;
+                tab.slept = true;
+                // Tell the chrome so the row shows the slept state (dotted
+                // ring, dimmed favicon). Optional-chained so the stub Tabs in
+                // the unit tests — no real webContents — is unaffected (P1-8).
+                try { t.mainWindow.webContents?.send('tab-slept', { index: idx }); }
+                catch (e) { log.debug('tab-sleep', 'tab-slept', e); }
+            }
+            try { wc.forcefullyCrashRenderer(); } // frees the whole renderer process
+            catch (e) { log.debug('tab-sleep', 'discard', e); }
+        }
     }
 
-    /** True when another live webContents (any tab, any window, any panel)
-     *  runs in this one's renderer process — or when that can't be told. */
-    _sharesProcess(wc) {
+    /** Idle minutes before a tab may sleep: the setting, or 5 when the system
+     *  is short of memory (under 10% free), as Chrome's memory saver does. */
+    _sleepMinutes(p) {
+        const mins = Math.max(1, Number(p?.get('tabSleepMinutes')) || DEFAULT_MINUTES);
+        try {
+            const os = require('os');
+            if (os.freemem() / os.totalmem() < LOW_MEMORY_FRACTION)
+                return Math.min(mins, PRESSURE_MINUTES);
+        }
+        catch (e) { log.debug('tab-sleep', 'free memory', e); }
+        return mins;
+    }
+
+    /** Every live webContents in `wc`'s renderer process (itself included),
+     *  or null when that can't be told. */
+    _processGroup(wc) {
         if (typeof wc.getOSProcessId !== 'function')
-            return false; // unit-test stub: no processes to share
+            return [wc]; // unit-test stub: no processes to share
         let pid = 0;
         try { pid = wc.getOSProcessId(); }
         catch (e) { log.debug('tab-sleep', 'pid', e); }
         if (!pid)
-            return true;
+            return null;
         try {
             const { webContents } = require('electron');
-            return webContents.getAllWebContents().some((other) => {
-                if (other === wc || other.isDestroyed() || other.isCrashed())
+            return webContents.getAllWebContents().filter((other) => {
+                if (other === wc)
+                    return true;
+                if (other.isDestroyed() || other.isCrashed())
                     return false;
                 try { return other.getOSProcessId() === pid; }
                 catch { return false; }
@@ -132,7 +169,7 @@ class TabSleeper {
         }
         catch (e) {
             log.debug('tab-sleep', 'process check', e);
-            return true;
+            return null;
         }
     }
 

@@ -16,15 +16,15 @@
  * card is up updates it in place, without replaying the entrance.
  */
 const path = require('path');
-const { WebContentsView } = require('electron');
-const { resolveAppFile } = require('../app-paths');
 const log = require('./log');
+const { createOverlayView } = require('./overlay-view');
 const { signalEnter, playOutThenHide } = require('./overlay-anim');
 
 const GAP = 6;   // between the tab and the card
 const EDGE = 8;  // keep this far from the window edges
 const PREVIEW_W = 600;      // px: the card shows it at 300 CSS px, so 2x for HiDPI
 const PREVIEW_FRESH = 4000; // ms a capture is reused while you move along the strip
+const RECAPTURE_MS = 10000; // ms: leaving a tab again this soon keeps its last picture
 
 /* Pictures of tabs, the way a native browser keeps them (Chromium's
    ThumbnailTabHelper):
@@ -87,6 +87,11 @@ async function capture(wd, index) {
 /** Picture the tab you just left (called on every tab switch). */
 function captureOnBackground(wd, index) {
     if (!wd || !Number.isInteger(index) || index < 0)
+        return;
+    // Flicking through tabs: a picture of this page taken moments ago is still
+    // right, and each capture costs the main process a resize and an encode.
+    const prev = wd.hoverCardThumbs?.get(index);
+    if (prev && prev.url === (wd.tabs?.tabUrls?.get(index) || '') && Date.now() - prev.at < RECAPTURE_MS)
         return;
     capture(wd, index).catch((e) => log.debug('tab-hover-card', 'capture on background', e));
 }
@@ -157,23 +162,18 @@ async function ensureView(wd) {
             await wd.hoverCardReady;
         return wd.hoverCard;
     }
-    const view = new WebContentsView({
-        webPreferences: {
-            preload: path.join(__dirname, '../preload/tab-hover-card-preload.js'),
-            contextIsolation: true,
-            nodeIntegration: false,
-            sandbox: true,
-            // Throttled between hovers (see throttle()). backgroundThrottling:
-            // false here would hold for the view's whole life — and one
-            // unthrottled view keeps its WHOLE window's compositor running at
-            // full rate while minimised or behind a fullscreen game.
-        },
+    const view = createOverlayView(wd.window, {
+        preload: 'tab-hover-card-preload.js',
+        page: 'renderer/TabHoverCard/index.html',
+        hidden: true,
+        // Throttled between hovers (see throttle()). backgroundThrottling:
+        // false here would hold for the view's whole life — and one
+        // unthrottled view keeps its WHOLE window's compositor running at
+        // full rate while minimised or behind a fullscreen game.
+        webPreferences: { sandbox: true },
+        logTag: 'tab-hover-card',
     });
-    view.setBackgroundColor('#00000000');
-    view.setVisible(false);
     wd.hoverCard = view;
-    wd.window.contentView.addChildView(view);
-    view.webContents.loadFile(resolveAppFile('renderer/TabHoverCard/index.html'));
     wd.hoverCardReady = new Promise(res => view.webContents.once('did-finish-load', () => res()));
     await wd.hoverCardReady;
     return view;

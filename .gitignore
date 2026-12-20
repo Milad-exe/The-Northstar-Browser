@@ -156,6 +156,10 @@ CLAUDE.local.md
 docs/chrome-ux/
 docs/ui-polish/
 docs/claude-setup/
+# Local design R&D (redesign patches, screenshots) and audit/improvement
+# notes — working material, never committed
+docs/redesign/
+docs/audits/
 Claude outputs/
 /brag-output
 /brag-output-2026-10-06-201958

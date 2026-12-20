@@ -19,6 +19,7 @@ const log = require('./log');
 const path = require('path');
 const fs = require('fs');
 const { app } = require('electron');
+const { createJsonStore } = require('./json-store');
 const { setup } = require('./private-session');
 const adBlocker = require('./ad-blocker');
 const downloadManager = require('./download-manager');
@@ -31,30 +32,32 @@ const EMOJIS = ['🏠', '💼', '🎨', '🚀', '🌙', '🎧', '💡', '🔥'];
 const sessions = new Map(); // profile id → Electron Session (non-default only)
 
 let _reg = null; // { nextId, list: [{id,name,color,essentials:[{url,title,profile}]}] }
-function file() { return path.join(app.getPath('userData'), 'northstar', 'profiles.json'); }
+const store = createJsonStore({
+    name: 'profiles',
+    file: () => path.join(app.getPath('userData'), 'northstar', 'profiles.json'),
+    serialize: () => _reg,
+    indent: 2,
+});
 
 function load() {
     if (_reg)
         return _reg;
-    try {
-        const raw = JSON.parse(fs.readFileSync(file(), 'utf-8'));
-        if (raw && Array.isArray(raw.list) && raw.list.length) {
-            // Carry the global essentials through — rebuilding from nextId+list
-            // alone would drop them on every launch.
-            _reg = { nextId: Number(raw.nextId) || (raw.list.length + 1), list: raw.list };
-            if (Array.isArray(raw.essentials)) {
-                _reg.essentials = raw.essentials;
-                // Essentials written before the rename use `container`.
-                for (const e of _reg.essentials)
-                    if (e && e.container !== undefined && e.profile === undefined) { e.profile = e.container; delete e.container; }
-            }
-            // After the essentials are back on _reg — this may save.
-            _adoptOwnJars(_reg.list);
-            return _reg;
+    const raw = store.load(null);
+    if (raw && Array.isArray(raw.list) && raw.list.length) {
+        // Carry the global essentials through — rebuilding from nextId+list
+        // alone would drop them on every launch.
+        _reg = { nextId: Number(raw.nextId) || (raw.list.length + 1), list: raw.list };
+        if (Array.isArray(raw.essentials)) {
+            _reg.essentials = raw.essentials;
+            // Essentials written before the rename use `container`.
+            for (const e of _reg.essentials)
+                if (e && e.container !== undefined && e.profile === undefined) { e.profile = e.container; delete e.container; }
         }
+        // After the essentials are back on _reg — this may save.
+        _adoptOwnJars(_reg.list);
+        return _reg;
     }
-    catch (e) { log.debug('profiles', 'load', e); }
-    _reg = { nextId: 2, list: [{ id: '1', name: 'Personal', color: COLORS[0], emoji: EMOJIS[0], essentials: [], container: 'default' }] };
+    _reg ={ nextId: 2, list: [{ id: '1', name: 'Personal', color: COLORS[0], emoji: EMOJIS[0], essentials: [], container: 'default' }] };
     save();
     return _reg;
 }
@@ -83,13 +86,7 @@ function _adoptOwnJars(list) {
     if (changed) save();
 }
 
-function save() {
-    try {
-        fs.mkdirSync(path.dirname(file()), { recursive: true });
-        fs.writeFileSync(file(), JSON.stringify(_reg, null, 2));
-    }
-    catch (e) { log.debug('profiles', 'save', e); }
-}
+function save() { store.save(); }
 
 function _find(id) { return load().list.find(p => p.id === String(id)) || null; }
 
@@ -99,7 +96,7 @@ function _find(id) { return load().list.find(p => p.id === String(id)) || null; 
    Settings. A window belongs to one space, so this is what that window wears —
    see features/theme-runtime.js. */
 const _look = (l) => (l && typeof l === 'object' && !Array.isArray(l) && Object.keys(l).length ? { ...l } : null);
-const _pub = (p) => ({ id: p.id, name: p.name, color: p.color, emoji: p.emoji || null, container: p.container || null, theme: p.theme || null, look: _look(p.look) });
+const _pub = (p) => ({ id: p.id, name: p.name, color: p.color, emoji: p.emoji || null, container: p.container || null, theme: p.theme || null, look: _look(p.look), locked: !!p.locked });
 function list() { return load().list.map(_pub); }
 function meta(id) { const p = _find(id); return p ? _pub(p) : null; }
 
@@ -142,6 +139,12 @@ function update(id, patch) {
         const l = _look(patch.look);
         if (l) p.look = l;
         else delete p.look;
+    }
+    // locked: behind Windows Hello / Touch ID (features/space-lock.js, which
+    // verifies before it calls this). Space 1 is the way out; it never locks.
+    if (patch && 'locked' in patch) {
+        if (patch.locked && String(id) !== '1') p.locked = true;
+        else delete p.locked;
     }
     if (patch && 'container' in patch) {
         const v = patch.container;

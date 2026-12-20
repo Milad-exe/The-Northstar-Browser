@@ -152,6 +152,8 @@
             return row;
         }
 
+        const BATCH = 250;       // rows built per step while scrolling
+        let moreObserver = null; // watches the end of the list for the next batch
         function render(query = '') {
             const q = query.trim().toLowerCase();
             const shown = q
@@ -179,27 +181,52 @@
             }
 
             // One card per day, so the eye has something to anchor on when
-            // scrolling months of visits.
-            let currentDay = null, card = null;
-            for (const entry of shown) {
-                const key = dayKey(entry.timestamp);
-                if (key !== currentDay) {
-                    currentDay = key;
-                    const wrap = document.createElement('section');
-                    wrap.className = 'day';
-                    const label = document.createElement('div');
-                    label.className = 'group-label';
-                    label.textContent = dayLabel(entry.timestamp);
-                    card = document.createElement('div');
-                    card.className = 'card';
-                    wrap.append(label, card);
-                    listEl.appendChild(wrap);
+            // scrolling months of visits. Rows are built a batch at a time as
+            // you near the end: history can hold 50,000 visits, and building
+            // them all at once (again on every search keystroke) took seconds.
+            let currentDay = null, card = null, done = 0;
+            const sentinel = document.createElement('div');
+            sentinel.className = 'list-more';
+            sentinel.setAttribute('aria-hidden', 'true');
+            const more = () => {
+                const end = Math.min(shown.length, done + BATCH);
+                for (; done < end; done++) {
+                    const entry = shown[done];
+                    const key = dayKey(entry.timestamp);
+                    if (key !== currentDay) {
+                        currentDay = key;
+                        const wrap = document.createElement('section');
+                        wrap.className = 'day';
+                        const label = document.createElement('div');
+                        label.className = 'group-label';
+                        label.textContent = dayLabel(entry.timestamp);
+                        card = document.createElement('div');
+                        card.className = 'card';
+                        wrap.append(label, card);
+                        listEl.insertBefore(wrap, sentinel);
+                    }
+                    card.appendChild(makeRow(entry));
                 }
-                card.appendChild(makeRow(entry));
-            }
+                if (done >= shown.length) {
+                    moreObserver?.disconnect();
+                    sentinel.remove();
+                }
+            };
+            listEl.appendChild(sentinel);
+            moreObserver?.disconnect();
+            moreObserver = new IntersectionObserver((seen) => { if (seen.some((s) => s.isIntersecting)) more(); }, { rootMargin: '1200px 0px' });
+            more();
+            if (sentinel.isConnected)
+                moreObserver.observe(sentinel);
         }
 
-        searchEl.addEventListener('input', () => render(searchEl.value));
+        // Filtering 50,000 visits is quick; rebuilding the list per keystroke
+        // is not — wait for a pause in typing.
+        let searchTimer = null;
+        searchEl.addEventListener('input', () => {
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(() => render(searchEl.value), entries.length > 2000 ? 120 : 0);
+        });
         document.getElementById('clear-all').addEventListener('click', async () => {
             try {
                 await window.browserHistory.clear?.();

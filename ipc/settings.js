@@ -2,8 +2,10 @@
  * IPC handlers — settings, focus mode, window controls, and chrome layout.
  *
  * Also handles: bookmark bar visibility toggle, chrome height reporting
- * (tab resize), overlay open/close (collapse/restore tab views), and
- * address bar focus forwarding.
+ * (tab resize) and overlay open/close (collapse/restore tab views).
+ *
+ * A setting's live effect is an onSetting registration (registerLiveSettings
+ * below, or next to its owner), not a branch in settings-set.
  */
 const log = require('../features/log');
 const { loginWithGoogle } = require('../features/google-auth');
@@ -16,6 +18,9 @@ const appIcon = require('../features/app-icon');
 const themeRuntime = require('../features/theme-runtime');
 const { isTrustedInternalSender } = require('../features/ipc-guard');
 const gpuPref = require('../features/gpu-pref');
+const commands = require('../features/commands');
+const settingsBus = require('../features/settings-bus');
+const { onSetting } = settingsBus;
 // Privacy / tracking-protection settings routed through the privacy orchestrator.
 const PRIVACY_KEYS = [
     'adBlockEnabled', 'blockThirdPartyCookies', 'httpsUpgrade',
@@ -49,9 +54,48 @@ function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
         s._version = app.getVersion();
         return s;
     });
+    // The chrome's own menus show shortcut hints beside their rows; they read
+    // them from the one command table (features/commands.js), resolved for this
+    // platform, rather than writing the keys down a second time.
+    let commandHints = null;
+    // Your own keys apply before any window binds its shortcuts.
+    try { commands.setOverrides(wm.persistence.get('customShortcuts')); }
+    catch (e) { log.warn('settings', 'custom shortcuts', e); }
+    // Settings › Shortcuts: what each command does, its keys and built-in keys.
+    ipcMain.handle('shortcuts-sheet', () => commands.shortcutSheet());
+    // While the sheet records a key, that page's keystrokes don't run commands.
+    ipcMain.handle('shortcuts-recording', (e, on) => {
+        const Shortcuts = require('../features/shortcuts');
+        if (!require('../features/ipc-guard').isTrustedInternalSender(e.sender))
+            return false;
+        Shortcuts.recordingFrom = on ? e.sender.id : (Shortcuts.recordingFrom === e.sender.id ? 0 : Shortcuts.recordingFrom);
+        if (on) e.sender.once('destroyed', () => { if (Shortcuts.recordingFrom === e.sender.id) Shortcuts.recordingFrom = 0; });
+        return true;
+    });
+    onSetting('customShortcuts', (value) => {
+        const kept = commands.setOverrides(value);
+        commandHints = null;
+        for (const w of wm.getAllWindows()) {
+            try { w.shortcuts?.reloadShortcuts(); }
+            catch (e) { log.warn('settings', 'rebind shortcuts', e); }
+            try { w.window.webContents.send('command-hints-changed', chromeCommandHints()); }
+            catch (e) { log.debug('settings', 'command hints', e); }
+        }
+        try { require('../features/app-menu').refresh?.(); }
+        catch (e) { log.debug('settings', 'app menu refresh', e); }
+        // Store only what was valid.
+        if (JSON.stringify(kept) !== JSON.stringify(value))
+            wm.persistence.set('customShortcuts', kept);
+    });
+    const chromeCommandHints = () => {
+        commandHints ??= Object.fromEntries(commands.commandIds().map((id) => [id, commands.accelerator(id)]));
+        return commandHints;
+    };
     // Synchronous read used by preload scripts at startup
     ipcMain.on('settings-get-sync', (_e) => {
-        _e.returnValue = withEngines(wm.persistence.getAll());
+        const s = withEngines(wm.persistence.getAll());
+        s.commandHints = chromeCommandHints();
+        _e.returnValue = s;
     });
     // Just the catalogue, for overlay panels (preload/i18n-bridge.js). They
     // paint before an async round trip could land, and they have no reason to
@@ -114,6 +158,8 @@ function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
             catch (e) { log.debug('settings', 'broadcastEngines', e); }
         });
     }
+    registerLiveSettings({ wm, webContents, focusMode });
+    // Trust check → persist → the setting's live effects (features/settings-bus.js).
     ipcMain.handle('settings-set', (_e, key, value) => {
         // Mutating persisted settings (search engine, privacy toggles, …) is a
         // trusted-surface action; a web page must not be able to reconfigure the
@@ -123,71 +169,7 @@ function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
             return false;
         }
         wm.persistence.set(key, value);
-        if (key === 'appearance') {
-            // The look (mode, accent, glow, tint): stored in its normal form,
-            // every surface repainted, and the pickers told
-            // (features/theme-runtime.js).
-            themeRuntime.onAppearanceSet(value);
-        }
-        if (key === 'tabBarSide') {
-            // Switching sidebar ⇄ top strip reflows every window. One shared path
-            // for the Settings toggle, the ⌘⇧S shortcut and the context menu.
-            // (persistence was already set above; setTabBarSide re-sets the same
-            // value harmlessly and does the reflow.)
-            wm.setTabBarSide(value);
-        }
-        if (key === 'utilityBar') {
-            // Chrome windows re-apply toolbar visibility live.
-            wm.getAllWindows().forEach(w => {
-                try {
-                    w.window.webContents.send('utility-bar-changed', value);
-                }
-                catch (e) { log.debug('settings', 'settings-set', e); }
-            });
-        }
-        if (key === 'searchSuggestions') {
-            // Takes effect on the next keystroke, not the next launch.
-            wm.getAllWindows().forEach(w => {
-                try { w.window.webContents.send('search-suggestions-changed', !!value); }
-                catch (e) { log.debug('settings', 'settings-set', e); }
-            });
-        }
-        if (key === 'persistAllTabs') {
-            const wd = wm.getWindowByWebContents(_e.sender);
-            if (wd?.tabs) {
-                try {
-                    wd.tabs.saveStateDebounced();
-                }
-                catch (e) { log.debug('settings', 'settings-set', e); }
-            }
-        }
-        if (key === 'hardwareAcceleration') {
-            // Takes effect on the next launch (features/gpu-pref.js).
-            gpuPref.save(value !== false);
-        }
-        if (key === 'blockShortform') {
-            focusMode.setShortformEnabled(wm, !!value);
-        }
-        // Retention changes take effect on the next read, not the next restart.
-        if (key === 'historyDays' || key === 'historyMaxEntries') {
-            History.setRetention({
-                maxDays: wm.persistence.get('historyDays'),
-                maxEntries: wm.persistence.get('historyMaxEntries'),
-            });
-        }
-        if (PRIVACY_KEYS.includes(key)) {
-            privacy.setConfig(key, value);
-            // Ad blocking also drives the cosmetic preload — broadcast so it can
-            // inject / remove element-hiding CSS live.
-            if (key === 'adBlockEnabled') {
-                webContents.getAllWebContents().forEach(wc => {
-                    try {
-                        wc.send('adblock-set-enabled', !!value);
-                    }
-                    catch (e) { log.debug('settings', 'settings-set', e); }
-                });
-            }
-        }
+        settingsBus.emit(key, value, { sender: _e.sender });
         return true;
     });
     // Graphics acceleration: what this run started with, so Settings can say
@@ -323,12 +305,6 @@ function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
             wd.tabs.resizeAllTabs();
         }
     });
-    // Forward address bar focus request (used by panels that need to hand focus back)
-    ipcMain.on('focus-address-bar', (_e) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (wd)
-            wd.window.webContents.send('focus-address-bar');
-    });
     // ── Window controls (minimize / maximize / close) ─────────────────────────
     ipcMain.handle('window-minimize', (_e) => {
         const wd = wm.getWindowByWebContents(_e.sender);
@@ -355,6 +331,63 @@ function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
     ipcMain.handle('window-is-maximized', (_e) => {
         const wd = wm.getWindowByWebContents(_e.sender);
         return wd ? wd.window.isMaximized() : false;
+    });
+}
+
+/**
+ * The live effects of settings changed from Settings (settings-set). Each runs
+ * after the value is persisted.
+ *
+ * ORDER. These are registered in the order the branches of the old
+ * settings-set if-chain ran: appearance → tabBarSide → utilityBar →
+ * searchSuggestions → persistAllTabs → hardwareAcceleration → blockShortform →
+ * historyDays/historyMaxEntries → privacy keys (adBlockEnabled then also
+ * broadcasts). Each key has one handler today, so the order only matters if a
+ * second handler is added for a key: it then runs after these. An owner may
+ * move its registration next to its own code; keep it in this order if so.
+ */
+function registerLiveSettings({ wm, webContents, focusMode }) {
+    const sendToChromes = (channel, payload) => wm.getAllWindows().forEach(w => {
+        try { w.window.webContents.send(channel, payload); }
+        catch (e) { log.debug('settings', 'settings-set', e); }
+    });
+    // The look (mode, accent, glow, tint): stored in its normal form, every
+    // surface repainted, and the pickers told (features/theme-runtime.js).
+    onSetting('appearance', (value) => themeRuntime.onAppearanceSet(value));
+    // Switching sidebar ⇄ top strip reflows every window. One shared path for
+    // the Settings toggle, the ⌘⇧S shortcut and the context menu. (Persistence
+    // is already set; setTabBarSide re-sets the same value harmlessly and does
+    // the reflow.)
+    onSetting('tabBarSide', (value) => wm.setTabBarSide(value));
+    // Chrome windows re-apply toolbar visibility live.
+    onSetting('utilityBar', (value) => sendToChromes('utility-bar-changed', value));
+    // Takes effect on the next keystroke, not the next launch.
+    onSetting('searchSuggestions', (value) => sendToChromes('search-suggestions-changed', !!value));
+    onSetting('persistAllTabs', (_value, { sender }) => {
+        const wd = wm.getWindowByWebContents(sender);
+        if (!wd?.tabs)
+            return;
+        try { wd.tabs.saveStateDebounced(); }
+        catch (e) { log.debug('settings', 'settings-set', e); }
+    });
+    // Takes effect on the next launch (features/gpu-pref.js).
+    onSetting('hardwareAcceleration', (value) => gpuPref.save(value !== false));
+    onSetting('blockShortform', (value) => focusMode.setShortformEnabled(wm, !!value));
+    // Retention changes take effect on the next read, not the next restart.
+    onSetting(['historyDays', 'historyMaxEntries'], () => History.setRetention({
+        maxDays: wm.persistence.get('historyDays'),
+        maxEntries: wm.persistence.get('historyMaxEntries'),
+    }));
+    onSetting(PRIVACY_KEYS, (value, { key }) => {
+        privacy.setConfig(key, value);
+        // Ad blocking also drives the cosmetic preload — broadcast so it can
+        // inject / remove element-hiding CSS live.
+        if (key !== 'adBlockEnabled')
+            return;
+        webContents.getAllWebContents().forEach(wc => {
+            try { wc.send('adblock-set-enabled', !!value); }
+            catch (e) { log.debug('settings', 'settings-set', e); }
+        });
     });
 }
 

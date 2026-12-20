@@ -31,29 +31,58 @@ function isSuggestUrl(url) {
     return typeof url === 'string' && SUGGEST_PREFIXES.some(p => url.startsWith(p));
 }
 
-/** History and bookmarks of a space, as suggestion candidates (history.rs candidates()). */
-async function candidatesFor(wm, space) {
-    const now = Date.now();
-    const out = [];
-    let hist = [];
-    try { hist = await wm.historyFor(space).loadHistory(); }
-    catch (e) { log.warn('omnibox', 'history for candidates', e); }
-    for (const e of hist || []) {
+/**
+ * A history store's entries as suggestion candidates, kept per store and
+ * rebuilt only when its version moves (a visit, a title, a removal…), so a
+ * keystroke no longer re-reads and re-parses the whole history. Ages are not
+ * part of it: they are measured at each use (withAges), so the index never
+ * goes stale with time.
+ */
+const historyIndexes = new WeakMap();
+
+function historyIndexFor(store, entries) {
+    const version = store?.version;
+    const cached = store ? historyIndexes.get(store) : null;
+    if (cached && cached.version === version && cached.entries === entries)
+        return cached;
+    const index = { version, entries, ...indexEntries(entries) };
+    if (store && Number.isFinite(version))
+        historyIndexes.set(store, index);
+    return index;
+}
+
+/** { candidates, times }: one history candidate per usable entry, and its visit time (ms, NaN if unknown). */
+function indexEntries(entries) {
+    const candidates = [];
+    const times = [];
+    for (const e of entries || []) {
         if (!e || !e.url)
             continue;
         const title = isPlaceholderTitle(e.title, e.url) ? '' : String(e.title || '');
-        const t = Date.parse(e.timestamp || '');
-        out.push(suggest.candidate(suggest.SOURCE.HISTORY, e.url, title, {
+        candidates.push(suggest.candidate(suggest.SOURCE.HISTORY, e.url, title, {
             visits: Math.max(1, Number(e.visitCount) || 0),
             typed: Math.max(0, Number(e.typedCount) || 0),
-            ageDays: Number.isNaN(t) ? null : Math.max(0, now - t) / DAY_MS,
+            ageDays: null,
             profile: e.profile || null,
         }));
+        times.push(Date.parse(e.timestamp || ''));
     }
-    let bms = [];
-    try { bms = await wm.bookmarksFor(space).getAll(); }
-    catch (e) { log.warn('omnibox', 'bookmarks for candidates', e); }
-    for (const b of bms || []) {
+    return { candidates, times };
+}
+
+/** The index's candidates with each one's age in days as of `now`. */
+function withAges(index, now) {
+    const { candidates, times } = index;
+    for (let i = 0; i < candidates.length; i++) {
+        const t = times[i];
+        candidates[i].ageDays = Number.isNaN(t) ? null : Math.max(0, now - t) / DAY_MS;
+    }
+    return candidates;
+}
+
+function bookmarkCandidates(bookmarks) {
+    const out = [];
+    for (const b of bookmarks || []) {
         if (!b || typeof b.url !== 'string' || !b.url)
             continue;
         if (b.type && b.type !== 'bookmark')
@@ -61,6 +90,26 @@ async function candidatesFor(wm, space) {
         out.push(suggest.candidate(suggest.SOURCE.BOOKMARK, b.url, String(b.title || ''), { profile: b.profile || null }));
     }
     return out;
+}
+
+/**
+ * History and bookmarks of a space, as suggestion candidates (history.rs
+ * candidates()). A fresh array each call; the history candidates in it are
+ * shared with later calls, so callers must not change them.
+ */
+async function candidatesFor(wm, space) {
+    let store = null;
+    let hist = [];
+    try {
+        store = wm.historyFor(space);
+        hist = await store.loadHistory();
+    }
+    catch (e) { log.warn('omnibox', 'history for candidates', e); }
+    let bms = [];
+    try { bms = await wm.bookmarksFor(space).getAll(); }
+    catch (e) { log.warn('omnibox', 'bookmarks for candidates', e); }
+    const history = withAges(historyIndexFor(store, hist), Date.now());
+    return history.concat(bookmarkCandidates(bms));
 }
 
 /** A private window, or its active tab is private: nothing recorded or sent. */

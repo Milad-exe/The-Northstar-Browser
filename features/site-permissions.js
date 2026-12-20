@@ -11,12 +11,10 @@
  * Emits 'change' (origin, name, value) whenever a stored decision changes so the
  * permission layer can drop stale in-memory (temporary) grants for that origin.
  */
-const log = require('./log');
-const fs = require('fs');
 const path = require('path');
 const { EventEmitter } = require('events');
 const { app } = require('electron');
-const { encrypt, decrypt, isEncrypted } = require('./encryption');
+const { createJsonStore } = require('./json-store');
 // Permissions surfaced in the panel, with friendly labels.
 const MANAGED = [
     { name: 'location', label: 'Location' },
@@ -28,42 +26,34 @@ const MANAGED_NAMES = new Set(MANAGED.map(p => p.name));
 const { parse: parseTld } = require('tldts');
 class SitePermissions extends EventEmitter {
     MANAGED; // permissions this store manages
-    file; // encrypted store path (userData)
+    store; // userData/site-permissions.dat, encrypted (features/json-store.js)
     data; // { perms: { origin → { perm → 'allow'|'deny' } }, sitesOff }
     loaded;
     _anyOff; // fast path: any per-site protection toggles off?
     constructor() {
         super();
-        this.file = null;
         this.data = { perms: {}, sitesOff: {} };
         this.loaded = false;
         this.MANAGED = MANAGED;
+        this.store = createJsonStore({
+            name: 'site-permissions',
+            file: () => path.join(app.getPath('userData'), 'site-permissions.dat'),
+            serialize: () => this.data,
+            encrypted: true,
+            mode: 0o600,
+        });
     }
     _load() {
         if (this.loaded)
             return;
-        this.file = path.join(app.getPath('userData'), 'site-permissions.dat');
-        try {
-            if (fs.existsSync(this.file)) {
-                const raw = fs.readFileSync(this.file, 'utf-8');
-                const obj = JSON.parse(isEncrypted(raw) ? decrypt(raw) : raw) || {};
-                // Migrate the original flat shape ({origin: {perm: val}}).
-                this.data = obj.perms || obj.sitesOff
-                    ? { perms: obj.perms || {}, sitesOff: obj.sitesOff || {} }
-                    : { perms: obj, sitesOff: {} };
-            }
-        }
-        catch {
-            this.data = { perms: {}, sitesOff: {} };
-        }
+        const obj = this.store.load(null) || {};
+        // Migrate the original flat shape ({origin: {perm: val}}).
+        this.data = obj.perms || obj.sitesOff
+            ? { perms: obj.perms || {}, sitesOff: obj.sitesOff || {} }
+            : { perms: obj, sitesOff: {} };
         this.loaded = true;
     }
-    _save() {
-        try {
-            fs.writeFileSync(this.file, encrypt(JSON.stringify(this.data)), { mode: 0o600 });
-        }
-        catch (e) { log.debug('site-permissions', '_save', e); }
-    }
+    _save() { this.store.save(); }
     originOf(url) { try {
         return new URL(url).origin;
     }

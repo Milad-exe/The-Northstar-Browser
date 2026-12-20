@@ -51,12 +51,22 @@
         document.getElementById('btn-print').addEventListener('click', act(() => api.print()));
         document.getElementById('btn-history').addEventListener('click', act(() => api.openHistoryTab()));
         document.getElementById('btn-bookmarks').addEventListener('click', act(() => api.openBookmarksTab()));
-        // Recently closed: the app menu hands over to a list menu at this row.
-        document.getElementById('btn-recently-closed')?.addEventListener('click', async (e) => {
-            const r = e.currentTarget.getBoundingClientRect();
+        // Recently closed: the app menu hands over to a list menu beside this
+        // row. It has a chevron, so it opens on hover as a submenu does (a
+        // short dwell, so a pointer passing over it doesn't fire), or on click.
+        const recentRow = document.getElementById('btn-recently-closed');
+        let recentTimer = 0, recentOpened = false;
+        const openRecent = async () => {
+            clearTimeout(recentTimer);
+            if (recentOpened || !recentRow) return;
+            recentOpened = true;
+            const r = recentRow.getBoundingClientRect();
             try { await api.openRecentlyClosed({ left: r.left, top: r.top, right: r.right, bottom: r.bottom }); }
             catch (err) { window.northstarLog?.debug('menu', 'recently closed: ' + err); }
-        });
+        };
+        recentRow?.addEventListener('click', openRecent);
+        recentRow?.addEventListener('mouseenter', () => { clearTimeout(recentTimer); recentTimer = setTimeout(openRecent, 300); });
+        recentRow?.addEventListener('mouseleave', () => clearTimeout(recentTimer));
         document.getElementById('btn-passwords').addEventListener('click', act(() => api.openSettingsTab('passwords')));
         document.getElementById('btn-extensions').addEventListener('click', act(() => api.openSettingsTab('extensions')));
         document.getElementById('btn-bookmark-bar').addEventListener('click', act(() => api.toggleBookmarkBar()));

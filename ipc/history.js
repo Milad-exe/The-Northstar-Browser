@@ -5,13 +5,35 @@
  * (writes happen inside Features/tabs.js as pages load).
  */
 const log = require('../features/log');
-const { isPlaceholderTitle } = require('../features/history');
+const { isPlaceholderTitle, isSearchResultUrl } = require('../features/history');
+const { addressParts } = require('../features/suggest');
 function register(ipcMain, { wm }) {
     ipcMain.handle('history-get', async (_e) => {
         try {
             return await wm.historyFor(wm.profileOf(_e.sender)).loadHistory();
         }
-        catch {
+        catch (err) {
+            log.warn('history', 'history-get', err);
+            return [];
+        }
+    });
+    // The new-tab page's tiles and recent list, worked out here so it receives
+    // a few rows instead of a copy of the whole history.
+    ipcMain.handle('history-top-sites', async (_e, n, exclude) => {
+        try {
+            return await wm.historyFor(wm.profileOf(_e.sender)).topSites(n, Array.isArray(exclude) ? exclude : null);
+        }
+        catch (err) {
+            log.warn('history', 'history-top-sites', err);
+            return [];
+        }
+    });
+    ipcMain.handle('history-recent', async (_e, n) => {
+        try {
+            return await wm.historyFor(wm.profileOf(_e.sender)).recentPages(n);
+        }
+        catch (err) {
+            log.warn('history', 'history-recent', err);
             return [];
         }
     });
@@ -25,12 +47,12 @@ function register(ipcMain, { wm }) {
             // recomputed both scores on every comparison (O(n log n) rescans).
             const scored = [];
             for (const e of items) {
-                if (isSearchResultUrl(e.url))
+                const facts = addressFacts(e);
+                if (facts.searchResult)
                     continue;
-                if (!(e.title || '').toLowerCase().includes(q) &&
-                    !(e.url || '').toLowerCase().includes(q))
+                if (!(e.title || '').toLowerCase().includes(q) && !facts.url.includes(q))
                     continue;
-                scored.push([relevanceScore(e, q), e]);
+                scored.push([relevanceScore(e, q, facts), e]);
             }
             scored.sort((a, b) => b[0] - a[0]);
             // Entries written before titles were recorded properly still carry
@@ -50,7 +72,8 @@ function register(ipcMain, { wm }) {
         try {
             return await wm.historyFor(wm.profileOf(_e.sender)).removeFromHistory(url, timestamp);
         }
-        catch {
+        catch (err) {
+            log.warn('history', 'remove-history-entry', err);
             return false;
         }
     });
@@ -61,25 +84,23 @@ function register(ipcMain, { wm }) {
     });
 }
 // ── Helpers ──────────────────────────────────────────────────────────────────
-function isSearchResultUrl(rawUrl) {
-    if (!rawUrl)
-        return false;
-    try {
-        const u = new URL(rawUrl);
-        const host = u.hostname.toLowerCase();
-        const p = u.pathname.toLowerCase();
-        const ps = u.searchParams;
-        if (host.includes('google.') && (p.startsWith('/search') || p.startsWith('/url') || ps.has('q')))
-            return true;
-        if (host.includes('bing.com') && (p.startsWith('/search') || ps.has('q')))
-            return true;
-        if (host.includes('duckduckgo.com') && ps.has('q'))
-            return true;
-        if (p.includes('/search') && ps.has('q'))
-            return true;
+/**
+ * What the search needs from an entry's address, worked out once per entry
+ * (an entry's url never changes; a different url is worked out again):
+ * { url: lower-cased, searchResult, host, path } (host and path as
+ * suggest.addressParts gives them).
+ */
+const addressMemo = new WeakMap();
+function addressFacts(entry) {
+    const raw = entry.url;
+    let facts = addressMemo.get(entry);
+    if (!facts || facts.raw !== raw) {
+        const { host, path } = addressParts(raw || '');
+        facts = { raw, url: (raw || '').toLowerCase(), searchResult: isSearchResultUrl(raw), host, path };
+        if (typeof entry === 'object')
+            addressMemo.set(entry, facts);
     }
-    catch (e) { log.debug('history', 'isSearchResultUrl', e); }
-    return false;
+    return facts;
 }
 /**
  * Rank a history entry against the typed query.
@@ -98,19 +119,8 @@ function isSearchResultUrl(rawUrl) {
  * Recency stays, but only as a nudge — it cannot lift a random deep link above
  * the domain the user actually typed.
  */
-function relevanceScore(entry, q) {
+function relevanceScore(entry, q, { host, path: pathAndQuery }) {
     const t = (entry.title || '').toLowerCase();
-    const raw = (entry.url || '');
-    const u = raw.toLowerCase();
-    let host = '', pathAndQuery = '';
-    try {
-        const parsed = new URL(raw);
-        host = parsed.hostname.replace(/^www\./, '').toLowerCase();
-        pathAndQuery = (parsed.pathname + parsed.search).toLowerCase();
-    }
-    catch {
-        host = u;
-    }
     const bareQuery = q.replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/$/, '');
 
     let score = 0;

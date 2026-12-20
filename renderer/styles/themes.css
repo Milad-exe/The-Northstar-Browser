@@ -412,7 +412,7 @@ html[data-theme="halo"], html[data-theme="halo-light"] {
   --card-radius: 12px;
   --radius: 10px; --radius-lg: 14px;
   --r-xs: 4px; --r-sm: 7px; --r-md: 10px; --r-lg: 14px; --r-xl: 18px;
-  --tracking-label: 0.08em;
+  --tracking-label: 0.01em;
   --tracking-display: -0.025em;
   --ease: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-decel: cubic-bezier(0.23, 1, 0.32, 1);
@@ -436,10 +436,10 @@ html[data-theme="halo"]:not([data-private-window="true"]):not([data-private-tab=
   --border-2: rgba(255,255,255,0.11);
   --hover: rgba(255,255,255,0.045);
   --active-bg: rgba(255,255,255,0.07);
-  --accent: #ff3d8b;
-  --accent-2: #ff5f9f;
-  --accent-wash: rgba(255,61,139,0.18);
-  --accent-ink: #1a0610;
+  --accent: #71adfb;
+  --accent-2: #91c1ff;
+  --accent-wash: rgba(113,173,251,0.18);
+  --accent-ink: #091628;
   --danger: #ff7a59;
 
   --plate: linear-gradient(180deg, #2a2a2f 0%, #212125 100%);
@@ -447,9 +447,9 @@ html[data-theme="halo"]:not([data-private-window="true"]):not([data-private-tab=
   --plate-hi: inset 0 1px 0 rgba(255,255,255,0.07);
   --plate-shadow: 0 1px 2px rgba(0,0,0,0.55), 0 6px 14px -6px rgba(0,0,0,0.6);
   --track: #0b0b0c;
-  --track-shadow: inset 0 1px 2px rgba(0,0,0,0.6), inset 0 0 0 1px rgba(255,255,255,0.05);
-  --glow: rgba(255,61,139,0.6);
-  --glow-wash: rgba(255,61,139,0.11);
+  --track-shadow: inset 0 0 0 1px rgba(255,255,255,0.05);
+  --glow: transparent;
+  --glow-wash: transparent;
 
   --surface-hi: inset 0 1px 0 rgba(255,255,255,0.06);
   --surface-grad: linear-gradient(180deg, rgba(255,255,255,0.025), rgba(255,255,255,0) 50%);
@@ -475,20 +475,20 @@ html[data-theme="halo-light"]:not([data-private-window="true"]):not([data-privat
   --border-2: rgba(0,0,0,0.12);
   --hover: rgba(0,0,0,0.04);
   --active-bg: rgba(0,0,0,0.06);
-  --accent: #d81b6a;
-  --accent-2: #b8155a;
-  --accent-wash: rgba(216,27,106,0.12);
+  --accent: #1f68e0;
+  --accent-2: #1857c0;
+  --accent-wash: rgba(31,104,224,0.12);
   --accent-ink: #ffffff;
   --danger: #c2410c;
 
   --plate: linear-gradient(180deg, #ffffff 0%, #fafafb 100%);
-  --plate-edge: rgba(0,0,0,0.075);
+  --plate-edge: rgba(0,0,0,0.12);
   --plate-hi: inset 0 1px 0 #ffffff;
   --plate-shadow: 0 1px 2px rgba(20,20,30,0.08), 0 4px 12px -4px rgba(20,20,30,0.14);
   --track: #e6e6ea;
-  --track-shadow: inset 0 1px 2px rgba(0,0,0,0.08), inset 0 0 0 1px rgba(0,0,0,0.05);
-  --glow: rgba(216,27,106,0.45);
-  --glow-wash: rgba(216,27,106,0.07);
+  --track-shadow: inset 0 0 0 1px rgba(0,0,0,0.06);
+  --glow: transparent;
+  --glow-wash: transparent;
 
   --surface-hi: inset 0 1px 0 #ffffff;
   --surface-grad: none;
@@ -507,23 +507,22 @@ html[data-theme="halo-light"]:not([data-private-window="true"]):not([data-privat
 /* Where you are: a raised plate. In the sidebar and Settings its leading edge
    is lit, and the light bleeds into the plate. */
 html[data-theme^="halo"][data-theme] .tab-button.active.active,
-html[data-theme^="halo"][data-theme] .nav-item.active,
-html[data-theme^="halo"][data-theme] .sb-ws.active {
+html[data-theme^="halo"][data-theme] .nav-item.active {
   background: var(--plate); color: var(--text);
-  box-shadow: inset 0 0 0 1px var(--plate-edge), var(--plate-hi), var(--plate-shadow);
+  box-shadow: inset 0 0 0 1px var(--plate-edge), var(--plate-hi), var(--shadow-lift);
+}
+/* The current space is context, not a selection: a quiet fill, so the
+   sidebar shows one raised thing (the tab you are on). */
+html[data-theme^="halo"][data-theme] .sb-ws.active {
+  background: var(--active-bg); color: var(--text); box-shadow: none;
 }
 html[data-theme^="halo"][data-theme][data-tabbar="side"]:not([data-rail="on"]) .tab-button.active.active,
 html[data-theme^="halo"][data-theme] .nav-item.active {
   position: relative;
   background: radial-gradient(90px 170% at 0 50%, var(--glow-wash), transparent 72%), var(--plate);
 }
-html[data-theme^="halo"][data-theme][data-tabbar="side"]:not([data-rail="on"]) .tab-button.active:not(.split-target)::after,
-html[data-theme^="halo"][data-theme] .nav-item.active::after {
-  content: ''; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px;
-  border-radius: 0 3px 3px 0; background: var(--accent);
-  box-shadow: 0 0 10px 1px var(--glow), 0 0 2px var(--accent);
-  pointer-events: none;
-}
+/* No edge bar: the plate already says "here", and a lit stub on the row
+   read as a sticker (and put the accent on screen at all times). */
 /* Tabs on top: one recessed pill track holds the tabs. A resting tab is
    only its dimmed title; hover lifts a soft pill out of the track; the active
    tab is a raised plate lit from its bottom edge by the same
@@ -624,10 +623,10 @@ html[data-theme^="halo"][data-theme] :is(.seg button.on, .pa-btn.on) {
   box-shadow: inset 0 0 0 1px var(--plate-edge), var(--plate-hi), 0 1px 2px rgba(0,0,0,0.35);
 }
 
-/* Section labels: quiet tracked capitals. */
+/* Section labels: small sentence-case text, one step quieter than a row.
+   Tracked capitals read as a template; the label only has to name the group. */
 html[data-theme^="halo"][data-theme] :is(.ntp-h, .group-label, .surface-label) {
-  text-transform: uppercase; letter-spacing: var(--tracking-label);
-  font-size: var(--fs-micro); font-weight: 600; color: var(--text-3);
+  font-size: var(--fs-small); font-weight: 500; color: var(--text-3);
 }
 
 /* Buttons are plates; the primary is the halo itself. A press gives a
@@ -636,12 +635,18 @@ html[data-theme^="halo"][data-theme] .btn:not(.btn-primary):not(.btn-ghost) {
   background: var(--plate);
   box-shadow: inset 0 0 0 1px var(--plate-edge), var(--plate-hi), var(--shadow-lift);
 }
+/* The plate's edge outranked the shared focus ring: a keyboard-focused plain
+   or primary button showed no ring at all. */
+html[data-theme^="halo"][data-theme] .btn:not(.btn-primary):not(.btn-ghost):focus-visible,
+html[data-theme^="halo"][data-theme] .btn-primary:focus-visible {
+  box-shadow: var(--focus-ring);
+}
 html[data-theme^="halo"][data-theme] .btn:not(.btn-primary):not(.btn-ghost):not(:disabled):hover {
   background: linear-gradient(0deg, var(--hover), var(--hover)), var(--plate);
 }
 html[data-theme^="halo"][data-theme] .btn-primary {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 86%, #fff), var(--accent));
-  box-shadow: inset 0 1px 0 rgba(255,255,255,0.28), 0 0 0 1px color-mix(in srgb, var(--accent) 70%, #000), 0 6px 16px -6px var(--glow);
+  background: var(--accent);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.16);
 }
 html[data-theme^="halo"][data-theme] .btn-primary:hover { filter: brightness(1.05); }
 html[data-theme^="halo"][data-theme] :is(.btn, .btn-primary):focus-visible { box-shadow: var(--focus-ring); }
@@ -657,5 +662,8 @@ html[data-theme^="halo"][data-theme] .omni-chip {
 html[data-theme^="halo"][data-theme] .ntp-omni:focus-within,
 html[data-theme^="halo"][data-theme] .omnibox:has(#searchBar:focus) {
   background: var(--track); background-image: none;
-  box-shadow: var(--track-shadow), 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent), 0 0 18px -6px var(--glow);
+  box-shadow: var(--track-shadow), 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+html[data-theme^="halo"][data-theme] .ntp-omni:focus-within:has(#q:placeholder-shown) {
+  box-shadow: var(--track-shadow);
 }

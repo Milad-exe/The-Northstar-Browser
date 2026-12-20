@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
 const { encrypt, decrypt, isEncrypted } = require('./encryption');
+const { atomicWriteFileSync, atomicWriteFile, cleanStaleTemps } = require('./atomic-write');
 const DEFAULTS = {
     // The `data-theme` id of the mode shown ('halo' | 'halo-light'): preloads
     // read it before first paint. Kept in step by features/theme-runtime.js;
@@ -34,6 +35,16 @@ const DEFAULTS = {
     // means automatic — the OS locale plus English.
     spellcheck: { enabled: true, languages: [] },
     tabSleepMinutes: 30,
+    // Auto-archive: close tabs unused for this many hours onto the shelf
+    // (features/tabs/archive.js). 0 = off; 12, 24 or 168 otherwise.
+    tabArchiveHours: 0,
+    // "Always mute this site" (features/site-mute.js): hosts, without www.
+    mutedSites: [],
+    // Your own keys (Settings › Shortcuts; features/commands.js setOverrides):
+    // { commandId: [accelerator, …] }, an empty list = no key.
+    customShortcuts: {},
+    // Sites installed as apps (features/site-apps.js): [{ id, url, name, profile, bounds }].
+    siteApps: [],
     // "Use graphics acceleration when available". Applied at launch from a
     // plain mirror file (features/gpu-pref.js); changes need a relaunch.
     hardwareAcceleration: true,
@@ -102,13 +113,26 @@ class Persistence {
     _pendingState; // tab state waiting for the debounced save
     _savingState;
     _quitHooked;
+    _settingsWriteQueued; // a settings write is scheduled for the next turn
     constructor() {
         const userDir = app.getPath('userData');
         this.dir = path.join(userDir, 'northstar');
         this.statePath = path.join(this.dir, 'tabs-state.json');
         this.settingsPath = path.join(this.dir, 'settings.json');
         this.ensureDir();
+        cleanStaleTemps(this.dir);
+        cleanStaleTemps(userDir); // bookmarks and history live one level up
         this.settings = this.loadSettings();
+        this._hookSettingsFlushOnQuit();
+    }
+    /* A settings write scheduled for the next turn must not die with the
+       process. 'before-quit' covers the normal quit; 'will-quit' covers the
+       windows that close (and save their bounds) after it. */
+    _hookSettingsFlushOnQuit() {
+        for (const event of ['before-quit', 'will-quit']) {
+            try { app.on(event, () => this.flushSettingsSync()); }
+            catch (e) { log.warn('persistence', `could not hook the settings flush on ${event}`, e); }
+        }
     }
     ensureDir() {
         try {
@@ -126,7 +150,47 @@ class Persistence {
         return raw;
     }
     writeEncrypted(filePath, data) {
-        fs.writeFileSync(filePath, encrypt(JSON.stringify(data, null, 2)));
+        atomicWriteFileSync(filePath, encrypt(JSON.stringify(data, null, 2)));
+    }
+    /**
+     * Read and parse one state file. Returns `{ obj }` on success, `{ locked }`
+     * when the content is encrypted but can't be decrypted yet (the OS secure
+     * store isn't up: retry later, never overwrite), or `{ corrupt }` when the
+     * file is empty or doesn't parse (a crash cut it short: nothing to protect,
+     * so the backup or defaults take its place and saving resumes).
+     */
+    _readJson(filePath) {
+        const raw = fs.readFileSync(filePath, 'utf-8');
+        let plaintext = raw;
+        if (isEncrypted(raw)) {
+            try { plaintext = decrypt(raw); }
+            catch (e) { return { locked: e }; }
+        }
+        try {
+            const obj = JSON.parse(plaintext);
+            if (obj && typeof obj === 'object')
+                return { obj };
+            return { corrupt: new Error('not a JSON object') };
+        }
+        catch (e) { return { corrupt: e }; }
+    }
+    /** A file that read as corrupt: its backup, if that one is whole. */
+    _readBackup(filePath) {
+        try {
+            if (!fs.existsSync(filePath + '.bak'))
+                return null;
+            const r = this._readJson(filePath + '.bak');
+            return r.obj || null;
+        }
+        catch (e) {
+            log.debug('persistence', 'backup unreadable', e);
+            return null;
+        }
+    }
+    /** Keep a corrupt file beside the profile for inspection, out of the way. */
+    _setAside(filePath) {
+        try { fs.renameSync(filePath, `${filePath}.corrupt-${Date.now()}`); }
+        catch (e) { log.debug('persistence', 'could not set aside corrupt file', e); }
     }
     // ── Settings ──────────────────────────────────────────────────────────────
     /**
@@ -144,9 +208,25 @@ class Persistence {
         this._loadFailed = false;
         try {
             if (fs.existsSync(this.settingsPath)) {
-                const plaintext = this.readEncrypted(this.settingsPath);
-                const obj = JSON.parse(plaintext);
-                return { ...DEFAULTS, ...obj };
+                const r = this._readJson(this.settingsPath);
+                if (r.obj)
+                    return { ...DEFAULTS, ...r.obj };
+                if (r.corrupt) {
+                    // Empty or cut short (a crash mid-write): there is nothing
+                    // to protect, so DON'T latch into "never write" — that kept
+                    // every later change from being saved. Take the backup if
+                    // it is whole, else defaults, and go on saving.
+                    const bak = this._readBackup(this.settingsPath);
+                    log.warn('persistence', bak ? 'settings file was damaged — restored the backup copy' : 'settings file was damaged and had no backup — starting from defaults', r.corrupt);
+                    this._setAside(this.settingsPath);
+                    if (bak) {
+                        this.settings = { ...DEFAULTS, ...bak };
+                        this._settingsWriteQueued = true;
+                        setImmediate(() => this.flushSettingsSync());
+                    }
+                    return { ...DEFAULTS, ...(bak || {}) };
+                }
+                throw r.locked;
             }
         }
         catch (e) {
@@ -174,8 +254,15 @@ class Persistence {
             return true;
         try {
             if (fs.existsSync(this.settingsPath)) {
-                const obj = JSON.parse(this.readEncrypted(this.settingsPath));
-                this.settings = { ...DEFAULTS, ...obj };
+                const r = this._readJson(this.settingsPath);
+                if (r.locked)
+                    throw r.locked;
+                // Damaged rather than locked: keep what is in memory and
+                // let the next save replace it.
+                if (r.obj)
+                    this.settings = { ...DEFAULTS, ...r.obj };
+                else
+                    this._setAside(this.settingsPath);
                 this._loadFailed = false;
                 return true;
             }
@@ -188,7 +275,23 @@ class Persistence {
             return false;
         }
     }
+    /**
+     * Schedule one settings write for the next turn of the event loop. Every
+     * set() made before it fires rides along, so a burst (window bounds + window
+     * state, several zoom steps in one handler) costs one encrypted write, not
+     * one per key. flushSettingsSync() writes it now (quit, session flush).
+     */
     save() {
+        if (this._settingsWriteQueued)
+            return;
+        this._settingsWriteQueued = true;
+        setImmediate(() => this.flushSettingsSync());
+    }
+    /** Write pending settings synchronously (so the file is never half-written). */
+    flushSettingsSync() {
+        if (!this._settingsWriteQueued)
+            return;
+        this._settingsWriteQueued = false;
         // Never overwrite a settings file we could not read: that is exactly how a
         // transient decrypt failure at startup turned into permanent data loss
         // (defaults written over the real settings). Skip until the reload works.
@@ -232,31 +335,43 @@ class Persistence {
         try {
             if (!fs.existsSync(this.statePath))
                 return null;
-            const plaintext = this.readEncrypted(this.statePath);
-            const obj = JSON.parse(plaintext);
+            const obj = this._readStateObj();
             if (obj && Array.isArray(obj.windows) && obj.windows.length)
                 return obj.windows[0];
             if (!obj || !Array.isArray(obj.tabs))
                 return null;
             return obj;
         }
-        catch {
+        catch (e) {
+            log.warn('persistence', 'session could not be read', e);
             return null;
         }
+    }
+    /** The session file, or its backup when it was cut short. */
+    _readStateObj() {
+        const r = this._readJson(this.statePath);
+        if (r.obj)
+            return r.obj;
+        if (r.locked)
+            throw r.locked;
+        const bak = this._readBackup(this.statePath);
+        log.warn('persistence', bak ? 'session file was damaged — restored the backup copy' : 'session file was damaged and had no backup', r.corrupt);
+        return bak;
     }
     /** Every saved window, newest layout first. Empty array when there is none. */
     loadAllWindowStates() {
         try {
             if (!fs.existsSync(this.statePath))
                 return [];
-            const obj = JSON.parse(this.readEncrypted(this.statePath));
+            const obj = this._readStateObj();
             if (obj && Array.isArray(obj.windows))
                 return obj.windows.filter(w => w && Array.isArray(w.tabs) && w.tabs.length);
             if (obj && Array.isArray(obj.tabs) && obj.tabs.length)
                 return [obj];
             return [];
         }
-        catch {
+        catch (e) {
+            log.warn('persistence', 'session could not be read', e);
             return [];
         }
     }
@@ -324,7 +439,8 @@ class Persistence {
                 const s = this._pendingState;
                 this._pendingState = null;
                 try {
-                    await fs.promises.writeFile(this.statePath, encrypt(JSON.stringify(s)));
+                    const gen = this._stateGen = (this._stateGen || 0) + 1;
+                    await atomicWriteFile(this.statePath, encrypt(JSON.stringify(s)), { stillWanted: () => gen === this._stateGen });
                 }
                 catch (e) { log.error('persistence', 'session state could not be written', e); }
             }
@@ -332,12 +448,16 @@ class Persistence {
         })();
     }
     flushStateSync() {
+        // The quit and last-window paths call this; pending settings (the
+        // window bounds saved on close) must land with the session.
+        this.flushSettingsSync();
         if (!this._pendingState)
             return;
         const s = this._pendingState;
         this._pendingState = null;
+        this._stateGen = (this._stateGen || 0) + 1; // an async write in flight is now stale
         try {
-            fs.writeFileSync(this.statePath, encrypt(JSON.stringify(s)));
+            atomicWriteFileSync(this.statePath, encrypt(JSON.stringify(s)));
         }
         catch (e) { log.error('persistence', 'session state could not be flushed on quit', e); }
     }

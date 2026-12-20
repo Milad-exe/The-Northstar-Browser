@@ -1,10 +1,9 @@
-const { WebContentsView, ipcMain } = require('electron');
-const { resolveAppFile } = require('../app-paths');
+const { ipcMain } = require('electron');
 const { CARD_TOP, SHELL_PAD, W_MD } = require('./overlay-bounds');
 const FIND_W = W_MD;
 const FIND_H = 64; // one row: renderer/FindDialog/styles.css .find-bar + its padding
-const path = require('path');
 const log = require('./log');
+const { createOverlayView } = require('./overlay-view');
 class FindDialogManager {
     dialogs; // parentWindow webContents id → dialog
     static instance;
@@ -134,21 +133,21 @@ class FindDialog {
             this.view.webContents.focus();
             return;
         }
-        const view = new WebContentsView({
-            webPreferences: {
-                nodeIntegration: false,
-                contextIsolation: true,
-                preload: path.join(__dirname, '../preload/find-preload.js')
-            }
+        const view = createOverlayView(this.parentWindow, {
+            preload: 'find-preload.js',
+            page: 'renderer/FindDialog/index.html',
+            logTag: 'find-dialog',
         });
-        view.setBackgroundColor('#00000000');
         this.view = view;
-        this.parentWindow.contentView.addChildView(view);
         this.layout();
-        view.webContents.loadFile(resolveAppFile('renderer/FindDialog/index.html'));
         view.webContents.once('did-finish-load', () => {
-            if (this.view === view)
-                view.webContents.focus();
+            if (this.view !== view)
+                return;
+            view.webContents.focus();
+            // Reopens with the last search (this window only, memory only —
+            // nothing about it is kept once the window closes).
+            if (this.lastTerm)
+                view.webContents.send('find-prefill', this.lastTerm);
         });
         view.webContents.on('before-input-event', (event, input) => {
             if (input.key === 'Escape' && input.type === 'keyDown') {
@@ -184,6 +183,8 @@ class FindDialog {
         if (this.isDestroyed)
             return;
         this.currentSearchTerm = searchTerm;
+        if (searchTerm)
+            this.lastTerm = searchTerm;
         if (this.activeTab && searchTerm && !this.activeTab.webContents.isDestroyed()) {
             // Electron's findNext means 'begin a NEW find session' — true for the first
             // request of a term, false for the follow-ups. It was the other way

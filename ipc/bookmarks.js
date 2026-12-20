@@ -6,9 +6,10 @@
  */
 const log = require('../features/log');
 const overlayMenu = require('../features/overlay-menu');
-const path = require('path');
 const { resolveAppFile } = require('../app-paths');
-const { WebContentsView, Menu } = require('electron');
+const { Menu } = require('electron');
+const { createOverlayView } = require('../features/overlay-view');
+const popupDismiss = require('../features/popup-dismiss');
 const { broadcastBookmarksChanged, closeBookmarkPrompt } = require('./utils');
 const { sanitizeUrl } = require('../features/url-security');
 // Bookmark-prompt popup dimensions
@@ -145,17 +146,13 @@ function register(ipcMain, { wm, webContents }) {
             return false;
         try {
             if (!wd.bookmarkPrompt) {
-                wd.bookmarkPrompt = new WebContentsView({
-                    webPreferences: {
-                        preload: path.join(__dirname, '../preload/bookmark-prompt-preload.js'),
-                        contextIsolation: true,
-                        nodeIntegration: false,
-                    },
+                // Its page loads on every open, below.
+                wd.bookmarkPrompt = createOverlayView(wd.window, {
+                    preload: 'bookmark-prompt-preload.js',
+                    radius: PANEL_RADIUS,
+                    logTag: 'bookmarks',
                 });
-                wd.bookmarkPrompt.setBackgroundColor('#00000000');
-                try { wd.bookmarkPrompt.setBorderRadius(PANEL_RADIUS); } catch (e) { log.debug('bookmarks', 'bookmark-prompt-open', e); }
-                wd.window.contentView.addChildView(wd.bookmarkPrompt);
-                require('./popup-dismiss').arm(wd); // watch for a press outside it
+                popupDismiss.arm(wd); // watch for a press outside it
             }
             wd.bookmarkPrompt.setBounds(panelBounds(wd.window, {
                 anchor: { right: Math.floor(bounds.right), bottom: Math.floor(bounds.bottom) },

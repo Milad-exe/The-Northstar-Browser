@@ -12,9 +12,8 @@
  */
 const log = require('./log');
 const { PANEL_RADIUS } = require('./overlay-bounds');
-const path = require('path');
-const { resolveAppFile } = require('../app-paths');
-const { WebContentsView, webContents } = require('electron');
+const { webContents } = require('electron');
+const { createOverlayView } = require('./overlay-view');
 // One full-width bar, floating over the page. The margin is the shell's own
 // gutter doubled (--sp-6), not a number of its own.
 const BAR_MAXW = 760, BAR_H = 84, MARGIN = 16;
@@ -157,35 +156,24 @@ function show(wd, tabIndex) {
         }
         catch (e) { log.debug('mini-player', 'give focus back', e); }
     };
-    const view = new WebContentsView({
-        webPreferences: {
-            preload: path.join(__dirname, '../preload/miniplayer-preload.js'),
-            contextIsolation: true,
-            nodeIntegration: false,
-        },
+    const view = createOverlayView(wd.window, {
+        preload: 'miniplayer-preload.js',
+        page: 'renderer/MiniPlayer/index.html',
+        radius: PANEL_RADIUS,
+        logTag: 'mini-player',
     });
-    view.setBackgroundColor('#00000000');
-    try { view.setBorderRadius(PANEL_RADIUS); } catch (e) { log.debug('mini-player', 'if', e); }
-    wd.window.contentView.addChildView(view);
-    view.webContents.loadFile(resolveAppFile('renderer/MiniPlayer/index.html'));
     view.setBounds(panelBounds(wd));
     wd.miniPlayer = view;
+    wd.miniPlayerSent = null;
     const onResize = () => { try {
         view.setBounds(panelBounds(wd));
     }
     catch (e) { log.debug('mini-player', 'onResize', e); } };
     wd.window.on('resize', onResize);
     // The page card also moves without a window resize (sidebar, compact,
-    // focus mode): follow it on the poll.
-    const poll = setInterval(() => {
-        try {
-            const want = panelBounds(wd), now = view.getBounds();
-            if (want.x !== now.x || want.y !== now.y || want.width !== now.width)
-                view.setBounds(want);
-        }
-        catch (e) { log.debug('mini-player', 'follow page card', e); }
-        pushState(wd);
-    }, 1000);
+    // focus mode); the tab manager calls relayout() when it does. The poll
+    // only reads the playback state: the progress bar needs it each second.
+    const poll = setInterval(() => pushState(wd), 1000);
     wd.miniPlayerCleanup = () => {
         try {
             wd.window.removeListener('resize', onResize);
@@ -193,7 +181,11 @@ function show(wd, tabIndex) {
         catch (e) { log.debug('mini-player', 'onResize', e); }
         clearInterval(poll);
     };
-    view.webContents.once('did-finish-load', () => { pushState(wd); giveBack(true); });
+    view.webContents.once('did-finish-load', () => {
+        wd.miniPlayerSent = null; // anything sent before the page listened was lost
+        pushState(wd);
+        giveBack(true);
+    });
     view.webContents.on('focus', () => setImmediate(() => giveBack(false)));
 }
 function hide(wd) {
@@ -214,6 +206,23 @@ function hide(wd) {
     catch (e) { log.debug('mini-player', 'hide', e); }
     wd.miniPlayer = null;
     wd.miniPlayerTab = null;
+    wd.miniPlayerSent = null;
+}
+/**
+ * Keep the panel on the page card. The tab manager calls this whenever it
+ * lays the page views out again (sidebar, compact, focus mode, side panel);
+ * a window resize is covered by the panel's own listener.
+ */
+function relayout(wd) {
+    const view = wd?.miniPlayer;
+    if (!view)
+        return;
+    try {
+        const want = panelBounds(wd), now = view.getBounds();
+        if (want.x !== now.x || want.y !== now.y || want.width !== now.width)
+            view.setBounds(want);
+    }
+    catch (e) { log.debug('mini-player', 'follow page card', e); }
 }
 // Show only for playback the user can actually hear (or has deliberately tab-
 // muted). Muted autoplay — ads, hero banners, preview thumbnails — fires
@@ -269,10 +278,18 @@ async function pushState(wd) {
         s = { title, artist: '', cur: 0, dur: 0, paused: !tab.hasPlayingMedia };
     }
     s.muted = !!tab.webContents.audioMuted;
+    // The panel was hidden (or rebuilt) while the page script ran.
+    if (!wd.miniPlayer)
+        return;
+    // Only a change is worth a message: a paused bar reads the same each poll.
+    const key = JSON.stringify(s);
+    if (key === wd.miniPlayerSent)
+        return;
     try {
         wd.miniPlayer.webContents.send('mp-state', s);
+        wd.miniPlayerSent = key;
     }
-    catch (e) { log.debug('mini-player', 'if', e); }
+    catch (e) { log.debug('mini-player', 'send state', e); }
 }
 // ── Hooks called by the tab manager ───────────────────────────────────────────
 function onMediaState(wd, index, playing) {
@@ -373,4 +390,4 @@ async function action(wd, act, value) {
     }
 }
 
-module.exports = { onMediaState, onTabSwitch, onTabClosed, action, hide, pushState };
+module.exports = { onMediaState, onTabSwitch, onTabClosed, action, hide, pushState, relayout };

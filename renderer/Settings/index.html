@@ -45,6 +45,10 @@
           <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M220.27,158.54a8,8,0,0,0-7.7-.46,20,20,0,1,1,0-36.16A8,8,0,0,0,224,114.69V72a16,16,0,0,0-16-16H171.78a35.36,35.36,0,0,0,.22-4,36.11,36.11,0,0,0-11.36-26.24,36,36,0,0,0-60.55,23.62,36.56,36.56,0,0,0,.14,6.62H64A16,16,0,0,0,48,72v32.22a35.36,35.36,0,0,0-4-.22,36.12,36.12,0,0,0-26.24,11.36,35.7,35.7,0,0,0-9.69,27,36.08,36.08,0,0,0,33.31,33.6,35.68,35.68,0,0,0,6.62-.14V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V165.31A8,8,0,0,0,220.27,158.54ZM208,208H64V165.31a8,8,0,0,0-11.43-7.23,20,20,0,1,1,0-36.16A8,8,0,0,0,64,114.69V72h46.69a8,8,0,0,0,7.23-11.43,20,20,0,1,1,36.16,0A8,8,0,0,0,161.31,72H208v32.23a35.68,35.68,0,0,0-6.62-.14A36,36,0,0,0,204,176a35.36,35.36,0,0,0,4-.22Z"/></svg>
           Extensions
         </li>
+        <li class="nav-item" data-section="shortcuts" title="Shortcuts">
+          <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M224,48H32A16,16,0,0,0,16,64V192a16,16,0,0,0,16,16H224a16,16,0,0,0,16-16V64A16,16,0,0,0,224,48Zm0,144H32V64H224V192Zm-16-64a8,8,0,0,1-8,8H56a8,8,0,0,1,0-16H200A8,8,0,0,1,208,128Zm0-32a8,8,0,0,1-8,8H56a8,8,0,0,1,0-16H200A8,8,0,0,1,208,96ZM72,160a8,8,0,0,1-8,8H56a8,8,0,0,1,0-16h8A8,8,0,0,1,72,160Zm96,0a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,160Zm40,0a8,8,0,0,1-8,8h-8a8,8,0,0,1,0-16h8A8,8,0,0,1,208,160Z"/></svg>
+          Shortcuts
+        </li>
         <li class="nav-item" data-section="data" title="Data">
           <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M128,24C74.17,24,32,48.6,32,80v96c0,31.4,42.17,56,96,56s96-24.6,96-56V80C224,48.6,181.83,24,128,24Zm80,104c0,9.62-7.88,19.43-21.61,26.92C170.93,163.35,150.19,168,128,168s-42.93-4.65-58.39-13.08C55.88,147.43,48,137.62,48,128V111.36c17.06,15,46.23,24.64,80,24.64s62.94-9.68,80-24.64ZM69.61,53.08C85.07,44.65,105.81,40,128,40s42.93,4.65,58.39,13.08C200.12,60.57,208,70.38,208,80s-7.88,19.43-21.61,26.92C170.93,115.35,150.19,120,128,120s-42.93-4.65-58.39-13.08C55.88,99.43,48,89.62,48,80S55.88,60.57,69.61,53.08ZM186.39,202.92C170.93,211.35,150.19,216,128,216s-42.93-4.65-58.39-13.08C55.88,195.43,48,185.62,48,176V159.36c17.06,15,46.23,24.64,80,24.64s62.94-9.68,80-24.64V176C208,185.62,200.12,195.43,186.39,202.92Z"/></svg>
           Data
@@ -126,6 +130,18 @@
               <input type="number" id="tabsleep-mins" min="5" max="480" step="5" aria-label="Sleep tabs after, in minutes">
               <span class="unit">min</span>
             </div>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div class="row-label" data-i18n="settings.archive">Archive unused tabs</div>
+              <div class="row-desc" data-i18n="settings.archiveDesc">Closes tabs you haven't looked at for a while. Find them again in tab search (Ctrl+Shift+A). Pinned tabs, Essentials, private tabs and tabs playing audio are never archived.</div>
+            </div>
+            <select id="archive-hours" aria-label="Archive unused tabs" data-i18n-label="settings.archive">
+              <option value="0" data-i18n="settings.archiveOff">Never</option>
+              <option value="12" data-i18n="settings.archive12">After 12 hours</option>
+              <option value="24" data-i18n="settings.archive24">After a day</option>
+              <option value="168" data-i18n="settings.archive168">After a week</option>
+            </select>
           </div>
           <div class="toggle-row">
             <div>
@@ -697,6 +713,16 @@
           </div>
           <div class="card-desc warn" id="key-protection">Checking how saved passwords are protected…</div>
         </div>
+      </section>
+
+      <section id="section-shortcuts" class="section">
+        <h2>Shortcuts</h2>
+        <div class="sc-head">
+          <input id="sc-search" class="text-input" type="search" placeholder="Search shortcuts" aria-label="Search shortcuts" autocomplete="off" spellcheck="false">
+          <button class="btn btn-ghost" id="sc-reset-all" type="button">Reset all</button>
+        </div>
+        <p class="row-desc sc-help">Click a key to change it, then press the new keys. Esc cancels; Backspace removes the key. Letters and numbers need Ctrl or Alt, so typing stays typing.</p>
+        <div id="sc-list" class="sc-list"></div>
       </section>
 
       <section id="section-about" class="section">

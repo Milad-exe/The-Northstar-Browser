@@ -98,6 +98,9 @@
         }
         function render(items) {
             listEl.innerHTML = '';
+            // Clear removes finished rows only: with none, it does nothing,
+            // so it says so (and leaves the Tab order).
+            clearBtn.disabled = !items.some(i => i.state !== 'progressing');
             if (!items.length) {
                 const empty = document.createElement('div');
                 empty.className = 'surface-empty';
@@ -115,7 +118,16 @@
                 const row = document.createElement('div');
                 row.className = 'surface-row dl-item' + (item.state === 'completed' ? ' completed' : '');
                 row.setAttribute('role', 'listitem');
-                row.title = item.url || '';
+                // (No OS tooltip with the source URL — UI rule 5.) A finished
+                // file can be dragged out, into a folder or another app, as in
+                // Chrome; main starts the OS drag with the file itself.
+                if (item.state === 'completed' && !item.dangerous) {
+                    row.draggable = true;
+                    row.addEventListener('dragstart', (e) => {
+                        e.preventDefault();
+                        window.overlayDownloads.dragOut?.(item.id);
+                    });
+                }
                 const icon = document.createElement('span');
                 icon.className = 'dl-icon';
                 icon.innerHTML = iconForFilename(item.filename);

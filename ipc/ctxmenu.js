@@ -11,9 +11,8 @@
  * path of indices that was picked; it owns the actual callbacks.
  */
 const log = require('../features/log');
-const path = require('path');
-const { resolveAppFile } = require('../app-paths');
-const { WebContentsView } = require('electron');
+const { createOverlayView } = require('../features/overlay-view');
+const popupDismiss = require('../features/popup-dismiss');
 
 async function ensureMenu(wd) {
     if (wd.ctxMenu) {
@@ -21,35 +20,26 @@ async function ensureMenu(wd) {
             await wd.ctxMenuReady;
         return wd.ctxMenu;
     }
-    const view = new WebContentsView({
-        webPreferences: {
-            preload: path.join(__dirname, '../preload/ctxmenu-preload.js'),
-            contextIsolation: true,
-            nodeIntegration: false,
-            transparent: true,
-        },
-    });
-    view.setBackgroundColor('#00000000');
-    view.setVisible(false);
     // Size it BEFORE the page loads. The first right-click of a session is what
     // creates this view, and the page asks for its data while loading — with a
     // 0x0 viewport, every "keep it on screen" clamp in place() collapsed to the
     // 6px margin and the first menu opened in the window's top-left corner
     // instead of under the cursor.
+    let bounds;
     try {
         const b0 = wd.window.getContentBounds();
-        view.setBounds({ x: 0, y: 0, width: b0.width, height: b0.height });
+        bounds = { x: 0, y: 0, width: b0.width, height: b0.height };
     }
     catch (e) { log.debug('ctxmenu', 'ensureMenu bounds', e); }
+    const view = createOverlayView(wd.window, {
+        preload: 'ctxmenu-preload.js',
+        page: 'renderer/CtxMenu/index.html',
+        hidden: true,
+        bounds,
+        webPreferences: { transparent: true },
+        logTag: 'ctxmenu',
+    });
     wd.ctxMenu = view;
-    wd.window.contentView.addChildView(view);
-    // Route app shortcuts through the window's handler while the menu holds
-    // keyboard focus — so ⌘T/⌘W/… still fire (and dismiss the menu, see
-    // Shortcuts.handleInput) instead of doing nothing because the overlay ate
-    // the keystroke. Without this, opening the context menu made every shortcut
-    // dead until it was dismissed by hand.
-    try { wd.shortcuts?.registerWebContents(view.webContents); }
-    catch (e) { log.debug('ctxmenu', 'registerWebContents', e); }
     // Close the menu when its WINDOW goes inactive — an app switch, or a system
     // notification (macOS "Software Update", …) stealing focus. The menu is a
     // separate overlay view that cannot take first-mouse while its window is not
@@ -65,7 +55,6 @@ async function ensureMenu(wd) {
                 hideMenu(wd);
         });
     }
-    view.webContents.loadFile(resolveAppFile('renderer/CtxMenu/index.html'));
     wd.ctxMenuReady = new Promise(res => view.webContents.once('did-finish-load', () => res()));
     await wd.ctxMenuReady;
     return view;
@@ -87,26 +76,21 @@ async function ensureSub(wd, level) {
         await wd.ctxSubReady[i];
         return wd.ctxSubs[i];
     }
-    const view = new WebContentsView({
-        webPreferences: {
-            preload: path.join(__dirname, '../preload/ctxmenu-preload.js'),
-            contextIsolation: true,
-            nodeIntegration: false,
-            transparent: true,
-            // Laid out while hidden (the card is measured before it shows).
-            backgroundThrottling: false,
-        },
+    const view = createOverlayView(wd.window, {
+        preload: 'ctxmenu-preload.js',
+        page: 'renderer/CtxMenu/index.html',
+        loadOptions: { hash: 'sub' + level },
+        hidden: true,
+        // Laid out while hidden (the card is measured before it shows).
+        webPreferences: { transparent: true, backgroundThrottling: false },
+        logTag: 'ctxmenu',
     });
-    view.setBackgroundColor('#00000000');
-    view.setVisible(false);
     wd.ctxSubs[i] = view;
-    wd.window.contentView.addChildView(view);
     // A press in a submenu focuses its view; the menu keeps the keyboard.
     view.webContents.on('focus', () => {
         try { if (wd.ctxMenuOpen) wd.ctxMenu?.webContents.focus(); }
         catch (e) { log.debug('ctxmenu', 'refocus menu', e); }
     });
-    view.webContents.loadFile(resolveAppFile('renderer/CtxMenu/index.html'), { hash: 'sub' + level });
     wd.ctxSubReady[i] = new Promise(res => view.webContents.once('did-finish-load', () => res()));
     await wd.ctxSubReady[i];
     return view;
@@ -180,7 +164,7 @@ function register(ipcMain, { wm }) {
             catch (e) { log.debug('ctxmenu', 'ctxmenu:open', e); }
             view.setVisible(true);
             wd.ctxMenuOpen = true;
-            require('./popup-dismiss').arm(wd); // watch for a press outside it
+            popupDismiss.arm(wd); // watch for a press outside it
             wd.ctxMenuShownAt = Date.now();
             // Tell the chrome to drop its window-drag regions while the menu is up.
             // On Windows a drag region is hit-tested by the OS as the title-bar
@@ -210,7 +194,7 @@ function register(ipcMain, { wm }) {
        Returns null when nothing is pending, so a reload of an idle view draws
        nothing rather than re-opening the last menu. */
     ipcMain.handle('ctxmenu:ready', (_e) => {
-        for (const wd of wm.getAllWindows()) {
+        for (const wd of [...wm.getAllWindows(), ...(wm.satellites || [])]) {
             if (wd.ctxMenu?.webContents === _e.sender)
                 return wd.ctxMenuPending || null;
             const level = subLevelOf(wd, _e.sender);

@@ -51,18 +51,27 @@ function evalIn(target, expression) {
 async function main() {
     const app = spawn('npx', ['electron', '.', `--remote-debugging-port=${PORT}`, '--remote-allow-origins=*', '--enable-logging'],
         { cwd: ROOT, shell: process.platform === 'win32' });
+    // Judged line by line: stderr arrives in arbitrary chunks, and Chromium
+    // logs an extension's error as a multi-line block ("Extension Error:" then
+    // "Message: Uncaught …"), so a line is the extension's when it names a
+    // chrome-extension:// source or sits inside such a block.
+    let inExtensionBlock = false;
     app.stderr.on('data', (d) => {
-        const s = d.toString();
-        if (!/Uncaught/i.test(s))
-            return;
-        const line = s.trim().split('\n')[0];
-        // An error thrown INSIDE an installed extension is that extension's
-        // bug, not a sign the browser failed to boot — it is reported, but it
-        // does not fail the check the way an error in one of our own renderers
-        // does.
-        const fromExtension = /chrome-extension:\/\//.test(line)
-            || /extensions\/browser\/extensions_browser_client/.test(line);
-        (fromExtension ? extensionErrors : uncaught).push(line);
+        for (const raw of d.toString().split('\n')) {
+            const line = raw.trim();
+            if (!line)
+                continue;
+            if (/^\[\d+:\d+\//.test(line)) // a new log record starts
+                inExtensionBlock = /extensions[\\/]browser[\\/]extensions_browser_client/.test(line);
+            if (!/Uncaught/i.test(line))
+                continue;
+            // An error thrown INSIDE an installed extension is that extension's
+            // bug, not a sign the browser failed to boot — it is reported, but
+            // it does not fail the check the way an error in one of our own
+            // renderers does.
+            const fromExtension = inExtensionBlock || /chrome-extension:\/\//.test(line);
+            (fromExtension ? extensionErrors : uncaught).push(line);
+        }
     });
 
     stopApp = () => killTree(app);

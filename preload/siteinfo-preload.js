@@ -36,6 +36,7 @@ contextBridge.exposeInMainWorld('siteInfoApi', {
     setPermission: (name, value) => ipcRenderer.invoke('site-permission-set', name, value),
     setProtection: (off) => ipcRenderer.invoke('site-protection-set', off),
     clearData: () => ipcRenderer.invoke('site-clear-data'),
+    setStyle: (css) => ipcRenderer.invoke('site-style-set', css),
     resize: (height) => ipcRenderer.invoke('site-info-resize', height),
     close: () => ipcRenderer.invoke('close-site-info'),
 });

@@ -44,6 +44,8 @@ expose('northstarSettings', {
     openHistoryTab: () => ipcRenderer.invoke('open-history-tab'),
     openBookmarksTab: () => ipcRenderer.invoke('open-bookmarks-tab'),
     cachedFavicon: (host) => ipcRenderer.invoke('favicon-cached', host),
+    shortcutSheet: () => ipcRenderer.invoke('shortcuts-sheet'),
+    shortcutRecording: (on) => ipcRenderer.invoke('shortcuts-recording', !!on),
 });
 // Spell check (features/spellcheck.js): on/off, languages, custom dictionary.
 expose('northstarSpellcheck', {

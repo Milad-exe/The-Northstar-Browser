@@ -5,10 +5,10 @@
  * element (electron-chrome-extensions), not here.
  */
 const log = require('../features/log');
-const path = require('path');
-const { dialog, WebContentsView } = require('electron');
+const { dialog } = require('electron');
 const { signalEnter, playOutThenHide } = require('./../features/overlay-anim');
-const { resolveAppFile } = require('../app-paths');
+const { createOverlayView } = require('../features/overlay-view');
+const popupDismiss = require('../features/popup-dismiss');
 const extensions = require('../features/extensions');
 const WEB_STORE_URL = 'https://chromewebstore.google.com/';
 // ── Toolbar panel (puzzle icon) — same overlay pattern as the downloads panel ──
@@ -37,19 +37,14 @@ async function ensurePanel(wd) {
             await wd.extensionsPanelReady;
         return wd.extensionsPanel;
     }
-    const view = new WebContentsView({
-        webPreferences: {
-            preload: path.join(__dirname, '../preload/extensions-panel-preload.js'),
-            contextIsolation: true,
-            nodeIntegration: false,
-        },
+    const view = createOverlayView(wd.window, {
+        preload: 'extensions-panel-preload.js',
+        page: 'renderer/ExtensionsPanel/index.html',
+        radius: PANEL_RADIUS,
+        hidden: true,
+        logTag: 'extensions',
     });
-    view.setBackgroundColor('#00000000');
-    try { view.setBorderRadius(PANEL_RADIUS) } catch (e) { log.debug('extensions', 'if', e); }
-    view.setVisible(false);
     wd.extensionsPanel = view;
-    wd.window.contentView.addChildView(view);
-    view.webContents.loadFile(resolveAppFile('renderer/ExtensionsPanel/index.html'));
     wd.extensionsPanelReady = new Promise(res => view.webContents.once('did-finish-load', () => res()));
     await wd.extensionsPanelReady;
     return view;
@@ -59,9 +54,11 @@ function hidePanel(wd) {
         return false;
     wd.extensionsPanelOpen = false;
     // Fade the card out (P1-6), then hide the view and tell the chrome.
-    playOutThenHide(wd.extensionsPanel, () => {
+    const view = wd.extensionsPanel;
+    playOutThenHide(view, () => {
         try { wd.window.webContents.send('extensions-panel-closed'); }
         catch (e) { log.debug('extensions', 'hidePanel', e); }
+        require('./../features/focus-return').handBack(wd, view);
     });
     return true;
 }
@@ -881,7 +878,7 @@ function register(ipcMain, { wm }) {
             view.webContents.send('extensions-data', items);
             view.setVisible(true);
             wd.extensionsPanelOpen = true;
-            require('./popup-dismiss').arm(wd); // watch for a press outside it
+            popupDismiss.arm(wd); // watch for a press outside it
             wd.extensionsPanelAnchor = anchor; // for the self-measured resize
             signalEnter(view); // P1-6 fade-in
             return true;

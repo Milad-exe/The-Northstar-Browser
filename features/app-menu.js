@@ -25,6 +25,7 @@
  */
 const { Menu, app, webContents } = require('electron');
 const log = require('./log');
+const commands = require('./commands');
 
 let wmRef = null;
 const mac = process.platform === 'darwin';
@@ -64,11 +65,12 @@ const focusedWc = () => {
     return activeTabWc();
 };
 
-/* Display an accelerator without binding it (see the KEY RULE above). On macOS
-   the roles/tab items that legitimately register are built with plain
+/* Display a command's accelerator without binding it (see the KEY RULE above).
+   The text comes from the command table (features/commands.js). On macOS the
+   roles/tab items that legitimately register are built with plain
    `accelerator`; everything here is browser actions that before-input-event
    owns, so it is display-only on every platform. */
-const acc = (accelerator, extra = {}) => ({ accelerator, registerAccelerator: false, ...extra });
+const acc = (commandId) => ({ accelerator: commands.accelerator(commandId), registerAccelerator: false });
 
 function profilesSubmenu() {
     let list = [];
@@ -100,14 +102,14 @@ function template() {
     const fileMenu = {
         label: 'File',
         submenu: [
-            { label: 'New tab', ...acc('CmdOrCtrl+T'), click: newTab },
-            { label: 'New Window', ...acc('CmdOrCtrl+N'), click: () => { try { wmRef.createWindow(); } catch (e) { log.debug('app-menu', 'new win', e); } } },
-            { label: 'New Private Window', ...acc('CmdOrCtrl+Shift+N'), click: () => { try { wmRef.createWindow(800, 600, { private: true }); } catch (e) { log.debug('app-menu', 'new priv', e); } } },
+            { label: 'New tab', ...acc('newTab'), click: newTab },
+            { label: 'New Window', ...acc('newWindow'), click: () => { try { wmRef.createWindow(); } catch (e) { log.debug('app-menu', 'new win', e); } } },
+            { label: 'New Private Window', ...acc('newPrivateWindow'), click: () => { try { wmRef.createWindow(800, 600, { private: true }); } catch (e) { log.debug('app-menu', 'new priv', e); } } },
             { type: 'separator' },
-            { label: 'Reopen Closed Tab', ...acc('CmdOrCtrl+Shift+T'), click: () => { const wd = focusedWd(); try { wd?.shortcuts?.reopenClosedTab(); } catch (e) { log.debug('app-menu', 'reopen', e); } } },
-            { label: 'Close Tab', ...acc('CmdOrCtrl+W'), click: onTabs((wd, t) => t.removeTab(t.activeTabIndex)) },
+            { label: 'Reopen Closed Tab', ...acc('reopenClosedTab'), click: () => { const wd = focusedWd(); try { wd?.shortcuts?.reopenClosedTab(); } catch (e) { log.debug('app-menu', 'reopen', e); } } },
+            { label: 'Close Tab', ...acc('closeTab'), click: onTabs((wd, t) => { const i = t.activeTabIndex; t.askToClose(i, () => t.removeTab(i)); }) },
             { type: 'separator' },
-            { label: 'Print…', ...acc('CmdOrCtrl+P'), click: () => activeTabWc()?.print() },
+            { label: 'Print…', ...acc('print'), click: () => activeTabWc()?.print() },
             ...(mac ? [] : [{ type: 'separator' }, { label: 'Exit', click: () => app.quit() }]),
         ],
     };
@@ -120,53 +122,54 @@ function template() {
         : {
             label: 'Edit',
             submenu: [
-                { label: 'Undo', ...acc('CmdOrCtrl+Z'), click: () => focusedWc()?.undo() },
-                { label: 'Redo', ...acc('CmdOrCtrl+Y'), click: () => focusedWc()?.redo() },
+                { label: 'Undo', ...acc('undo'), click: () => focusedWc()?.undo() },
+                { label: 'Redo', ...acc('redo'), click: () => focusedWc()?.redo() },
                 { type: 'separator' },
-                { label: 'Cut', ...acc('CmdOrCtrl+X'), click: () => focusedWc()?.cut() },
-                { label: 'Copy', ...acc('CmdOrCtrl+C'), click: () => focusedWc()?.copy() },
-                { label: 'Paste', ...acc('CmdOrCtrl+V'), click: () => focusedWc()?.paste() },
-                { label: 'Select All', ...acc('CmdOrCtrl+A'), click: () => focusedWc()?.selectAll() },
+                { label: 'Cut', ...acc('cut'), click: () => focusedWc()?.cut() },
+                { label: 'Copy', ...acc('copy'), click: () => focusedWc()?.copy() },
+                { label: 'Paste', ...acc('paste'), click: () => focusedWc()?.paste() },
+                { label: 'Select All', ...acc('selectAll'), click: () => focusedWc()?.selectAll() },
                 { type: 'separator' },
-                { label: 'Find in Page…', ...acc('CmdOrCtrl+F'), click: onTabs((wd, t) => { const tab = t.tabMap.get(t.activeTabIndex); if (tab && t.findDialog) t.findDialog.show(tab); }) },
+                { label: 'Find in Page…', ...acc('find'), click: onTabs((wd, t) => { const tab = t.tabMap.get(t.activeTabIndex); if (tab && t.findDialog) t.findDialog.show(tab); }) },
             ],
         };
     const viewMenu = {
         label: 'View',
         submenu: [
-            { label: 'Reload', ...acc('CmdOrCtrl+R'), click: onTabs((wd, t) => t.reload(t.activeTabIndex)) },
+            { label: 'Reload', ...acc('reload'), click: onTabs((wd, t) => t.reload(t.activeTabIndex)) },
             { type: 'separator' },
-            { label: 'Zoom In', ...acc('CmdOrCtrl+Plus'), click: () => { const wd = focusedWd(); try { wd?.shortcuts?.zoomIn(); } catch (e) { log.debug('app-menu', 'zoom', e); } } },
-            { label: 'Zoom Out', ...acc('CmdOrCtrl+-'), click: () => { const wd = focusedWd(); try { wd?.shortcuts?.zoomOut(); } catch (e) { log.debug('app-menu', 'zoom', e); } } },
-            { label: 'Actual Size', ...acc('CmdOrCtrl+0'), click: () => { const wd = focusedWd(); try { wd?.shortcuts?.resetZoom(); } catch (e) { log.debug('app-menu', 'zoom', e); } } },
+            { label: 'Zoom In', ...acc('zoomIn'), click: () => { const wd = focusedWd(); try { wd?.shortcuts?.zoomIn(); } catch (e) { log.debug('app-menu', 'zoom', e); } } },
+            { label: 'Zoom Out', ...acc('zoomOut'), click: () => { const wd = focusedWd(); try { wd?.shortcuts?.zoomOut(); } catch (e) { log.debug('app-menu', 'zoom', e); } } },
+            { label: 'Actual Size', ...acc('zoomReset'), click: () => { const wd = focusedWd(); try { wd?.shortcuts?.resetZoom(); } catch (e) { log.debug('app-menu', 'zoom', e); } } },
             { type: 'separator' },
-            { label: 'Toggle Full Screen', ...acc(mac ? 'Ctrl+Cmd+F' : 'F11'), click: () => { const wd = focusedWd(); try { wd?.shortcuts?.toggleFullScreen(); } catch (e) { log.debug('app-menu', 'fullscreen', e); } } },
+            { label: 'Toggle Full Screen', ...acc('fullScreen'), click: () => { const wd = focusedWd(); try { wd?.shortcuts?.toggleFullScreen(); } catch (e) { log.debug('app-menu', 'fullscreen', e); } } },
         ],
     };
     const historyMenu = {
         label: 'History',
         submenu: [
-            { label: 'Back', ...acc(mac ? 'Cmd+Left' : 'Alt+Left'), click: onTabs((wd, t) => t.goBack(t.activeTabIndex)) },
-            { label: 'Forward', ...acc(mac ? 'Cmd+Right' : 'Alt+Right'), click: onTabs((wd, t) => t.goForward(t.activeTabIndex)) },
+            { label: 'Back', ...acc('back'), click: onTabs((wd, t) => t.goBack(t.activeTabIndex)) },
+            { label: 'Forward', ...acc('forward'), click: onTabs((wd, t) => t.goForward(t.activeTabIndex)) },
             { type: 'separator' },
-            { label: 'Show Full History', ...acc(mac ? 'Cmd+Y' : 'CmdOrCtrl+H'), click: onTabs((wd, t) => t.openInternalPage('history')) },
+            { label: 'Show Full History', ...acc('history'), click: onTabs((wd, t) => t.openInternalPage('history')) },
         ],
     };
     const bookmarksMenu = {
         label: 'Bookmarks',
         submenu: [
-            { label: 'Show All Bookmarks', ...acc('CmdOrCtrl+Shift+O'), click: onTabs((wd, t) => t.openInternalPage('bookmarks')) },
-            { label: 'Show Bookmarks Bar', ...acc('CmdOrCtrl+Shift+B'), click: () => { const wd = focusedWd(); try { wd?.window?.webContents?.send('toggle-bookmark-bar'); } catch (e) { log.debug('app-menu', 'bmbar', e); } } },
+            { label: 'Show All Bookmarks', ...acc('bookmarksPage'), click: onTabs((wd, t) => t.openInternalPage('bookmarks')) },
+            { label: 'Show Bookmarks Bar', ...acc('toggleBookmarkBar'), click: () => { const wd = focusedWd(); try { wd?.window?.webContents?.send('toggle-bookmark-bar'); } catch (e) { log.debug('app-menu', 'bmbar', e); } } },
         ],
     };
     const toolsMenu = {
         label: 'Tools',
         submenu: [
-            { label: 'Settings', ...acc('CmdOrCtrl+,'), click: onTabs((wd, t) => t.openInternalPage('settings')) },
+            { label: 'Settings', ...acc('settings'), click: onTabs((wd, t) => t.openInternalPage('settings')) },
             { label: 'Passwords', click: onTabs((wd, t) => t.openInternalPage('settings', 'passwords')) },
             { label: 'Extensions', click: onTabs((wd, t) => t.openInternalPage('settings', 'extensions')) },
             { type: 'separator' },
-            { label: 'Developer Tools', ...acc(mac ? 'Cmd+Alt+I' : 'CmdOrCtrl+Shift+I'), click: () => { const wc = activeTabWc(); try { wc?.toggleDevTools(); } catch (e) { log.debug('app-menu', 'devtools', e); } } },
+            { label: 'Task Manager', ...acc('taskManager'), click: () => { try { require('./task-manager').open(); } catch (e) { log.warn('app-menu', 'task manager', e); } } },
+            { label: 'Developer Tools', ...acc('devTools'), click: () => { const wc = activeTabWc(); try { wc?.toggleDevTools(); } catch (e) { log.debug('app-menu', 'devtools', e); } } },
         ],
     };
     const helpMenu = {
@@ -192,15 +195,15 @@ function template() {
         // does not reliably receive them on macOS (the same reason the old menu
         // existed). Everything else in `browser` is display-only.
         const tabItems = [1, 2, 3, 4, 5, 6, 7, 8].map(n => ({
-            label: `Tab ${n}`, accelerator: `CmdOrCtrl+${n}`,
+            label: `Tab ${n}`, accelerator: commands.accelerator(`selectTab${n}`),
             click: () => { const wd = focusedWd(); try { wd?.shortcuts?.switchToTabByNumber(n); } catch (e) { log.debug('app-menu', 'tab', e); } },
         }));
         const tabsMenu = {
             label: 'Tabs',
             submenu: [
                 ...tabItems,
-                { label: 'Next Tab', accelerator: 'Ctrl+Tab', click: () => { const wd = focusedWd(); try { wd?.shortcuts?.switchToNextTab(); } catch (e) { log.debug('app-menu', 'tab', e); } } },
-                { label: 'Previous Tab', accelerator: 'Ctrl+Shift+Tab', click: () => { const wd = focusedWd(); try { wd?.shortcuts?.switchToPreviousTab(); } catch (e) { log.debug('app-menu', 'tab', e); } } },
+                { label: 'Next Tab', accelerator: commands.accelerator('nextTab'), click: () => { const wd = focusedWd(); try { wd?.shortcuts?.switchToNextTab(); } catch (e) { log.debug('app-menu', 'tab', e); } } },
+                { label: 'Previous Tab', accelerator: commands.accelerator('previousTab'), click: () => { const wd = focusedWd(); try { wd?.shortcuts?.switchToPreviousTab(); } catch (e) { log.debug('app-menu', 'tab', e); } } },
             ],
         };
         return [{ role: 'appMenu' }, ...browser.slice(0, 6), tabsMenu, ...browser.slice(6)];

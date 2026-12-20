@@ -25,7 +25,11 @@ function closeWindowMenu(windowData) {
         return;
     const view = windowData.menu;
     windowData.menu = null;
+    const focusReturn = require('../features/focus-return');
+    const was = focusReturn.idOf(view);
     destroyOverlayView(windowData.window, view, 'closeWindowMenu');
+    // Esc in the menu left the keyboard in the destroyed view: hand it back.
+    focusReturn.handBack(windowData, was);
     // When the close was the hamburger being clicked again, the same click then
     // fires 'open' — this timestamp lets that handler recognise a toggle-close
     // and NOT immediately reopen. (Harmless for every other close path.)

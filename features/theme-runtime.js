@@ -190,8 +190,9 @@ function isAppSurface(wc) {
     try {
         if (wc.isDestroyed())
             return false;
-        // Every surface of ours is a file:// page under the app directory.
-        return (wc.getURL() || '').startsWith('file://');
+        // Every surface of ours is a file:// page under the app directory —
+        // and only those: a file the user opened is their page, not ours.
+        return require('../app-paths').isAppFileUrl(wc.getURL() || '');
     }
     catch {
         return false;
@@ -283,6 +284,50 @@ function syncNativeTheme(w = wm) {
     refreshSystem();
 }
 
+/* The window's own ground — what shows before the chrome paints, and at any
+   edge the chrome does not cover — is the look's shell colour, as the native
+   build paints its chrome view (looks/theme.rs paint_with). macOS keeps its
+   transparent ground for the vibrancy material. */
+function groundOf(wd) {
+    try { return lookFor(wd || null).shell; }
+    catch (e) { log.debug('theme-runtime', 'ground', e); return null; }
+}
+/**
+ * Windows draws the caption buttons itself (titleBarOverlay), which is what
+ * gives Snap Layouts on the maximize button. They sit on the look's shell
+ * colour with a symbol of its quiet text tone, and are as tall as the bar they
+ * end: the utility bar (side tabs) or the tab strip (top tabs), each plus the
+ * --shell-top air above it.
+ */
+function captionOverlay(wd, side) {
+    const Tabs = require('./tabs');
+    let look = null;
+    try { look = lookFor(wd || null); }
+    catch (e) { log.debug('theme-runtime', 'caption look', e); }
+    const tabBar = side || persistence()?.get('tabBarSide') || 'side';
+    return {
+        color: look?.shell || '#0e0e10',
+        symbolColor: look?.mode === 'light' ? '#3c3c43' : '#d4d4da',
+        height: Tabs.SHELL_TOP + (tabBar === 'top' ? Tabs.TAB_BAR_H : Tabs.UTILITY_BAR_H),
+    };
+}
+function paintCaption(wd, side) {
+    if (process.platform !== 'win32' || !wd?.window || wd.window.isDestroyed())
+        return;
+    try { wd.window.setTitleBarOverlay(captionOverlay(wd, side)); }
+    catch (e) { log.debug('theme-runtime', 'caption overlay', e); }
+}
+function paintWindowGround(wd) {
+    if (process.platform === 'darwin' || !wd?.window || wd.window.isDestroyed())
+        return;
+    paintCaption(wd);
+    const shell = groundOf(wd);
+    if (!shell)
+        return;
+    try { wd.window.setBackgroundColor(shell); }
+    catch (e) { log.debug('theme-runtime', 'window ground', e); }
+}
+
 /** Re-resolve every surface of every window. */
 function repaintAll(w = wm) {
     // Preloads read `theme` before first paint: keep it the mode shown.
@@ -298,6 +343,7 @@ function repaintAll(w = wm) {
     // Page views paint their own background and colour scheme.
     try {
         for (const wd of (w?.getAllWindows?.() || [])) {
+            paintWindowGround(wd);
             try { wd.tabs?.repaintTabBackgrounds?.(); }
             catch (e) { log.debug('theme-runtime', 'tab backgrounds', e); }
             try { wd.tabs?.applyColorSchemeAll?.(); }
@@ -432,6 +478,6 @@ function bind(deps) {
 module.exports = {
     bind, attach, repaintAll, syncNativeTheme, themeFor, lookFor, lookForWc,
     globalMode, options, accentTones, onAppearanceSet, onSpaceLookChanged,
-    lookPatch, migrate, broadcast,
+    lookPatch, migrate, broadcast, groundOf, paintWindowGround, captionOverlay, paintCaption,
     _parseRegLight: parseRegLight,
 };

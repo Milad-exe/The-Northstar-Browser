@@ -3,6 +3,7 @@ const { app } = require('electron');
 const path = require('path');
 const fs = require('fs').promises;
 const { encrypt, decrypt, isEncrypted } = require('./encryption');
+const { atomicWriteFile, rescueUnreadable } = require('./atomic-write');
 class Bookmarks {
     file; // encrypted JSON store path (userData)
     cache; // decrypted bookmark tree once loaded
@@ -37,8 +38,13 @@ class Bookmarks {
             if (!Array.isArray(this.cache))
                 this.cache = [];
         }
-        catch {
-            this.cache = [];
+        catch (e) {
+            if (e.code === 'ENOENT')
+                this.cache = [];
+            else {
+                const bak = rescueUnreadable(this.file, (t) => JSON.parse(isEncrypted(t) ? decrypt(t) : t), 'bookmarks', e);
+                this.cache = Array.isArray(bak) ? bak : [];
+            }
         }
         // Migrate: ensure every top-level item has an id and type
         this.cache = this.cache.map(item => this.normalize(item));
@@ -46,9 +52,9 @@ class Bookmarks {
     }
     async save() {
         try {
-            await fs.writeFile(this.file, encrypt(JSON.stringify(this.cache, null, 2)), 'utf8');
+            await atomicWriteFile(this.file, encrypt(JSON.stringify(this.cache, null, 2)));
         }
-        catch (e) { log.debug('bookmarks', 'save', e); }
+        catch (e) { log.error('bookmarks', 'bookmarks could not be saved', e); }
     }
     // ── Public API ───────────────────────────────────────────────────────────
     async getAll() {

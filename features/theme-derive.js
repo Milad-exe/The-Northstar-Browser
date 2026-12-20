@@ -120,21 +120,27 @@ function resolveMode(pref, systemLight) {
 
 const ink = (accent, accent2, on) => ({ accent, accent2, on });
 
-/** The accents, in picker order. Dark-mode accents are bright enough to glow
-    on graphite; light-mode ones are deep enough to hold on white. */
+/** The accents, in picker order. Dark-mode accents sit at a calm chroma
+    (about 0.13 at L 0.74, the rule `custom()` uses), so a selection reads as
+    colour without turning neon on graphite. Light-mode ones are deep enough to
+    hold white text at 4.5:1 or better. */
 const ACCENTS = Object.freeze([
-    { id: 'magenta', name: 'Magenta', dark: ink('#ff3d8b', '#ff5f9f', '#1a0610'), light: ink('#d81b6a', '#b8155a', '#ffffff') },
-    { id: 'coral', name: 'Coral', dark: ink('#ff6b4a', '#ff8a6e', '#1f0905'), light: ink('#d9432a', '#b8361f', '#ffffff') },
-    { id: 'amber', name: 'Amber', dark: ink('#ffb020', '#ffc24d', '#1f1400'), light: ink('#b86e00', '#9a5c00', '#ffffff') },
-    { id: 'green', name: 'Green', dark: ink('#34d399', '#5fe0b0', '#03170f'), light: ink('#11865a', '#0d6f4a', '#ffffff') },
-    { id: 'teal', name: 'Teal', dark: ink('#2dd4bf', '#5eead4', '#021714'), light: ink('#0d8a7e', '#0b7168', '#ffffff') },
-    { id: 'blue', name: 'Blue', dark: ink('#4f9dff', '#74b2ff', '#06111f'), light: ink('#1f68e0', '#1857c0', '#ffffff') },
-    { id: 'violet', name: 'Violet', dark: ink('#a78bfa', '#bba4fc', '#120a24'), light: ink('#6d4ae0', '#5b3bc4', '#ffffff') },
+    { id: 'magenta', name: 'Magenta', dark: ink('#ed86a4', '#ff9bb8', '#250e15'), light: ink('#d81b6a', '#b8155a', '#ffffff') },
+    { id: 'coral', name: 'Coral', dark: ink('#f18b73', '#ffa28c', '#250f09'), light: ink('#ae3f2b', '#963523', '#ffffff') },
+    { id: 'amber', name: 'Amber', dark: ink('#da9e3f', '#eeb154', '#201301'), light: ink('#965800', '#7d4a00', '#ffffff') },
+    { id: 'green', name: 'Green', dark: ink('#4cc493', '#61d8a6', '#021c11'), light: ink('#11865a', '#0d6f4a', '#ffffff') },
+    { id: 'teal', name: 'Teal', dark: ink('#15c5b1', '#3cd9c4', '#001b17'), light: ink('#007a6f', '#00665d', '#ffffff') },
+    { id: 'blue', name: 'Blue', dark: ink('#71adfb', '#91c1ff', '#091628'), light: ink('#1f68e0', '#1857c0', '#ffffff') },
+    { id: 'violet', name: 'Violet', dark: ink('#af9af5', '#c1b0ff', '#171226'), light: ink('#6d4ae0', '#5b3bc4', '#ffffff') },
     { id: 'graphite', name: 'Graphite', dark: ink('#e4e4e7', '#ffffff', '#111113'), light: ink('#3f3f46', '#27272a', '#ffffff') },
 ]);
-const DEFAULT_ACCENT = 'magenta';
+/** The accent a new profile starts with (and the fallback for an unknown
+    one). Blue: a colour that reads as "selected" everywhere without being
+    the loudest thing on screen. */
+const DEFAULT_ACCENT = 'blue';
 
 const accentById = id => ACCENTS.find(a => a.id === id) || null;
+const defaultAccent = () => accentById(DEFAULT_ACCENT) || ACCENTS[0];
 
 /** A curated accent as an owned choice: { id, name, dark, light }. */
 const choiceOf = a => ({ id: a.id, name: a.name, dark: { ...a.dark }, light: { ...a.light } });
@@ -175,7 +181,8 @@ const tones = c => ({ id: c.id, name: c.name, dark: c.dark.accent, light: c.ligh
 
 // ── Glow ────────────────────────────────────────────────────────────────────
 
-const parseGlow = s => (s === 'off' || s === 'full' ? s : 'subtle');
+/** Glow is opt-in: unless asked for, nothing on screen glows. */
+const parseGlow = s => (s === 'subtle' || s === 'full' ? s : 'off');
 /** [glow, glow wash] alphas for a glow in a mode. */
 function glowAlphas(glow, mode) {
     const [g, w] = mode === 'light' ? [0.45, 0.07] : [0.6, 0.11];
@@ -220,7 +227,7 @@ function appearanceFromJson(v) {
     const s = k => (v && typeof v === 'object' && typeof v[k] === 'string' ? v[k] : '');
     return {
         mode: parseModePref(s('mode')),
-        accent: choose(s('accent')) || choiceOf(ACCENTS[0]),
+        accent: choose(s('accent')) || choiceOf(defaultAccent()),
         glow: parseGlow(s('glow')),
         tint: tintById(s('tint')) || TINTS[0],
     };
@@ -283,7 +290,7 @@ function nearestAccent(hex) {
     const graphite = accentById('graphite') || ACCENTS[0];
     const ch = chromaHue(hex);
     if (!ch)
-        return ACCENTS[0];
+        return defaultAccent();
     if (ch[0] < 0.04)
         return graphite;
     const hue = a => (chromaHue(a.dark.accent) || [0, 0])[1];
@@ -294,7 +301,7 @@ function nearestAccent(hex) {
         const d = hueDist(hue(a), ch[1]);
         if (d < bestD) { best = a; bestD = d; }   // min_by keeps the first of equals
     }
-    return best || ACCENTS[0];
+    return best || defaultAccent();
 }
 
 const BUILTIN_MIGRATION = {

@@ -6,10 +6,11 @@
  * is clicked; the panel's own preload (siteinfo-preload.js) reads/writes data.
  */
 const log = require('../features/log');
-const path = require('path');
-const { resolveAppFile } = require('../app-paths');
-const { WebContentsView, session } = require('electron');
+const { session } = require('electron');
 const { panelBounds, PANEL_RADIUS, W_MD } = require('../features/overlay-bounds');
+const { createOverlayView } = require('../features/overlay-view');
+const popupDismiss = require('../features/popup-dismiss');
+const siteStyles = require('../features/site-styles');
 const PANEL_W = W_MD;
 function computeInfo(url, sitePermissions) {
     let origin = null, host = '', secure = false, internal = false;
@@ -71,6 +72,8 @@ function reloadOriginTabs(wm, origin, { privateSession = null } = {}) {
 function closePanel(wd) {
     if (!wd || !wd.siteInfoView)
         return;
+    const focusReturn = require('../features/focus-return');
+    const was = focusReturn.idOf(wd.siteInfoView);
     try {
         wd.window.contentView.removeChildView(wd.siteInfoView);
     }
@@ -90,6 +93,9 @@ function closePanel(wd) {
         catch (e) { log.debug('site-info', 'if', e); }
         wd.siteInfoCleanup = null;
     }
+    // The panel had the keyboard (Esc closed it): hand it back, or every key
+    // after went nowhere until a click.
+    focusReturn.handBack(wd, was);
 }
 // Cookies whose domain belongs to the site (eTLD+1) — for the panel's counter.
 async function countCookies(site, sess) {
@@ -137,24 +143,23 @@ function register(ipcMain, { wm }) {
         info.site = sitePermissions.siteOf(info.host);
         info.protectionOff = sitePermissions.isProtectionOff(info.site);
         info.cookieCount = await countCookies(info.site, info.private ? wd.siteInfoSession : null);
-        const view = new WebContentsView({
-            webPreferences: {
-                preload: path.join(__dirname, '../preload/siteinfo-preload.js'),
-                contextIsolation: true,
-                nodeIntegration: false,
-            },
+        // Your own CSS for this host (features/site-styles.js). Read-only in a
+        // private window: private leaves nothing behind.
+        info.styleHost = siteStyles.hostOf(info.origin);
+        info.siteStyle = siteStyles.get(info.styleHost);
+        const view = createOverlayView(wd.window, {
+            preload: 'siteinfo-preload.js',
+            page: 'renderer/SiteInfo/index.html',
+            radius: PANEL_RADIUS,
+            logTag: 'site-info',
         });
-        view.setBackgroundColor('#00000000');
-        try { view.setBorderRadius(PANEL_RADIUS) } catch (e) { log.debug('site-info', 'open-site-info', e); }
-        wd.window.contentView.addChildView(view);
-        view.webContents.loadFile(resolveAppFile('renderer/SiteInfo/index.html'));
         // Anchored to the lock glyph, so it hangs from the left edge of the
         // address field rather than from the window's corner.
         const rect = { left: Math.round(anchor?.x ?? 12), bottom: Math.round(anchor?.y ?? 50) };
         wd.siteInfoAnchor = rect;
         view.setBounds(panelBounds(wd.window, { anchor: rect, align: 'left', width: PANEL_W, height: 300 }));
         wd.siteInfoView = view;
-        require('./popup-dismiss').arm(wd); // watch for a press outside it
+        popupDismiss.arm(wd); // watch for a press outside it
         wd.siteInfoInfo = info;
         // Focus the panel so a click anywhere outside it blurs → closes it.
         // Also close when the whole window loses focus (switching apps).
@@ -206,6 +211,17 @@ function register(ipcMain, { wm }) {
         if (value !== 'allow' && wasUsable && permissionPrompt.liveUse(name)) {
             reloadOriginTabs(wm, info.origin, { privateSession: info.private ? wd.siteInfoSession : null });
         }
+        return true;
+    });
+    // Site style edits from the panel: saved (debounced) and applied live to
+    // every open tab of the host.
+    ipcMain.handle('site-style-set', (e, css) => {
+        const wd = wm.getWindowByWebContents(e.sender);
+        const info = wd && wd.siteInfoInfo;
+        if (!info || !info.styleHost || info.private)
+            return false;
+        info.siteStyle = siteStyles.set(info.styleHost, css);
+        siteStyles.applyToHost(wm, info.styleHost);
         return true;
     });
     ipcMain.handle('site-clear-data', async (e) => {

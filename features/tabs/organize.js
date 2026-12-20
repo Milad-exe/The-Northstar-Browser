@@ -285,8 +285,13 @@ module.exports = {
         // strip. createTab treats it as an opener, which also pulls the tab into
         // that neighbour's folder — so the folder is set back to its own below.
         const inSpace = new Set(this.tabsInWorkspace(this.profileId));
-        const anchor = last.after != null && inSpace.has(last.after) ? last.after : null;
+        // -1: it was the space's first tab, so it goes back to the front.
+        const anchor = last.after === -1 ? -1
+            : (last.after != null && inSpace.has(last.after) ? last.after : null);
         const i = this.createTab(anchor, true, false, last.container || null);
+        // Back where it was read to (applied once on load, listeners.js).
+        if (last.scroll > 0)
+            this.tabScroll.set(i, last.scroll);
         const folder = last.folder && this.folders.some(f => f.id === last.folder) ? last.folder : null;
         if (folder) this.tabFolders.set(i, folder);
         else this.tabFolders.delete(i);

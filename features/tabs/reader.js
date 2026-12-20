@@ -40,7 +40,7 @@ module.exports = {
             }
             catch (e) { log.debug('tabs', 'url', e); }
         })
-            .catch(() => { });
+            .catch((e) => log.warn('tabs', 'reader availability check', e));
     },
     async toggleReader(index) {
         const tab = this.tabMap.get(index);
@@ -87,6 +87,6 @@ module.exports = {
         if (!tab || !tab.webContents || tab.webContents.isDestroyed())
             return;
         // userGesture = true so the PiP request counts as user-activated.
-        tab.webContents.executeJavaScript(PIP_JS, true).catch(() => { });
+        tab.webContents.executeJavaScript(PIP_JS, true).catch((e) => log.warn('tabs', 'picture-in-picture', e));
     },
 };

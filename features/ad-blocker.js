@@ -161,7 +161,7 @@ class AdBlocker {
         const hostsCached = !!hostsTxt;
         if (hostsTxt) {
             try {
-                this._parseHosts(hostsTxt);
+                await this._parseInSlices(hostsTxt, (t) => this._parseHosts(t));
             }
             catch (e) { log.debug('ad-blocker', 'breathe', e); }
         }
@@ -170,7 +170,7 @@ class AdBlocker {
         const easylistCached = !!easylistTxt;
         if (easylistTxt) {
             try {
-                this._parseEasyList(easylistTxt);
+                await this._parseInSlices(easylistTxt, (t) => this._parseEasyList(t));
             }
             catch (e) { log.debug('ad-blocker', 'breathe', e); }
         }
@@ -179,7 +179,7 @@ class AdBlocker {
         const easyprivacyCached = !!easyprivacyTxt;
         if (easyprivacyTxt) {
             try {
-                this._parseEasyList(easyprivacyTxt);
+                await this._parseInSlices(easyprivacyTxt, (t) => this._parseEasyList(t));
             }
             catch (e) { log.debug('ad-blocker', 'breathe', e); }
         }
@@ -280,6 +280,23 @@ class AdBlocker {
         }
         catch (e) { log.debug('ad-blocker', '_shouldBlock', e); }
         return false;
+    }
+    /** Parse a list a few thousand lines at a time, yielding in between, so
+     *  the startup load never holds the main process for more than a few ms
+     *  (one ~2 MB list in one go held it ~30 ms, three times over). Every
+     *  line is parsed on its own, so slicing changes nothing in the result. */
+    async _parseInSlices(text, parse, lines = 4000) {
+        let start = 0;
+        while (start < text.length) {
+            let end = start;
+            for (let n = 0; n < lines && end !== -1; n++)
+                end = text.indexOf('\n', end + 1);
+            const stop = end === -1 ? text.length : end;
+            parse(text.slice(start, stop));
+            start = stop + 1;
+            if (start < text.length)
+                await new Promise((r) => setImmediate(r));
+        }
     }
     _parseHosts(text) {
         const lines = text.split('\n');

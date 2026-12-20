@@ -10,7 +10,7 @@
  *                  Only http and https are safe to hand to the OS.
  */
 const BLOCKED_PROTOCOLS = new Set(['javascript:', 'data:', 'vbscript:']);
-function sanitizeUrl(url) {
+function sanitizeUrl(url, { allowData = false } = {}) {
     if (!url || typeof url !== 'string')
         return 'about:blank';
     const trimmed = url.trim();
@@ -18,7 +18,7 @@ function sanitizeUrl(url) {
         return trimmed;
     try {
         const { protocol } = new URL(trimmed);
-        if (BLOCKED_PROTOCOLS.has(protocol))
+        if (BLOCKED_PROTOCOLS.has(protocol) && !(allowData && protocol === 'data:'))
             return 'about:blank';
     }
     catch {

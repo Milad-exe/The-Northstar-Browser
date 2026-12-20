@@ -1,0 +1,42 @@
+/* Task manager (features/task-manager.js): a list of processes in its own
+   small window. The ground is the page ground; rows are list rows; the one
+   selected row wears the accent tint, as selection does everywhere. */
+.tm {
+  height: 100vh; min-height: 0;
+  display: flex; flex-direction: column;
+  overflow: hidden;
+  user-select: none;
+}
+.tm-table {
+  flex: 1; display: block; overflow-y: auto;
+  border-collapse: collapse; width: 100%;
+}
+.tm-table thead, .tm-table tbody { display: table; width: 100%; table-layout: fixed; }
+.tm-table th {
+  position: sticky; top: 0;
+  height: var(--list-row-h);
+  padding: 0 var(--sp-6);
+  font-size: var(--fs-small); font-weight: 500; color: var(--text-2);
+  text-align: left; background: var(--page);
+  border-bottom: 1px solid var(--border);
+}
+.tm-table td {
+  height: var(--list-row-h);
+  padding: 0 var(--sp-6);
+  font-size: var(--fs-body); color: var(--text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.tm-table .tm-num { width: 104px; text-align: right; font-variant-numeric: tabular-nums; }
+.tm-table td.tm-num { color: var(--text-2); }
+.tm-table tbody tr { cursor: default; }
+.tm-table tbody tr:hover td { background: var(--hover); }
+.tm-table tbody tr[aria-selected="true"] td { background: var(--active-bg); }
+.tm-table tbody tr.slept td { color: var(--text-3); }
+.tm-kind { color: var(--text-3); font-size: var(--fs-small); margin-left: var(--sp-4); }
+.tm-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: var(--sp-5);
+  padding: var(--sp-5) var(--sp-6);
+  border-top: 1px solid var(--border);
+}
+.tm-total { font-size: var(--fs-small); color: var(--text-2); }

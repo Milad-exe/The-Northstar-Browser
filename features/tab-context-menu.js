@@ -2,6 +2,9 @@ const log = require('./log');
 const { clipboard, shell } = require('electron');
 const { sanitizeUrl, isSafeExternal } = require('./url-security');
 const downloadManager = require('./download-manager');
+const commands = require('./commands');
+/** A command's shortcut hint, as the page menu shows it (features/commands.js). */
+const hint = (commandId) => commands.accelerator(commandId, { surface: 'pageMenu' });
 /* A text-fragment link (#:~:text=) to `text` on `url`: start,end words for a
    long selection, the whole of a short one. */
 function highlightLink(url, text) {
@@ -15,6 +18,12 @@ function highlightLink(url, text) {
         : enc(words.join(' '));
     return `${base}#:~:text=${frag}`;
 }
+/** Search-by-image-URL endpoints of the built-in engines that have one. */
+const IMAGE_SEARCH = {
+    google: (u) => `https://lens.google.com/uploadbyurl?url=${encodeURIComponent(u)}`,
+    bing: (u) => `https://www.bing.com/images/search?view=detailv2&iss=sbi&q=imgurl:${encodeURIComponent(u)}`,
+};
+
 class TabContextMenu {
     tab; // the TabView the menu was opened on
     tabManager; // Tabs instance
@@ -31,10 +40,18 @@ class TabContextMenu {
         this.addMediaItems(params);
         this.addSelectionItems(params);
         this.addEditableItems(params);
-        // Page navigation + utilities
-        this.addPageItems(params);
-        // Inspect always last
-        this.addInspect(params);
+        // Page navigation + utilities — only when the click was on the page
+        // itself. On a link, image, video, selection or field, Back / Reload /
+        // Save / Print / Copy page URL are not about what was clicked, and
+        // repeating them made those menus two to three times Chrome's length.
+        const onSomething = !!(params.linkURL || params.isEditable || params.misspelledWord
+            || (params.srcURL && params.mediaType === 'image')
+            || params.mediaType === 'video' || params.mediaType === 'audio'
+            || this.hasHighlightedText(params));
+        if (!onSomething)
+            this.addPageItems(params);
+        // Inspect always last (page source with it only on the page itself)
+        this.addInspect(params, !onSomething);
     }
     getTemplate() {
         return this.contextTemplate;
@@ -97,31 +114,30 @@ class TabContextMenu {
         this.sep();
         // Shortcut hints (U1-1/U1-2): display only — a context menu never
         // registers its accelerators; features/shortcuts.js owns the keys.
-        const mac = process.platform === 'darwin';
         this.contextTemplate.push({
             label: 'Back',
-            accelerator: mac ? 'Cmd+[' : 'Alt+Left',
+            accelerator: hint('back'),
             enabled: this.canStep(-1),
             click: () => this.step(-1),
         }, {
             label: 'Forward',
-            accelerator: mac ? 'Cmd+]' : 'Alt+Right',
+            accelerator: hint('forward'),
             enabled: this.canStep(1),
             click: () => this.step(1),
         }, {
             label: 'Reload',
-            accelerator: 'CmdOrCtrl+R',
+            accelerator: hint('reload'),
             click: () => wc.reload(),
         });
         if (isRealPage) {
             this.sep();
             this.contextTemplate.push({
                 label: 'Save page as…',
-                accelerator: 'CmdOrCtrl+S',
+                accelerator: hint('savePage'),
                 click: () => downloadManager.saveAs(wc, currentUrl),
             }, {
                 label: 'Print…',
-                accelerator: 'CmdOrCtrl+P',
+                accelerator: hint('print'),
                 click: () => wc.print(),
             }, ...this.readerItem());
             this.sep();
@@ -142,7 +158,7 @@ class TabContextMenu {
             return [];
         return [{
             label: on ? 'Exit reader view' : 'Open in reader view',
-            accelerator: 'CmdOrCtrl+Alt+R',
+            accelerator: hint('toggleReader'),
             click: () => { try { this.tabManager.toggleReader(i); } catch (e) { log.debug('tab-context-menu', 'reader', e); } },
         }];
     }
@@ -179,27 +195,27 @@ class TabContextMenu {
         }
         catch (e) { log.debug('tab-context-menu', 'step', e); }
     }
-    addInspect(params) {
+    addInspect(params, withSource = true) {
         // Internal chrome pages (new tab, settings, history, …) are UI, not
         // web content — no devtools there outside a --dev run.
         const url = this.tab.webContents.getURL?.() || '';
         const internal = !/^https?:/i.test(url);
         // Web pages also get their source (Ctrl+U), in the same group.
-        if (!internal) {
+        if (!internal && withSource) {
             this.sep();
             this.contextTemplate.push({
                 label: 'View page source',
-                accelerator: 'CmdOrCtrl+U',
+                accelerator: hint('viewSource'),
                 click: () => this.viewSource(url),
             });
         }
         if (internal && !process.argv.includes('--dev'))
             return;
-        if (internal)
+        if (internal || !withSource)
             this.sep();
         this.contextTemplate.push({
             label: 'Inspect element',
-            accelerator: 'CmdOrCtrl+Shift+I',
+            accelerator: hint('inspectElement'),
             click: () => this.tab.webContents.inspectElement(params.x, params.y),
         });
     }
@@ -224,16 +240,17 @@ class TabContextMenu {
         if (!this.hasHighlightedText(params))
             return;
         this.sep();
-        const truncated = params.selectionText.length > 40
-            ? params.selectionText.slice(0, 40) + '…'
-            : params.selectionText;
+        // Trimmed and with runs of whitespace folded, as Chrome shows it: a
+        // double-click selection carries the word's trailing space.
+        const shown = params.selectionText.trim().replace(/\s+/g, ' ');
+        const truncated = shown.length > 40 ? shown.slice(0, 40).trimEnd() + '…' : shown;
         // The engine the address bar would use — the menu used to say Google
         // and go to Google even when the default was something else.
         const engine = this.defaultEngine();
         // In a text field the editing rows below carry Copy already — showing
         // it here too gave the menu two Copy rows.
         if (!params.isEditable)
-            this.contextTemplate.push(this.edit('Copy', 'copy', 'CmdOrCtrl+C', params.editFlags.canCopy));
+            this.contextTemplate.push(this.edit('Copy', 'copy', hint('copy'), params.editFlags.canCopy));
         // A link that scrolls to and highlights this text (a text fragment).
         const pageUrl = this.tab.webContents.getURL?.() || '';
         if (!params.isEditable && /^https?:/i.test(pageUrl)) {
@@ -279,14 +296,13 @@ class TabContextMenu {
         if (!params.isEditable)
             return;
         this.sep();
-        const redo = process.platform === 'darwin' ? 'CmdOrCtrl+Shift+Z' : 'CmdOrCtrl+Y';
         const f = params.editFlags || {};
         // The system emoji picker, into this field. The menu took focus, so the
         // page gets it back first or the picker types into nothing.
         if (process.platform !== 'linux') {
             this.contextTemplate.push({
                 label: 'Emoji',
-                accelerator: process.platform === 'darwin' ? 'Ctrl+Cmd+Space' : 'Super+.',
+                accelerator: hint('emoji'),
                 click: () => {
                     try { this.tab.webContents.focus(); }
                     catch (e) { log.debug('tab-context-menu', 'emoji focus', e); }
@@ -294,13 +310,13 @@ class TabContextMenu {
                 },
             }, { type: 'separator' });
         }
-        this.contextTemplate.push(this.edit('Undo', 'undo', 'CmdOrCtrl+Z', f.canUndo), this.edit('Redo', 'redo', redo, f.canRedo), { type: 'separator' }, this.edit('Cut', 'cut', 'CmdOrCtrl+X', f.canCut), this.edit('Copy', 'copy', 'CmdOrCtrl+C', f.canCopy), this.edit('Paste', 'paste', 'CmdOrCtrl+V', f.canPaste), {
+        this.contextTemplate.push(this.edit('Undo', 'undo', hint('undo'), f.canUndo), this.edit('Redo', 'redo', hint('redo'), f.canRedo), { type: 'separator' }, this.edit('Cut', 'cut', hint('cut'), f.canCut), this.edit('Copy', 'copy', hint('copy'), f.canCopy), this.edit('Paste', 'paste', hint('paste'), f.canPaste), {
             // The clipboard's text without its formatting (Ctrl+Shift+V).
             label: 'Paste as plain text',
-            accelerator: 'CmdOrCtrl+Shift+V',
+            accelerator: hint('pasteAsPlainText'),
             enabled: f.canPaste !== false,
             click: () => { try { this.tab.webContents.pasteAndMatchStyle(); } catch (e) { log.debug('tab-context-menu', 'paste plain', e); } },
-        }, this.edit('Select all', 'selectAll', 'CmdOrCtrl+A', true));
+        }, this.edit('Select all', 'selectAll', hint('selectAll'), true));
     }
     addLinkItems(params) {
         if (!params.linkURL)
@@ -389,13 +405,19 @@ class TabContextMenu {
         }, {
             label: 'Open image in new tab',
             click: () => this.openInNewTab(params.srcURL),
-        }, {
-            // Named for what it actually uses: reverse image search by URL is
-            // a Lens endpoint, and the other built-in engines have no
-            // equivalent, so labelling it with the default engine would lie.
-            label: 'Search image with Google Lens',
-            click: () => this.openInNewTab(`https://lens.google.com/uploadbyurl?url=${encodeURIComponent(params.srcURL)}`),
         });
+        // Reverse image search goes to the DEFAULT engine, named as the
+        // selection row names it — never a fixed product the user didn't pick.
+        // Only engines with a search-by-image-URL endpoint get the row;
+        // sending the picture to a provider the user didn't choose would leak it.
+        const engine = this.defaultEngine();
+        const byImage = IMAGE_SEARCH[engine.id];
+        if (byImage && /^https?:/i.test(params.srcURL)) {
+            this.contextTemplate.push({
+                label: `Search ${engine.name} for this image`,
+                click: () => this.openInNewTab(byImage(params.srcURL)),
+            });
+        }
     }
     /* The video's current frame as an image. Drawn through a canvas in the
        page; a cross-origin video taints that canvas, so then the frame is
@@ -445,8 +467,12 @@ class TabContextMenu {
         catch (e) { log.warn('tab-context-menu', 'save frame failed', e); }
     }
     addMediaItems(params) {
-        if (!params.srcURL || (params.mediaType !== 'video' && params.mediaType !== 'audio'))
+        // A stream (MediaStream / MediaSource, no address) is still a video:
+        // picture in picture, loop and the frame rows work on the element.
+        // Only the rows that need an address are left out for it.
+        if (params.mediaType !== 'video' && params.mediaType !== 'audio')
             return;
+        const hasAddress = /^(https?|file):/i.test(params.srcURL || '');
         const label = params.mediaType === 'video' ? 'Video' : 'Audio';
         this.sep();
         if (params.mediaType === 'video') {
@@ -460,8 +486,10 @@ class TabContextMenu {
                     this.tab.webContents.executeJavaScript(`(async () => {
                         if (document.pictureInPictureElement) { await document.exitPictureInPicture(); return; }
                         const src = ${src};
+                        const hit = document.elementFromPoint(${Math.round(params.x || 0)}, ${Math.round(params.y || 0)});
                         const vids = Array.from(document.querySelectorAll('video'));
-                        let v = vids.find(x => x.currentSrc === src || x.src === src)
+                        let v = (hit && hit.closest && hit.closest('video'))
+                             || (src && vids.find(x => x.currentSrc === src || x.src === src))
                              || vids.filter(x => !x.paused)[0] || vids[0];
                         if (v && v.requestPictureInPicture) await v.requestPictureInPicture();
                     })()`, true).catch((e) => log.debug('tab-context-menu', 'picture in picture', e));
@@ -497,7 +525,7 @@ class TabContextMenu {
         }, {
             label: 'Save video frame as…',
             click: () => this.videoFrame(params).then((img) => img && this.saveImage(img, 'video-frame.png')),
-        }] : []), {
+        }] : []), ...(hasAddress ? [{
             label: `Open ${label.toLowerCase()} in new tab`,
             click: () => this.openInNewTab(params.srcURL),
         }, {
@@ -506,7 +534,7 @@ class TabContextMenu {
         }, {
             label: `Copy ${label.toLowerCase()} address`,
             click: () => clipboard.writeText(params.srcURL),
-        });
+        }] : []));
     }
 }
 

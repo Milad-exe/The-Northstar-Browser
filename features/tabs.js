@@ -1,5 +1,5 @@
 const { WebContentsView, Menu, dialog } = require('electron');
-const { resolveAppFile } = require('../app-paths');
+const { resolveAppFile, isAppFileUrl } = require('../app-paths');
 const log = require('./log');
 const { TabSleeper } = require('./tabs/sleep');
 const { overlayViewsOf } = require('./overlay-registry');
@@ -17,7 +17,7 @@ const contextMenu = require('./tab-context-menu');
 const faviconStore = require('./favicon-store');
 const NavigationHistory = require('./navigation-history');
 const FindDialogManager = require('./find-dialog');
-const focusMode = require('./focus-mode');
+const lifecycle = require('./lifecycle');
 const { READERABLE_JS, EXTRACT_JS, PIP_JS } = require('./reader');
 const extensions = require('./extensions');
 // The SAME window-relative sidebar clamp the renderer uses for --sidebar-w. Main
@@ -25,7 +25,6 @@ const extensions = require('./extensions');
 // disagree the page view covers (or leaves a gap beside) the sidebar's resize
 // handle — the "sidebar is behind the tab view" bug on wide/maximized windows.
 const { clampSidebarWidth, mergeOrder } = require('../renderer/lib/util');
-const miniPlayer = require('./mini-player');
 const privateSessions = require('./private-session');
 const YOUTUBE_SPACE_FIX_JS = `
 (() => {
@@ -164,6 +163,11 @@ class Tabs {
         // it owns its own timer and names exactly what it reads off Tabs.
         this.sleeper = new TabSleeper(this);
         this.sleeper.start();
+        // "Reload every…" on a tab's menu (features/tabs/auto-reload.js).
+        this.autoReload = new (require('./tabs/auto-reload').AutoReloader)(this);
+        // Auto-archive of unused tabs, opt-in (features/tabs/archive.js).
+        this.archiver = new (require('./tabs/archive').TabArchiver)(this);
+        this.archiver.start();
         // The sleeper reads this for the kNotificationsEnabled protection — a tab
         // whose origin may show notifications is never discarded (features/tabs/sleep.js).
         this.sitePermissions = require('./site-permissions');
@@ -253,7 +257,7 @@ class Tabs {
                 // in CSS fullscreen — force YouTube to clean up its own state.
                 this.tabMap.forEach(tab => {
                     if (tab && tab.webContents) {
-                        tab.webContents.executeJavaScript('if (document.fullscreenElement) document.exitFullscreen();').catch(() => { });
+                        tab.webContents.executeJavaScript('if (document.fullscreenElement) document.exitFullscreen();').catch((e) => log.warn('tabs', 'exit page fullscreen', e));
                         this.applyYouTubeExitFullscreen(tab);
                     }
                 });
@@ -312,6 +316,10 @@ class Tabs {
             // scrolling felt subtly unlike every other Mac browser — hitting the
             // top or bottom of a page just stopped dead instead of rubber-banding.
             scrollBounce: true,
+            // A file (or link) dropped on a page the page doesn't take opens
+            // in the tab, as every browser does. Electron defaults this OFF, so
+            // a file dropped on a page or the new-tab page did nothing.
+            navigateOnDragDrop: true,
         };
         if (makePrivate) {
             webPrefs.session = this._getPrivateSession();
@@ -372,10 +380,7 @@ class Tabs {
     /** Focus mode, the YouTube fix and the row's title once a lazy view loads. */
     _watchLazyTitle(tabIndex, tab) {
         tab.webContents.on('did-finish-load', () => {
-            const windowData = this.getWindowData();
-            if (windowData) {
-                focusMode.applyToTab(windowData, tab.webContents, tab.webContents.getURL?.() ?? '');
-            }
+            lifecycle.emit('page-navigated', { tabs: this, webContents: tab.webContents, url: tab.webContents.getURL?.() ?? '' });
             this.applyYouTubeSpaceFix(tab, tab.webContents.getURL?.() ?? '');
             const title = tab.webContents.getTitle();
             if (title) {
@@ -569,7 +574,7 @@ class Tabs {
                 return tab.lazyTitle;
             }
             const urlType = this.tabUrls.get(index) || '';
-            if (urlType === 'newtab' || (typeof urlType === 'string' && urlType.startsWith('file://'))) {
+            if (urlType === 'newtab' || isAppFileUrl(urlType)) {
                 return i18n.t('tab.untitled');
             }
             if (urlType === 'history') {
@@ -591,7 +596,10 @@ class Tabs {
         try {
             const title = explicitTitle || this.computeDisplayTitleFor(index);
             if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-                this.mainWindow.setTitle(title);
+                // "Page — Northstar", so Alt+Tab and the taskbar say which app
+                // the window is (a private window says so too).
+                const app = this.isPrivateWindow ? 'Northstar (Private)' : 'Northstar';
+                this.mainWindow.setTitle(title ? `${title} — ${app}` : app);
             }
         }
         catch (e) { log.debug('tabs', 'updateWindowTitle', e); }
@@ -611,10 +619,22 @@ class Tabs {
         // The overlay set lives in ONE place (features/overlay-registry.js), so
         // this list and getWindowByWebContents can never disagree about what an
         // overlay is (CLAUDE.md invariant 4).
-        for (const view of overlayViewsOf(wd)) {
+        const content = wd.window.contentView;
+        const overlays = [...overlayViewsOf(wd)];
+        // Already on top, in order? Then there is nothing to do. Re-adding a
+        // view restacks the compositor, and this runs on every tab switch,
+        // load and panel open — it was the main process's largest cost.
+        try {
+            const kids = content.children;
+            const tail = kids.slice(kids.length - overlays.length);
+            if (overlays.length && tail.length === overlays.length && tail.every((v, i) => v === overlays[i]))
+                return;
+        }
+        catch (e) { log.debug('tabs', 'raiseFloatingViews check', e); }
+        for (const view of overlays) {
             try {
-                wd.window.contentView.removeChildView(view);
-                wd.window.contentView.addChildView(view);
+                content.removeChildView(view);
+                content.addChildView(view);
             }
             catch (e) { log.debug('tabs', 'raiseFloatingViews', e); }
         }
@@ -637,6 +657,7 @@ class Tabs {
             contextIsolation: true,
             nodeIntegration: false,
             scrollBounce: true, // see createTab()
+            navigateOnDragDrop: true, // see createTab()
         };
         if (makePrivate) {
             webPrefs.session = this._getPrivateSession();
@@ -764,10 +785,7 @@ class Tabs {
         this.saveStateDebounced();
         this.sendTabUpdate(tabIndex, tab, '', i18n.t('tab.untitled'));
         tab.webContents.on('did-finish-load', () => {
-            const windowData = this.getWindowData();
-            if (windowData) {
-                focusMode.applyToTab(windowData, tab.webContents, tab.webContents.getURL?.() ?? '');
-            }
+            lifecycle.emit('page-navigated', { tabs: this, webContents: tab.webContents, url: tab.webContents.getURL?.() ?? '' });
             this.applyYouTubeSpaceFix(tab, tab.webContents.getURL?.() ?? '');
             const title = tab.webContents.getTitle();
             if (title) {
@@ -811,7 +829,7 @@ class Tabs {
     }
     // User-initiated open (typed URL / bookmark / history). Routes flagged sites
     // into their isolated tenant instance (prompting the first time), else loads
-    // normally in place. THE entry point ipc/tabs.js 'loadUrl' calls.
+    // normally in place. THE entry point ipc/tabs-basic.js 'loadUrl' calls.
     async openUrlUserInitiated(index, url) {
         const r = this.resolveIsolation(index, url, this.tabContainers.get(index) || null);
         if (r.mode === 'isolate')
@@ -975,10 +993,7 @@ class Tabs {
         if (!background)
             this.showTab(tabIndex);
         tab.webContents.on('did-finish-load', () => {
-            const windowData = this.getWindowData();
-            if (windowData) {
-                focusMode.applyToTab(windowData, tab.webContents, tab.webContents.getURL?.() ?? '');
-            }
+            lifecycle.emit('page-navigated', { tabs: this, webContents: tab.webContents, url: tab.webContents.getURL?.() ?? '' });
             this.applyYouTubeSpaceFix(tab, tab.webContents.getURL?.() ?? '');
             const title = tab.webContents.getTitle();
             if (title) {
@@ -1271,12 +1286,19 @@ class Tabs {
         // as the page navigates — until it is reset.
         const custom = this.tabLabels?.get(tabIndex);
         let displayTitle = custom || title || this.computeDisplayTitleFor(tabIndex) || "New Tab";
+        // A crash or error page is named for the site it stands in for, never
+        // for its own message ("This site can't be found").
+        const standIn = custom ? null : this._standInFor(tab);
+        if (standIn) {
+            try { displayTitle = new URL(standIn).hostname || standIn; }
+            catch (e) { log.debug('tabs', 'stand-in title', e); }
+        }
         // Internal pages: settings/bookmarks/history (and settings/<section>) keep
         // their token so the omnibox can show it as a northstar:// url; the new-tab
         // page and any bare file:// url show a blank address bar.
         const base = (typeof url === 'string' ? url.split('/')[0] : '');
         const isInternalToken = ['settings', 'bookmarks', 'history'].includes(base);
-        const isBlankInternal = url === 'newtab' || (url && url.startsWith('file://') && !isInternalToken);
+        const isBlankInternal = url === 'newtab' || (isAppFileUrl(url) && !isInternalToken);
         if (isBlankInternal) {
             displayUrl = '';
             if (custom) { /* a renamed internal tab keeps its name */ }
@@ -1315,9 +1337,13 @@ class Tabs {
             // declare their icon at another path, and the tab "lost" its favicon.
             // Falls back to /favicon.ico only when nothing is cached; the real
             // declared icon still arrives via page-favicon-updated and replaces it.
+            // A restored tab that has not loaded yet guesses nothing (as the
+            // native build, which guesses /favicon.ico only once a load
+            // finishes): it keeps a remembered icon, else shows none.
             try {
                 const origin = new URL(url).origin;
-                resolvedFavicon = faviconStore.getForHost(new URL(url).hostname) || `${origin}/favicon.ico`;
+                const unloaded = tab && tab.lazyLoaded === false;
+                resolvedFavicon = faviconStore.getForHost(new URL(url).hostname) || (unloaded ? null : `${origin}/favicon.ico`);
             }
             catch (e) { log.debug('tabs', 'base', e); }
         }
@@ -1373,20 +1399,16 @@ class Tabs {
         }
     }
     updateHistoryTitle(url, title, profile = null) {
-        if (!this.history || !url || url.startsWith('file://') || url === 'newtab')
+        if (!this.history || !url || isAppFileUrl(url) || url === 'newtab')
             return;
         this.history.updateTitle(url, title, profile || null)
             .catch(error => log.debug('tabs', 'updateHistoryTitle', error));
     }
     addToHistory(url, title, profile = null) {
-        if (this.history && url && !url.startsWith('file://')) {
+        if (this.history && url && !isAppFileUrl(url)) {
             const profileName = profile ? (containers.meta(profile)?.name || null) : null;
-            this.history.addToHistory(url, title || url, profile || null, profileName).catch(error => {
-            });
-            // chrome.history.onVisited fires for REAL browsing, not just for
-            // visits an extension recorded through the API.
-            try { require('./ext-events').historyVisited(url, title, this.profileId || '1'); }
-            catch (e) { log.debug('tabs', 'addToHistory', e); }
+            this.history.addToHistory(url, title || url, profile || null, profileName).catch((e) => log.warn('tabs', 'add to history', e));
+            lifecycle.emit('history-visited', { url, title, profileId: this.profileId || '1' });
         }
     }
     // Split view, glance and workspace/folder management live in
@@ -1420,10 +1442,10 @@ class Tabs {
      * (double-close races) pass through a transient empty state, and acting on
      * that closed the window spuriously.
      */
-    /** Match the page-dialog card to the active tab (features/page-dialogs.js). */
+    /** The active page card moved or changed: the page-dialog card follows
+     *  it (features/lifecycle.js, 'page-card-changed'). */
     _refreshPageDialog() {
-        try { require('./page-dialogs').refresh(this.getWindowData()); }
-        catch (e) { log.warn('tabs', 'page dialog refresh', e); }
+        lifecycle.emit('page-card-changed', { tabs: this });
     }
     _onEmptied() {
         setImmediate(() => {
@@ -1448,7 +1470,13 @@ class Tabs {
         // Switching to a tab outside the split pair dissolves the split.
         if (this.splitPair && !this.splitPair.includes(index))
             this._clearSplit();
+        // Hide what is showing (not every tab: a native call per tab per switch
+        // added up with many tabs open). The incoming tab is shown below.
         this.tabMap.forEach((tab, i) => {
+            if (i === index)
+                return;
+            try { if (tab.getVisible && !tab.getVisible()) return; }
+            catch (e) { log.debug('tabs', 'showTab visible', e); }
             tab.setVisible(false);
         });
         if (this.tabMap.has(index)) {
@@ -1483,16 +1511,9 @@ class Tabs {
                 ? this._pendingPrevActive : this.activeTabIndex;
             this._pendingPrevActive = undefined;
             this.activeTabIndex = index;
-            try {
-                miniPlayer.onTabSwitch(this.getWindowData(), prevActiveIndex, index);
-            }
-            catch (e) { log.debug('tabs', 'prevActiveIndex', e); }
-            // Picture the tab you just left, for its hover card (as Chromium
-            // does on tab-backgrounded). It survives that tab going to sleep.
-            if (prevActiveIndex !== index && prevActiveIndex != null) {
-                try { require('./tab-hover-card').captureOnBackground(this.getWindowData(), prevActiveIndex); }
-                catch (e) { log.debug('tabs', 'hover-card capture', e); }
-            }
+            // The mini player and the hover card of the tab you just left
+            // (features/lifecycle.js, 'tab-shown').
+            lifecycle.emit('tab-shown', { tabs: this, prevIndex: prevActiveIndex, index });
             if (tab.lazyLoaded === false) {
                 tab.lazyLoaded = true;
                 const lazyUrl = this.tabUrls.get(index);
@@ -1504,7 +1525,7 @@ class Tabs {
                     const page = INTERNAL_PAGES[internal.type];
                     tab.webContents.loadFile(resolveAppFile(page.file), internal.section ? { hash: internal.section } : undefined);
                 }
-                else if (lazyUrl && lazyUrl !== 'newtab' && !lazyUrl.startsWith('file://')) {
+                else if (lazyUrl && lazyUrl !== 'newtab' && !isAppFileUrl(lazyUrl)) {
                     tab.webContents.loadURL(lazyUrl);
                 }
                 else {
@@ -1601,6 +1622,11 @@ class Tabs {
             // Leaving the new-tab page: fade it out NOW. Chromium keeps the old
             // document painted until the new one commits, and a static clock
             // sitting there for the whole network wait reads as "stuck".
+            // Loading takes the keyboard even in a hidden view, so a link
+            // opened behind (Ctrl+Enter, Ctrl+click) left the page you were
+            // tabbing through dead to keys. Hand focus back to its holder.
+            if (index !== this.activeTabIndex)
+                this._keepFocusFrom(tab.webContents);
             tab.webContents.loadURL(url);
             this.tabUrls.set(index, url);
             // Set a temporary title before the page actually loads
@@ -1617,6 +1643,43 @@ class Tabs {
                 this.sendNavigationUpdate(index);
             }, 200);
         }
+    }
+    /* The address a crash or error page stands in for, or null when `tab`
+       shows anything else. */
+    _standInFor(tab) {
+        try {
+            const cur = tab?.webContents?.getURL?.() || '';
+            if (!isAppFileUrl(cur) || !/\/renderer\/(Error|Crashed)\/index\.html/i.test(cur))
+                return null;
+            const failed = new URL(cur).searchParams.get('url') || '';
+            return /^(https?|file):/i.test(failed) ? failed : null;
+        }
+        catch (e) { log.debug('tabs', 'standInFor', e); return null; }
+    }
+    /* While a background view loads, whatever it takes focus from gets it
+       back — unless the user has switched to that tab meanwhile. */
+    _keepFocusFrom(wc) {
+        let holder = null;
+        try { holder = require('electron').webContents.getFocusedWebContents(); }
+        catch (e) { log.debug('tabs', 'keepFocus: holder', e); }
+        if (!holder || holder === wc)
+            return;
+        // Deferred: the 'focus' event fires before the view has finished
+        // taking focus, so focusing back synchronously is undone at once.
+        const giveBack = () => setTimeout(() => {
+            try {
+                const active = this.tabMap.get(this.activeTabIndex);
+                if (active?.webContents === wc || holder.isDestroyed() || wc.isDestroyed() || !wc.isFocused())
+                    return;
+                holder.focus();
+            }
+            catch (e) { log.debug('tabs', 'keepFocus: give back', e); }
+        }, 0);
+        wc.on('focus', giveBack);
+        setTimeout(() => {
+            try { if (!wc.isDestroyed()) wc.removeListener('focus', giveBack); }
+            catch (e) { log.debug('tabs', 'keepFocus: stop', e); }
+        }, 3000);
     }
     destroyTab(tab) {
         if (this.findDialog?.activeTab === tab)
@@ -1653,11 +1716,11 @@ class Tabs {
         if (this.tabSearchFrom?.delete(index))
             return;
         const url = this.tabUrls.get(index);
-        if (url && url !== 'newtab' && !url.startsWith('file://')) {
+        if (url && url !== 'newtab' && !isAppFileUrl(url)) {
             const tab = this.tabMap.get(index);
             let title = url;
             try {
-                title = tab?.webContents?.getTitle() || url;
+                title = tab?._closeTitle || tab?.webContents?.getTitle() || url;
             }
             catch (e) { log.debug('tabs', 'recordClosed', e); }
             // Enough to put it back the way it was: its Back/Forward history,
@@ -1673,10 +1736,23 @@ class Tabs {
                 }
             }
             catch (e) { log.debug('tabs', 'recordClosed history', e); }
-            const pos = this.tabOrder.indexOf(index);
+            // The tab it sat after IN ITS OWN SPACE (tabOrder holds every
+            // space), or -1 when it was the space's first: without that, the
+            // first tab had no anchor and came back at the end of the strip.
+            let after = null;
+            try {
+                const own = this.tabsInWorkspace(String(this.tabProfiles.get(index) || this.profileId || '1'));
+                const ordered = this.tabOrder.filter(i => own.includes(i));
+                const at = ordered.indexOf(index);
+                if (at === 0) after = -1;
+                else if (at > 0) after = ordered[at - 1];
+            }
+            catch (e) { log.debug('tabs', 'recordClosed anchor', e); }
             this.closedTabHistory.push({
                 url, title, closedAt: Date.now(), history,
-                after: pos > 0 ? this.tabOrder[pos - 1] : null,
+                after,
+                // Where it was read to, so Ctrl+Shift+T puts you back there.
+                scroll: this.tabScroll.get(index) || 0,
                 folder: this.tabFolders.get(index) || null,
                 container: this.tabContainers?.get(index) || null,
             });
@@ -1700,6 +1776,23 @@ class Tabs {
                 return order[i];
         return null;
     }
+    /* The tab shown after the active one closes: the most recently used tab
+       of the same space, as the native build (window.rs successor_from).
+       Closing a page you opened from another (Settings from an article, a
+       new tab) takes you back to where you were, not to whatever row sits
+       beside it. Creation counts as use, so a fresh background tab ranks by
+       when it was made. */
+    _successorInWorkspace(index) {
+        const ws = String(this.tabProfiles.get(index) || this.profileId || '1');
+        let best = null, bestAt = -Infinity;
+        for (const i of this.tabMap.keys()) {
+            if (i === index || String(this.tabProfiles.get(i) || '1') !== ws)
+                continue;
+            const at = this.tabLastActive.get(i) || 0;
+            if (at > bestAt) { best = i; bestAt = at; }
+        }
+        return best;
+    }
     // Like _neighborInOrder but stays inside the closed tab's workspace, so
     // closing the last tab of a workspace never jumps to another workspace's tab.
     _neighborInWorkspace(index) {
@@ -1717,7 +1810,7 @@ class Tabs {
         if (this.tabMap.has(index)) {
             this._forgetEssentialTab(index);
             const wasActive = this.activeTabIndex === index;
-            const nextActive = wasActive ? this._neighborInWorkspace(index) : null;
+            const nextActive = wasActive ? this._successorInWorkspace(index) : null;
             const tab = this.tabMap.get(index);
             this.recordClosed(index);
             this.destroyTab(tab);
@@ -1741,10 +1834,7 @@ class Tabs {
             this.readerMode.delete(index);
             this.readerArticles.delete(index);
             this.readerOriginal.delete(index);
-            try {
-                miniPlayer.onTabClosed(this.getWindowData(), index);
-            }
-            catch (e) { log.debug('tabs', 'removeTab', e); }
+            lifecycle.emit('tab-closed', { tabs: this, index });
             this.navigationHistory.removeTab(index);
             this.mainWindow.webContents.send('tab-removed', {
                 index: index,
@@ -1770,15 +1860,103 @@ class Tabs {
             this.saveStateDebounced();
         }
     }
+    /** A navigation the page refused ("Stay" on its leave question): the tab
+     *  goes back to showing the page it is still on — its URL, title and
+     *  history — rather than the address that was optimistically set. */
+    revertToCommitted(index) {
+        const tab = this.tabMap.get(index);
+        const wc = tab?.webContents;
+        if (!wc || wc.isDestroyed())
+            return;
+        const committed = wc.getURL();
+        const shown = this.tabUrls.get(index);
+        // Only a web address left in place of the page still showing; an
+        // internal page or a crash/error stand-in keeps its own entry.
+        if (!/^(https?|file):/i.test(shown || '') || shown === committed)
+            return;
+        if (!committed || committed === 'about:blank' || /\/renderer\/NewTab\/index\.html/.test(committed)) {
+            // Nothing (or the new-tab page) was ever replaced: back to blank.
+            const token = committed && committed !== 'about:blank' ? 'home' : 'newtab';
+            this.navigationHistory.abandonCurrent(index, shown);
+            this.tabUrls.set(index, token);
+            tab.lazyTitle = null;
+            this.sendTabUpdate(index, tab, token, i18n.t('chrome.newTab'));
+            this.sendNavigationUpdate(index);
+            this.saveStateDebounced();
+            return;
+        }
+        if (isAppFileUrl(committed) || !/^(https?|file):/i.test(committed))
+            return;
+        this.navigationHistory.abandonCurrent(index, shown);
+        this.tabUrls.set(index, committed);
+        tab.lazyTitle = null;
+        this.sendTabUpdate(index, tab, committed, wc.getTitle());
+        this.sendNavigationUpdate(index);
+        this.saveStateDebounced();
+    }
+    /**
+     * Before the USER closes a tab: the page gets its beforeunload, so a form
+     * with unsaved edits asks "Leave site?" as it does on reload or navigation.
+     * Closing used to destroy the webContents outright and the edits were lost.
+     * webContents.close({ waitForBeforeUnload }) runs the handler: allowed, the
+     * page goes ('destroyed') and `proceed` removes the tab; prevented, the
+     * leave question shows (page-dialogs, 'will-prevent-unload') and "Stay"
+     * keeps the tab. A page that never answers (hung) closes anyway.
+     */
+    askToClose(index, proceed) {
+        const tab = this.tabMap.get(index);
+        const wc = tab?.webContents;
+        let pageDialogs = null;
+        try { pageDialogs = require('./page-dialogs'); }
+        catch (e) { log.debug('tabs', 'askToClose dialogs', e); }
+        if (!tab || !wc || wc.isDestroyed() || tab.slept || tab.pageType || wc.isCrashed?.() || !pageDialogs) {
+            proceed();
+            return;
+        }
+        if (tab._askingClose)
+            return; // already asking (Ctrl+W held down)
+        tab._askingClose = true;
+        try { tab._closeTitle = wc.getTitle(); }
+        catch (e) { log.debug('tabs', 'askToClose title', e); }
+        const started = Date.now();
+        let sawQuestion = false, answeredAt = 0, done = false;
+        const finish = (close) => {
+            if (done) return;
+            done = true;
+            clearInterval(poll);
+            tab._askingClose = false;
+            if (close && this.tabMap.get(index) === tab)
+                proceed();
+        };
+        wc.once('destroyed', () => finish(true));
+        const poll = setInterval(() => {
+            if (wc.isDestroyed()) return finish(true);
+            const asking = pageDialogs.isWaiting(wc);
+            if (asking) { sawQuestion = true; answeredAt = 0; return; }
+            if (sawQuestion) {
+                // Answered "Stay": the page is still here a moment later.
+                if (!answeredAt) answeredAt = Date.now();
+                else if (Date.now() - answeredAt > 400) finish(false);
+                return;
+            }
+            if (Date.now() - started > 2500)
+                finish(true); // no answer from the page (hung): close it
+        }, 100);
+        try { wc.close({ waitForBeforeUnload: true }); }
+        catch (e) {
+            log.warn('tabs', 'askToClose', e);
+            finish(true);
+        }
+    }
     removeTabWithTargetFocus(index, targetTabIndex = null) {
         if (this.tabMap.has(index)) {
             const wasActive = this.activeTabIndex === index;
-            // Prefer an explicit valid target; otherwise the visually-adjacent
-            // tab (right, else left) IN THIS TAB'S SPACE. The whole-strip
-            // neighbour (and the old tabOrder[0] fallback) showed another
-            // space's tab while you stayed in this one.
+            // Prefer an explicit valid target; otherwise the most recently
+            // used tab IN THIS TAB'S SPACE (_successorInWorkspace). The
+            // whole-strip neighbour (and the old tabOrder[0] fallback) showed
+            // another space's tab while you stayed in this one.
             const nextActive = (targetTabIndex !== null && this.tabMap.has(targetTabIndex))
-                ? targetTabIndex : this._neighborInWorkspace(index);
+                ? targetTabIndex : this._successorInWorkspace(index);
             const tab = this.tabMap.get(index);
             this.recordClosed(index);
             this.destroyTab(tab);
@@ -1802,10 +1980,7 @@ class Tabs {
             this.readerMode.delete(index);
             this.readerArticles.delete(index);
             this.readerOriginal.delete(index);
-            try {
-                miniPlayer.onTabClosed(this.getWindowData(), index);
-            }
-            catch (e) { log.debug('tabs', 'nextActive', e); }
+            lifecycle.emit('tab-closed', { tabs: this, index });
             this.navigationHistory.removeTab(index);
             this.mainWindow.webContents.send('tab-removed', {
                 index: index,
@@ -1871,14 +2046,9 @@ class Tabs {
     }
 
     resizeAllTabs() {
-        // Re-clamp the side panel's reserved width BEFORE measuring the page,
-        // or a resize lays the page out against the previous width.
-        try {
-            const wd0 = this.getWindowData();
-            if (wd0?.sidePanelOpen)
-                require('./side-panel').syncWidth(wd0);
-        }
-        catch (e) { log.debug('tabs', 'resizeAllTabs', e); }
+        // BEFORE measuring the page: the side panel re-clamps its reserved
+        // width, or a resize lays the page out against the previous width.
+        lifecycle.emit('layout-start', { tabs: this });
         const bounds = this.getTabBounds();
         // Only the visible tab is resized immediately. Background views would
         // each relayout + repaint on every setBounds — with many tabs open
@@ -1903,17 +2073,15 @@ class Tabs {
             this._layoutGlance();
         this._refreshPageDialog();
         this.findDialog?.layout();
+        // The page views are placed: floating panels anchored to the page
+        // card follow it (the mini player).
+        lifecycle.emit('page-placed', { tabs: this });
         // Every bounds change funnels through here — window resize, sidebar
         // drag, side panel, fullscreen exit — so this is the one place that has
         // to schedule the settled catch-up for background tabs.
         this._scheduleBackgroundResize();
         // The extension side panel shares the page row, so it re-lays out here.
-        try {
-            const wd = this.getWindowData();
-            if (wd?.sidePanelOpen)
-                require('./side-panel').layout(wd);
-        }
-        catch (e) { log.debug('tabs', 'resizeAllTabs', e); }
+        lifecycle.emit('layout-end', { tabs: this });
     }
     collapseAllTabs() {
         // Move tabs off-screen so native views don't cover HTML overlays

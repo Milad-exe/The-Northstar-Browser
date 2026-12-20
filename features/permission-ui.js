@@ -14,9 +14,8 @@
  */
 const log = require('./log');
 const { panelBounds, PANEL_RADIUS, W_MD } = require('./overlay-bounds');
-const path = require('path');
-const { resolveAppFile } = require('../app-paths');
-const { WebContentsView } = require('electron');
+const { createOverlayView } = require('./overlay-view');
+const popupDismiss = require('./popup-dismiss');
 const PANEL_W = W_MD;
 let wmRef = null;
 let seq = 0;
@@ -54,7 +53,7 @@ const ANCHOR_JS = `(() => {
 function findWdByOverlay(wc) {
     if (!wmRef)
         return null;
-    for (const wd of wmRef.getAllWindows()) {
+    for (const wd of [...wmRef.getAllWindows(), ...(wmRef.satellites || [])]) {
         if (wd.permView && wd.permView.webContents === wc)
             return wd;
     }
@@ -87,31 +86,30 @@ async function showNext(wd) {
     if (!item)
         return;
     wd.permShowing = item.id;
-    let anchor = { x: 12, y: 86 };
-    try {
-        const r = await wd.window.webContents.executeJavaScript(ANCHOR_JS, true);
-        if (r && Number.isFinite(r.x) && Number.isFinite(r.y))
-            anchor = r;
+    // A site app's window has no address field: the card hangs from its
+    // top-left corner instead.
+    let anchor = wd.satellite ? { x: 12, y: 8 } : { x: 12, y: 86 };
+    if (!wd.satellite) {
+        try {
+            const r = await wd.window.webContents.executeJavaScript(ANCHOR_JS, true);
+            if (r && Number.isFinite(r.x) && Number.isFinite(r.y))
+                anchor = r;
+        }
+        catch (e) { log.debug('permission-ui', 'item', e); }
     }
-    catch (e) { log.debug('permission-ui', 'item', e); }
     if (wd.window.isDestroyed())
         return;
     let view = wd.permView;
     if (!view || view.webContents.isDestroyed()) {
-        view = new WebContentsView({
-            webPreferences: {
-                preload: path.join(__dirname, '../preload/permission-prompt-preload.js'),
-                contextIsolation: true,
-                nodeIntegration: false,
-            },
-        });
-        view.setBackgroundColor('#00000000');
         /* The card fills the view now that it has no shadow to leave room for,
            so the view carries the same radius as every other flush panel. */
-        try { view.setBorderRadius(PANEL_RADIUS) } catch (e) { log.debug('permission-ui', 'setBorderRadius', e); }
+        view = createOverlayView(wd.window, {
+            preload: 'permission-prompt-preload.js',
+            page: 'renderer/PermissionPrompt/index.html',
+            radius: PANEL_RADIUS,
+            logTag: 'permission-ui',
+        });
         wd.permView = view;
-        wd.window.contentView.addChildView(view);
-        view.webContents.loadFile(resolveAppFile('renderer/PermissionPrompt/index.html'));
         await new Promise(res => view.webContents.once('did-finish-load', res));
         if (wd.window.isDestroyed())
             return;
@@ -150,7 +148,7 @@ async function showNext(wd) {
     view.setBounds(panelBounds(wd.window, { anchor: wd.permAnchor, align: 'left', width: PANEL_W, height: 150 }));
     view.setVisible(true);
     wd.permShownAt = Date.now();
-    try { require('../ipc/popup-dismiss').arm(wd); } // a press outside parks it
+    try { popupDismiss.arm(wd); } // a press outside parks it
     catch (e) { log.debug('permission-ui', 'arm', e); }
     view.webContents.send('permission-data', { id: item.id, ...item.data });
     chip(wd, { tab: item.tab, state: 'pending', iconType: item.data.iconType || 'generic' });
@@ -270,7 +268,7 @@ function register(ipcMain, { wm }) {
     });
 }
 
-/** Click-away from ipc/popup-dismiss.js: park the showing request. */
+/** Click-away from features/popup-dismiss.js: park the showing request. */
 function dismiss(wd) {
     if (wd?.permShowing)
         decide(wd.permShowing, false, false, true);

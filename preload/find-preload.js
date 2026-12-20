@@ -34,6 +34,11 @@ contextBridge.exposeInMainWorld('findAPI', {
     findPrevious: () => ipcRenderer.invoke('find-previous'),
     clearSearch: () => ipcRenderer.invoke('find-clear'),
     close: () => ipcRenderer.invoke('find-close'),
+    // The last search, offered when find opens again (Chrome reopens with it
+    // selected): typing replaces it, Enter searches it again.
+    onPrefill: (callback) => {
+        ipcRenderer.on('find-prefill', (_e, term) => callback(String(term || '')));
+    },
     onMatchesUpdated: (callback) => {
         ipcRenderer.on('find-matches-updated', (_e, current, total) => {
             callback(current, total);

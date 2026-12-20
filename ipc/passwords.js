@@ -7,12 +7,11 @@
  * to the prompt UI — the prompt only shows the origin and username.
  */
 const log = require('../features/log');
-const path = require('path');
-const { resolveAppFile } = require('../app-paths');
-const { WebContentsView } = require('electron');
 const store = require('../features/password-store');
 const { isTrustedInternalSender } = require('../features/ipc-guard');
 const { panelBounds, PANEL_RADIUS, W_MD } = require('../features/overlay-bounds');
+const { createOverlayView } = require('../features/overlay-view');
+const popupDismiss = require('../features/popup-dismiss');
 const PROMPT_W = W_MD;
 const PROMPT_H = 150;
 function senderOrigin(sender) {
@@ -87,14 +86,6 @@ function register(ipcMain, { wm }) {
         }
         return true;
     });
-    ipcMain.handle('passwords-prompt-data', (_e) => {
-        // Served to the prompt view: origin + username only (never the password).
-        const wd = wm.getAllWindows().find(w => w.passwordPrompt?.webContents === _e.sender);
-        if (!wd?.pendingPassword)
-            return null;
-        const { origin, username } = wd.pendingPassword;
-        return { origin, username };
-    });
     // ── Management (settings page) ────────────────────────────────────────────
     // These reveal/mutate stored credentials, so they answer ONLY the app's own
     // trusted internal pages — never web content, never a local file:// page.
@@ -119,17 +110,13 @@ function register(ipcMain, { wm }) {
     async function showPrompt(wd, data) {
         try {
             if (!wd.passwordPrompt) {
-                const view = new WebContentsView({
-                    webPreferences: {
-                        preload: path.join(__dirname, '../preload/password-prompt-preload.js'),
-                        contextIsolation: true, nodeIntegration: false,
-                    },
+                const view = createOverlayView(wd.window, {
+                    preload: 'password-prompt-preload.js',
+                    page: 'renderer/PasswordPrompt/index.html',
+                    radius: PANEL_RADIUS,
+                    logTag: 'passwords',
                 });
-                view.setBackgroundColor('#00000000');
-                try { view.setBorderRadius(PANEL_RADIUS) } catch (e) { log.debug('passwords', 'showPrompt', e); }
                 wd.passwordPrompt = view;
-                wd.window.contentView.addChildView(view);
-                view.webContents.loadFile(resolveAppFile('renderer/PasswordPrompt/index.html'));
                 await new Promise(res => view.webContents.once('did-finish-load', () => res()));
             }
             const b = wd.window.getContentBounds();
@@ -140,7 +127,7 @@ function register(ipcMain, { wm }) {
             }
             catch (e) { log.debug('passwords', 'showPrompt', e); }
             wd.passwordPrompt.setVisible(true);
-            require('./popup-dismiss').arm(wd); // a press outside closes it
+            popupDismiss.arm(wd); // a press outside closes it
             wd.passwordPrompt.webContents.send('password-prompt-data', data);
         }
         catch (err) {
@@ -153,6 +140,9 @@ function register(ipcMain, { wm }) {
                 wd.passwordPrompt.setVisible(false);
             }
             catch (e) { log.debug('passwords', 'closePrompt', e); }
+            // A hidden view keeps the keyboard: hand it back, or the next
+            // Ctrl+T and everything typed after it went nowhere.
+            require('../features/focus-return').handBack(wd, wd.passwordPrompt);
         }
     }
 }

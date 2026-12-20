@@ -22,6 +22,13 @@
         let searchTimeout = null;
         let lastSearched = ''; // the term the current find session is for
         findInput.focus();
+        window.findAPI.onPrefill?.((term) => {
+            if (!term || findInput.value)
+                return;
+            findInput.value = term;
+            findInput.select();
+            findInput.dispatchEvent(new Event('input')); // highlight its matches again
+        });
         findInput.addEventListener('input', (e) => {
             const searchTerm = e.target.value.trim();
             if (searchTimeout) {

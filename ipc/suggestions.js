@@ -2,15 +2,13 @@
  * IPC handlers — URL / search suggestion overlay.
  *
  * The overlay is a transparent WebContentsView positioned below the address bar.
- * It is created ONCE per window (pre-warmed at startup via 'suggestions-warm')
+ * It is created ONCE per window (on the address bar's first focus, via 'suggestions-warm')
  * and then only shown/hidden. Recreating it on each open ran loadFile while the
  * user was typing, which stole Electron-level focus from the address bar and
  * swallowed the next key press.
  */
 const log = require('../features/log');
-const path = require('path');
-const { resolveAppFile } = require('../app-paths');
-const { WebContentsView } = require('electron');
+const { createOverlayView } = require('../features/overlay-view');
 const ITEM_HEIGHT = 38; // --row-h (36) + the row's 1px margins (Suggestions/styles.css)
 /* Room inside the view for the card's shadow, and the ONLY panel that has one
    (see .surface-card in renderer/styles/surface.css). A WebContentsView clips
@@ -44,27 +42,22 @@ async function ensureView(wd) {
             await wd.suggestionsReady;
         return wd.suggestions;
     }
-    const view = new WebContentsView({
-        webPreferences: {
-            preload: path.join(__dirname, '../preload/suggestions-preload.js'),
-            contextIsolation: true,
-            nodeIntegration: false,
-        },
-    });
-    view.setBackgroundColor('#00000000');
     /* No radius on the VIEW: the card inside draws its own, and rounding both at
        the same radius is what clipped the shadow at the corner. The view is a
        transparent rectangle the card floats in. */
-    try { view.setBorderRadius(0) } catch (e) { log.debug('suggestions', 'setBorderRadius', e); }
-    view.setVisible(false);
+    const view = createOverlayView(wd.window, {
+        preload: 'suggestions-preload.js',
+        page: 'renderer/Suggestions/index.html',
+        radius: 0,
+        hidden: true,
+        logTag: 'suggestions',
+    });
     wd.suggestions = view;
-    wd.window.contentView.addChildView(view);
     // Notify chrome renderer so it can restore focus to the address bar
     try {
         wd.window.webContents.send('suggestions-created');
     }
     catch (e) { log.debug('suggestions', 'if', e); }
-    view.webContents.loadFile(resolveAppFile('renderer/Suggestions/index.html'));
     wd.suggestionsReady = new Promise(res => view.webContents.once('did-finish-load', () => res()));
     await wd.suggestionsReady;
     // loadFile steals Electron-level focus; restore it to keep typing in the URL bar
@@ -112,9 +105,14 @@ function register(ipcMain, { wm }) {
             // Raise above the active tab's WebContentsView — the overlay is
             // created once and can otherwise sit behind a tab that was added
             // after it, making the suggestions invisible.
+            // Only when it isn't already the top view: this runs on every
+            // keystroke, and a restack costs the main process ~5 ms.
             try {
-                wd.window.contentView.removeChildView(view);
-                wd.window.contentView.addChildView(view);
+                const kids = wd.window.contentView.children;
+                if (kids[kids.length - 1] !== view) {
+                    wd.window.contentView.removeChildView(view);
+                    wd.window.contentView.addChildView(view);
+                }
             }
             catch (e) { log.debug('suggestions', 'suggestions-open', e); }
             view.setVisible(true);

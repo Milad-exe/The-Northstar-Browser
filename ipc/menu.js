@@ -5,11 +5,11 @@
  * It must be dismissed when the user clicks anywhere outside it.
  */
 const log = require('../features/log');
-const path = require('path');
-const { resolveAppFile } = require('../app-paths');
-const { WebContentsView, webContents, app, BrowserWindow } = require('electron');
+const { webContents, app, BrowserWindow } = require('electron');
 const { closeWindowMenu, closeFolderDropdown, closeBookmarkPrompt } = require('./utils');
 const { panelBounds, PANEL_RADIUS, W_MD } = require('../features/overlay-bounds');
+const { createOverlayView } = require('../features/overlay-view');
+const popupDismiss = require('../features/popup-dismiss');
 // W_MD (340): at W_SM "New private window" + its Ctrl+Shift+N hint truncated,
 // and a menu label never truncates (U1-3).
 const MENU_WIDTH = W_MD;
@@ -19,15 +19,11 @@ const MENU_WIDTH = W_MD;
 const MENU_HEIGHT = 520; // 12 rows + the zoom row + separators, at --row-h
 // (12 rows + zoom + separators; adding a row without raising this clips the menu)
 
-// The menu CARD carries a 4px transparent margin — body padding in
-// renderer/Menu/styles.css — so its drop shadow has room inside the view.
-// overlay-bounds aligns the VIEW's outer edge to the page card's edge, but that
-// margin then pushed the visible card 4px in (and 4px down), which read as the
-// menu sitting slightly off the tab view. Re-anchoring the view by the bleed
-// lands the card itself — not the view — flush with the page card's top and
-// right edges. Keep in step with the body padding in Menu/styles.css.
-const CARD_BLEED = 4;
-const alignCard = (rect) => ({ ...rect, x: rect.x + CARD_BLEED, y: rect.y - CARD_BLEED });
+// The menu VIEW takes the panel box as is; its card sits 4px inside it (the
+// body padding in renderer/Menu/styles.css), exactly where the native build
+// shows it. (It used to be re-anchored by that 4px so the card met the page
+// card's corner, which put it 4px up and right of the native menu.)
+const alignCard = (rect) => rect;
 
 // Win32: the frameless window's resize borders are hit-tested by Windows. A
 // press there reaches no page and moves no focus, so neither the click-outside
@@ -61,8 +57,8 @@ function watchWindow(win, wm) {
         try {
             if (win.isDestroyed())
                 return;
-            // Every popup, not just the menus (ipc/popup-dismiss.js).
-            require('./popup-dismiss').dismissAll(wm.getWindowByWebContents(win.webContents));
+            // Every popup, not just the menus (features/popup-dismiss.js).
+            popupDismiss.dismissAll(wm.getWindowByWebContents(win.webContents));
         }
         catch (e) { log.debug('menu', 'window dismiss', e); }
     };
@@ -102,23 +98,18 @@ function register(ipcMain, { wm }) {
         // Anchor to the hamburger button so the panel drops from it (a toolbar
         // anchor still aligns to the page card's right edge — overlay-bounds.js).
         wd.menuAnchor = anchor || null;
-        wd.menu = new WebContentsView({
-            webPreferences: {
-                preload: path.join(__dirname, '../preload/menu-preload.js'),
-                contextIsolation: true,
-                nodeIntegration: false,
-            },
+        wd.menu = createOverlayView(wd.window, {
+            preload: 'menu-preload.js',
+            page: 'renderer/Menu/index.html',
+            radius: PANEL_RADIUS,
+            logTag: 'menu',
         });
-        wd.menu.setBackgroundColor('#00000000');
-        try { wd.menu.setBorderRadius(PANEL_RADIUS); } catch (e) { log.debug('menu', 'open', e); }
-        wd.window.contentView.addChildView(wd.menu);
-        require('./popup-dismiss').arm(wd); // watch for a press outside it
+        popupDismiss.arm(wd); // watch for a press outside it
         // While it is open, the strip's drag regions stand down (as for the
         // right-click menus, ctxmenu.js): a click there is then a click the
         // chrome sees, and "click outside" closes the menu.
         try { wd.window.webContents.send('menu-capture', true); }
         catch (e) { log.debug('menu', 'menu-capture on', e); }
-        wd.menu.webContents.loadFile(resolveAppFile('renderer/Menu/index.html'));
         wd.menu.setBounds(alignCard(panelBounds(wd.window, { anchor: wd.menuAnchor, width: MENU_WIDTH, height: MENU_HEIGHT })));
         const cleanups = [];
         let fired = false;
@@ -207,19 +198,19 @@ function register(ipcMain, { wm }) {
     // ── Recently closed ───────────────────────────────────────────────────────
     // The app menu's "Recently closed" row: close the app menu and open the
     // list (features/recently-closed.js) as a menu at that row.
-    ipcMain.handle('recently-closed-menu', (_e) => {
+    ipcMain.handle('recently-closed-menu', (_e, row) => {
         const wd = wm.getWindowByWebContents(_e.sender);
         if (!wd)
             return false;
-        // Open where the app menu was — its top, against its right edge (the
-        // overlay clamps the list into the window, so it lines up with the
-        // menu's right side). At the clicked row it hung halfway down the
-        // window, detached from the button that opened it.
+        // Beside the row, as a submenu sits: level with it, against the app
+        // menu's right edge (the overlay clamps the list into the window, so
+        // near the right edge it lines up under the menu instead).
         let x = 0, y = 0;
         try {
             const b = wd.menu.getBounds();
             x = b.x + b.width;
-            y = b.y;
+            const top = Number(row && row.top);
+            y = b.y + (Number.isFinite(top) ? Math.max(0, Math.round(top)) : 0);
         }
         catch (e) { log.debug('menu', 'recently-closed anchor', e); }
         closeWindowMenu(wd);

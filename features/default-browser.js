@@ -129,4 +129,4 @@ function init(wm) {
         setTimeout(() => handleUrl(initial), 600);
 }
 
-module.exports = { registerProtocols, status, makeDefault, init, firstUrlIn };
+module.exports = { registerProtocols, status, makeDefault, init, firstUrlIn, openInBrowser: (url) => handleUrl(url) };

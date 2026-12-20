@@ -33,23 +33,52 @@ function parse(s) {
 const stripWww = (h) => (h.startsWith('www.') ? h.slice(4) : h);
 const charCount = (s) => [...s].length;
 // Rust's char::is_alphanumeric: Alphabetic or Numeric (Nd, Nl, No).
-const NON_WORD = /[^\p{Alphabetic}\p{N}]+/u;
-const words = (s) => s.split(NON_WORD).filter(Boolean);
+const NON_WORD = /[^\p{Alphabetic}\p{N}]/u;
+const LABEL_BREAK = /[.-]/;
+const escapeRegExp = (s) => s.replace(/[\^$\\.*+?()[\]{}|/]/g, '\\$&');
 
-/** How strongly one typed word matches a row (0 = not at all). */
-function wordMatch(term, host, title, path, first) {
-    const long = charCount(term) >= 3;
-    if (first && host.startsWith(term))
+/**
+ * A regex that finds `term` at the start of a piece of text, the pieces
+ * being separated by `breakClass`: the same answer as splitting the text and
+ * asking whether some piece starts with `term`, without the split on every
+ * row. null when `term` holds a break itself (then no piece can start with it).
+ */
+function pieceStart(term, breakRe, breakClass) {
+    if (breakRe.test(term))
+        return null;
+    return new RegExp('(?:^|' + breakClass + ')' + escapeRegExp(term), 'u');
+}
+
+/**
+ * One typed word, compiled once per ranking so matching a row does no
+ * allocation: its text, whether it is long enough to match inside a word
+ * (three letters, so "a" doesn't match everything), and whether it is the
+ * first word.
+ */
+function probe(term, first) {
+    return {
+        term,
+        first,
+        long: charCount(term) >= 3,
+        labelStart: pieceStart(term, LABEL_BREAK, '[.-]'),
+        wordStart: pieceStart(term, NON_WORD, '[^\\p{Alphabetic}\\p{N}]'),
+    };
+}
+
+/** How strongly one typed word matches a row's prepared facts (0 = not at all). */
+function wordMatch(p, { host, title, path }) {
+    const { term } = p;
+    if (p.first && host.startsWith(term))
         return 10;
-    if (host.split(/[.-]/).some(l => l.startsWith(term)))
+    if (p.labelStart?.test(host))
         return 7;
-    if (words(title).some(w => w.startsWith(term)))
+    if (p.wordStart?.test(title))
         return 6;
-    if (words(path).some(w => w.startsWith(term)))
+    if (p.wordStart?.test(path))
         return 4;
-    if (long && (host.includes(term) || title.includes(term)))
+    if (p.long && (host.includes(term) || title.includes(term)))
         return 2.5;
-    if (long && path.includes(term))
+    if (p.long && path.includes(term))
         return 1.5;
     return 0;
 }
@@ -71,13 +100,44 @@ function frecency(visits, typed, ageDays) {
     return Math.log(1 + weighted) * recency(ageDays);
 }
 
-/** [host without www, path+query, title], all lower-cased. */
-function parts(c) {
-    const title = c.title.toLowerCase();
-    const u = parse(c.url);
+/**
+ * What matching needs from a candidate's address and title, worked out once
+ * per candidate object and remembered (parsing a URL per row per keystroke is
+ * what made ranking a large history slow). A candidate's url, title and
+ * profile must not change after it is first ranked; build a new one instead.
+ * - key: address identity, host without www + path, and the container profile
+ * - host, path, title: lower-cased; host is without www (the whole address
+ *   when it does not parse, with an empty path)
+ * - site: the host when the address is http(s), else null (inline completion)
+ */
+const preparedFacts = new WeakMap();
+function prepare(c) {
+    let facts = preparedFacts.get(c);
+    if (!facts) {
+        facts = factsOf(c);
+        preparedFacts.set(c, facts);
+    }
+    return facts;
+}
+
+function factsOf(c) {
+    const { host, path, site } = addressParts(c.url);
+    return { key: normalizeUrl(c.url) + '|' + (c.profile || ''), host, path, title: c.title.toLowerCase(), site };
+}
+
+/**
+ * An address as matching sees it, lower-cased: { host (without www.), path
+ * (path + query), site (the host when http(s), else null) }. An address that
+ * does not parse is all host, with an empty path. Also used by the History
+ * page's search (ipc/history.js).
+ */
+function addressParts(url) {
+    const u = parse(url);
     if (!u)
-        return [c.url.toLowerCase(), '', title];
-    return [stripWww(u.hostname).toLowerCase(), (u.pathname + u.search).toLowerCase(), title];
+        return { host: url.toLowerCase(), path: '', site: null };
+    const host = stripWww(u.hostname).toLowerCase();
+    const isWeb = u.protocol === 'http:' || u.protocol === 'https:';
+    return { host, path: (u.pathname + u.search).toLowerCase(), site: isWeb && host ? host : null };
 }
 
 /** The typed words: lower-cased, a leading scheme and www. dropped from the first. */
@@ -93,28 +153,29 @@ function terms(query) {
     return out.filter(Boolean);
 }
 
-/** Score one candidate against the typed words; null hides it. */
-function score(c, ts) {
-    const [host, path, title] = parts(c);
+/** How a first word with a slash matches: as part of an address, as written. */
+function addressMatch(term, { host, path }) {
+    const bare = host + path;
+    return bare.startsWith(term) ? 10 : bare.includes(term) ? 3 : 0;
+}
+
+/** The typed words compiled for matching (see probe). */
+const probes = (ts) => ts.map((t, k) => probe(t, k === 0));
+
+/** Score one candidate (with its prepared facts) against the typed words; null hides it. */
+function score(c, facts, ps) {
     let quality = 0;
     let hostMatch = false;
-    for (let k = 0; k < ts.length; k++) {
-        const t = ts[k];
-        let m;
-        // A word with a slash is part of an address: match it as written.
-        if (k === 0 && t.includes('/')) {
-            const bare = host + path;
-            m = bare.startsWith(t) ? 10 : bare.includes(t) ? 3 : 0;
-        }
-        else
-            m = wordMatch(t, host, title, path, k === 0);
+    for (let k = 0; k < ps.length; k++) {
+        const p = ps[k];
+        const m = k === 0 && p.term.includes('/') ? addressMatch(p.term, facts) : wordMatch(p, facts);
         if (m === 0)
             return null;
         if (k === 0 && m >= 10)
             hostMatch = true;
         quality += m;
     }
-    quality /= ts.length;
+    quality /= ps.length;
     if (quality < 5 && isLowValueMatch(c.url, 2))
         return null;
     const bonus = c.source === SOURCE.BOOKMARK ? 1.5 : c.source === SOURCE.TAB ? 1 : 0;
@@ -124,57 +185,70 @@ function score(c, ts) {
 }
 
 const precedence = (s) => (s === SOURCE.TAB ? 2 : s === SOURCE.BOOKMARK ? 1 : 0);
-/** Address identity: host without www + path, and the container profile. */
-const key = (c) => normalizeUrl(c.url) + '|' + (c.profile || '');
 const minAge = (a, b) => (a != null && b != null ? Math.min(a, b) : (a != null ? a : b));
 
-/**
- * Rank `candidates` for `query`: matched, merged by address (a tab or bookmark
- * takes the visits history has for it), best first, at most `limit`.
- * Returns [{ c, score, hostMatch }].
- */
-function rank(query, candidates, limit) {
-    const ts = terms(query);
-    if (!ts.length)
-        return [];
+/** Visits, typed visits and the newest visit history holds per address key. */
+function historyTotals(candidates) {
     const known = new Map();
     for (const c of candidates) {
         if (c.source !== SOURCE.HISTORY)
             continue;
-        const k = key(c);
+        const k = prepare(c).key;
         const e = known.get(k) || { visits: 0, typed: 0, age: null };
         e.visits += c.visits;
         e.typed += c.typed;
         e.age = minAge(e.age, c.ageDays);
         known.set(k, e);
     }
+    return known;
+}
+
+/** A tab or bookmark row takes the visits history has for its address (a copy). */
+function withHistory(c, h) {
+    const out = { ...c };
+    if (h) {
+        out.visits = Math.max(out.visits, h.visits);
+        out.typed = Math.max(out.typed, h.typed);
+        if (out.ageDays == null)
+            out.ageDays = h.age;
+    }
+    return out;
+}
+
+/** Does `r` take the address from `prev`? An open tab wins its address (you
+ *  switch rather than reopen), then a bookmark, then history; else the better score. */
+function displaces(r, prev) {
+    if (!prev)
+        return true;
+    const a = precedence(r.c.source), b = precedence(prev.c.source);
+    return a > b || (a === b && !(prev.score >= r.score));
+}
+
+/**
+ * Rank `candidates` for `query`: matched, merged by address (a tab or bookmark
+ * takes the visits history has for it), best first, at most `limit`.
+ * Returns [{ c, score, hostMatch }]; each `c` is a copy, the candidates are
+ * never changed.
+ */
+function rank(query, candidates, limit) {
+    const ts = terms(query);
+    if (!ts.length)
+        return [];
+    const ps = probes(ts);
+    const known = historyTotals(candidates);
     const best = new Map(); // insertion order = first sight of each address
     for (const orig of candidates) {
         if (!orig.url)
             continue;
-        const c = { ...orig };
-        const k = key(c);
-        if (c.source !== SOURCE.HISTORY) {
-            const h = known.get(k);
-            if (h) {
-                c.visits = Math.max(c.visits, h.visits);
-                c.typed = Math.max(c.typed, h.typed);
-                if (c.ageDays == null)
-                    c.ageDays = h.age;
-            }
-        }
-        const s = score(c, ts);
+        const facts = prepare(orig);
+        // History rows are scored as they are; only a matching one is copied.
+        const c = orig.source === SOURCE.HISTORY ? orig : withHistory(orig, known.get(facts.key));
+        const s = score(c, facts, ps);
         if (!s)
             continue;
-        const r = { c, score: s.score, hostMatch: s.hostMatch };
-        const prev = best.get(k);
-        // An open tab wins its address (you switch rather than reopen), then
-        // a bookmark, then history; else the better score.
-        if (prev && precedence(prev.c.source) > precedence(c.source))
-            continue;
-        if (prev && precedence(prev.c.source) === precedence(c.source) && prev.score >= r.score)
-            continue;
-        best.set(k, r);
+        const r = { c: c === orig ? { ...orig } : c, score: s.score, hostMatch: s.hostMatch };
+        if (displaces(r, best.get(facts.key)))
+            best.set(facts.key, r);
     }
     return [...best.values()].sort((a, b) => b.score - a.score).slice(0, limit);
 }
@@ -189,10 +263,7 @@ function completionSites(candidates, limit) {
     for (const c of candidates) {
         if (c.source === SOURCE.TAB)
             continue;
-        const u = parse(c.url);
-        if (!u || !['http:', 'https:'].includes(u.protocol))
-            continue;
-        const host = stripWww(u.hostname).toLowerCase();
+        const host = prepare(c).site;
         if (!host)
             continue;
         const e = byHost.get(host) || { visits: 0, typed: 0, age: null, bookmarked: false };
@@ -240,4 +311,4 @@ function row(r) {
     return v;
 }
 
-module.exports = { SOURCE, candidate, frecency, rank, completionSites, complete, row, terms };
+module.exports = { SOURCE, candidate, prepare, addressParts, frecency, rank, completionSites, complete, row, terms };

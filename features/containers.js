@@ -19,8 +19,8 @@
  */
 const log = require('./log');
 const path = require('path');
-const fs = require('fs');
 const { app } = require('electron');
+const { createJsonStore } = require('./json-store');
 const { parse: parseTld } = require('tldts');
 const { setup } = require('./private-session');
 const adBlocker = require('./ad-blocker');
@@ -33,35 +33,31 @@ const COLORS = ['#e0894a', '#4a9eff', '#3fbf7f', '#c86fe0', '#e05a7a', '#e0c341'
 
 // ── Registry (persisted identities) ───────────────────────────────────────────
 let _registry = null; // { nextId, list: [{id,name,color,site}] }
-function file() { return path.join(app.getPath('userData'), 'northstar', 'containers.json'); }
+const store = createJsonStore({
+    name: 'containers',
+    file: () => path.join(app.getPath('userData'), 'northstar', 'containers.json'),
+    serialize: () => _registry,
+    indent: 2,
+});
 
 function load() {
     if (_registry)
         return _registry;
-    try {
-        const raw = JSON.parse(fs.readFileSync(file(), 'utf-8'));
-        if (raw && Array.isArray(raw.list)) {
-            _registry = { nextId: Number(raw.nextId) || (raw.list.length + 1), list: raw.list };
-            // Records written before the rename call this `profile`, which now
-            // means something else entirely (an entry's profile names a
-            // CONTAINER; this field names the SPACE that owns the container).
-            for (const c of _registry.list)
-                if (c && c.profile !== undefined && c.space === undefined) { c.space = c.profile; delete c.profile; }
-            return _registry;
-        }
+    const raw = store.load(null);
+    if (raw && Array.isArray(raw.list)) {
+        _registry = { nextId: Number(raw.nextId) || (raw.list.length + 1), list: raw.list };
+        // Records written before the rename call this `profile`, which now
+        // means something else entirely (an entry's profile names a
+        // CONTAINER; this field names the SPACE that owns the container).
+        for (const c of _registry.list)
+            if (c && c.profile !== undefined && c.space === undefined) { c.space = c.profile; delete c.profile; }
+        return _registry;
     }
-    catch (e) { log.debug('containers', 'load', e); }
     _registry = { nextId: 1, list: [] }; // start empty — instances are made on demand
     return _registry;
 }
 
-function save() {
-    try {
-        fs.mkdirSync(path.dirname(file()), { recursive: true });
-        fs.writeFileSync(file(), JSON.stringify(_registry, null, 2));
-    }
-    catch (e) { log.debug('containers', 'save', e); }
-}
+function save() { store.save(); }
 
 /** All instances (safe copies), newest last. */
 function list() {

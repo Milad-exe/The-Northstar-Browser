@@ -73,9 +73,10 @@
         // IPC is processed until every declaration and init function has run.
         let tabs = new Map(); // tabIndex → <div.tab-button>
         let splitPair = null; // [idxA, idxB] when split view is active
-        // Hover a tab this long mid-drag and the drop splits with it instead of
-        // reordering. Long enough that dragging past a tab never arms it.
-        const SPLIT_DWELL_MS = 420;
+        // Holding a dragged tab still over another this long arms a split. Long
+        // enough that the pause a person makes to aim a reorder never does: at
+        // 420 ms nearly every real reorder drop opened a split view instead.
+        const SPLIT_DWELL_MS = 1200;
         let activeTabDrag = null; // { cancel } while a tab drag is in flight
         let folderState = { folders: [], assign: new Map() }; // tab folders
         let tabUrls = new Map(); // tabIndex → url string
@@ -120,6 +121,8 @@
         // while init runs (see CLAUDE.md invariant 2).
         const { debounce, throttle, looksLikeUrl, normalizeUrl, linkScore, isLowValueMatch,
                 cleanliness, urlDisplayParts, reindexActive, preconnectOrigin } = window.Northstar.util;
+        // Strip order and folder grouping rules (renderer/lib/strip-order.js).
+        const stripOrderLib = window.Northstar.stripOrder;
         // ── Settings (synchronous) ────────────────────────────────────────────────
         let settings = {};
         try {
@@ -154,6 +157,13 @@
         /** Search URL for typed text, honouring a leading engine keyword. */
         const searchUrlFor = (text) => window.Northstar.util.searchUrl(text, engineList, getSearchEngine());
         const getPomSetting = (key, def) => (typeof settings[key] === 'number' ? settings[key] : def);
+        /** The shortcut a chrome menu shows beside a command: from the one
+         *  command table (features/commands.js), which rides in the settings
+         *  payload resolved for this platform. A missing hint shows none. */
+        const commandHint = (id) => settings.commandHints?.[id];
+        // Your own keys changed (Settings › Shortcuts): menus show the new ones.
+        try { window.northstarSettings?.onCommandHints?.((h) => { settings.commandHints = h; }); }
+        catch (e) { window.northstarLog?.debug('renderer', 'command hints: ' + e); }
         // ── Private window detection (synchronous) ────────────────────────────────
         let isPrivateWindow = false;
         try {
@@ -353,7 +363,9 @@
             try {
                 window.electronAPI.pendingNotices?.().then((list) => {
                     const n = (list || [])[0];
-                    if (n?.id === 'default-browser') {
+                    // Not in a private window: it is a throwaway, and asking
+                    // there reads as the private window wanting to stay.
+                    if (n?.id === 'default-browser' && !isPrivateWindow) {
                         showNotice({
                             id: 'default-browser',
                             text: T_NOTICE('notice.defaultBrowser', 'Make Northstar your default browser?'),
@@ -377,6 +389,28 @@
         }
 
         const updateBookmarkBtn = bookmarks.updateButton;
+        // ── Chrome modules (renderer/lib/*.js) ────────────────────────────────────
+        // Constructed HERE, above the init sequence, for the same reason as the
+        // bookmark bar: the init calls below reach these consts, and a const
+        // declared after them is TDZ when they run (CLAUDE.md invariant 2). The
+        // helpers passed in are hoisted function declarations or state declared
+        // above; each factory only reads them when its init() runs.
+        const initEssentials = window.Northstar.createEssentials({
+            tabs,
+            paintCachedFavicon,
+            paintEssentialSound,
+            openCtxMenu,
+            openEmojiPicker,
+            promptForText,
+        }).init;
+        const initFocusModeAndPomodoro = window.Northstar.createFocusTimer({
+            getPomSetting,
+            releaseFocusToPage,
+        }).init;
+        const initDownloads = window.Northstar.createDownloadsButton({}).init;
+        const initMenuBar = window.Northstar.createMenuBar({
+            reportChromeHeight: () => bookmarks.reportHeight(),
+        }).init;
         // ── Init sequence ─────────────────────────────────────────────────────────
         initTabBarSide(); // set side/top layout BEFORE anything measures the strip
         initTabBar(); // registers all tab IPC listeners
@@ -386,6 +420,8 @@
         initBookmarkBar();
         initFocusModeAndPomodoro();
         initPageActions();
+        initDevChip();
+        initAutoReloadCountdown();
         initNotices();
         initExtActionsGap();
         initMenu();
@@ -594,7 +630,14 @@
                 container.classList.add('wc-mac');
                 return;
             }
-            // Windows / Linux: render our own controls on the right side
+            // Windows: the system draws the caption buttons over this corner
+            // (titleBarOverlay — it gives Snap Layouts); keep their room free.
+            if (window.windowControls.platform === 'win32') {
+                container.classList.add('wc-native');
+                placeWindowControls();
+                return;
+            }
+            // Linux: render our own controls on the right side
             container.innerHTML = `
             <button class="wc-btn wc-minimize" id="wc-minimize" title="Minimize">
               <svg viewBox="0 0 10 1"><rect width="10" height="1" fill="currentColor"/></svg>
@@ -744,10 +787,10 @@
         // Address bar + URL suggestions overlay
         // ─────────────────────────────────────────────────────────────────────────
         function initAddressBar() {
-            // Pre-warm the suggestions overlay so its first load doesn't steal
-            // focus (and a keystroke) once the user starts typing — but NOT during
-            // startup: spawning that renderer competed with the chrome's own first
-            // paint. Warm on first address-bar focus, or once startup has settled.
+            // Create the suggestions overlay on the address bar's first focus,
+            // not at startup: it is a renderer process (~23 MB) a window that
+            // never uses the bar should not pay for. Typing straight after the
+            // first click loses no keys (checked with real input at 5 ms/key).
             let suggestionsWarmed = false;
             const warmSuggestions = () => {
                 if (suggestionsWarmed)
@@ -756,7 +799,6 @@
                 window.suggestions.warm?.().catch?.(() => { });
             };
             searchBar.addEventListener('focus', warmSuggestions, { once: true });
-            setTimeout(warmSuggestions, 2500);
             searchBar.addEventListener('input', (e) => {
                 userTyping = true;
                 barEdited = true;
@@ -790,11 +832,31 @@
                     // On the new-tab page (or a blank tab) the bar stays empty and
                     // ready; otherwise focus shows the current URL, selected (P2).
                     const blank = !currentTabUrl || currentTabUrl === 'newtab' || currentTabUrl === 'home';
-                    if (!blank && searchBar.value !== currentTabUrl)
-                        searchBar.value = currentTabUrl;
-                    searchBar.select();
+                    if (!blank && searchBar.value !== shownUrl(currentTabUrl))
+                        searchBar.value = shownUrl(currentTabUrl);
+                    // A press is deciding between click (select all, on its
+                    // mouseup) and drag (select what was dragged over).
+                    if (!pressFocusing)
+                        searchBar.select();
                 }
             });
+            /* Click vs drag into the unfocused bar, as Chrome does it: a plain
+               click selects the whole address (so typing replaces it), a drag
+               selects just what it crossed. Selecting all on focus made a
+               click land a caret mid-URL (the mouseup collapsed it) and a drag
+               select everything. */
+            let pressFocusing = false;
+            searchBar.addEventListener('mousedown', (e) => {
+                pressFocusing = e.button === 0 && document.activeElement !== searchBar;
+            });
+            searchBar.addEventListener('mouseup', () => {
+                if (!pressFocusing)
+                    return;
+                pressFocusing = false;
+                if (searchBar.selectionStart === searchBar.selectionEnd)
+                    searchBar.select();
+            });
+            searchBar.addEventListener('blur', () => { pressFocusing = false; });
             searchBar.addEventListener('blur', () => {
                 clearGhost();
                 ghostAccepted = null;
@@ -813,6 +875,45 @@
                 }, 400);
             });
             searchBar.addEventListener('keydown', onSearchKeyDown);
+            // The right-click menu is the next surface: the suggestion list
+            // closes rather than sitting underneath it.
+            searchBar.addEventListener('contextmenu', () => hideSuggestions());
+            /* A drop on the address bar goes there, as in Chrome: a file opens
+               as file:///…, a dragged link opens, dropped text is searched or
+               opened. Without this the chrome's own document took the drop and
+               Chromium opened an empty window for it. */
+            // Anywhere else in the chrome, a stray drop does nothing rather
+            // than navigating the chrome itself (which opened an empty window).
+            // (Only when no drop target took it: those set their own effect.)
+            document.addEventListener('dragover', (e) => {
+                if (e.defaultPrevented) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'none';
+            });
+            document.addEventListener('drop', (e) => e.preventDefault());
+            const omniDropTarget = omnibox || searchBar;
+            const omniDropUrl = (dt) => {
+                const f = dt.files && dt.files[0];
+                if (f) {
+                    const p = window.urlUtils?.getPathForFile?.(f) || '';
+                    return p ? 'file:///' + encodeURI(p.replace(/\\/g, '/').replace(/^\/+/, '')) : '';
+                }
+                const uri = (dt.getData('text/uri-list') || '').split(/\r?\n/).map(x => x.trim()).find(x => x && !x.startsWith('#'));
+                return uri || (dt.getData('text/plain') || '').trim();
+            };
+            omniDropTarget.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'copy';
+            });
+            omniDropTarget.addEventListener('drop', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const v = omniDropUrl(e.dataTransfer);
+                if (!v)
+                    return;
+                searchBar.value = v;
+                commitNavigation(v);
+            });
             // "Paste and go / search" from the address bar's right-click menu:
             // the same commit Enter makes, with the clipboard's text.
             window.electronAPI?.onPasteAndGo?.((text) => {
@@ -840,8 +941,8 @@
                 catch (e) { window.northstarLog?.debug('renderer', 'warmSuggestions: ' + e); }
             });
             // Overlay view was (re)created — restore focus to the address bar, but
-            // only if the user was actually typing (the overlay is also pre-warmed
-            // at startup, which must not grab focus or fake a typing session).
+            // only if the user was actually typing (a warm-up that finishes after
+            // focus has moved on must not grab it back or fake a typing session).
             window.suggestions.onCreated(() => { if (userTyping) {
                 try {
                     searchBar.focus();
@@ -888,7 +989,12 @@
         window.addEventListener('focus', () => {
             const ae = document.activeElement;
             const inField = !!(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable));
-            if (!inField) {
+            // A control the keyboard put focus on (Shift+F6 to the tab list, a
+            // Tab walk) keeps it; only a mouse-clicked one hands back.
+            let keyboardFocused = false;
+            try { keyboardFocused = !!(ae && ae !== document.body && ae.matches(':focus-visible')); }
+            catch (e) { window.northstarLog?.debug('renderer', 'focus-visible check: ' + e); }
+            if (!inField && !keyboardFocused) {
                 try { window.tabsUI.focusPage(); }
                 catch (e) { window.northstarLog?.debug('renderer', 'refocus page: ' + e); }
             }
@@ -1331,6 +1437,13 @@
                 }
                 if (e.key === 'Escape') {
                     e.preventDefault();
+                    // Arrowing put a row's address in the bar: Escape gives
+                    // back what was typed (Chrome) rather than keeping it.
+                    if (activeSuggestionIndex >= 0 && currentQuery && searchBar.value !== currentQuery) {
+                        clearGhost();
+                        searchBar.value = currentQuery;
+                        searchBar.setSelectionRange(currentQuery.length, currentQuery.length);
+                    }
                     hideSuggestions();
                     return;
                 }
@@ -1345,6 +1458,11 @@
                         currentSuggestions.splice(activeSuggestionIndex, 1);
                         if (activeSuggestionIndex >= currentSuggestions.length)
                             activeSuggestionIndex = currentSuggestions.length - 1;
+                        // The bar showed the forgotten row's address: show the
+                        // row that is highlighted now, or what was typed.
+                        const now = currentSuggestions[activeSuggestionIndex];
+                        clearGhost();
+                        searchBar.value = now ? (now.url || now.query || currentQuery) : currentQuery;
                         if (currentSuggestions.length)
                             window.suggestions.update(getSuggestionsBounds(), currentSuggestions, activeSuggestionIndex, currentQuery, getSearchEngine());
                         else
@@ -1375,7 +1493,7 @@
                 userTyping = false;
                 clearGhost();
                 ghostAccepted = null;
-                searchBar.value = currentTabUrl || '';
+                searchBar.value = shownUrl(currentTabUrl || '');
                 searchBar.select();
                 updateOmniboxIcon();
                 return;
@@ -1572,8 +1690,20 @@
                 // overflows) stays reachable as its own row.
                 merged.push(topDomain);
             }
-            // Search suggestions right under the heuristic row (max 3); skip
-            // base-query dupes. Suggestions show ahead of history/bookmarks.
+            // History / bookmarks / open tabs next — tight cap (max 4). They
+            // rank above remote searches: a page you've been to (or have open)
+            // is the likelier target, and local rows render on the keystroke, so
+            // putting the late-arriving network rows BELOW them means nothing
+            // you are aiming at moves when they land (chrome-ux rule 2).
+            let linkCount = 0;
+            for (const link of rankedLinks) {
+                if (ghostKey && normalizeUrl(link.url) === ghostKey)
+                    continue;
+                merged.push(link);
+                if (++linkCount >= 4)
+                    break;
+            }
+            // Then search suggestions (max 3); skip base-query dupes.
             let searchCount = 0;
             for (const s of remoteRows || []) {
                 const k = (s.query || '').toLowerCase();
@@ -1583,15 +1713,6 @@
                     if (++searchCount >= 3)
                         break;
                 }
-            }
-            // History / bookmarks / open tabs — tight cap (max 4).
-            let linkCount = 0;
-            for (const link of rankedLinks) {
-                if (ghostKey && normalizeUrl(link.url) === ghostKey)
-                    continue;
-                merged.push(link);
-                if (++linkCount >= 4)
-                    break;
             }
             return merged;
         }
@@ -1911,12 +2032,95 @@
             const ns = northstarDisplay(url);
             if (ns)
                 return ns;
-            return urlDisplayParts(url) ? url : getDomainDisplay(url);
+            return urlDisplayParts(url) ? shownUrl(url) : getDomainDisplay(url);
+        }
+        // The address as the bar shows it: host in its own script, non-ASCII
+        // path/query text decoded (lib/display-url.js humanUrl).
+        function shownUrl(url) {
+            try { return window.Northstar.humanUrl ? window.Northstar.humanUrl(url) : url; }
+            catch { return url; }
+        }
+        // ── Dev chip (local dev pages; features/dev-mode.js) ───────────────
+        const devErrors = new Map(); // tab index → console errors since load
+        function updateDevChip() {
+            const chip = document.getElementById('dev-chip');
+            if (!chip)
+                return;
+            const dev = !!window.Northstar?.util?.devHost?.(currentTabUrl);
+            chip.classList.toggle('hidden', !dev);
+            const n = devErrors.get(activeTabIndex) || 0;
+            const count = chip.querySelector('.dev-chip-count');
+            count.textContent = n > 99 ? '99+' : String(n);
+            count.classList.toggle('hidden', !n);
+            chip.setAttribute('aria-label', n ? `Developer tools · ${n} console error${n === 1 ? '' : 's'}` : 'Developer tools for this local page');
+        }
+        // ── Periodic reload countdown (features/tabs/auto-reload.js) ─────────
+        // A tab reloading on a timer shows the time to its next reload in its
+        // row. One 1 s clock, running only while some tab has a timer.
+        const autoReloads = new Map(); // tab index → nextAt (ms)
+        let autoReloadClock = null;
+        function paintAutoReload() {
+            const now = Date.now();
+            for (const [index, nextAt] of autoReloads) {
+                const btn = tabs.get(index);
+                if (!btn) { autoReloads.delete(index); continue; }
+                let badge = btn.querySelector('.tab-reload-countdown');
+                if (!badge) {
+                    badge = document.createElement('span');
+                    badge.className = 'tab-reload-countdown';
+                    btn.insertBefore(badge, btn.querySelector('.tab-close'));
+                }
+                const s = Math.max(0, Math.ceil((nextAt - now) / 1000));
+                badge.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+                badge.title = '';
+                badge.setAttribute('aria-label', `Reloads in ${s} seconds`);
+            }
+            if (!autoReloads.size && autoReloadClock) {
+                clearInterval(autoReloadClock);
+                autoReloadClock = null;
+            }
+        }
+        function initAutoReloadCountdown() {
+            window.tab.onAutoReload?.(({ index, secs, nextAt }) => {
+                index = Number(index);
+                if (secs && nextAt)
+                    autoReloads.set(index, nextAt);
+                else {
+                    autoReloads.delete(index);
+                    tabs.get(index)?.querySelector('.tab-reload-countdown')?.remove();
+                }
+                paintAutoReload();
+                if (autoReloads.size && !autoReloadClock)
+                    autoReloadClock = setInterval(paintAutoReload, 1000);
+            });
+        }
+        function initDevChip() {
+            const chip = document.getElementById('dev-chip');
+            chip?.addEventListener('click', () => {
+                const r = chip.getBoundingClientRect();
+                const i = activeTabIndex;
+                const act = (a) => () => window.tab.devAction?.(i, a);
+                const n = devErrors.get(i) || 0;
+                openCtxMenu(Math.round(r.left), Math.round(r.bottom + 4), [
+                    [n ? `Console · ${n} error${n === 1 ? '' : 's'}` : 'Console', act('console'), '', { glyph: 'code' }],
+                    ['Developer tools', act('devtools'), 'Ctrl+Shift+I', { glyph: 'code' }],
+                    ['Hard reload', act('hard-reload'), 'Ctrl+Shift+R', { glyph: 'reload' }],
+                    ['sep'],
+                    ['Copy address', act('copy-url'), '', { glyph: 'duplicate' }],
+                ]);
+            });
+            window.tab.onDevErrors?.(({ index, count }) => {
+                if (count) devErrors.set(Number(index), count);
+                else devErrors.delete(Number(index));
+                if (Number(index) === activeTabIndex)
+                    updateDevChip();
+            });
         }
         function updateUrlDisplay() {
-            const parts = currentTabUrl ? urlDisplayParts(currentTabUrl) : null;
+            updateDevChip();
+            const parts = currentTabUrl ? urlDisplayParts(shownUrl(currentTabUrl)) : null;
             const resting = document.activeElement !== searchBar && !barEdited &&
-                !!parts && searchBar.value === currentTabUrl;
+                !!parts && searchBar.value === shownUrl(currentTabUrl);
             if (resting) {
                 const [scheme, host, rest] = parts;
                 // A secure page drops its scheme at rest; http:// stays visible
@@ -1946,7 +2150,7 @@
                 searchBar.value = restingValueFor(url);
             }
             else {
-                searchBar.value = url;
+                searchBar.value = shownUrl(url);
             }
             updateUrlDisplay();
             updateOmniboxIcon();
@@ -1962,7 +2166,10 @@
                 return;
             }
             const url = currentTabUrl || '';
-            if (/^https:\/\//i.test(url))
+            // http on loopback (localhost, *.localhost, 127.x, [::1]) is a secure
+            // context — it never leaves the machine — so no "Not secure" warning.
+            if (/^https:\/\//i.test(url) ||
+                /^http:\/\/(localhost|[^/:]+\.localhost|127(\.\d{1,3}){3}|\[::1\])(:\d+)?(\/|$)/i.test(url))
                 omnibox.dataset.omni = 'secure';
             else if (/^http:\/\//i.test(url))
                 omnibox.dataset.omni = 'insecure';
@@ -2373,7 +2580,13 @@
             tabScrollLeft.addEventListener('click', () => scrollBy(-160));
             tabScrollRight.addEventListener('click', () => scrollBy(160));
             document.addEventListener('mouseup', stopScroll);
+            // Tabs on top: the strip scrolls sideways, so a vertical wheel is
+            // turned into a horizontal scroll. In the sidebar the list scrolls
+            // vertically on its own; remapping there swallowed every wheel
+            // and left tabs past the fold unreachable by mouse.
             tabsContainer.addEventListener('wheel', (e) => {
+                if (document.documentElement.dataset.tabbar !== 'top')
+                    return;
                 e.preventDefault();
                 tabsContainer.scrollBy({ left: e.deltaY !== 0 ? e.deltaY : e.deltaX, behavior: SMOOTH() });
             }, { passive: false });
@@ -2400,25 +2613,35 @@
                 rows.push([sideNow ? 'Tabs on top' : 'Tabs on side',
                     () => window.northstarSettings.set('tabBarSide', sideNow ? 'top' : 'side')]);
                 rows.push(
-                    [T('chrome.newTab', 'New tab'), () => window.tab.newPage(), '', { accelerator: 'CmdOrCtrl+T' }],
+                    [T('chrome.newTab', 'New tab'), () => window.tab.newPage(), '', { accelerator: commandHint('newTab') }],
                     ['New folder', newFolderInline],
-                    ['Reopen closed tab', () => window.tabsUI.reopenClosed(), '', { accelerator: 'CmdOrCtrl+Shift+T' }],
+                    ['Reopen closed tab', () => window.tabsUI.reopenClosed(), '', { accelerator: commandHint('reopenClosedTab') }],
                     ['sep'],
                     // Reload and Bookmark act on the current tab only, so they
                     // don't say "selected" (several tabs can be selected).
                     ['Select all tabs', () => selectAllTabs()],
-                    ['Reload tab', () => window.tab.reload(activeTabIndex), '', { accelerator: 'CmdOrCtrl+R' }],
+                    ['Reload tab', () => window.tab.reload(activeTabIndex), '', { accelerator: commandHint('reload') }],
                     ['Bookmark tab…', () => {
                         const btn = tabs.get(activeTabIndex);
                         const title = btn?.querySelector('.tab-title')?.textContent || '';
                         if (currentTabUrl) window.browserBookmarks.add(currentTabUrl, title);
-                    }, '', { accelerator: 'CmdOrCtrl+D' }],
-                    ['Bookmark all tabs', () => window.browserBookmarks.addAllTabs?.(), '', { accelerator: 'CmdOrCtrl+Shift+D' }],
+                    }, '', { accelerator: commandHint('bookmarkPage') }],
+                    ['Bookmark all tabs', () => window.browserBookmarks.addAllTabs?.(), '', { accelerator: commandHint('bookmarkAllTabs') }],
                     ['sep'],
                     /* The sidebar you right-clicked belongs to a space, so this
                        sets THAT space's accent — same as the space menu. */
                     ['Customize look…', () => openThemePanel(activeWorkspace), '', { glyph: 'palette' }],
                 );
+                // A right-click on the title area (a drag region — Windows hands
+                // it to us instead of showing its system menu) also offers what
+                // that system menu would: Minimize, Maximize/Restore, Close.
+                if (e.fromFrame && window.windowControls && window.windowControls.platform !== 'darwin') {
+                    const maxed = document.documentElement.dataset.maximized === '1';
+                    rows.push(['sep'],
+                        ['Minimize', () => window.windowControls.minimize()],
+                        [maxed ? 'Restore' : 'Maximize', () => window.windowControls.maximize()],
+                        ['Close window', () => window.windowControls.close(), '', { accelerator: commandHint('closeWindow') }]);
+                }
                 openCtxMenu(e.clientX, e.clientY, rows);
             };
             tabsContainer.addEventListener('contextmenu', emptyAreaMenu);
@@ -2437,7 +2660,7 @@
             window.electronAPI.onChromeContextMenu?.((p) => {
                 const x = Math.round(p?.x || 0), y = Math.round(p?.y || 0);
                 const target = document.elementFromPoint(x, y) || document.body;
-                emptyAreaMenu({ clientX: x, clientY: y, target, preventDefault() { }, stopPropagation() { } });
+                emptyAreaMenu({ clientX: x, clientY: y, target, fromFrame: true, preventDefault() { }, stopPropagation() { } });
             });
             window.addEventListener('resize', () => setTimeout(() => { updateTabWidths(tabs.size); updateScrollShadows(); }, 100));
             setTimeout(() => { if (tabs.size > 0) {
@@ -2687,147 +2910,6 @@
                 });
             } catch (e) { window.northstarLog?.debug('renderer', 'onSidebarWidth: ' + e); }
         }
-        // ── Essentials (pinned favourites; sidebar top, per profile) ──────────────
-        function initEssentials() {
-            const grid = document.getElementById('essentials');
-            if (!grid)
-                return;
-            const render = async () => {
-                let items = [];
-                try { items = (await window.essentials.list()) || []; }
-                catch (e) { window.northstarLog?.debug('renderer', 'render: ' + e); }
-                grid.innerHTML = '';
-                for (const it of items) {
-                    const tile = document.createElement('button');
-                    tile.className = 'essential-tile';
-                    tile.dataset.key = `${it.url}|${it.profile || ''}`;
-                    tile.title = it.title || it.url;
-                    let letter = '•';
-                    try { letter = new URL(it.url).hostname.replace(/^www\./, '').charAt(0).toUpperCase(); }
-                    catch (e) { window.northstarLog?.debug('renderer', 'render: ' + e); }
-                    const fb = document.createElement('span');
-                    fb.className = 'ess-fallback';
-                    // An IP or a bare host has no initial worth showing: the globe.
-                    if (/^[A-Z]$/.test(letter)) fb.textContent = letter;
-                    else fb.classList.add('globe');
-                    if (it.icon) {
-                        // A pinned icon overrides the site's favicon and never
-                        // changes when the site's does.
-                        fb.textContent = it.icon;
-                        fb.classList.remove('globe');
-                        fb.classList.add('ess-icon');
-                        tile.appendChild(fb);
-                    }
-                    else {
-                        const img = document.createElement('img');
-                        img.style.display = 'none';
-                        img.addEventListener('load', () => { img.style.display = ''; fb.style.display = 'none'; });
-                        paintCachedFavicon(img, it.url);
-                        tile.appendChild(img);
-                        tile.appendChild(fb);
-                    }
-                    const rm = document.createElement('button');
-                    rm.className = 'ess-remove';
-                    rm.innerHTML = '<svg width="12" height="12" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>';
-                    /* ✕ means the same on every kind of tab: close the PAGE. On an
-                       Essential that closes its tab and keeps the tile, ready to
-                       open fresh; removing the Essential is in its menu. Shown
-                       only while the Essential has a tab to close. */
-                    rm.setAttribute('aria-label', 'Close');
-                    rm.title = 'Close';
-                    rm.addEventListener('click', (e) => {
-                        e.stopPropagation();
-                        if (tile.dataset.tabIndex) window.tab.remove(Number(tile.dataset.tabIndex));
-                    });
-                    tile.appendChild(rm);
-                    // Click: focus an already-open tab of this site, else open one
-                    // (profile-bound essentials reopen in their profile).
-                    // An Essential IS a tab. Clicking it lands you in its tab —
-                    // wherever you had browsed to inside it — and opens that tab
-                    // only if it does not have one yet. It used to hunt for any
-                    // tab on the same ORIGIN and otherwise spawn a new tab, so
-                    // an Essential you had browsed away from opened a second
-                    // copy of itself.
-                    tile.addEventListener('click', () => {
-                        window.essentials.open(it.url, it.profile || null);
-                    });
-                    // Middle-click closes its page, as on any tab.
-                    tile.addEventListener('auxclick', (e) => {
-                        if (e.button !== 1 || !tile.dataset.tabIndex) return;
-                        e.preventDefault();
-                        window.tab.remove(Number(tile.dataset.tabIndex));
-                    });
-                    // Essentials get their own menu — "Remove from Essentials"
-                    // rather than the tab strip's unpin.
-                    tile.addEventListener('contextmenu', (ev) => {
-                        ev.preventDefault(); ev.stopPropagation();
-                        let homeHost = it.home || it.url;
-                        try { homeHost = new URL(it.home || it.url).hostname.replace(/^www\./, ''); }
-                        catch (e) { window.northstarLog?.debug('renderer', 'essential menu: ' + e); }
-                        openCtxMenu(ev.clientX, ev.clientY, [
-                            [`Go back to ${homeHost}`, () => window.essentials.goHome(it.url, it.profile || null)],
-                            ['Use this page as its page', () => window.essentials.setHome(it.url, it.profile || null, null)],
-                            ['Set its page…', () => {
-                                const current = it.home || it.url;
-                                promptForText('Page to go back to', current, (v) => {
-                                    if (v && v !== current)
-                                        window.essentials.setHome(it.url, it.profile || null, v);
-                                });
-                            }],
-                            ['sep'],
-                            ['Open in a new tab', () => window.browserBookmarks.openInNewTab(it.url, true)],
-                            /* Renaming is cosmetic — the url stays the identity key, so
-                               a tile can be called "Mail" without re-pointing it or
-                               orphaning the tab it owns. */
-                            ['Rename…', () => {
-                                const current = it.title || it.url;
-                                promptForText('Name for this essential', current, (v) => {
-                                    if (v != null && v !== current)
-                                        window.essentials.rename(it.url, it.profile || null, v);
-                                });
-                            }],
-                            ['Change icon…', () => openEmojiPicker(ev.clientX, ev.clientY,
-                                (emo) => window.essentials.setIcon(it.url, it.profile || null, emo), true)],
-                            ['Bookmark…', () => window.browserBookmarks.add(it.url, it.title || '')],
-                            ...(tile.dataset.tabIndex ? [['sep'],
-                                [tile.classList.contains('is-muted') ? 'Unmute' : 'Mute', () => window.tab.toggleMute(Number(tile.dataset.tabIndex)), '', { glyph: tile.classList.contains('is-muted') ? 'unmute' : 'mute' }],
-                                ['Close', () => window.tab.remove(Number(tile.dataset.tabIndex)), '', { glyph: 'close' }]] : []),
-                            ['sep'],
-                            ['Remove from Essentials', () => window.essentials.remove(it.url, it.profile || null)], // re-addable: neutral
-                        ]);
-                    });
-                    grid.appendChild(tile);
-                }
-            };
-            render();
-            // Main says which Essentials currently own a tab, and which one you
-            // are looking at — the tile is the tab, so it shows its own state.
-            try {
-                window.essentials.onTabs?.((live) => {
-                    const byKey = new Map((live || []).map(x => [x.key, x]));
-                    for (const tile of grid.querySelectorAll('.essential-tile')) {
-                        const state = byKey.get(tile.dataset.key || '');
-                        tile.classList.toggle('has-tab', !!state);
-                        tile.classList.toggle('is-active', !!state?.active);
-                        tile.dataset.tabIndex = state ? String(state.index) : '';
-                        // Re-draw its sound state now the tile knows its tab.
-                        paintEssentialSound(tile, state ? (tabs.get(state.index)?._indicator || null) : null);
-                    }
-                    /* An Essential IS its tile — it does not also get a row in
-                       the strip below. Two entries for one thing meant the strip
-                       filled with the pages you had pinned precisely so they
-                       would stop taking up room in it, and closing the row left
-                       a tile claiming a tab that was gone. The view is a real
-                       tab in every other respect; the tile is how you reach it. */
-                    const owned = new Set((live || []).map(x => x.index));
-                    for (const [index, btn] of tabs)
-                        btn.classList.toggle('is-essential', owned.has(index));
-                });
-            }
-            catch (e) { window.northstarLog?.debug('renderer', 'essential tabs: ' + e); }
-            try { window.essentials.onChanged(render); }
-            catch (e) { window.northstarLog?.debug('renderer', 'render: ' + e); }
-        }
         // ── Profiles ──────────────────────────────────────────────────────────────
         // The toolbar badge shows this window's profile (coloured initial); click
         // opens the native switcher menu (built in ipc/tabs.js). Rename via modal.
@@ -2857,6 +2939,10 @@
             return selectedTabs.size > 1 && selectedTabs.has(idx) ? [...selectedTabs] : [idx];
         }
         let _spacesCache = [];
+        // Can this computer lock a space? Asked once, in the background.
+        let _lockAvailable = false;
+        try { window.profiles.lockAvailable?.().then((v) => { _lockAvailable = !!v; }).catch(() => { }); }
+        catch (e) { window.northstarLog?.debug('renderer', 'lock available: ' + e); }
         let _containersCache = []; // named containers, for the Set Profile menus
         // Profiles (Default first) with the spaces on each, for the pickers.
         let _loginProfiles = [{ id: 'default', name: 'Default', builtin: true, spaces: [] }];
@@ -3179,7 +3265,7 @@
                     const n = (_spacesCache || []).indexOf(p) + 1;
                     rows.push([p.name,
                         () => { if (p.id !== activeWorkspace) window.profiles.switch(p.id); },
-                        '', { checked: p.id === activeWorkspace, icon: p.emoji || '', accelerator: (n >= 1 && n <= 9 && p.id !== activeWorkspace) ? `CmdOrCtrl+Alt+${n}` : undefined }]);
+                        '', { checked: p.id === activeWorkspace, icon: p.emoji || '', accelerator: (n >= 1 && n <= 9 && p.id !== activeWorkspace) ? commandHint('selectSpace' + n) : undefined }]);
                 }
                 if (rows.length)
                     rows.push(['sep']);
@@ -3226,14 +3312,14 @@
                     ['New space…', () => openCreateSpace()],
                     ['New folder', () => newFolderInline()],
                     ['sep'],
-                    [T('chrome.newTab', 'New tab'), () => window.tab.newPage(), '', { accelerator: 'CmdOrCtrl+T' }],
+                    [T('chrome.newTab', 'New tab'), () => window.tab.newPage(), '', { accelerator: commandHint('newTab') }],
                 ]);
             });
             document.getElementById('sb-settings')?.addEventListener('click', () => {
                 window.electronAPI.openSettingsTab();
             });
             // The sidebar-foot downloads button (#sb-downloads) is wired by
-            // initDownloads alongside the toolbar one — see there. Keeping both in
+            // renderer/lib/downloads-button.js alongside the toolbar one. Keeping both in
             // one owner is what lets the auto-open / 5 s auto-close / progress ring
             // behave identically whichever button the layout is showing (P1-4).
             // The space dialog: one for a new space and an existing one (icon,
@@ -3411,6 +3497,10 @@
             btn.setAttribute('role', 'tab');
             btn.setAttribute('aria-label', title || `Tab ${index + 1}`);
             btn.setAttribute('aria-selected', 'false');
+            // A tab's children are presentational to screen readers, so its ✕
+            // can't be announced; the row says how to close it instead.
+            btn.setAttribute('aria-keyshortcuts', 'Delete');
+            btn.setAttribute('aria-description', 'Press Delete to close');
             btn.addEventListener('keydown', (e) => {
                 const NEXT = sideTabs() ? 'ArrowDown' : 'ArrowRight';
                 const PREV = sideTabs() ? 'ArrowUp' : 'ArrowLeft';
@@ -3435,6 +3525,9 @@
             }
             const titleSpan = document.createElement('span');
             titleSpan.className = 'tab-title';
+            // A Hebrew or Arabic title runs from its own start, so the
+            // ellipsis cuts its end rather than its first words.
+            titleSpan.dir = 'auto';
             titleSpan.textContent = title || `Tab ${index + 1}`;
             const closeBtn = document.createElement('button');
             closeBtn.className = 'tab-close';
@@ -3475,7 +3568,7 @@
                 e.preventDefault();
                 startTabRename(btn, parseInt(index));
             });
-            btn.addEventListener('contextmenu', (e) => {
+            btn.addEventListener('contextmenu', async (e) => {
                 if (e.target.closest('.tab-close')) return;
                 e.preventDefault(); e.stopPropagation();
                 const idx = parseInt(index);
@@ -3491,6 +3584,13 @@
                    shortcut for the same action (they act on the active tab). */
                 const sel = selectionFor(idx);
                 const tabUrl = () => window.tab.getTabUrl(idx);
+                // Reload every ▸ — session-only periodic reload (features/tabs/auto-reload.js).
+                // e.preventDefault() already ran above, so awaiting here is safe.
+                let reloadSecs = 0;
+                try { reloadSecs = (await window.tab.getAutoReload?.(idx)) || 0; }
+                catch (err) { reloadSecs = 0; }
+                const reloadSub = [[0, 'Off'], [30, '30 seconds'], [60, '1 minute'], [300, '5 minutes'], [900, '15 minutes']]
+                    .map(([secs, label]) => [label, () => window.tab.setAutoReload?.(idx, secs), '', { checked: reloadSecs === secs }]);
                 // Move to ▸ — folders, position, a window of its own.
                 const moveSub = [];
                 if (!isPinned) {
@@ -3533,6 +3633,9 @@
                         if (c?.id) openInC(c.id);
                     });
                 }]);
+                // Its own window + Start-menu shortcut (features/site-apps.js).
+                if (!isPrivateWindow && !tabPrivate.get(idx))
+                    openSub.push(['sep'], ['App window', () => window.tab.installApp?.(idx), '', { glyph: 'open' }]);
                 if (splitPair && splitPair.includes(idx))
                     openSub.push(['sep'], ['Close split view', () => window.tabsUI.closeSplit()]);
                 else if (idx !== activeTabIndex)
@@ -3571,14 +3674,25 @@
                         const ok = await window.essentials.add(url, title, null);
                         if (ok && isPinned) window.tab.pin(idx);
                     }, '', { glyph: 'essential' }];
+                let siteMuteRow = null;
+                if (!isPrivateWindow && !tabPrivate.get(idx) && sel.length <= 1) {
+                    const u = await tabUrl();
+                    if (/^https?:/i.test(u || '')) {
+                        const on = !!(await window.tab.siteMuted?.(idx));
+                        siteMuteRow = [on ? 'Unmute site' : 'Always mute site', () => window.tab.setSiteMuted?.(idx, !on), '', { glyph: on ? 'unmute' : 'mute' }];
+                    }
+                }
                 const rows = [
-                    [T('chrome.newTab', 'New tab'), () => window.tab.newPage(), '', { accelerator: 'CmdOrCtrl+T', glyph: 'plus' }],
+                    [T('chrome.newTab', 'New tab'), () => window.tab.newPage(), '', { accelerator: commandHint('newTab'), glyph: 'plus' }],
                     ['sep'],
-                    ['Reload', () => window.tab.reload(idx), '', { accelerator: 'CmdOrCtrl+R', glyph: 'reload' }],
+                    ['Reload', () => window.tab.reload(idx), '', { accelerator: commandHint('reload'), glyph: 'reload' }],
+                    ['Reload every', reloadSub, '', { glyph: 'reload' }],
                     // Right after this tab, with its history (Tabs.duplicateTab).
-                    ['Duplicate', () => window.tab.duplicate(idx), '', { accelerator: 'CmdOrCtrl+Shift+K', glyph: 'duplicate' }],
-                    [isPinned ? 'Unpin' : 'Pin', () => window.tab.pin(idx), '', { accelerator: 'CmdOrCtrl+Shift+L', glyph: isPinned ? 'unpin' : 'pin' }],
+                    ['Duplicate', () => window.tab.duplicate(idx), '', { accelerator: commandHint('duplicateTab'), glyph: 'duplicate' }],
+                    [isPinned ? 'Unpin' : 'Pin', () => window.tab.pin(idx), '', { accelerator: commandHint('togglePin'), glyph: isPinned ? 'unpin' : 'pin' }],
                     [btn.dataset.muted ? 'Unmute tab' : 'Mute tab', () => window.tab.toggleMute(idx), '', { glyph: btn.dataset.muted ? 'unmute' : 'mute' }],
+                    // Every tab on this site, now and later (features/site-mute.js).
+                    ...(siteMuteRow ? [siteMuteRow] : []),
                     ['sep'],
                     essentialRow,
                     ['Move to', moveSub, '', { glyph: 'move' }],
@@ -3588,7 +3702,7 @@
                     // Neutral, not red: a closed tab comes back with Ctrl+Shift+T.
                     [sel.length > 1 ? `Close ${sel.length} tabs` : 'Close',
                         () => { for (const i of sel) closeTabPage(tabs.get(i), i); clearSelection(); },
-                        '', sel.length > 1 ? { glyph: 'close' } : { accelerator: 'CmdOrCtrl+W', glyph: 'close' }],
+                        '', sel.length > 1 ? { glyph: 'close' } : { accelerator: commandHint('closeTab'), glyph: 'close' }],
                     ['Close others', [
                         ['Close duplicate tabs', async () => {
                             const all = [...document.querySelectorAll('#tabs-container .tab-button:not(.ws-hidden)')];
@@ -3661,6 +3775,7 @@
                 let dropFolder = undefined; // folder id under the cursor (null = ungrouped, undefined = untracked)
                 let splitTarget = null; // tab dwelt on long enough to split with
                 let frozen = false; // reorder preview paused while the pointer rests
+                let previewOrder = null; // the reorder preview, kept while frozen
                 let lastMoveAt = Date.now(), lastPX = e.clientX, lastPY = e.clientY;
                 let dwellTimer = null;
                 let springId = null, springTimer = null; // dwell over a collapsed folder → it opens
@@ -3689,6 +3804,9 @@
                         return;
                     if (!frozen) {
                         frozen = true;
+                        // Keep where the reorder had got to: a drop that does
+                        // NOT split must still land there, not snap back.
+                        previewOrder = [...tabsContainer.querySelectorAll('.tab-button')];
                         restoreOrder();
                     }
                     const over = document.elementFromPoint(lastPX, lastPY)?.closest?.('.tab-button');
@@ -3707,6 +3825,7 @@
                         lastMoveAt = Date.now();
                         if (frozen || splitTarget !== null) {
                             frozen = false;
+                            previewOrder = null;
                             clearSplitTarget();
                         }
                     }
@@ -3808,6 +3927,14 @@
                         return;
                     } // aborted
                     if (!wasOutside) { // reorder commit
+                        // Released while resting without arming a split: the
+                        // strip was showing the real order for hit-testing, so
+                        // put the preview back and commit THAT.
+                        if (previewOrder) {
+                            for (const el of previewOrder)
+                                if (el.isConnected) tabsContainer.appendChild(el);
+                            previewOrder = null;
+                        }
                         tabsContainer.querySelectorAll('.folder-header.drop-target').forEach(h => h.classList.remove('drop-target'));
                         /* Membership FIRST, locally, then compose and persist the
                            order. Composing with the old membership put a tab
@@ -4159,12 +4286,16 @@
                 _closeCtxMenu = null;
                 for (const el of document.querySelectorAll('#space-header, #profile-btn, #sb-workspaces, #sb-workspaces .sb-ws'))
                     if (el.getAttribute('aria-expanded') === 'true') el.setAttribute('aria-expanded', 'false');
-                if (fn) fn(result);
                 // A menu opened from the space dialog (its profile picker) hands
-                // the keyboard back to the dialog, so Esc still closes it.
+                // the keyboard back to the dialog, so Esc still closes it. Only
+                // when the dialog was ALREADY open: "New space…" in the space
+                // menu opens it from fn() below, and refocusing the profile row
+                // then stole the keyboard from the name field.
                 const dlg = document.getElementById('profile-rename-modal');
+                const fromDialog = !!dlg && !dlg.classList.contains('hidden');
+                if (fn) fn(result);
                 // Deferred: closing the menu hands focus back on its own first.
-                if (dlg && !dlg.classList.contains('hidden')) setTimeout(() => {
+                if (fromDialog) setTimeout(() => {
                     if (dlg.classList.contains('hidden')) return;
                     try { window.tabsUI.focusChrome(); }
                     catch (e) { window.northstarLog?.debug('renderer', 'space dialog refocus: ' + e); }
@@ -4281,6 +4412,10 @@
                 ['Edit space…', () => openProfileModal(p.id), '', { glyph: 'edit' }],
                 ['Customize look…', () => openThemePanel(p.id), '', { glyph: 'palette' }],
                 ['Unload space', () => window.tab.unloadWorkspace(p.id), '', { glyph: 'unload' }],
+                // Behind Windows Hello / Touch ID (features/space-lock.js). Not
+                // offered for space 1 (the way out) or where the OS can't verify.
+                ...(_lockAvailable && String(p.id) !== '1' ? [[p.locked ? 'Stop locking space' : 'Lock space',
+                    () => window.profiles.setLocked?.(p.id, !p.locked), '', { glyph: p.locked ? 'lockOpen' : 'lock' }]] : []),
                 // Who this space is signed in as. Switching moves its open tabs.
                 ['Profile', profilePickerRows(p.container, async (id) => {
                     await window.profiles.update(p.id, { container: id });
@@ -4432,11 +4567,16 @@
             // fragment MOVES the existing nodes, so the result is deterministic.
             const frag = document.createDocumentFragment();
             for (const btn of pinned) frag.appendChild(btn);
+            // One pass each: members per folder (in strip order) and children
+            // per parent, so the walk below is linear in tabs + folders.
+            const membersOf = stripOrderLib.bucketByFolder(normal, folderState.assign);
+            const childrenByParent = stripOrderLib.childrenByParent(folders);
+            let walkedAnyFolder = false;
             // Folders nest: walk parents first so a child sits directly under
             // its parent, indented, and inherits any ancestor's collapse.
-            const childrenOf = (pid) => folders.filter(f => (f.parent || null) === pid);
             const walk = (parentId, depth, hidden) => {
-                for (const f of childrenOf(parentId)) {
+                for (const f of childrenByParent.get(parentId) || []) {
+                    walkedAnyFolder = true;
                     let header = tabsContainer.querySelector(`.folder-header[data-folder="${CSS.escape(f.id)}"]`) || makeFolderHeader(f);
                     header.classList.toggle('collapsed', !!f.collapsed);
                     header.classList.toggle('folder-collapsed', hidden);
@@ -4447,8 +4587,7 @@
                     let count = 0;
                     let anyActive = false;
                     let lastShown = null;
-                    for (const btn of normal) {
-                        if (folderState.assign.get(+btn.dataset.index) !== f.id) continue;
+                    for (const btn of membersOf.get(f.id) || []) {
                         btn.classList.add('in-folder');
                         btn.classList.remove('folder-last');
                         btn.style.setProperty('--depth', String(depth + 1));
@@ -4474,8 +4613,6 @@
                     // Top strip only: light the chip when you're inside one of its
                     // tabs (that active tab is the one member still shown in-strip).
                     header.classList.toggle('has-active-member', anyActive);
-                    // Rebuilt headers lose their speaker; repainted after the layout.
-                    queueMicrotask(syncFolderSound);
                     // How many tabs are in there — the one thing a collapsed
                     // folder cannot tell you by looking at it.
                     const countEl = header.querySelector('.folder-count');
@@ -4487,6 +4624,8 @@
                 }
             };
             walk(null, 0, false);
+            // Rebuilt headers lose their speaker; repainted once after the layout.
+            if (walkedAnyFolder) queueMicrotask(syncFolderSound);
             const actions = document.getElementById('tab-actions');
             if (actions) {
                 if (sideTabs()) {
@@ -4521,37 +4660,23 @@
            tabOrder is always strip order: stripOrder() converts what the
            sidebar holds back to it, and sidebarRunsFlip() turns the runs over
            when the layout changes. Rows are only ever placed relative to what
-           is drawn, so dragging, the drop line and folders need nothing else. */
+           is drawn, so dragging, the drop line and folders need nothing else.
+           The rules themselves are in renderer/lib/strip-order.js. */
         function tabRuns() {
-            const runs = [];
-            for (const b of tabsContainer.querySelectorAll('.tab-button')) {
-                const key = b.classList.contains('pinned') ? 'pinned'
-                    : (folderState.assign.get(+b.dataset.index) || 'loose');
-                const last = runs[runs.length - 1];
-                if (last && last.key === key) last.btns.push(b);
-                else runs.push({ key, btns: [b] });
-            }
-            return runs;
+            return stripOrderLib.tabRuns(tabsContainer.querySelectorAll('.tab-button'), folderState.assign);
         }
         function stripOrder() {
-            const runs = tabRuns();
-            if (sideTabs())
-                for (const r of runs) if (r.key !== 'pinned') r.btns.reverse();
-            return runs.flatMap(r => r.btns).map(b => +b.dataset.index);
+            return stripOrderLib.stripOrder(tabRuns(), sideTabs());
         }
         function sidebarRunsFlip() {
-            for (const r of tabRuns()) {
-                if (r.key === 'pinned' || r.btns.length < 2) continue;
-                const anchor = r.btns[r.btns.length - 1].nextSibling;
-                for (const b of r.btns.slice().reverse()) tabsContainer.insertBefore(b, anchor);
-            }
+            stripOrderLib.flipRuns(tabsContainer, tabRuns());
         }
         // Tell main the order the tabs are DRAWN in, top to bottom — Ctrl+1–9
         // and Ctrl+Tab follow it (folders and the pinned block regroup rows,
         // which main's own tabOrder doesn't know).
         function reportTabOrder() {
             try {
-                const order = [...tabsContainer.querySelectorAll('.tab-button')].map(el => parseInt(el.dataset.index, 10));
+                const order = stripOrderLib.drawnOrder(tabsContainer.querySelectorAll('.tab-button'));
                 window.tab.reportVisualOrder?.(order);
             }
             catch (e) { window.northstarLog?.debug('renderer', 'reportTabOrder: ' + e); }
@@ -4630,17 +4755,10 @@
         function syncFolderSound() {
             if (!tabsContainer || !folderState.assign)
                 return;
+            // One pass over the assignments for every header, not one per header.
+            const kindByFolder = stripOrderLib.folderIndicators(folderState.assign, tabs);
             tabsContainer.querySelectorAll('.folder-header').forEach(h => {
-                let kind = null;
-                for (const [idx, fid] of folderState.assign) {
-                    if (fid !== h.dataset.folder)
-                        continue;
-                    const b = tabs.get(idx);
-                    if (!b || b.classList.contains('ws-hidden') || b.classList.contains('is-essential') || !b._indicator)
-                        continue;
-                    if (b._indicator === 'mic' || b._indicator === 'camera') { kind = b._indicator; break; }
-                    if (!kind || kind === 'muted') kind = b._indicator;
-                }
+                const kind = kindByFolder.get(h.dataset.folder) || null;
                 let el = h.querySelector('.folder-sound');
                 if (!kind) {
                     el?.remove();
@@ -4990,172 +5108,6 @@
             edgeScrollTimer = null;
         }
         // ─────────────────────────────────────────────────────────────────────────
-        // Focus mode + Pomodoro timer
-        // ─────────────────────────────────────────────────────────────────────────
-        function initFocusModeAndPomodoro() {
-            document.getElementById('compact-btn')?.addEventListener('click', (e) => {
-                try { window.tabsUI.toggleCompact(); } catch (err) { window.northstarLog?.debug('renderer', 'initFocusModeAndPomodoro: ' + err); }
-                releaseFocusToPage(e.currentTarget);
-            });
-            const focusBtn = document.getElementById('focus-btn');
-            const utilityBar = document.getElementById('utility-bar');
-            const pomPill = document.getElementById('pomodoro-pill');
-            const pillTime = document.getElementById('pill-time');
-            const pillRingFill = document.getElementById('pill-ring-fill');
-            const pillPhaseDot = document.getElementById('pill-phase-dot');
-            const pomOverlay = document.getElementById('pomodoro-overlay');
-            const pomPhase = document.getElementById('pomodoro-phase');
-            const pomTime = document.getElementById('pomodoro-time');
-            const pomStartBtn = document.getElementById('pomodoro-start');
-            const pomSkipBtn = document.getElementById('pomodoro-skip');
-            const pomResetBtn = document.getElementById('pomodoro-reset');
-            const pomSessions = document.getElementById('pomodoro-sessions');
-            const pomCloseBtn = document.getElementById('pomodoro-close');
-            // Config from settings (seconds)
-            const POM_FOCUS = getPomSetting('pomWork', 25) * 60;
-            const POM_SHORT = getPomSetting('pomShortBreak', 5) * 60;
-            const POM_LONG = getPomSetting('pomLongBreak', 15) * 60;
-            const POM_SESSIONS = getPomSetting('pomSessions', 4);
-            const RING_CIRC = 2 * Math.PI * 11; // pill ring r=11
-            let pom = {
-                phase: 'focus', running: false, elapsed: 0,
-                total: POM_FOCUS, sessionsDone: 0, timer: null, shown: false,
-            };
-            function pomShowPill() {
-                if (pom.shown)
-                    return;
-                pom.shown = true;
-                pomPill.classList.remove('hidden');
-                utilityBar.classList.add('pomodoro-active');
-            }
-            function pomHidePill() {
-                pom.shown = false;
-                pomPill.classList.add('hidden');
-                utilityBar.classList.remove('pomodoro-active');
-            }
-            function pomUpdateUI() {
-                const remaining = Math.max(0, pom.total - pom.elapsed);
-                const mins = String(Math.floor(remaining / 60)).padStart(2, '0');
-                const secs = String(remaining % 60).padStart(2, '0');
-                const timeStr = `${mins}:${secs}`;
-                const isFocus = pom.phase === 'focus';
-                const phaseLabel = isFocus
-                    ? 'Focus'
-                    : (pom.sessionsDone % POM_SESSIONS === 0 ? 'Long Break' : 'Short Break');
-                pillTime.textContent = timeStr;
-                pillRingFill.style.strokeDashoffset = String(RING_CIRC * (pom.elapsed / pom.total));
-                // SVG elements: className is read-only (throws in strict mode) — use setAttribute.
-                pillRingFill.setAttribute('class', 'pill-ring-fill' + (isFocus ? '' : ' break'));
-                pillPhaseDot.setAttribute('class', 'pill-phase-dot' + (isFocus ? '' : ' break'));
-                pomTime.textContent = timeStr;
-                pomPhase.textContent = phaseLabel;
-                pomPhase.className = 'pomodoro-phase' + (isFocus ? '' : ' break');
-                pomStartBtn.textContent = pom.running ? 'Pause' : 'Start';
-                pomSessions.innerHTML = '';
-                for (let i = 0; i < POM_SESSIONS; i++) {
-                    const dot = document.createElement('div');
-                    dot.className = 'pom-session-dot' + (i < (pom.sessionsDone % POM_SESSIONS) ? ' done' : '');
-                    pomSessions.appendChild(dot);
-                }
-            }
-            async function pomSetFocusActive(active) {
-                const current = await window.focusMode.getState();
-                if (current !== active)
-                    await window.focusMode.toggle();
-                focusBtn.classList.toggle('active', active);
-            }
-            async function pomAdvancePhase() {
-                if (pom.phase === 'focus') {
-                    pom.sessionsDone++;
-                    pom.phase = 'break';
-                    pom.total = (pom.sessionsDone % POM_SESSIONS === 0) ? POM_LONG : POM_SHORT;
-                    await pomSetFocusActive(false);
-                }
-                else {
-                    pom.phase = 'focus';
-                    pom.total = POM_FOCUS;
-                    await pomSetFocusActive(true);
-                }
-                pom.elapsed = 0;
-                pom.running = true;
-                pomUpdateUI();
-            }
-            function pomTick() {
-                pom.elapsed++;
-                if (pom.elapsed >= pom.total) {
-                    clearInterval(pom.timer);
-                    pom.timer = null;
-                    pom.running = false;
-                    pomAdvancePhase().then(() => {
-                        if (pom.running)
-                            pom.timer = setInterval(pomTick, 1000);
-                    });
-                }
-                else {
-                    pomUpdateUI();
-                }
-            }
-            function pomOpenOverlay() { pomUpdateUI(); pomOverlay.classList.remove('hidden'); window.focusMode.overlayOpen(); }
-            function pomCloseOverlay() { pomOverlay.classList.add('hidden'); window.focusMode.overlayClose(); }
-            pomStartBtn.addEventListener('click', () => {
-                if (pom.running) {
-                    clearInterval(pom.timer);
-                    pom.timer = null;
-                    pom.running = false;
-                }
-                else {
-                    pom.running = true;
-                    pom.timer = setInterval(pomTick, 1000);
-                }
-                pomUpdateUI();
-            });
-            pomSkipBtn.addEventListener('click', () => {
-                clearInterval(pom.timer);
-                pom.timer = null;
-                pom.running = false;
-                pomAdvancePhase().then(() => { if (pom.running)
-                    pom.timer = setInterval(pomTick, 1000); });
-            });
-            pomResetBtn.addEventListener('click', async () => {
-                clearInterval(pom.timer);
-                Object.assign(pom, { timer: null, running: false, elapsed: 0, phase: 'focus', total: POM_FOCUS, sessionsDone: 0 });
-                pomUpdateUI();
-                pomCloseOverlay();
-                pomHidePill();
-                if (await window.focusMode.getState()) {
-                    await window.focusMode.toggle();
-                    focusBtn.classList.remove('active');
-                }
-            });
-            pomCloseBtn.addEventListener('click', pomCloseOverlay);
-            pomPill.addEventListener('click', pomOpenOverlay);
-            document.addEventListener('keydown', (e) => {
-                if (e.key === 'Escape' && !pomOverlay.classList.contains('hidden'))
-                    pomCloseOverlay();
-            });
-            focusBtn.addEventListener('click', async () => {
-                const active = await window.focusMode.toggle();
-                focusBtn.classList.toggle('active', active);
-                if (active) {
-                    pomShowPill();
-                    if (!pom.running) {
-                        pom.running = true;
-                        pom.timer = setInterval(pomTick, 1000);
-                    }
-                    pomUpdateUI();
-                }
-                else {
-                    clearInterval(pom.timer);
-                    Object.assign(pom, { timer: null, running: false, elapsed: 0, phase: 'focus', total: POM_FOCUS, sessionsDone: 0 });
-                    pomHidePill();
-                    pomUpdateUI();
-                }
-            });
-            window.focusMode.onChanged((active) => focusBtn.classList.toggle('active', active));
-            window.focusMode.getState().then(active => focusBtn.classList.toggle('active', active));
-            pomUpdateUI();
-        }
-        // ─────────────────────────────────────────────────────────────────────────
         // Utility-bar customization — Settings → Appearance → Toolbar decides which
         // buttons exist. 'user-hidden' (display:none !important) layers on top of
         // the dynamic '.hidden' logic (reader/pip/downloads still self-hide when
@@ -5314,162 +5266,6 @@
             }
         }
         // ─────────────────────────────────────────────────────────────────────────
-        // Downloads button + panel
-        // ─────────────────────────────────────────────────────────────────────────
-        function initDownloads() {
-            // One owner for BOTH download buttons — the toolbar one (top mode) and
-            // the sidebar-foot one (side mode, the default). Whichever the layout
-            // shows is where the panel anchors (P1-4).
-            const btns = ['downloads-btn', 'sb-downloads']
-                .map(id => document.getElementById(id)).filter(Boolean);
-            if (!btns.length || !window.downloads)
-                return;
-            let panelOpen = false;
-            // A partial panel (auto-opened by a new download) closes itself after
-            // 5 s; a full panel (opened by a click / Ctrl+J) never does.
-            let autoCloseArmed = false;
-            let autoCloseTimer = null;
-            let pointerOverButton = false;
-            let panelHovered = false;
-            const seen = new Set(); // download ids seen → a new id means "auto-open"
-            // A screen reader must never have the panel yanked out from under it
-            // (Chrome's rule for any accessibility mode). Read once at startup.
-            let a11yOn = false;
-            try { a11yOn = !!window.downloads.a11y?.(); }
-            catch (e) { a11yOn = false; }
-            const AUTO_CLOSE_MS = 5000;
-            const visibleBtn = () => btns.find(b => b.offsetParent !== null) || btns[0];
-            // Before the first download the button is hidden (zero rect), so
-            // Ctrl+J anchors the panel to the menu button instead.
-            const panelAnchor = () => {
-                const btn = visibleBtn();
-                const el = btn && btn.offsetParent !== null ? btn : (document.getElementById('menu-btn') || btn);
-                const r = el.getBoundingClientRect();
-                return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
-            };
-            // Progress ring: determinate from aggregate bytes, indeterminate (a
-            // spinning arc) when any in-flight item has no content-length.
-            function ringFor(b, prog) {
-                if (!prog.length) {
-                    b.classList.remove('dl-active', 'dl-indeterminate');
-                    b.style.removeProperty('--dl-progress');
-                    return;
-                }
-                const indeterminate = prog.some(i => !(i.totalBytes > 0));
-                b.classList.add('dl-active');
-                b.classList.toggle('dl-indeterminate', indeterminate);
-                if (!indeterminate) {
-                    const recv = prog.reduce((s, i) => s + (i.receivedBytes || 0), 0);
-                    const tot = prog.reduce((s, i) => s + (i.totalBytes || 0), 0);
-                    b.style.setProperty('--dl-progress', tot ? Math.min(1, recv / tot) : 0);
-                }
-            }
-            function syncButton(items) {
-                const prog = items.filter(i => i.state === 'progressing');
-                for (const b of btns) {
-                    b.classList.toggle('hidden', items.length === 0);
-                    b.classList.toggle('downloading', prog.length > 0);
-                    b.title = prog.length > 0 ? `Downloads — ${prog.length} in progress` : 'Downloads';
-                    ringFor(b, prog);
-                }
-            }
-            function armAutoClose() {
-                clearTimeout(autoCloseTimer);
-                // Never while a screen reader is on, or while the pointer is over a
-                // button or the panel — the partial panel waits for you to leave.
-                if (!autoCloseArmed || a11yOn || pointerOverButton || panelHovered)
-                    return;
-                autoCloseTimer = setTimeout(() => {
-                    if (panelOpen && autoCloseArmed)
-                        window.downloads.closePanel();
-                }, AUTO_CLOSE_MS);
-            }
-            async function togglePanel({ auto = false } = {}) {
-                const open = await window.downloads.togglePanel(panelAnchor());
-                panelOpen = open;
-                for (const b of btns) {
-                    b.classList.toggle('active', open);
-                    if (open)
-                        b.classList.remove('has-new');
-                }
-                autoCloseArmed = open && auto;
-                if (open)
-                    armAutoClose();
-                else
-                    clearTimeout(autoCloseTimer);
-            }
-            // A click / Ctrl+J opens full mode (all session downloads), which never
-            // auto-closes. The button is hidden until the first download.
-            // Ctrl+J opens it even before the first download — the panel says
-            // "No downloads yet" — rather than the key silently doing nothing.
-            async function openManual() {
-                if (panelOpen && !autoCloseArmed)
-                    return; // already up in full mode → the click is a toggle-close handled below
-                await togglePanel({ auto: false });
-            }
-            // A new download pops the partial panel and starts the 5 s countdown.
-            async function openPartial() {
-                if (btns.every(b => b.classList.contains('hidden')))
-                    return;
-                if (panelOpen) { autoCloseArmed = true; armAutoClose(); return; }
-                await togglePanel({ auto: true });
-            }
-            for (const b of btns) {
-                b.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    if (panelOpen) { window.downloads.closePanel(); return; }
-                    togglePanel({ auto: false });
-                });
-                b.addEventListener('mouseenter', () => { pointerOverButton = true; clearTimeout(autoCloseTimer); });
-                b.addEventListener('mouseleave', () => { pointerOverButton = false; armAutoClose(); });
-            }
-            window.downloads.onShortcut?.(() => openManual());
-            // The panel view reports its own hover (it is a separate WebContentsView,
-            // so the chrome can't see the pointer enter it) — pauses the countdown.
-            window.downloads.onPanelHover?.((hovered) => {
-                panelHovered = !!hovered;
-                if (panelHovered)
-                    clearTimeout(autoCloseTimer);
-                else
-                    armAutoClose();
-            });
-            window.downloads.onPanelClosed(() => {
-                panelOpen = false;
-                autoCloseArmed = false;
-                clearTimeout(autoCloseTimer);
-                for (const b of btns)
-                    b.classList.remove('active');
-            });
-            window.downloads.onChanged(async (item) => {
-                const items = await window.downloads.getAll();
-                syncButton(items);
-                // Pulse ends → mark completion so the user notices the finished file
-                if (item && item.state === 'completed' && !panelOpen)
-                    for (const b of btns)
-                        b.classList.add('has-new');
-                // A newly-started download opens the partial panel within this tick,
-                // right after syncButton reveals the button (P1-4, box 28).
-                if (item && item.state === 'progressing' && !seen.has(item.id)) {
-                    seen.add(item.id);
-                    openPartial();
-                }
-            });
-            // Close the panel on clicks outside either button (chrome or page).
-            window.addEventListener('click', (e) => {
-                if (panelOpen && !btns.some(b => b.contains(e.target)))
-                    window.downloads.closePanel();
-            });
-            if (window.contentInteraction) {
-                window.contentInteraction.onClicked(() => { if (panelOpen)
-                    window.downloads.closePanel(); });
-            }
-            // Restore button state for downloads started earlier in the session.
-            window.downloads.getAll().then((items) => {
-                for (const it of items) seen.add(it.id); // don't auto-open on restore
-                syncButton(items);
-            }).catch(() => { });
-        }
-        // ─────────────────────────────────────────────────────────────────────────
         // Reader mode + Picture-in-Picture buttons
         // ─────────────────────────────────────────────────────────────────────────
         function initReaderAndPip() {
@@ -5527,152 +5323,6 @@
                 window.menu.open(anchor);
                 menuOpen = true;
             });
-        }
-        // ─────────────────────────────────────────────────────────────────────────
-        // Menu bar — the Firefox-style File/Edit/… strip that drops from the top
-        // when Alt is tapped. Windows only: mac has the system menu bar and Linux
-        // the native (framed) one, so main only ever sends 'menubar-toggle' there
-        // (features/menu-bar.js). The bar's rows come from the same eight menus as
-        // the native bar; clicking one opens its dropdown through the themed
-        // overlay menu, anchored under the label.
-        // ─────────────────────────────────────────────────────────────────────────
-        function initMenuBar() {
-            const bar = document.getElementById('menu-bar');
-            if (!bar || !window.appMenuBar)
-                return;
-            let built = false;
-            let selected = 0; // index the arrow keys act on
-            const isShown = () => !bar.classList.contains('hidden');
-            const items = () => Array.from(bar.querySelectorAll('.menu-bar-item'));
-            async function build() {
-                // Item specs come from main (menu-bar.js) — the SAME source that
-                // matches keypresses — so the underlined letter and the key that
-                // fires always agree. Each spec is { label, keyIndex, key }.
-                let specs = [];
-                try { specs = await window.appMenuBar.labels(); }
-                catch (e) { window.northstarLog?.debug('renderer', 'menubar labels: ' + e); }
-                bar.innerHTML = '';
-                specs.forEach((spec, index) => {
-                    const label = (spec && spec.label) || '';
-                    const ki = (spec && Number.isInteger(spec.keyIndex)) ? spec.keyIndex : -1;
-                    const btn = document.createElement('button');
-                    btn.className = 'menu-bar-item';
-                    btn.type = 'button';
-                    btn.setAttribute('aria-haspopup', 'menu');
-                    btn.dataset.index = String(index);
-                    if (ki >= 0) {
-                        btn.dataset.key = label[ki].toLowerCase();
-                        // The mnemonic letter, underlined — built from text nodes so
-                        // the label is never treated as markup.
-                        if (ki > 0) btn.appendChild(document.createTextNode(label.slice(0, ki)));
-                        const u = document.createElement('u');
-                        u.textContent = label[ki];
-                        btn.appendChild(u);
-                        btn.appendChild(document.createTextNode(label.slice(ki + 1)));
-                    }
-                    else {
-                        btn.textContent = label;
-                    }
-                    // No focus on press: the field the menu acts on keeps it.
-                    btn.addEventListener('mousedown', (e) => e.preventDefault());
-                    btn.addEventListener('click', (e) => { e.stopPropagation(); openMenu(index); });
-                    bar.appendChild(btn);
-                });
-                built = true;
-            }
-            function openMenu(index) {
-                const btn = items()[index];
-                if (!btn)
-                    return;
-                selected = index;
-                items().forEach(el => el.setAttribute('aria-expanded', el === btn ? 'true' : 'false'));
-                let anchor = null;
-                try {
-                    const r = btn.getBoundingClientRect();
-                    anchor = { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom) };
-                }
-                catch (e) { window.northstarLog?.debug('renderer', 'menubar anchor: ' + e); }
-                try { window.appMenuBar.open(index, anchor); }
-                catch (e) { window.northstarLog?.debug('renderer', 'menubar open: ' + e); }
-            }
-            function clearExpanded() {
-                bar.querySelectorAll('.menu-bar-item[aria-expanded="true"]').forEach(el => el.setAttribute('aria-expanded', 'false'));
-            }
-            function highlight(i) {
-                const list = items();
-                if (!list.length)
-                    return;
-                selected = (i + list.length) % list.length;
-                // Selection is a class only — never DOM focus. Moving focus to bar
-                // items (or the chrome) left stray focus rings on toolbar buttons
-                // and tabs ("random stuff selected"). The keyboard is driven from
-                // main (before-input-event), so no element needs real focus here.
-                list.forEach((el, n) => el.classList.toggle('is-selected', n === selected));
-            }
-            async function show() {
-                if (!built)
-                    await build();
-                bar.classList.remove('hidden');
-                // Gate the layout change (the extra top grid row in side mode) to
-                // while the bar is actually open, so the default chrome layout is
-                // never touched — see styles.css [data-menubar].
-                document.documentElement.dataset.menubar = 'on';
-                bookmarks.reportHeight();
-                // Tell main the bar is open so it can drive the keyboard (mnemonics
-                // and arrows) from before-input-event, which reaches it regardless of
-                // which surface holds OS focus — no need to move OS focus here.
-                try { window.appMenuBar.setOpen(true); }
-                catch (e) { window.northstarLog?.debug('renderer', 'menubar setOpen: ' + e); }
-                // No pre-selection: opening the bar should not highlight an item.
-                // -1 means "nothing yet"; the first arrow lands on an end, and
-                // mnemonics don't need a selection at all.
-                selected = -1;
-            }
-            function hide() {
-                clearExpanded();
-                bar.querySelectorAll('.is-selected').forEach(el => el.classList.remove('is-selected'));
-                if (!isShown())
-                    return;
-                bar.classList.add('hidden');
-                document.documentElement.dataset.menubar = 'off';
-                bookmarks.reportHeight();
-                try { window.appMenuBar.setOpen(false); }
-                catch (e) { window.northstarLog?.debug('renderer', 'menubar setOpen: ' + e); }
-            }
-            window.appMenuBar.onToggle(() => { isShown() ? hide() : show(); });
-            // The dropdown closed: un-press its top-level item. If an item was
-            // actually chosen the whole bar goes away (the action is done); a plain
-            // dismiss keeps the bar so another menu can be opened.
-            window.appMenuBar.onClosed((info) => {
-                clearExpanded();
-                if (info && info.picked)
-                    hide();
-                else if (isShown() && info && Number.isInteger(info.index))
-                    highlight(info.index);
-            });
-            // Keyboard, driven from main (Shortcuts._routeMenuBarKey) so it works
-            // even when a page's native view holds OS focus.
-            window.appMenuBar.onKey((msg) => {
-                if (!isShown() || !msg)
-                    return;
-                switch (msg.action) {
-                    case 'hide': hide(); break;
-                    case 'open': if (Number.isInteger(msg.index)) openMenu(msg.index); break;
-                    case 'ArrowRight': highlight(selected + 1); break;
-                    case 'ArrowLeft': highlight(selected - 1); break;
-                    case 'ArrowDown': case 'ArrowUp': case 'Enter': openMenu(selected); break;
-                }
-            });
-            // Clicking a page (its native view) dismisses the bar, like any menu.
-            try { window.contentInteraction.onClicked(() => hide()); }
-            catch (e) { window.northstarLog?.debug('renderer', 'menubar onClicked: ' + e); }
-            // A press anywhere in the chrome outside the bar dismisses it too. (While
-            // a dropdown is open the full-window overlay is what receives clicks, so
-            // this only fires for the bar-shown-but-no-dropdown case.)
-            document.addEventListener('mousedown', (e) => {
-                if (isShown() && !e.target.closest('#menu-bar'))
-                    hide();
-            }, true);
         }
     });
 })();

@@ -23,13 +23,11 @@ const exposeInternal = (name, api) => { if (INTERNAL)
 try {
     const isFile = INTERNAL;
     const isChrome = isFile && /\/Browser\/index\.html$/.test(location.pathname);
-    // Chrome + internal pages paint translucently over the window's native
-    // material. macOS has vibrancy; Windows 11 (build 22000+) has Mica — both let
-    // the same translucent-shell CSS ([data-vibrancy]) show the material through.
+    // Chrome + internal pages paint translucently over macOS's vibrancy
+    // material ([data-vibrancy]). Windows paints them opaque on the look's
+    // shell colour, as the native build does (no Mica: window-manager.js).
     const isFrostable = isFile && /\/(Browser|Settings|History|Bookmarks)\/index\.html$/.test(location.pathname);
-    const win11 = process.platform === 'win32'
-        && parseInt((require('os').release().split('.')[2] || '0'), 10) >= 22000;
-    if ((process.platform === 'darwin' || win11) && isFrostable) {
+    if (process.platform === 'darwin' && isFrostable) {
         const mark = () => document.documentElement.setAttribute('data-vibrancy', 'true');
         if (document.documentElement)
             mark();
@@ -190,6 +188,57 @@ document.addEventListener('mouseup', (event) => {
     if (event && event.isTrusted && (event.button === 3 || event.button === 4))
         event.preventDefault();
 }, true);
+// Tab past a page's last control (Shift+Tab before its first) leaves the page
+// for the toolbar, as in every browser; a page view otherwise wraps focus
+// inside itself forever and a keyboard user can't get back to the chrome.
+// Bubble phase, after the page's own handlers: a page that keeps Tab (an
+// editor, a focus trap in a dialog) has already cancelled it.
+if (!(INTERNAL && /\/Browser\/index\.html$/.test(location.pathname))) {
+    const TABBABLE = 'a[href], area[href], button, input, select, textarea, iframe, summary, [tabindex], [contenteditable=""], [contenteditable="true"], audio[controls], video[controls]';
+    const tabbables = () => [...document.querySelectorAll(TABBABLE)].filter((el) => {
+        if (el.tabIndex < 0 || el.disabled || el.closest('[inert]'))
+            return false;
+        if (el.type === 'hidden')
+            return false;
+        const r = el.getBoundingClientRect();
+        if (!r.width && !r.height)
+            return false;
+        const cs = getComputedStyle(el);
+        return cs.visibility !== 'hidden' && cs.display !== 'none';
+    });
+    window.addEventListener('keydown', (event) => {
+        if (!event.isTrusted || event.defaultPrevented || event.key !== 'Tab'
+            || event.ctrlKey || event.altKey || event.metaKey)
+            return;
+        const active = document.activeElement;
+        // Inside a frame or a shadow root the page's own order is unknown here.
+        if (active && (active.tagName === 'IFRAME' || active.shadowRoot))
+            return;
+        const list = tabbables();
+        if (!list.length)
+            return;
+        // Positive tabindex comes first (in tabindex order), then document order.
+        const pos = list.filter(el => el.tabIndex > 0).sort((x, y) => x.tabIndex - y.tabIndex);
+        const order = [...pos, ...list.filter(el => el.tabIndex === 0)];
+        const atEdge = event.shiftKey
+            ? (active === order[0] || active === document.body || !active)
+            : active === order[order.length - 1];
+        if (!atEdge)
+            return;
+        event.preventDefault();
+        try { active?.blur?.(); }
+        catch (e) { }
+        try { ipcRenderer.send('page:tab-out', !!event.shiftKey); }
+        catch (e) { }
+    });
+}
+// Hang watchdog (features/tabs/listeners.js): answering proves the page's
+// main thread is free. A page stuck in a loop can't, so the browser offers
+// to stop it.
+ipcRenderer.on('ns:ping', (_e, n) => {
+    try { ipcRenderer.send('ns:pong', n); }
+    catch (e) { }
+});
 document.addEventListener('selectstart', (event) => {
     if (!suppressLinkSelection)
         return;
@@ -233,6 +282,14 @@ exposeInternal("tab", {
     // End a Ctrl+Shift+A tab search: jump to `index` (null = back where it began)
     // and close the search page.
     searchDone: (index) => ipcRenderer.invoke('tabs:search-done', index),
+    // The command bar in tab search: the commands it offers, and running one.
+    listCommands: () => ipcRenderer.invoke('tabs:list-commands'),
+    runCommand: (id) => ipcRenderer.invoke('tabs:run-command', id),
+    // The tab shelf: archived tabs and saved sessions (features/tab-shelf.js).
+    shelfList: () => ipcRenderer.invoke('shelf:list'),
+    saveSession: () => ipcRenderer.invoke('shelf:save-session'),
+    shelfOpen: (id) => ipcRenderer.invoke('shelf:open', id),
+    shelfRemove: (id) => ipcRenderer.invoke('shelf:remove', id),
     addPrivate: () => ipcRenderer.invoke("addPrivateTab"),
     addLazy: (url) => ipcRenderer.invoke("addTabLazy", url),
     // A drop on the strip: a new tab right after `afterIndex` (-1 = first,
@@ -262,6 +319,15 @@ exposeInternal("tab", {
     unloadWorkspace: (ws) => ipcRenderer.invoke('tab:unloadWorkspace', ws),
     onIconChanged: (cb) => ipcRenderer.on('tab-icon-changed', (_e, d) => cb(d)),
     toggleMute: (index) => ipcRenderer.invoke("muteTab", index),
+    // "Reload every…": seconds between reloads (0 = off).
+    getAutoReload: (index) => ipcRenderer.invoke('tab:auto-reload-get', index),
+    onAutoReload: (cb) => ipcRenderer.on('tab-auto-reload', (_e, d) => cb(d || {})),
+    siteMuted: (index) => ipcRenderer.invoke('tab:site-muted-get', index),
+    setSiteMuted: (index, on) => ipcRenderer.invoke('tab:site-muted-set', index, on),
+    installApp: (index) => ipcRenderer.invoke('tab:install-app', index),
+    devAction: (index, action) => ipcRenderer.invoke('tab:dev-action', index, action),
+    onDevErrors: (cb) => ipcRenderer.on('tab-dev-errors', (_e, d) => cb(d || {})),
+    setAutoReload: (index, secs) => ipcRenderer.invoke('tab:auto-reload-set', index, secs),
     fetchFavicon: (url) => ipcRenderer.invoke('favicon-fetch', url),
     cachedFavicon: (host) => ipcRenderer.invoke('favicon-cached', host),
     reorder: (order) => ipcRenderer.invoke('reorderTabs', order),
@@ -326,6 +392,10 @@ exposeInternal('profiles', {
     create: () => ipcRenderer.invoke('workspaces:create'),
     remove: (id) => ipcRenderer.invoke('workspaces:delete', id),
     reorder: (ids) => ipcRenderer.invoke('workspaces:reorder', ids),
+    // Locked spaces (features/space-lock.js): can this computer verify you,
+    // and lock/unlock one (asks Windows Hello / Touch ID first).
+    lockAvailable: () => ipcRenderer.invoke('space-lock:available'),
+    setLocked: (id, on) => ipcRenderer.invoke('space-lock:set', id, on),
     onChanged: (cb) => ipcRenderer.on('profiles:changed', () => cb()),
     onSwitched: (cb) => ipcRenderer.on('workspace-switched', (_e, id) => cb(id)),
     // Main asks the renderer to switch workspaces (e.g. the active workspace's
@@ -499,6 +569,9 @@ exposeInternal("appMenuBar", {
 });
 exposeInternal("browserHistory", {
     get: () => ipcRenderer.invoke('history-get'),
+    // The new-tab page's most-visited sites and recent pages (exclude: array of urls).
+    topSites: (n, exclude) => ipcRenderer.invoke('history-top-sites', n, exclude),
+    recent: (n) => ipcRenderer.invoke('history-recent', n),
     search: (query, limit) => ipcRenderer.invoke('history-search', query, limit),
     // The address bar's ranked local rows (open tabs, bookmarks, history).
     rank: (query, tabs, limit) => ipcRenderer.invoke('omnibox-rank', query, tabs, limit),
@@ -664,6 +737,7 @@ exposeInternal('northstarSettings', {
     toggleBookmarkBar: () => ipcRenderer.send('toggle-bookmark-bar'),
     loginGoogle: (clientId, clientSecret) => ipcRenderer.invoke('google-login', clientId, clientSecret),
     onUtilityBarChanged: (fn) => ipcRenderer.on('utility-bar-changed', (_e, cfg) => fn(cfg)),
+    onCommandHints: (fn) => ipcRenderer.on('command-hints-changed', (_e, hints) => fn(hints || {})),
 });
 exposeInternal('extensionsUI', {
     togglePanel: (anchor) => ipcRenderer.invoke('extensions-panel-toggle', anchor),
@@ -718,13 +792,32 @@ exposeInternal('downloads', {
             catch { }
         }
     };
-    const findUser = (scope) => scope && scope.querySelector('input[autocomplete="username"],input[type="email"],input[name*="user" i],' +
-        'input[name*="email" i],input[id*="user" i],input[id*="email" i],input[type="text"]');
+    // The username field, by how sure the page is about it: a field MARKED
+    // as the username wins over an email or name-guessed field, even if those
+    // come first on the page (a sign-up form with an email above the username
+    // saved the email as the login).
+    const USER_SELECTORS = ['input[autocomplete~="username"]', 'input[type="email"]',
+        'input[name*="user" i]', 'input[id*="user" i]', 'input[name*="email" i]', 'input[id*="email" i]',
+        'input[name*="login" i]', 'input[type="text"]'];
+    const findUser = (scope) => {
+        if (!scope) return null;
+        for (const sel of USER_SELECTORS) {
+            const el = scope.querySelector(sel + ':not([type="hidden"]):not([disabled])');
+            if (el) return el;
+        }
+        return null;
+    };
+    const isNewPassword = (el) => /\bnew-password\b/i.test(el.getAttribute('autocomplete') || '');
     function autofill() {
         ipcRenderer.invoke('passwords-get-for-origin').then((creds) => {
             if (!Array.isArray(creds) || creds.length !== 1)
                 return; // skip when ambiguous
-            const pw = document.querySelector('input[type="password"]:not([disabled])');
+            // Only a SIGN-IN field: never one marked new-password, and never a
+            // form with two password fields (sign-up / change password) — a
+            // saved password was being put into a sign-up form on load.
+            const pw = [...document.querySelectorAll('input[type="password"]:not([disabled])')]
+                .find(el => !isNewPassword(el)
+                    && (!el.form || el.form.querySelectorAll('input[type="password"]').length === 1));
             if (!pw)
                 return;
             const cred = creds[0];

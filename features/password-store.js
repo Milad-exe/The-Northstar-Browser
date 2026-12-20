@@ -8,23 +8,28 @@
  */
 'use strict';
 const log = require('./log');
-const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { app } = require('electron');
-const { encrypt, decrypt, isEncrypted } = require('./encryption');
+const { createJsonStore } = require('./json-store');
 class PasswordStore {
-    file; // encrypted store path (userData)
+    store; // userData/passwords.dat, encrypted (features/json-store.js)
     records; // [{ id, origin, username, password, updatedAt }]
     never; // origins the user chose "Never save" for
     loaded;
     listeners;
     constructor() {
-        this.file = null;
         this.records = []; // [{ id, origin, username, password, updatedAt }]
         this.never = []; // origins the user chose "Never save" for
         this.loaded = false;
         this.listeners = new Set();
+        this.store = createJsonStore({
+            name: 'password-store',
+            file: () => path.join(app.getPath('userData'), 'passwords.dat'),
+            serialize: () => ({ records: this.records, never: this.never }),
+            encrypted: true,
+            mode: 0o600,
+        });
     }
     onChanged(fn) { this.listeners.add(fn); }
     _emit() { for (const fn of this.listeners) {
@@ -36,29 +41,12 @@ class PasswordStore {
     _load() {
         if (this.loaded)
             return;
-        this.file = path.join(app.getPath('userData'), 'passwords.dat');
-        try {
-            if (fs.existsSync(this.file)) {
-                const raw = fs.readFileSync(this.file, 'utf-8');
-                const json = isEncrypted(raw) ? decrypt(raw) : raw;
-                const obj = JSON.parse(json);
-                this.records = Array.isArray(obj.records) ? obj.records : [];
-                this.never = Array.isArray(obj.never) ? obj.never : [];
-            }
-        }
-        catch {
-            this.records = [];
-            this.never = [];
-        }
+        const obj = this.store.load(null);
+        this.records = Array.isArray(obj?.records) ? obj.records : [];
+        this.never = Array.isArray(obj?.never) ? obj.never : [];
         this.loaded = true;
     }
-    _save() {
-        try {
-            const json = JSON.stringify({ records: this.records, never: this.never });
-            fs.writeFileSync(this.file, encrypt(json), { mode: 0o600 });
-        }
-        catch (e) { log.error('password-store', 'saved passwords could not be written', e); }
-    }
+    _save() { this.store.save(); }
     // ── Autofill ────────────────────────────────────────────────────────────
     getForOrigin(origin) {
         this._load();

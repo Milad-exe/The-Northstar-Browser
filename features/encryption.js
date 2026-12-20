@@ -29,6 +29,9 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const log = require('./log');
+// The key is the one file whose loss makes every other store unreadable:
+// never write it in place.
+const { atomicWriteFileSync } = require('./atomic-write');
 const ALGO = 'aes-256-gcm';
 const KEY_BYTES = 32; // 256-bit key
 const IV_BYTES = 12; // 96-bit IV — optimal for GCM
@@ -78,7 +81,7 @@ function writeKey(key) {
     const ss = safeStorage();
     if (ss) {
         try {
-            fs.writeFileSync(wrappedKeyPath(), ss.encryptString(key.toString('base64')), { mode: 0o600 });
+            atomicWriteFileSync(wrappedKeyPath(), ss.encryptString(key.toString('base64')), { mode: 0o600, backup: false });
             protection = 'os-keychain';
             return;
         }
@@ -86,7 +89,7 @@ function writeKey(key) {
             log.warn('encryption', 'OS secure store write failed; falling back to a file-protected key', e);
         }
     }
-    fs.writeFileSync(rawKeyPath(), key, { mode: 0o600 });
+    atomicWriteFileSync(rawKeyPath(), key, { mode: 0o600, backup: false });
     protection = 'file';
 }
 
@@ -128,7 +131,7 @@ function getKey() {
             cachedKey = stored;
             if (ss) {
                 try {
-                    fs.writeFileSync(wrappedKeyPath(), ss.encryptString(stored.toString('base64')), { mode: 0o600 });
+                    atomicWriteFileSync(wrappedKeyPath(), ss.encryptString(stored.toString('base64')), { mode: 0o600, backup: false });
                     fs.unlinkSync(rawKeyPath()); // the plaintext copy is the whole problem
                     protection = 'os-keychain';
                     log.info('encryption', 'migrated the at-rest key into the OS secure store');
@@ -167,7 +170,7 @@ function upgradeProtection() {
         const ss = safeStorage();
         if (!ss || !fs.existsSync(rawKeyPath()))
             return protection;
-        fs.writeFileSync(wrappedKeyPath(), ss.encryptString(key.toString('base64')), { mode: 0o600 });
+        atomicWriteFileSync(wrappedKeyPath(), ss.encryptString(key.toString('base64')), { mode: 0o600, backup: false });
         // Prove the wrapped copy opens before the raw one goes.
         const back = Buffer.from(ss.decryptString(fs.readFileSync(wrappedKeyPath())), 'base64');
         if (!back.equals(key))
@@ -243,4 +246,7 @@ function isEncrypted(str) {
     }
 }
 
-module.exports = { encrypt, decrypt, isEncrypted, keyProtection, upgradeProtection };
+/** The key, for features/crypto-worker.js only (same process, a worker thread). */
+function _key() { return getKey(); }
+
+module.exports = { encrypt, decrypt, isEncrypted, keyProtection, upgradeProtection, _key };

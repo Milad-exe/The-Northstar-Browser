@@ -69,8 +69,15 @@
     function looksLikeUrl(q) {
         if (/^https?:\/\//i.test(q))
             return true;
+        // Other schemes the bar opens as addresses (toNavigableUrl).
+        if (/^(file|about|data|blob|northstar):/i.test(q))
+            return true;
         if (/\s/.test(q))
             return false;
+        // An IPv4 address or host:port is a local server, not a search
+        // ("127.0.0.1:8765/app" offered "Search" yet Enter navigated).
+        if (/^(\d{1,3}(\.\d{1,3}){3}|[a-z0-9-]+(\.[a-z0-9-]+)*:\d{2,5})([:/?#].*)?$/i.test(q))
+            return true;
         // bare domain / host[:port][/path] — needs a dot with a TLD-ish tail
         return /^[^\s/]+\.[a-z]{2,}([:/].*)?$/i.test(q) || /^localhost([:/].*)?$/i.test(q);
     }
@@ -95,11 +102,12 @@
      * substring only counts once the query is at least 3 chars long.
      */
     function linkScore(item, ql) {
-        let host = '', path = '';
+        let host = '', path = '', hostPort = '';
         const title = (item.title || '').toLowerCase();
         try {
             const u = new URL(item.url);
             host = u.hostname.replace(/^www\./, '').toLowerCase();
+            hostPort = u.host.replace(/^www\./, '').toLowerCase();
             path = (u.pathname + u.search).toLowerCase();
         }
         catch {
@@ -107,6 +115,11 @@
         }
         if (host.startsWith(ql))
             return 0; // youtube.com for "you"
+        // An address typed out — "localhost:3000/app", "http://192.168.1.4/x",
+        // "github.com/electron" — matches the page it names.
+        const typed = ql.replace(/^[a-z][a-z0-9+.-]*:\/\//, '').replace(/^www\./, '');
+        if (typed && /[:/]/.test(typed) && (hostPort + path).startsWith(typed))
+            return 0;
         if (host.split('.').some(l => l.startsWith(ql)))
             return 1; // sub-label: m.youtube.com
         if (title.split(/[\s\-–—_/|:.()]+/).some(w => w.startsWith(ql)))
@@ -217,6 +230,9 @@
         // was searched for).
         if (/^(localhost|\d{1,3}(\.\d{1,3}){3})([:/].*)?$/i.test(t))
             return 'http://' + t;
+        // host:port (an intranet or dev box) is a server too, dot or not.
+        if (/^[a-z0-9-]+(\.[a-z0-9-]+)*:\d{2,5}([/?#].*)?$/i.test(t))
+            return 'http://' + t;
         if (t.includes('.') && !/\s/.test(t))
             return 'https://' + t;
         return searchUrl(t, engines, defaultId);
@@ -233,10 +249,15 @@
         const w = Number(winW) || 0;
         if (!w)
             return { min: 180, max: 460 };
-        return {
-            min: Math.max(178, Math.round(w * 0.105)),
-            max: Math.max(320, Math.round(w * 0.296)),
-        };
+        const min = Math.max(178, Math.round(w * 0.105));
+        // A narrow window (snapped to half a laptop screen) gives the page the
+        // room: the sidebar tops out at a quarter of it, not a fixed 320.
+        // From 800 to 1100 it widens smoothly to the full band (no jump).
+        if (w < 1100) {
+            const cap = w <= 800 ? w * 0.25 : 200 + (w - 800) * (126 / 300);
+            return { min, max: Math.max(min, Math.round(cap)) };
+        }
+        return { min, max: Math.max(320, Math.round(w * 0.296)) };
     }
 
     /**
@@ -360,6 +381,78 @@
         return out;
     }
 
+
+    /**
+     * The command bar's rows in tab search: commands whose label or keywords
+     * hold every typed word (each word may match anywhere, so "split" and
+     * "view spl" both find Split view). Nothing until you type — a blank field
+     * lists tabs only. Label matches that start a word rank first.
+     * actions = [{ id, label, keywords, accelerator }]
+     */
+    function commandRows(query, actions, limit = 5) {
+        const words = String(query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+        if (!words.length)
+            return [];
+        const scored = [];
+        for (const a of actions || []) {
+            if (!a || !a.id || !a.label)
+                continue;
+            const label = String(a.label).toLowerCase();
+            const hay = label + ' ' + String(a.keywords || '').toLowerCase();
+            if (!words.every(w => hay.includes(w)))
+                continue;
+            const starts = words.every(w => label.startsWith(w) || label.includes(' ' + w));
+            scored.push({ a, score: label.startsWith(words[0]) ? 0 : starts ? 1 : 2 });
+        }
+        scored.sort((x, y) => x.score - y.score);
+        return scored.slice(0, limit).map(({ a }) => ({
+            kind: 'cmd', id: a.id, title: a.label, url: '', accelerator: a.accelerator || '',
+        }));
+    }
+
+
+    /**
+     * Tab search's shelf rows (features/tab-shelf.js): archived tabs whose
+     * title or url holds every typed word, and saved sessions whose name or
+     * any tab does — "session" alone lists them all. Nothing until you type.
+     * shelf = { archive:[{id,url,title,at}], sessions:[{id,name,at,tabs}] }
+     */
+    function shelfRows(query, shelf, limit = 6) {
+        const words = String(query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+        if (!words.length || !shelf)
+            return [];
+        const has = (hay) => words.every(w => hay.includes(w));
+        const out = [];
+        const wantsSessions = words.every(w => 'sessions'.startsWith(w) || 'saved'.startsWith(w));
+        for (const s of shelf.sessions || []) {
+            if (!s || !s.id || !Array.isArray(s.tabs))
+                continue;
+            const hay = (String(s.name || '') + ' ' + s.tabs.map(t => (t.title || '') + ' ' + (t.url || '')).join(' ')).toLowerCase();
+            if (wantsSessions || has(hay))
+                out.push({ kind: 'session', id: s.id, title: s.name || 'Session', url: '', count: s.tabs.length, at: s.at || 0 });
+        }
+        for (const a of shelf.archive || []) {
+            if (!a || !a.id || !a.url)
+                continue;
+            if (has((String(a.title || '') + ' ' + a.url).toLowerCase()))
+                out.push({ kind: 'archived', id: a.id, title: a.title || '', url: a.url, at: a.at || 0 });
+        }
+        return out.slice(0, limit);
+    }
+
+    /** "5 minutes ago" / "3 days ago" in `locale` — rough, for a row's
+     *  secondary text. */
+    function timeAgo(at, now = Date.now(), locale = 'en') {
+        const s = Math.max(0, Math.round((now - (at || now)) / 1000));
+        let rtf;
+        try { rtf = new Intl.RelativeTimeFormat(locale || 'en', { numeric: 'auto' }); }
+        catch (e) { rtf = new Intl.RelativeTimeFormat('en', { numeric: 'auto' }); }
+        if (s < 60) return rtf.format(0, 'second');
+        if (s < 3600) return rtf.format(-Math.floor(s / 60), 'minute');
+        if (s < 86400) return rtf.format(-Math.floor(s / 3600), 'hour');
+        return rtf.format(-Math.floor(s / 86400), 'day');
+    }
+
     /**
      * The new-tab page's shortcut tiles: the user's own tiles first (always
      * shown — you added them), then the space's Essentials, then most-visited
@@ -476,6 +569,9 @@
      * "en.wikipedia.org" → "Wikipedia", "bbc.co.uk" → "Bbc".
      */
     function siteName(host) {
+        // An address is its own name: 127.0.0.1 is not a site called "0".
+        if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host || '') || String(host || '').includes(':'))
+            return host;
         const labels = String(host || '').toLowerCase().replace(/^www\./, '').split('.').filter(Boolean);
         if (labels.length < 2)
             return host || '';
@@ -552,10 +648,26 @@
             });
     }
 
+    /** The host of an http(s) URL if it is a local dev server (localhost,
+     *  127.x, [::1], *.localhost, *.test, *.local), else ''. Shared by the
+     *  chrome's Dev chip and features/dev-mode.js. */
+    function devHost(url) {
+        let u;
+        try { u = new URL(String(url || '')); }
+        catch { return ''; }
+        if (u.protocol !== 'http:' && u.protocol !== 'https:')
+            return '';
+        const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+        if (h === 'localhost' || h === '::1' || h === '0.0.0.0' || /^127(\.\d{1,3}){3}$/.test(h))
+            return h;
+        return ['.localhost', '.test', '.local'].some((s) => h.endsWith(s)) ? h : '';
+    }
+
     return {
+        devHost,
         debounce, throttle, looksLikeUrl, normalizeUrl, linkScore, isLowValueMatch,
         cleanliness, urlDisplayParts, keywordEngine, searchUrl, toNavigableUrl,
         sidebarLimits, clampSidebarWidth, suggestionKey, reindexActive, preconnectOrigin,
-        ntpSuggestions, mostVisited, tabSearchRows, ntpTiles, tileUrl, mergeOrder, errorCopy,
+        ntpSuggestions, mostVisited, tabSearchRows, commandRows, shelfRows, timeAgo, ntpTiles, tileUrl, mergeOrder, errorCopy,
     };
 });

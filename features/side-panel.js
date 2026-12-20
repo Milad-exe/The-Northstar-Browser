@@ -14,9 +14,8 @@
  */
 'use strict';
 const log = require('./log');
-const path = require('path');
 const { WebContentsView } = require('electron');
-const { resolveAppFile } = require('../app-paths');
+const { createOverlayView } = require('./overlay-view');
 
 const PANEL_WIDTH = 340;
 const HEADER_H = 34;
@@ -139,22 +138,17 @@ async function open(extensionId, o = {}, wm) {
     catch (e) { log.debug('side-panel', 'open', e); }
 
     if (!wd.sidePanelHeader) {
-        const header = new WebContentsView({
-            webPreferences: {
-                preload: path.join(__dirname, '../preload/side-panel-preload.js'),
-                contextIsolation: true,
-                nodeIntegration: false,
-            },
+        const header = createOverlayView(wd.window, {
+            preload: 'side-panel-preload.js',
+            page: 'renderer/SidePanel/index.html',
+            logTag: 'side-panel',
         });
-        header.setBackgroundColor('#00000000');
         wd.sidePanelHeader = header;
-        wd.window.contentView.addChildView(header);
         // Keep the load promise: the title is sent below, and a send that lands
         // before the page is ready is silently dropped.
         wd.sidePanelHeaderReady = new Promise((res) => {
             header.webContents.once('did-finish-load', () => res());
         });
-        header.webContents.loadFile(resolveAppFile('renderer/SidePanel/index.html'));
     }
     // Rebuild the content view when the session changes — a view's session is
     // fixed at construction, and the user may have switched spaces.

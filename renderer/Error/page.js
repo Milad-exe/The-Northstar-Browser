@@ -9,7 +9,8 @@ const failedUrl = params.get('url') || '';
 const code = params.get('code') || '';
 const desc = params.get('desc') || '';
 
-if (failedUrl) document.getElementById('url').textContent = failedUrl;
+// Shown as the address bar shows it: bücher.example, not xn--bcher-kva.
+if (failedUrl) document.getElementById('url').textContent = window.Northstar?.humanUrl ? window.Northstar.humanUrl(failedUrl) : failedUrl;
 // ERR_NAME_NOT_RESOLVED etc. — only when it looks like one.
 if (/^ERR_[A-Z_]+$/.test(desc)) document.getElementById('code').textContent = desc;
 

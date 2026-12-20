@@ -15,14 +15,15 @@
  */
 const path = require('path');
 const hangPrompt = require('../hang-prompt');
-const { resolveAppFile } = require('../../app-paths');
+const { resolveAppFile, isAppFileUrl } = require('../../app-paths');
 const captivePortal = require('../captive-portal');
 const containers = require('../containers');
+// Northstar's own pages vs the user's files: app-paths.isAppFileUrl.
+const isAppFile = isAppFileUrl;
 const faviconStore = require('../favicon-store');
-const focusMode = require('../focus-mode');
 const i18n = require('../i18n');
 const log = require('../log');
-const miniPlayer = require('../mini-player');
+const lifecycle = require('../lifecycle');
 const zoom = require('../zoom');
 const { internalTokenFor } = require('./internal-page');
 const NO_PAGE_DRAG = '*, *::before, *::after { -webkit-app-region: no-drag !important; app-region: no-drag !important; }';
@@ -104,9 +105,6 @@ module.exports = {
             this.sendNavigationUpdate(tabIndex);
             this.saveStateDebounced();
         };
-        if (this.shortcuts) {
-            this.shortcuts.onTabCreated(tab);
-        }
         // Block dangerous protocol navigations (javascript:, data:, vbscript:) initiated
         // by page scripts or injected links.
         const blockDangerousNav = (event, url) => {
@@ -118,6 +116,19 @@ module.exports = {
             }
             catch (e) { log.debug('tabs', 'blockDangerousNav', e); }
         };
+        // Ctrl+mouse wheel zooms, a step per notch, through the same path as
+        // Ctrl+= / Ctrl+- (clamped, remembered per site). Electron reports the
+        // gesture but zooms nothing itself, so the wheel did nothing.
+        tab.webContents.on('zoom-changed', (_e, direction) => {
+            try {
+                if (this.activeTabIndex !== tabIndex)
+                    return;
+                const sc = this.getWindowData?.()?.shortcuts;
+                if (direction === 'in') sc?.zoomIn();
+                else if (direction === 'out') sc?.zoomOut();
+            }
+            catch (e) { log.debug('tabs', 'wheel zoom', e); }
+        });
         tab.webContents.on('will-navigate', blockDangerousNav);
         tab.webContents.on('will-redirect', blockDangerousNav);
         /* An Essential stays on its site. A link that would take it somewhere
@@ -163,6 +174,27 @@ module.exports = {
                 snapNative();
                 return;
             }
+            // The error page stands in for the address that failed: the bar
+            // keeps that address (so a typo can be fixed in place) and the
+            // tab is named for its host, never "New tab".
+            if (isAppFile(url) && /\/(Error|Crashed)\/index\.html/.test(url)) {
+                let failed = '';
+                try { failed = new URL(url).searchParams.get('url') || ''; }
+                catch (e) { log.debug('tabs', 'error page url', e); }
+                if (failed) {
+                    let title = failed;
+                    try { title = new URL(failed).hostname || failed; }
+                    catch (e) { log.debug('tabs', 'error page host', e); }
+                    this.tabUrls.set(tabIndex, failed);
+                    lastAddedUrl = failed;
+                    tab.lazyTitle = title;
+                    this.sendTabUpdate(tabIndex, tab, failed, title);
+                    this.sendNavigationUpdate(tabIndex);
+                    isNavigatingProgrammatically = false;
+                    snapNative();
+                    return;
+                }
+            }
             // Any other navigation exits reader mode for this tab.
             if (this.readerMode.has(tabIndex)) {
                 this.readerMode.delete(tabIndex);
@@ -181,10 +213,10 @@ module.exports = {
                 this.sendNavigationUpdate(tabIndex);
                 return;
             }
-            if (!url.startsWith('file://') && !isNavigatingProgrammatically && followNativeStep(url)) {
+            if (!isAppFile(url) && !isNavigatingProgrammatically && followNativeStep(url)) {
                 recordStep(url);
             }
-            else if (!url.startsWith('file://') && !isNavigatingProgrammatically) {
+            else if (!isAppFile(url) && !isNavigatingProgrammatically) {
                 if (lastAddedUrl !== url) {
                     this.tabUrls.set(tabIndex, url);
                     this.navigationHistory.addEntry(tabIndex, url);
@@ -197,7 +229,7 @@ module.exports = {
                     this.saveStateDebounced();
                 }
             }
-            else if (url.startsWith('file://')) {
+            else if (isAppFile(url)) {
                 // Internal page → a northstar:// token (e.g. 'settings/appearance'),
                 // else the plain new-tab page.
                 const token = internalTokenFor(url) || 'newtab';
@@ -216,9 +248,7 @@ module.exports = {
                 this.sendTabUpdate(tabIndex, tab, token, title);
                 this.sendNavigationUpdate(tabIndex);
             }
-            const windowData = this.getWindowData();
-            if (windowData)
-                focusMode.applyToTab(windowData, tab.webContents, url);
+            lifecycle.emit('page-navigated', { tabs: this, webContents: tab.webContents, url });
             this.applyYouTubeSpaceFix(tab, url);
             isNavigatingProgrammatically = false;
             snapNative();
@@ -250,19 +280,27 @@ module.exports = {
                     try { return new URL(u).origin.replace(/^https:\/\//, ''); }
                     catch (e) { return u || ''; }
                 };
-                const paint = (u) => {
+                // Origin FIRST, then the page's own title: the origin can't be
+                // pushed out of sight or faked by a long title, and the window
+                // still says what it is (it used to read only "127.0.0.1:8765").
+                const paint = (u, pageTitle) => {
                     if (win.isDestroyed())
                         return;
-                    try { win.setTitle(originOf(u)); }
+                    const origin = originOf(u);
+                    const t = String(pageTitle || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+                    try { win.setTitle(t && t !== origin && t !== u ? `${origin} — ${t}` : origin); }
                     catch (e) { log.debug('tabs', 'popup title', e); }
                 };
+                // Northstar's own icon, not Electron's default atom.
+                try { win.setIcon(require('path').join(__dirname, '..', '..', process.platform === 'win32' ? 'logo-win.png' : 'logo.png')); }
+                catch (e) { log.debug('tabs', 'popup icon', e); }
                 paint(details?.url || win.webContents.getURL());
-                win.webContents.on('page-title-updated', (e) => {
+                win.webContents.on('page-title-updated', (e, title) => {
                     e.preventDefault();
-                    paint(win.webContents.getURL());
+                    paint(win.webContents.getURL(), title);
                 });
                 win.webContents.on('did-navigate', (_e, u) => paint(u));
-                win.webContents.on('did-navigate-in-page', (_e, u) => paint(u));
+                win.webContents.on('did-navigate-in-page', (_e, u) => paint(u, win.webContents.getTitle()));
             }
             catch (e) { log.debug('tabs', 'did-create-window', e); }
         });
@@ -366,10 +404,10 @@ module.exports = {
                 this.sendNavigationUpdate(tabIndex);
                 return;
             }
-            if (!url.startsWith('file://') && !isNavigatingProgrammatically && followNativeStep(url)) {
+            if (!isAppFile(url) && !isNavigatingProgrammatically && followNativeStep(url)) {
                 recordStep(url);
             }
-            else if (!url.startsWith('file://') && !isNavigatingProgrammatically) {
+            else if (!isAppFile(url) && !isNavigatingProgrammatically) {
                 const currentUrl = this.tabUrls.get(tabIndex);
                 if (currentUrl !== url && lastAddedUrl !== url) {
                     this.tabUrls.set(tabIndex, url);
@@ -391,7 +429,7 @@ module.exports = {
                     this.saveStateDebounced();
                 }
             }
-            else if (url.startsWith('file://')) {
+            else if (isAppFile(url)) {
                 // Settings section changes drive location.hash → recompute the
                 // northstar://settings/<section> token so the omnibox stays live.
                 const token = internalTokenFor(url);
@@ -402,9 +440,7 @@ module.exports = {
                     this.sendNavigationUpdate(tabIndex);
                 }
             }
-            const windowData = this.getWindowData();
-            if (windowData)
-                focusMode.applyToTab(windowData, tab.webContents, url);
+            lifecycle.emit('page-navigated', { tabs: this, webContents: tab.webContents, url });
             this.applyYouTubeSpaceFix(tab, url);
             // Clear the programmatic-nav guard here too (did-navigate already
             // does): a native back/forward that resolves as a same-document
@@ -490,7 +526,7 @@ module.exports = {
         // A page pinning its main thread: offer to wait or stop it, the way
         // every other browser does. Only for the tab the user is looking at —
         // a background tab churning is not worth a modal.
-        tab.webContents.on('unresponsive', () => {
+        const offerToStop = () => {
             if (this.activeTabIndex !== tabIndex || tab._hangPrompt)
                 return;
             // A page waiting on its alert/confirm/prompt card is blocked on
@@ -509,18 +545,88 @@ module.exports = {
             // the chrome, is anchored to this page's card, and auto-dismisses
             // when the page recovers (responsive, below).
             hangPrompt.show(this.getWindowData(), this, tabIndex, host);
-        });
-        tab.webContents.on('responsive', () => {
+        };
+        const recovered = () => {
+            if (!tab._hangPrompt)
+                return;
             tab._hangPrompt = false;
             try { hangPrompt.hide(this.getWindowData()); }
             catch (e) { log.debug('tabs', 'hang prompt hide', e); }
+        };
+        tab.webContents.on('unresponsive', offerToStop);
+        tab.webContents.on('responsive', recovered);
+        // Our own watchdog: Electron's 'unresponsive' never fired for a page
+        // view pinned in a loop (measured: nothing after 60s of clicks). When
+        // you press a key or click in the page you're looking at, the preload
+        // is pinged; no answer within 15s means the page is hung.
+        const HANG_MS = 15000;
+        let watch = null;
+        let pingSeq = 0;
+        try {
+            tab.webContents.ipc.on('ns:pong', (_e, n) => {
+                if (watch && n === watch.n) {
+                    clearTimeout(watch.timer);
+                    watch = null;
+                }
+                recovered();
+            });
+        }
+        catch (e) { log.warn('tabs', 'hang watchdog pong', e); }
+        tab.webContents.on('input-event', (_e, input) => {
+            if (watch || this.activeTabIndex !== tabIndex)
+                return;
+            const t = input?.type;
+            if (t !== 'keyDown' && t !== 'mouseDown')
+                return;
+            try {
+                if (tab.webContents.isDestroyed() || tab.webContents.isLoading())
+                    return;
+                const n = ++pingSeq;
+                watch = {
+                    n,
+                    timer: setTimeout(() => {
+                        if (watch?.n !== n)
+                            return;
+                        // The next press re-arms, so "Wait" on a page that
+                        // stays hung is asked again; a late pong still hides it.
+                        watch = null;
+                        if (!tab.webContents.isDestroyed())
+                            offerToStop();
+                    }, HANG_MS),
+                };
+                tab.webContents.send('ns:ping', n);
+            }
+            catch (e) { log.debug('tabs', 'hang watchdog ping', e); watch = null; }
+        });
+        // A load that ended without replacing the page — stopped (Esc), turned
+        // into a download, blocked — must not leave the bar and the row naming
+        // the address that never loaded. Checked once loading has settled: a
+        // failure's error page is itself loading by then and owns the bar.
+        tab.webContents.on('did-stop-loading', () => {
+            setTimeout(() => {
+                try {
+                    if (tab.slept || tab.webContents.isDestroyed() || tab.webContents.isLoading() || isNavigatingProgrammatically)
+                        return;
+                    this.revertToCommitted(tabIndex);
+                }
+                catch (e) { log.debug('tabs', 'revert abandoned load', e); }
+            }, 150);
         });
         // Error page — skip aborts (e.g. navigating away mid-load) and sub-frame errors
         tab.webContents.on('did-fail-load', (event, errorCode, errorDescription, validatedURL, isMainFrame) => {
             if (!isMainFrame)
                 return;
-            if (errorCode === -3)
-                return; // ERR_ABORTED — e.g. the user hit stop.
+            if (errorCode === -3) {
+                // ERR_ABORTED: the user hit stop (Esc), or another navigation
+                // replaced this one. On a stop the old page stays on screen, so
+                // the bar must go back to ITS address — it kept naming the site
+                // that never loaded, over the page that did. Checked a tick
+                // later: a replacing navigation is still loading then, and owns
+                // the bar itself.
+                // Handled when loading stops (below), not here: on a stop
+                // the tab is often still 'loading' at this moment.
+                return;
+            }
             const params = new URLSearchParams({
                 url: validatedURL || '',
                 code: String(errorCode),
@@ -542,6 +648,10 @@ module.exports = {
         tab.webContents.on('page-title-updated', (event, title) => {
             if (tab._unloading)
                 return; // discarding: keep the row's own title
+            // The error page's own title is not the failed site's name (the
+            // row shows its host), and must not land in that site's history.
+            try { if (/\/renderer\/(Error|Crashed)\/index\.html/.test(tab.webContents.getURL())) return; }
+            catch (e) { log.debug('tabs', 'title on error page', e); }
             tab.lazyTitle = title;
             this.navigationHistory.setCurrentTitle(tabIndex, title);
             const currentUrl = this.tabUrls.get(tabIndex) || '';
@@ -551,13 +661,13 @@ module.exports = {
             // placeholder getTitle() returned at commit time.
             if (!this.privateTabs.has(tabIndex))
                 this.updateHistoryTitle(currentUrl, title, this.tabContainers.get(tabIndex) || null);
-            if (currentUrl !== 'newtab' && currentUrl !== 'history' && !currentUrl.startsWith('file://')) {
+            if (currentUrl !== 'newtab' && currentUrl !== 'history' && !isAppFile(currentUrl)) {
                 this.sendTabUpdate(tabIndex, tab, currentUrl, title);
             }
         });
         tab.webContents.on('page-favicon-updated', (event, favicons) => {
             const currentUrl = this.tabUrls.get(tabIndex) || '';
-            if (currentUrl !== 'newtab' && currentUrl !== 'history' && !currentUrl.startsWith('file://')) {
+            if (currentUrl !== 'newtab' && currentUrl !== 'history' && !isAppFile(currentUrl)) {
                 const favicon = favicons && favicons.length > 0 ? favicons[0] : null;
                 this.sendTabUpdate(tabIndex, tab, currentUrl, tab.webContents.getTitle(), favicon);
                 // Cache this visited site's favicon by host so suggestions/bookmarks
@@ -566,6 +676,12 @@ module.exports = {
                     faviconStore.remember(currentUrl, favicon);
             }
         });
+        // Local dev pages: count console errors for the address bar's Dev chip.
+        try {
+            require('../dev-mode').watchConsole(tab.webContents, () => this.tabUrls.get(tabIndex) || '',
+                (count) => { if (!this.mainWindow?.isDestroyed()) this.mainWindow.webContents.send('tab-dev-errors', { index: tabIndex, count }); });
+        }
+        catch (e) { log.debug('tabs', 'dev console watch', e); }
         tab.webContents.on('did-start-loading', () => {
             clearTimeout(tab._loadingCapTimer);
             this.sendLoadingState(tabIndex, true, 'waiting');
@@ -607,7 +723,7 @@ module.exports = {
                 tab._restoreScroll = false;
                 setTimeout(() => {
                     try {
-                        tab.webContents.executeJavaScript(`window.scrollTo(0, ${Number(y) || 0})`, true).catch(() => { });
+                        tab.webContents.executeJavaScript(`window.scrollTo(0, ${Number(y) || 0})`, true).catch((e) => log.warn('tabs', 'restore scroll position', e));
                     }
                     catch(e){}
                 }, 220);
@@ -628,7 +744,7 @@ module.exports = {
             // hold, so it plays normally once the user actually opens the tab.
             if (tab.bgHoldMedia && tabIndex !== this.activeTabIndex) {
                 try {
-                    tab.webContents.executeJavaScript("(()=>{try{document.querySelectorAll('video,audio').forEach(m=>{try{m.pause();}catch(e){}});}catch(e){}})()", true).catch(() => { });
+                    tab.webContents.executeJavaScript("(()=>{try{document.querySelectorAll('video,audio').forEach(m=>{try{m.pause();}catch(e){}});}catch(e){}})()", true).catch((e) => log.warn('tabs', 'pause background media', e));
                 }
                 catch(e){}
                 return;
@@ -641,10 +757,7 @@ module.exports = {
                 catch(e){}
             }
             // Mini player: media playing in a background tab shows the overlay.
-            try {
-                miniPlayer.onMediaState(this.getWindowData(), tabIndex, true);
-            }
-            catch(e){}
+            lifecycle.emit('media-state', { tabs: this, index: tabIndex, playing: true });
             this.sendMediaIndicators(tabIndex, tab); // muted tabs stay marked while playing
         });
         tab.webContents.on('media-paused', () => {
@@ -655,10 +768,7 @@ module.exports = {
                 }
                 catch(e){}
             }
-            try {
-                miniPlayer.onMediaState(this.getWindowData(), tabIndex, false);
-            }
-            catch(e){}
+            lifecycle.emit('media-state', { tabs: this, index: tabIndex, playing: false });
             this.sendMediaIndicators(tabIndex, tab);
         });
         // ── Tab-strip media indicators ────────────────────────────────────────

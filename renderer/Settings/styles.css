@@ -64,6 +64,7 @@ html[data-vibrancy="true"], html[data-vibrancy="true"] body {
 }
 .nav-item svg { width: var(--icon); height: var(--icon); flex-shrink: 0; opacity: 0.7; }
 .nav-item:hover { background: var(--hover); color: var(--text); }
+.nav-item:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 /* The selected section reads like the active tab in the sidebar: a filled
    surface with a top highlight, not a flat wash. */
 /* The chosen section, marked the way the browser's own sidebar marks the tab
@@ -593,3 +594,42 @@ input, textarea, select { user-select: text; -webkit-user-select: text; }
 .look-override-text { flex: 1; }
 .look-override + .toggle-row { margin-top: var(--sp-6); }
 #look-wheel[hidden] { display: none; }
+
+/* ── Shortcuts (Settings › Shortcuts) ────────────────────────────────────── */
+.sc-head { display: flex; gap: var(--sp-4); align-items: center; margin-top: var(--sp-4); }
+.sc-head .text-input { max-width: 360px; }
+.sc-help { margin: var(--sp-3) 0 var(--sp-5); }
+.sc-group { margin-top: var(--sp-6); }
+.sc-group-title { font-size: var(--fs-small); font-weight: 600; color: var(--text-2); margin-bottom: var(--sp-2); }
+.sc-row {
+  display: flex; align-items: center; gap: var(--sp-4);
+  min-height: var(--list-row-h); padding: 0 var(--sp-3); border-radius: var(--r-md);
+}
+.sc-row:hover { background: var(--hover); }
+.sc-label { flex: 1 1 auto; min-width: 0; font-size: var(--fs-body); color: var(--text); }
+.sc-keys { display: flex; gap: var(--sp-2); flex-wrap: wrap; justify-content: flex-end; }
+.sc-key {
+  height: 24px; padding: 0 var(--sp-3); border: none; border-radius: var(--r-sm);
+  background: var(--surface); box-shadow: var(--ring-2); color: var(--text-2);
+  font-family: var(--mono); font-size: var(--fs-micro); cursor: pointer;
+  transition: color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease), opacity var(--dur-1) var(--ease);
+}
+.sc-key:hover { color: var(--text); }
+.sc-key:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.sc-key.none { font-family: var(--font); color: var(--text-3); opacity: 0; }
+/* Quiet at rest: "Add key" shows on the row's hover, or always when the
+   command has no key at all. */
+.sc-row:hover .sc-key.none, .sc-key.none:focus-visible, .sc-key.none.only, .sc-key.none.recording { opacity: 1; }
+.sc-key.recording { color: var(--text); box-shadow: var(--focus-field); }
+.sc-reset {
+  width: 24px; height: 24px; padding: 0; border: none; border-radius: var(--r-sm);
+  background: transparent; color: var(--text-3); cursor: pointer; opacity: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  transition: opacity var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
+}
+.sc-reset svg { width: var(--icon); height: var(--icon); }
+.sc-row:hover .sc-reset, .sc-reset:focus-visible { opacity: 1; }
+.sc-reset:hover { background: var(--hover); color: var(--text); }
+.sc-reset[hidden] { display: none; }
+.sc-note { font-size: var(--fs-small); color: var(--text-2); padding: 0 var(--sp-3) var(--sp-2); }
+@media (prefers-reduced-motion: reduce) { .sc-key, .sc-reset { transition: none; } }

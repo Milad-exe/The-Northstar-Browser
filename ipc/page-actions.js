@@ -14,9 +14,9 @@
  */
 const log = require('../features/log');
 const { signalEnter, playOutThenHide } = require('../features/overlay-anim');
-const path = require('path');
-const { resolveAppFile } = require('../app-paths');
-const { WebContentsView, clipboard } = require('electron');
+const { clipboard } = require('electron');
+const { createOverlayView } = require('../features/overlay-view');
+const popupDismiss = require('../features/popup-dismiss');
 const { panelBounds, PANEL_RADIUS, W_SM } = require('../features/overlay-bounds');
 
 const PANEL_W = W_SM;
@@ -30,25 +30,20 @@ async function ensurePanel(wd) {
             await wd.pageActionsReady;
         return wd.pageActions;
     }
-    const view = new WebContentsView({
-        webPreferences: {
-            preload: path.join(__dirname, '../preload/page-actions-preload.js'),
-            contextIsolation: true,
-            nodeIntegration: false,
-            transparent: true,
-        },
-    });
-    view.setBackgroundColor('#00000000');
     /* The view is rounded to match the card, and the card fills it exactly.
        This panel briefly carried a shadow gutter — a transparent margin inside
        the view so a drop shadow had somewhere to render. Panels do not have
        drop shadows any more (renderer/styles/surface.css), so that margin was
        just a 12px transparent border swallowing clicks around the panel. */
-    try { view.setBorderRadius(PANEL_RADIUS); }
-    catch (e) { log.debug('page-actions', 'setBorderRadius', e); }
-    view.setVisible(false);
+    const view = createOverlayView(wd.window, {
+        preload: 'page-actions-preload.js',
+        page: 'renderer/PageActions/index.html',
+        radius: PANEL_RADIUS,
+        hidden: true,
+        webPreferences: { transparent: true },
+        logTag: 'page-actions',
+    });
     wd.pageActions = view;
-    wd.window.contentView.addChildView(view);
     /* Clicking anywhere else closes it — focus leaving the view is the one signal
        the chrome and the page both produce.
 
@@ -63,7 +58,6 @@ async function ensurePanel(wd) {
         if (wd.pageActionsOpen)
             hidePanel(wd);
     });
-    view.webContents.loadFile(resolveAppFile('renderer/PageActions/index.html'));
     wd.pageActionsReady = new Promise(res => view.webContents.once('did-finish-load', () => res()));
     await wd.pageActionsReady;
     return view;
@@ -102,7 +96,7 @@ function register(ipcMain, { wm }) {
             catch (e) { log.debug('page-actions', 'raise', e); }
             view.setVisible(true);
             wd.pageActionsOpen = true;
-            require('./popup-dismiss').arm(wd); // watch for a press outside it
+            popupDismiss.arm(wd); // watch for a press outside it
             wd.pageActionsShownAt = Date.now();
             try { view.webContents.send('page-actions-state', state || {}); }
             catch (e) { log.debug('page-actions', 'state', e); }

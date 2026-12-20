@@ -16,7 +16,6 @@ const log = require('./log');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const AdmZip = require('adm-zip');
 const { app } = require('electron');
 
 // A .crx is a ZIP archive behind a signing header. crx-verify checks that
@@ -663,6 +662,8 @@ class Extensions {
         catch (e) { throw new Error('Refused .crx: ' + (e && e.message ? e.message : e)); }
         fs.mkdirSync(dest, { recursive: true });
         try {
+            // Loaded here, not at startup: only an install needs to unzip.
+            const AdmZip = require('adm-zip');
             new AdmZip(buf.subarray(verdict.zipOffset)).extractAllTo(dest, true);
         }
         catch (e) {

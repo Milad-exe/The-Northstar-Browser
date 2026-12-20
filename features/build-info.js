@@ -61,4 +61,33 @@ function label() {
     return `Northstar ${i.version} (${i.commit})${i.builtAt ? ' ' + i.builtAt : ''} [${i.mode}]`;
 }
 
-module.exports = { get, label };
+/**
+ * The same label without blocking: in a source checkout the commit comes from
+ * `git` run asynchronously (get() runs it synchronously, which cost ~100 ms at
+ * startup). Fills the cache, so a later get()/label() is instant.
+ */
+function labelAsync() {
+    if (_cache || app.isPackaged)
+        return Promise.resolve(label());
+    const { execFile } = require('child_process');
+    const cwd = app.getAppPath();
+    const git = (args) => new Promise((resolve) => {
+        execFile('git', args, { cwd, windowsHide: true }, (err, out) => resolve(err ? null : String(out).trim()));
+    });
+    return Promise.all([git(['rev-parse', '--short', 'HEAD']), git(['status', '--porcelain'])]).then(([rev, status]) => {
+        if (!_cache) {
+            let version = '';
+            try { version = app.getVersion(); }
+            catch (e) { /* not ready */ }
+            _cache = {
+                version,
+                commit: rev ? rev + (status ? '+' : '') : 'unknown',
+                builtAt: rev ? 'dev' : '',
+                mode: 'dev',
+            };
+        }
+        return label();
+    });
+}
+
+module.exports = { get, label, labelAsync };

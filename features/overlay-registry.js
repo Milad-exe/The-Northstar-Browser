@@ -18,6 +18,9 @@
  * bug impossible: a new overlay is added in this file and is automatically in
  * both.
  *
+ * A new overlay is built with features/overlay-view.js (createOverlayView) and
+ * stored under a field listed here.
+ *
  * `wd` is a windowData record. Tab-owned transient overlays (split, glance) live
  * on wd.tabs; the persistent panels live on wd directly.
  */

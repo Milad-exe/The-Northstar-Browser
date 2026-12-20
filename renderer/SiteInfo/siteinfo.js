@@ -79,6 +79,34 @@
             list.forEach(p => perms.appendChild(permRow(p)));
         else
             perms.innerHTML = `<div class="perm-empty">${esc(T('site.noPermissions', 'No permissions requested'))}</div>`;
+        // Site style: your own CSS for this host, applied live as you type
+        // (saved main-side). A private window shows it but can't change it.
+        const styleSection = document.getElementById('style-section');
+        const styleField = document.getElementById('style');
+        const styleNote = document.getElementById('style-note');
+        if (info.styleHost) {
+            styleSection.hidden = false;
+            styleField.value = info.siteStyle || '';
+            if (info.private) {
+                styleField.readOnly = true;
+                styleNote.textContent = T('site.styleReadOnly', 'Site styles can’t be changed in a private window.');
+            }
+            else {
+                styleNote.textContent = T('site.styleNote', 'Applies to every page on {host}.').replace('{host}', info.styleHost);
+                let t = null;
+                styleField.addEventListener('input', () => {
+                    clearTimeout(t);
+                    t = setTimeout(() => { api.setStyle(styleField.value).catch(() => { }); }, 250);
+                });
+                // Tab types two spaces, as in any code field.
+                styleField.addEventListener('keydown', (e) => {
+                    if (e.key !== 'Tab' || e.shiftKey) return;
+                    e.preventDefault();
+                    styleField.setRangeText('  ', styleField.selectionStart, styleField.selectionEnd, 'end');
+                    styleField.dispatchEvent(new Event('input'));
+                });
+            }
+        }
         const clearBtn = document.getElementById('clear');
         if (typeof info.cookieCount === 'number' && info.cookieCount > 0) {
             clearBtn.textContent = `${T('site.clear', 'Clear cookies and site data')} (${info.cookieCount})`;

@@ -31,6 +31,7 @@ ipcRenderer.on('theme-changed', (_e, theme) => {
 // Preload for the Downloads panel WebContentsView
 contextBridge.exposeInMainWorld('overlayDownloads', {
     getAll: () => ipcRenderer.invoke('downloads-get'),
+    dragOut: (id) => ipcRenderer.send('downloads-drag-out', id),
     action: (name, id, confirmed) => ipcRenderer.invoke('downloads-action', name, id, confirmed),
     close: () => ipcRenderer.invoke('downloads-panel-close'),
     onData: (callback) => ipcRenderer.on('downloads-data', (_e, items) => callback(items)),

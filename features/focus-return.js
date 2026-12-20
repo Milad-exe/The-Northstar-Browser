@@ -90,6 +90,8 @@ function isShown(view) {
 }
 
 function activePageWc(wd) {
+    if (wd?.appView)
+        return wcOf(wd.appView); // a site app's window: its one page
     const t = wd?.tabs;
     return wcOf(t?.tabMap?.get?.(t.activeTabIndex));
 }

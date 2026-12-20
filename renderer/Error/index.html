@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="../styles/ui.css">
   <script src="../lib/i18n.js"></script>
   <script src="../lib/util.js"></script>
+  <script src="../lib/display-url.js"></script>
   <style>
     /* Reset only what the page itself uses. A universal `* { padding: 0 }`
        here outranked the layered shared .btn styles and left the buttons with
@@ -27,8 +28,10 @@
 
     .stage {
       position: relative; z-index: 1; height: 100%;
-      display: flex; flex-direction: column; align-items: center; justify-content: center;
-      padding: 0 40px; text-align: center; box-sizing: border-box;
+      /* In the upper part of the card, not dead centre: in a tall window the
+         message sat halfway down the screen, far from where you looked. */
+      display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+      padding: clamp(var(--sp-6), 18vh, 240px) 40px var(--sp-6); text-align: center; box-sizing: border-box;
     }
     /* Plain language, no big status number: a network failure is not a 404. */
     .title {

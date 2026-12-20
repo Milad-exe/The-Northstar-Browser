@@ -82,6 +82,22 @@
         catch (e) { /* re-clamp is best effort; the first pass already placed it */ }
     };
 
+    // The pointer's recent path, for submenu aim (see the row mouseenter).
+    const pointerPath = [];
+    document.addEventListener('mousemove', (e) => {
+        pointerPath.push({ x: e.screenX, y: e.screenY, t: performance.now() });
+        if (pointerPath.length > 6) pointerPath.shift();
+    }, { passive: true });
+    document.addEventListener('mouseleave', () => clearTimeout(hoverTimer));
+    const aimingSideways = () => {
+        const now = performance.now();
+        const recent = pointerPath.filter(p => now - p.t < 120);
+        if (recent.length < 2) return false; // still: it has settled
+        const a = recent[0], z = recent[recent.length - 1];
+        const dx = Math.abs(z.x - a.x), dy = Math.abs(z.y - a.y);
+        return dx > 2 && dx >= dy * 0.6;
+    };
+
     const closeFrom = (depth) => { while (chain.length > depth) chain.pop().remove(); };
 
     // The submenu window this level opened closes (with any deeper one).
@@ -232,8 +248,20 @@
                 // Leaving an open submenu's row for another waits a moment: a
                 // pointer on its way into the submenu crosses the rows between.
                 clearTimeout(hoverTimer);
-                if (depth === 0 && subRow && subRow !== b)
-                    hoverTimer = setTimeout(() => openSub(b, r, depth, here, false), 160);
+                if (depth === 0 && subRow && subRow !== b) {
+                    // Aim, not just delay: a pointer still moving more sideways
+                    // than down is on its way into the open submenu, so the
+                    // switch waits until it settles on this row (Chrome's
+                    // safe triangle). Leaving this window for the submenu's
+                    // cancels it outright (the document mouseleave below).
+                    const settle = () => {
+                        if (aimingSideways())
+                            hoverTimer = setTimeout(settle, 90);
+                        else
+                            openSub(b, r, depth, here, false);
+                    };
+                    hoverTimer = setTimeout(settle, 160);
+                }
                 else
                     openSub(b, r, depth, here, false);
             });

@@ -197,7 +197,7 @@ class WindowContextMenu {
             click: () => windowData.tabs.muteTab(tabIndex),
         }, { type: 'separator' }, {
             label: 'Close Tab',
-            click: () => windowData.tabs.removeTab(tabIndex),
+            click: () => windowData.tabs.askToClose(tabIndex, () => windowData.tabs.removeTab(tabIndex)),
         }, {
             label: 'Close Other Tabs',
             enabled: windowData.tabs.tabMap.size > 1,

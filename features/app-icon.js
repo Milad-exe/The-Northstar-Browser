@@ -83,4 +83,4 @@ function applyToWindow(win) {
     catch (e) { log.debug('app-icon', 'applyToWindow', e); }
 }
 
-module.exports = { apply, applyToWindow, FIELD, MARK };
+module.exports = { apply, applyToWindow, icon, FIELD, MARK };

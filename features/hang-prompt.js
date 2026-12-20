@@ -9,10 +9,8 @@
  * two buttons post back here: "Wait" just dismisses; "Stop page" crashes the
  * hung renderer (the crash handler then shows the recovery page).
  */
-const path = require('path');
-const { WebContentsView } = require('electron');
-const { resolveAppFile } = require('../app-paths');
 const log = require('./log');
+const { createOverlayView } = require('./overlay-view');
 const { CARD_TOP, SHELL_PAD } = require('./overlay-bounds');
 const { signalEnter, playOutThenHide } = require('./overlay-anim');
 
@@ -43,17 +41,13 @@ async function ensureView(wd) {
             await wd.hangPromptReady;
         return wd.hangPrompt;
     }
-    const view = new WebContentsView({
-        webPreferences: {
-            preload: path.join(__dirname, '../preload/hang-prompt-preload.js'),
-            contextIsolation: true,
-            nodeIntegration: false,
-        },
+    const view = createOverlayView(wd.window, {
+        preload: 'hang-prompt-preload.js',
+        page: 'renderer/HangPrompt/index.html',
+        hidden: true,
+        logTag: 'hang-prompt',
     });
-    view.setBackgroundColor('#00000000');
-    view.setVisible(false);
     wd.hangPrompt = view;
-    wd.window.contentView.addChildView(view);
     // Buttons post back on this view's own IPC channel (scoped to this view).
     view.webContents.ipc.on('hang:wait', () => hide(wd));
     view.webContents.ipc.on('hang:stop', () => {
@@ -67,7 +61,6 @@ async function ensureView(wd) {
             catch (e) { log.error('tabs', 'could not stop the hung page', e); }
         }
     });
-    view.webContents.loadFile(resolveAppFile('renderer/HangPrompt/index.html'));
     wd.hangPromptReady = new Promise(res => view.webContents.once('did-finish-load', () => res()));
     await wd.hangPromptReady;
     return view;

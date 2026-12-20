@@ -10,10 +10,9 @@
  * Mirrors the Rust build's features/looks/editor.rs.
  */
 const log = require('../features/log');
-const path = require('path');
-const { resolveAppFile } = require('../app-paths');
-const { WebContentsView } = require('electron');
 const { panelBounds, W_MD } = require('../features/overlay-bounds');
+const { createOverlayView } = require('../features/overlay-view');
+const popupDismiss = require('../features/popup-dismiss');
 const { signalEnter, playOutThenHide } = require('../features/overlay-anim');
 const themeRuntime = require('../features/theme-runtime');
 
@@ -28,18 +27,14 @@ async function ensurePanel(wd) {
             await wd.themePanelReady;
         return wd.themePanel;
     }
-    const view = new WebContentsView({
-        webPreferences: {
-            preload: path.join(__dirname, '../preload/theme-panel-preload.js'),
-            contextIsolation: true,
-            nodeIntegration: false,
-            transparent: true,
-        },
+    const view = createOverlayView(wd.window, {
+        preload: 'theme-panel-preload.js',
+        page: 'renderer/ThemePanel/index.html',
+        hidden: true,
+        webPreferences: { transparent: true },
+        logTag: 'theme-panel',
     });
-    view.setBackgroundColor('#00000000');
-    view.setVisible(false);
     wd.themePanel = view;
-    wd.window.contentView.addChildView(view);
     /* Clicking anywhere else closes it. The panel is a WebContentsView, so a
        click outside lands in the chrome or in the page — neither of which knows
        about this panel — but focus leaves the view either way, and that is the
@@ -53,7 +48,6 @@ async function ensurePanel(wd) {
         if (wd.themePanelOpen)
             hidePanel(wd);
     });
-    view.webContents.loadFile(resolveAppFile('renderer/ThemePanel/index.html'));
     wd.themePanelReady = new Promise(res => view.webContents.once('did-finish-load', () => res()));
     await wd.themePanelReady;
     return view;
@@ -105,7 +99,7 @@ function register(ipcMain, { wm }) {
             catch (e) { log.debug('theme-panel', 'raise', e); }
             view.setVisible(true);
             wd.themePanelOpen = true;
-            require('./popup-dismiss').arm(wd); // watch for a press outside it
+            popupDismiss.arm(wd); // watch for a press outside it
             wd.themePanelShownAt = Date.now();
             try { view.webContents.send('theme-panel-scope', wd.themePanelScope); }
             catch (e) { log.debug('theme-panel', 'scope', e); }
@@ -141,11 +135,13 @@ function register(ipcMain, { wm }) {
                 continue;
             if (!wd.themePanelOpen)
                 return null;
+            // Only the height changes: the panel keeps the place it opened at
+            // (the native build's resize_overlay). Re-placing it for the new
+            // height moved a panel opened upwards from the sidebar foot down
+            // by the difference, off where the native one sits.
             try {
-                wd.themePanel.setBounds(panelBounds(wd.window, {
-                    anchor: wd.themePanelAnchor || null, width: PANEL_W, height,
-                    align: 'left',
-                }));
+                const b = wd.themePanel.getBounds();
+                wd.themePanel.setBounds({ ...b, height });
             }
             catch (e) { log.warn('theme-panel', 'resize', e); }
             return null;
