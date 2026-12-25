@@ -764,6 +764,91 @@ test('a panel taller than the window stops at the bottom gutter', () => {
     assert.strictEqual(b.y + b.height, 900 - SHELL_PAD);
 });
 
+// ── Panel shadows ────────────────────────────────────────────────────────────
+// A view clips at its bounds, so a panel's view is grown by the shadow's reach
+// and its page padded back in by the same numbers. If the two part, the card
+// moves off its anchor or the shadow ends in a hard band.
+const { withShadow, cardRect, inShadow, SHADOW_GUTTER } = require(path.join(root, 'features/overlay-bounds'));
+
+test('a panel view leaves the shadow its room and the card its place', () => {
+    const card = panelBounds(fakeWin(), { anchor: toolbarAnchor(1304), width: 320, height: 177 });
+    const v = withShadow(card);
+    assert.deepStrictEqual(cardRect(v), card, 'the card does not move');
+    assert.ok(v.y >= SHELL_TOP + BAR_H, 'the margin never lies over the toolbar');
+    const css = fs.readFileSync(path.join(root, 'renderer/styles/surface.css'), 'utf8');
+    const pad = /html\.casts-shadow > body \{[^}]*padding: calc\((\d+)px[^)]*\)\) calc\((\d+)px[^)]*\)\) calc\((\d+)px/.exec(css);
+    assert.ok(pad, 'the page pads itself back in');
+    assert.deepStrictEqual(pad.slice(1).map(Number), [SHADOW_GUTTER.top, SHADOW_GUTTER.x, SHADOW_GUTTER.bottom]);
+});
+
+test('a press on a panel\'s shadow is outside the panel', () => {
+    const v = withShadow({ x: 100, y: 54, width: 320, height: 177 });
+    assert.strictEqual(inShadow(v, SHADOW_GUTTER.x, SHADOW_GUTTER.top), false, 'the card\'s first pixel');
+    assert.strictEqual(inShadow(v, SHADOW_GUTTER.x + 319, SHADOW_GUTTER.top + 176), false, 'and its last');
+    assert.strictEqual(inShadow(v, SHADOW_GUTTER.x - 1, 60), true);
+    assert.strictEqual(inShadow(v, 60, SHADOW_GUTTER.top + 177), true);
+});
+
+test('every view that casts a shadow loads a page that pads for it', () => {
+    const files = [...fs.readdirSync(path.join(root, 'ipc')).map(f => 'ipc/' + f), 'features/permission-ui.js'].filter(f => f.endsWith('.js'));
+    const pages = files.flatMap(f => {
+        const src = fs.readFileSync(path.join(root, f), 'utf8');
+        return /shadow: true/.test(src) ? [...new Set(src.match(/renderer\/(?!Browser)\w+\/index\.html/g))] : [];
+    });
+    assert.ok(pages.length >= 10, pages.join());
+    for (const p of pages)
+        assert.ok(/<html[^>]*casts-shadow/.test(fs.readFileSync(path.join(root, p), 'utf8')), p);
+});
+
+// ── A page view's ground ─────────────────────────────────────────────────────
+// White before the first paint is a white flash on a dark theme.
+const pageGround = require(path.join(root, 'features/tabs/page-ground'));
+function groundTab() {
+    const wc = new (require('events'))();
+    wc.ipc = new (require('events'))();
+    wc.isDestroyed = () => false;
+    wc.isLoading = () => false;
+    return { webContents: wc, color: null, getVisible: () => true, setBackgroundColor(c) { this.color = c; } };
+}
+
+test('a web page gets its white ground at its first paint, not before', () => {
+    const t = groundTab();
+    pageGround.apply(t, false);
+    assert.strictEqual(t.color, pageGround.CLEAR, 'nothing painted yet');
+    pageGround.apply(t, false); // did-navigate: committed, still unpainted
+    assert.strictEqual(t.color, pageGround.CLEAR);
+    t.webContents.ipc.emit('page:painted');
+    assert.strictEqual(t.color, pageGround.WHITE);
+    pageGround.apply(t, false);
+    assert.strictEqual(t.color, pageGround.WHITE, 'a later navigation keeps it');
+    pageGround.reset(t);
+    assert.strictEqual(t.color, pageGround.CLEAR, 'a discarded renderer starts over');
+    t.webContents.ipc.emit('page:painted');
+    assert.strictEqual(t.color, pageGround.WHITE);
+});
+
+test('an internal page stays clear whatever paints', () => {
+    const t = groundTab();
+    pageGround.apply(t, false);
+    pageGround.apply(t, true);
+    t.webContents.ipc.emit('page:painted');
+    assert.strictEqual(t.color, pageGround.CLEAR);
+});
+
+// ── The arrow cursor ─────────────────────────────────────────────────────────
+// The hand means "a link". The browser's own controls keep the arrow, as native
+// ones do; only the rows that ARE links (history, new-tab page) take the hand.
+test('browser controls keep the arrow cursor', () => {
+    const dirs = fs.readdirSync(path.join(root, 'renderer'), { withFileTypes: true }).filter(d => d.isDirectory() && d.name !== 'NewTab');
+    const files = dirs.flatMap(d => fs.readdirSync(path.join(root, 'renderer', d.name)).filter(f => f.endsWith('.css')).map(f => `renderer/${d.name}/${f}`));
+    const LINKS = { 'renderer/styles/page.css': 1, 'renderer/styles/ui.css': 1 }; // .list-row; the .cursor-pointer utility
+    for (const f of files) {
+        const css = fs.readFileSync(path.join(root, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+        const n = (css.match(/cursor:\s*pointer/g) || []).length;
+        assert.ok(n <= (LINKS[f] || 0), `${f}: ${n} hand cursors — use cursor: default`);
+    }
+});
+
 // ── The omnibox dropdown ─────────────────────────────────────────────────────
 // The one overlay that still casts a shadow, so the one whose view has to make
 // room for it. The three numbers below live in ipc/suggestions.js and again as
@@ -912,52 +997,48 @@ test('placeHoverLabel keeps the label in the chrome, off the page card', () => {
 // ── displayUrl (ui-polish U1-5) ──────────────────────────────────────────────
 // Show meaning, not data: host + the first path segment, no scheme, www. or
 // query. One helper for the new-tab page, History and the address-bar dropdown.
-// ── One icon weight (premium finish) ─────────────────────────────────────────
-// Every icon is Phosphor REGULAR: a 16-unit stroke on the 256 grid (1.125px at
-// 18px), which sits with Segoe UI Variable's text weight. Bold (24-unit) icons
-// read heavy beside it and kept creeping back in via copy-paste. A Phosphor
-// path's round stroke caps give its weight away — radius 8 regular, 12 bold,
-// 6 light, 4 thin — so a path whose caps are mostly NOT radius 8 is flagged.
-// Filled "on" partners (.i-fill) carry no caps and are not checked. Stroked
-// SVGs must draw at Regular's stroke-to-size ratio and are allowlisted by file.
-test('every icon is drawn at one weight (Phosphor regular)', () => {
-    const W = { 4: 'thin', 6: 'light', 8: 'regular', 12: 'bold' };
-    // Only true stroke CAPS count: a half-circle arc spanning exactly 2r. Dots
-    // (Phosphor draws them as radius-12 circles at every weight) do not.
-    // Measured on @phosphor-icons/core 2.1.1: 0.4% of regular icons misread
-    // as bold, so this never cries wolf; it catches about half of pasted bold
-    // icons — a guard, not the audit (that was done against the real set).
-    const weightOf = (d) => {
-        const c = {};
-        for (const m of d.matchAll(/a(\d+),\1,0,0,[01],(-?\d+),(-?\d+)/g)) {
-            const r = +m[1], dx = Math.abs(+m[2]), dy = Math.abs(+m[3]);
-            if (W[r] && ((dx === 2 * r && dy === 0) || (dy === 2 * r && dx === 0))) c[r] = (c[r] || 0) + 1;
-        }
-        const best = Object.entries(c).sort((a, b) => b[1] - a[1])[0];
-        return best ? W[best[0]] : 'unknown';
-    };
+// ── One icon set (premium finish) ────────────────────────────────────────────
+// Every icon is an Iconaut two-tone icon (Keyline, its twin, for the few it
+// lacks): a 24 grid, a 1.75 stroke with round ends, which ui.css draws at
+// --icon-stroke whatever the size, over a soft tint. Another set pasted in
+// shows as a different grid, a filled drawing or a different stroke.
+test('every icon is drawn from one set, as a line', () => {
     const files = [];
     (function walk(d) {
         for (const e of fs.readdirSync(d, { withFileTypes: true })) {
             const p = path.join(d, e.name);
-            if (e.isDirectory()) { if (!/node_modules|vendor|fonts/.test(p)) walk(p); }
+            if (e.isDirectory()) { if (!/node_modules|vendor|fonts|StyleGuide/.test(p)) walk(p); }
             else if (/\.(html|js|css|svg)$/.test(e.name) && e.name !== 'logo.svg') files.push(p);
         }
     })(path.join(root, 'renderer'));
-    const heavy = [];
-    // Stroke-drawn icons that render at Regular's stroke-to-size ratio: the
-    // sidebar folders (1.25 on a 20 grid at 18px = 1.125px) and the Windows
-    // caption buttons (1px-class glyphs, as the OS draws them).
-    const STROKE_OK = new Set(['renderer/renderer.js']);
+    const odd = []; let seen = 0;
     for (const f of files) {
         const src = fs.readFileSync(f, 'utf8'); const rel = path.relative(root, f).split(path.sep).join('/');
-        for (const m of src.matchAll(/\bd=\\?["'](M[^"'\\]{20,})\\?["']/g)) {
-            const w = weightOf(m[1]);
-            if (w !== 'regular' && w !== 'unknown') heavy.push(`${rel}: ${w} ${m[1].slice(0, 32)}…`);
+        if (src.includes('0 0 256 256')) odd.push(`${rel}: an icon on another set's 256 grid`);
+        for (const [tag] of src.matchAll(/<svg\b[^>]*0 0 24 24[^>]*>|%3Csvg(?:(?!%3E).)*0 0 24 24(?:(?!%3E).)*%3E/g)) {
+            seen++;
+            for (const want of [/fill=\\?["']none/, /stroke-width=\\?["']1\.75\\?["']/, /stroke-linecap=\\?["']round/])
+                if (!want.test(tag)) { odd.push(`${rel}: ${tag.slice(0, 90)}`); break; }
         }
-        if (/stroke-width=\\?["']/.test(src) && !STROKE_OK.has(rel)) heavy.push(`${rel}: stroke-drawn icon (use a Phosphor regular path)`);
     }
-    assert.ok(heavy.length === 0, `off-weight icons: ${heavy.join(' | ')}`);
+    assert.ok(seen > 100, `the pattern still finds the icons (${seen})`);
+    assert.deepStrictEqual(odd, []);
+    for (const f of ['themes.css', 'ui.css'])
+        assert.match(fs.readFileSync(path.join(root, 'renderer/styles', f), 'utf8'), /--icon-stroke:\s*1\.3px[\s\S]*--icon-tint:\s*\.22;[\s\S]*--icon-tint-on:\s*\.55;[\s\S]*\.i-tint \{ fill-opacity: var\(--icon-tint\); \}/, f);
+});
+
+// The interface face is a file: if it is missing or undeclared every page
+// quietly falls back to the platform's face.
+test('the bundled fonts are declared and present', () => {
+    for (const f of ['fonts.css', 'ui.css']) {
+        const css = fs.readFileSync(path.join(root, 'renderer/styles', f), 'utf8');
+        const urls = [...css.matchAll(/url\('(\.\.\/assets\/fonts\/[^']+)'\)/g)].map(m => m[1]);
+        assert.deepStrictEqual(urls.map(u => path.basename(u)).sort(), ['geist-latin-ext.woff2', 'geist-latin.woff2', 'geist-mono-latin-ext.woff2', 'geist-mono-latin.woff2'], f);
+        for (const u of urls) assert.ok(fs.existsSync(path.join(root, 'renderer/styles', u)), u);
+    }
+    for (const f of ['themes.css', 'ui.css'])
+        for (const t of ['font', 'mono', 'font-display'])
+            assert.match(fs.readFileSync(path.join(root, 'renderer/styles', f), 'utf8'), new RegExp(`--${t}:\\s*'Geist',`), `${f} --${t}`);
 });
 
 // Spaces are drawn as line icons, not colour emoji (premium finish).
@@ -976,7 +1057,8 @@ test('spaceGlyphs maps space emoji to line icons, ignoring variation selectors',
     for (const banned of ['🐢', '🛰'])
         assert.ok(!keys.includes(banned), `${banned} is not offered`);
     assert.strictEqual(g.labelFor('💼'), 'Work');
-    for (const d of Object.values(g.PATHS)) assert.ok(/^M[\d.]/.test(d), 'a path, never markup');
+    for (const [line, tint] of Object.values(g.PATHS))
+        assert.ok(/^M[\d.][^<>"]*$/.test(line) && /^(M[\d.][^<>"]*)?$/.test(tint), 'paths, never markup');
 });
 
 test('displayUrl shows host + first path segment', () => {
@@ -1045,6 +1127,39 @@ test('recently closed lists tabs and windows newest first, and skips private', (
     rc._closedWindows.length = 0;
 });
 
+// ── Three icon sizes ─────────────────────────────────────────────────────────
+// 18 for a control's glyph, 14 for a small mark, 12 for an arrow or a close
+// (--icon, --icon-sm, --icon-xs). Eleven sizes had crept in, one paste at a time.
+// 28 and 40 are the system pages' illustrations.
+test('icons are drawn at one of three sizes', () => {
+    const files = [];
+    (function walk(d) {
+        for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+            const p = path.join(d, e.name);
+            if (e.isDirectory()) { if (!/StyleGuide|assets/.test(p)) walk(p); }
+            else if (/\.(html|js|css)$/.test(e.name)) files.push(p);
+        }
+    })(path.join(root, 'renderer'));
+    const odd = [];
+    for (const f of files) {
+        const src = fs.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, ''), rel = path.relative(root, f).split(path.sep).join('/');
+        for (const [tag] of src.matchAll(/<svg\b[^>]*viewBox="0 0 24 24"[^>]*>/g)) {
+            const w = /\bwidth="(\d+)"/.exec(tag)?.[1];
+            if (w && !['12', '14', '18', '28', '40'].includes(w)) odd.push(`${rel}: ${w}px svg`);
+        }
+        // Allowed raw: the Windows caption glyphs (10px, as the OS draws them)
+        // and other browsers' own logos in the import list.
+        if (f.endsWith('.css'))
+            for (const [, sel, w] of src.matchAll(/([^{}]*\bsvg[^{}]*)\{[^}]*\bwidth:\s*(\d+px)/g))
+                if (!/\.wc-btn|\.imp-icon/.test(sel)) odd.push(`${rel}: ${sel.trim()} ${w}`);
+    }
+    assert.deepStrictEqual(odd, [], 'use --icon, --icon-sm or --icon-xs');
+    for (const f of ['themes.css', 'ui.css']) {
+        const css = fs.readFileSync(path.join(root, 'renderer/styles', f), 'utf8');
+        assert.deepStrictEqual(['icon', 'icon-sm', 'icon-xs'].map(n => new RegExp(`--${n}:\\s*(\\d+)px`).exec(css)?.[1]), ['18', '14', '12'], f);
+    }
+});
+
 // ── CSS drift guard (ui-polish U1-8) ─────────────────────────────────────────
 // Raw values in component CSS bypass the token system (and reduced motion, for
 // durations). Durations must be tokens, full stop. Font sizes and radii are a
@@ -1053,12 +1168,12 @@ test('recently closed lists tabs and windows newest first, and skips private', (
 // fails. Comments are stripped first; radius 0 / 50% are allowed.
 test('no new raw font sizes, radii or durations in component CSS', () => {
     const BASELINE = { // file: [max raw font-size, max raw border-radius]
-        'renderer/Browser/styles.css': [24, 30],
+        'renderer/Browser/styles.css': [0, 22],
         'renderer/Menu/styles.css': [0, 0],
-        'renderer/CtxMenu/styles.css': [1, 0],
+        'renderer/CtxMenu/styles.css': [0, 0],
         'renderer/NewTab/styles.css': [0, 0], // U1-4: all tokens now
-        'renderer/Settings/styles.css': [2, 0], // premium finish: titles on --fs-title
-        'renderer/styles/surface.css': [1, 0],
+        'renderer/Settings/styles.css': [1, 0], // the icon-only rail's font-size: 0
+        'renderer/styles/surface.css': [0, 0],
     };
     // The focus-timer ring's dashoffset moves once per second: a clock, not motion.
     const DURATION_ALLOW = [/stroke-dashoffset 1s linear/];

@@ -6,10 +6,7 @@
 
   html, body { height: 100%; }
   body {
-    /* No padding: the card fills the view. It used to inset by 12px to give a
-       drop shadow room, but panels have no drop shadow now — that inset was a
-       transparent border eating clicks. */
-    margin: 0; padding: 0;
+    margin: 0;
     background: transparent; overflow: hidden;
     font-family: var(--font); color: var(--text);
     font-size: var(--fs-body); -webkit-font-smoothing: antialiased;
@@ -25,7 +22,7 @@
   .pa-btn {
     flex: 1; height: 40px;
     display: flex; align-items: center; justify-content: center;
-    border: none; border-radius: var(--r-md); cursor: pointer;
+    border: none; border-radius: var(--r-md); cursor: default;
     background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text-2); box-shadow: none;
     transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
   }
@@ -50,23 +47,23 @@
   .pa-row {
     display: flex; align-items: center; gap: var(--sp-4);
     width: 100%; height: var(--row-h); padding: 0 var(--sp-3);
-    border: none; background: none; cursor: pointer;
+    border: none; background: none; cursor: default;
     border-radius: var(--r-md); font: inherit; text-align: left;
-    color: var(--text-2);
+    color: var(--text);
   }
-  .pa-row:hover { background: var(--hover); color: var(--text); }
+  .pa-row:hover { background: var(--hover); }
+  .pa-row:hover .pa-row-icon { color: var(--text); }
   .pa-row:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-  .pa-row-icon { display: flex; flex-shrink: 0; }
+  .pa-row-icon { display: flex; flex-shrink: 0; color: var(--text-2); }
   .pa-row-icon svg { width: var(--icon); height: var(--icon); }
   .pa-label { font-size: var(--fs-body); }
-  .pa-row.on { color: var(--text); }
   .pa-row.on .pa-row-icon { color: var(--accent); }
 
   /* Security. A state, so it is quieter than a row and carries its own colour. */
   .pa-security {
     display: flex; align-items: center; gap: var(--sp-3);
     width: 100%; min-height: var(--row-h); padding: 0 var(--sp-3);
-    border: none; background: none; cursor: pointer;
+    border: none; background: none; cursor: default;
     border-radius: var(--r-md); font: inherit; text-align: left;
     color: var(--text-2);
   }

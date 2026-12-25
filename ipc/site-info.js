@@ -7,7 +7,7 @@
  */
 const log = require('../features/log');
 const { session } = require('electron');
-const { panelBounds, PANEL_RADIUS, W_MD } = require('../features/overlay-bounds');
+const { panelBounds, withShadow, W_MD } = require('../features/overlay-bounds');
 const { createOverlayView } = require('../features/overlay-view');
 const popupDismiss = require('../features/popup-dismiss');
 const siteStyles = require('../features/site-styles');
@@ -150,14 +150,14 @@ function register(ipcMain, { wm }) {
         const view = createOverlayView(wd.window, {
             preload: 'siteinfo-preload.js',
             page: 'renderer/SiteInfo/index.html',
-            radius: PANEL_RADIUS,
+            shadow: true,
             logTag: 'site-info',
         });
         // Anchored to the lock glyph, so it hangs from the left edge of the
         // address field rather than from the window's corner.
         const rect = { left: Math.round(anchor?.x ?? 12), bottom: Math.round(anchor?.y ?? 50) };
         wd.siteInfoAnchor = rect;
-        view.setBounds(panelBounds(wd.window, { anchor: rect, align: 'left', width: PANEL_W, height: 300 }));
+        view.setBounds(withShadow(panelBounds(wd.window, { anchor: rect, align: 'left', width: PANEL_W, height: 300 })));
         wd.siteInfoView = view;
         popupDismiss.arm(wd); // watch for a press outside it
         wd.siteInfoInfo = info;
@@ -242,10 +242,10 @@ function register(ipcMain, { wm }) {
         const wd = wm.getWindowByWebContents(e.sender);
         if (wd && wd.siteInfoView) {
             try {
-                wd.siteInfoView.setBounds(panelBounds(wd.window, {
+                wd.siteInfoView.setBounds(withShadow(panelBounds(wd.window, {
                     anchor: wd.siteInfoAnchor, align: 'left', width: PANEL_W,
                     height: Math.max(80, Math.min(560, Math.round(height))),
-                }));
+                })));
             }
             catch (e) { log.debug('site-info', 'site-info-resize', e); }
         }

@@ -33,8 +33,7 @@ for (const [label, value] of rows) {
 const adv = document.getElementById('advanced');
 document.getElementById('adv-toggle').addEventListener('click', (e) => {
   const open = adv.classList.toggle('open');
-  e.target.textContent = T('cert.advanced') + (open ? ' ▾' : ' ▸');
-  e.target.setAttribute('aria-expanded', String(open));
+  e.currentTarget.setAttribute('aria-expanded', String(open));
 });
 
 document.getElementById('btn-back').addEventListener('click', () => window.electronAPI.activeTabGoBack());

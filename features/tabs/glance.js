@@ -253,6 +253,7 @@ module.exports = {
         this.tabUrls.set(index, url);
         if (old)
             this.destroyTab(old);
+        view._groundReady = true; // the glanced page is already on screen
         this._applyTabBackground(view, url);
         if (!view.isPrivate)
             extensions.addTab(view.webContents, this.mainWindow);

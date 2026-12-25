@@ -115,7 +115,7 @@
             newTab.className = 'row-action row-action-open';
             newTab.title = T('history.openNewTab', 'Open in new tab');
             newTab.setAttribute('aria-label', newTab.title);
-            newTab.innerHTML = '<svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M224,104a8,8,0,0,1-16,0V59.32l-66.33,66.34a8,8,0,0,1-11.32-11.32L196.68,48H152a8,8,0,0,1,0-16h64a8,8,0,0,1,8,8Zm-40,24a8,8,0,0,0-8,8v72H48V80h72a8,8,0,0,0,0-16H48A16,16,0,0,0,32,80V208a16,16,0,0,0,16,16H176a16,16,0,0,0,16-16V136A8,8,0,0,0,184,128Z"/></svg>';
+            newTab.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M5.52 5.52L16.32 5.52A2.16 2.16 0 0 1 18.48 7.68L18.48 18.48A2.16 2.16 0 0 1 16.32 20.64L5.52 20.64A2.16 2.16 0 0 1 3.36 18.48L3.36 7.68A2.16 2.16 0 0 1 5.52 5.52Z"/><path d="M14.16 3.36L19.64 3.36Q20.64 3.36 20.64 4.36L20.64 9.84M20.39 3.61L9.84 14.16M18.48 13.08L18.48 18.48A2.16 2.16 0 0 1 16.32 20.64L5.52 20.64A2.16 2.16 0 0 1 3.36 18.48L3.36 7.68A2.16 2.16 0 0 1 5.52 5.52L10.92 5.52"/></svg>';
             newTab.addEventListener('click', (e) => { e.stopPropagation(); openNew(); });
             row.appendChild(newTab);
 
@@ -123,7 +123,7 @@
             remove.className = 'row-action';
             remove.setAttribute('aria-label', T('history.remove', 'Remove from history'));
             remove.title = T('history.remove', 'Remove from history');
-            remove.innerHTML = '<svg width="13" height="13" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>';
+            remove.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.98 4.98L19.02 19.02M19.02 4.98L4.98 19.02"/></svg>';
             remove.addEventListener('click', async (e) => {
                 e.stopPropagation();
                 try {

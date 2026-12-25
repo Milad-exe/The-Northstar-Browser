@@ -12,7 +12,7 @@ const popupDismiss = require('../features/popup-dismiss');
 const extensions = require('../features/extensions');
 const WEB_STORE_URL = 'https://chromewebstore.google.com/';
 // ── Toolbar panel (puzzle icon) — same overlay pattern as the downloads panel ──
-const { panelBounds, PANEL_RADIUS, W_MD } = require('../features/overlay-bounds');
+const { panelBounds, withShadow, W_MD } = require('../features/overlay-bounds');
 const { isTrustedInternalSender } = require('../features/ipc-guard');
 const PANEL_WIDTH = W_MD;
 // Mirrors renderer/ExtensionsPanel/styles.css + the shared panel anatomy: a
@@ -25,11 +25,11 @@ const EMPTY_H = 108;
 const MAX_PANEL_H = 500;
 function boundsFor(win, anchor, count) {
     const body = count > 0 ? count * ITEM_H + 8 : EMPTY_H;
-    return panelBounds(win, {
+    return withShadow(panelBounds(win, {
         anchor,
         width: PANEL_WIDTH,
         height: Math.min(MAX_PANEL_H, HEAD_H + FOOT_H + body),
-    });
+    }));
 }
 async function ensurePanel(wd) {
     if (wd.extensionsPanel) {
@@ -40,7 +40,7 @@ async function ensurePanel(wd) {
     const view = createOverlayView(wd.window, {
         preload: 'extensions-panel-preload.js',
         page: 'renderer/ExtensionsPanel/index.html',
-        radius: PANEL_RADIUS,
+        shadow: true,
         hidden: true,
         logTag: 'extensions',
     });
@@ -903,7 +903,7 @@ function register(ipcMain, { wm }) {
             return false;
         const h = Math.max(80, Math.min(MAX_PANEL_H, Math.ceil(height) + 2));
         try {
-            wd.extensionsPanel.setBounds(panelBounds(wd.window, { anchor, width: PANEL_WIDTH, height: h }));
+            wd.extensionsPanel.setBounds(withShadow(panelBounds(wd.window, { anchor, width: PANEL_WIDTH, height: h })));
         }
         catch (e) { log.debug('extensions', 'extensions-panel-height', e); }
         return true;

@@ -5,7 +5,7 @@
  * copyright and licence text travel with every copy, binaries included. A user
  * never sees node_modules inside app.asar, so this collects every PRODUCTION
  * dependency's licence (from package-lock.json, dev tools excluded) plus what
- * npm can't see — the fonts, the Phosphor icon paths and the engine — into one
+ * npm can't see — the fonts, the Iconaut icon paths and the engine — into one
  * THIRD_PARTY_NOTICES.txt that ships in the app and opens from Settings › About.
  */
 'use strict';
@@ -20,14 +20,14 @@ const RULE = '-'.repeat(78);
 // Assets that aren't npm packages. Their licence texts live beside them.
 const MANUAL = [
     {
-        name: 'Onest and Geist Mono fonts',
+        name: 'Geist and Geist Mono fonts',
         license: 'OFL-1.1',
         text: () => fs.readFileSync(path.join(ROOT, 'renderer/assets/fonts/OFL.txt'), 'utf8'),
     },
     {
-        name: 'Phosphor Icons (icon paths in renderer/lib/menu-glyphs.js and renderer/assets)',
+        name: 'Iconaut and Keyline icons (icon paths throughout renderer/)',
         license: 'MIT',
-        text: () => mit('Copyright (c) 2023 Phosphor Icons'),
+        text: () => mit('Copyright (c) 2026 Iconaut\nCopyright (c) 2026 Keyline Icons'),
     },
     {
         name: 'Electron, Chromium and FFmpeg',

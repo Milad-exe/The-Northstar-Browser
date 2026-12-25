@@ -10,7 +10,7 @@
  * Mirrors the Rust build's features/looks/editor.rs.
  */
 const log = require('../features/log');
-const { panelBounds, W_MD } = require('../features/overlay-bounds');
+const { panelBounds, withShadow, cardRect, W_MD } = require('../features/overlay-bounds');
 const { createOverlayView } = require('../features/overlay-view');
 const popupDismiss = require('../features/popup-dismiss');
 const { signalEnter, playOutThenHide } = require('../features/overlay-anim');
@@ -30,6 +30,7 @@ async function ensurePanel(wd) {
     const view = createOverlayView(wd.window, {
         preload: 'theme-panel-preload.js',
         page: 'renderer/ThemePanel/index.html',
+        shadow: true,
         hidden: true,
         webPreferences: { transparent: true },
         logTag: 'theme-panel',
@@ -86,10 +87,10 @@ function register(ipcMain, { wm }) {
         wd.themePanelAnchor = anchor || null;
         try {
             const view = await ensurePanel(wd);
-            view.setBounds(panelBounds(wd.window, {
+            view.setBounds(withShadow(panelBounds(wd.window, {
                 anchor: wd.themePanelAnchor, width: PANEL_W, height: PANEL_H,
                 align: 'left',
-            }));
+            })));
             // Raise above the active tab's view — the panel is created once and
             // otherwise sinks behind a tab added after it (CLAUDE.md invariant 4).
             try {
@@ -140,8 +141,8 @@ function register(ipcMain, { wm }) {
             // height moved a panel opened upwards from the sidebar foot down
             // by the difference, off where the native one sits.
             try {
-                const b = wd.themePanel.getBounds();
-                wd.themePanel.setBounds({ ...b, height });
+                const b = cardRect(wd.themePanel.getBounds());
+                wd.themePanel.setBounds(withShadow({ ...b, height }));
             }
             catch (e) { log.warn('theme-panel', 'resize', e); }
             return null;

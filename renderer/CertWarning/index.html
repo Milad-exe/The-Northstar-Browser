@@ -8,7 +8,10 @@
   <link rel="stylesheet" href="../styles/ui.css">
   <script src="../lib/i18n.js"></script>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    /* Only what the page itself uses: a universal padding reset is unlayered,
+       so it beat the shared .btn and left the buttons with no sides. */
+    * { box-sizing: border-box; }
+    html, body, h1, p { margin: 0; padding: 0; }
     html, body {
       height: 100%; font-family: var(--font);
       background: var(--page); color: var(--text);
@@ -34,9 +37,9 @@
       background: color-mix(in srgb, var(--danger) 16%, transparent);
       color: var(--danger); margin-bottom: 20px;
     }
-    .title { font-size: clamp(20px, 2.6vw, 26px); font-weight: 700; letter-spacing: -0.02em; }
-    .host { font-family: var(--mono); font-size: 13px; color: var(--danger); margin-top: 8px; user-select: text; }
-    .detail { font-size: 14px; color: var(--text-2); margin-top: 10px; max-width: 460px; line-height: 1.5; }
+    .title { font-family: var(--font-display, var(--font)); font-size: var(--fs-title); font-weight: 650; letter-spacing: var(--tracking-display); }
+    .host { font-family: var(--mono); font-size: var(--fs-small); color: var(--danger); margin-top: 8px; user-select: text; }
+    .detail { font-size: var(--fs-body); color: var(--text-2); margin-top: 10px; max-width: 460px; line-height: 1.5; }
     .code { font-family: var(--mono); font-size: var(--fs-small); color: var(--text-2); margin-top: 10px; letter-spacing: 0.04em; }
 
     .actions { display: flex; gap: 10px; margin-top: 26px; flex-wrap: wrap; justify-content: center; }
@@ -51,7 +54,10 @@
     .adv-toggle {
       background: none; border: none; color: var(--text-2); font-size: var(--fs-body);
       padding: 4px 0; font-weight: 500;
+      display: inline-flex; align-items: center; gap: var(--sp-3);
     }
+    .adv-toggle svg { transition: transform var(--dur-1) var(--ease); }
+    .advanced.open .adv-toggle svg { transform: rotate(90deg); }
     .adv-toggle:hover { color: var(--text-2); }
     .adv-body { display: none; margin-top: 12px; }
     .advanced.open .adv-body { display: block; }
@@ -75,7 +81,7 @@
   <div class="scene" aria-hidden="true"></div>
   <main class="stage">
     <div class="badge" aria-hidden="true">
-      <svg width="28" height="28" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M120,136V96a8,8,0,0,1,16,0v40a8,8,0,0,1-16,0Zm8,48a12,12,0,1,0-12-12A12,12,0,0,0,128,184ZM224,56v56c0,52.72-25.52,84.67-46.93,102.19-23.06,18.86-46,25.27-47,25.53a8,8,0,0,1-4.2,0c-1-.26-23.91-6.67-47-25.53C57.52,196.67,32,164.72,32,112V56A16,16,0,0,1,48,40H208A16,16,0,0,1,224,56Zm-16,0L48,56l0,56c0,37.3,13.82,67.51,41.07,89.81A128.25,128.25,0,0,0,128,223.62a129.3,129.3,0,0,0,39.41-22.2C194.34,179.16,208,149.07,208,112Z"/></svg>
+      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M12 2.17C14.27 3.79 16.97 4.82 19.99 5.09L19.99 11.89C19.99 16.97 16.86 20.32 12 21.83C7.14 20.32 4.01 16.97 4.01 11.89L4.01 5.09C7.03 4.82 9.73 3.79 12 2.17Z"/><path d="M12 2.17C14.27 3.79 16.97 4.82 19.99 5.09L19.99 11.89C19.99 16.97 16.86 20.32 12 21.83C7.14 20.32 4.01 16.97 4.01 11.89L4.01 5.09C7.03 4.82 9.73 3.79 12 2.17ZM12 7.9L12 12.65M12 15.89L12.01 15.89"/></svg>
     </div>
     <h1 class="title" id="title">This connection is not private</h1>
     <div class="host" id="host"></div>
@@ -88,7 +94,7 @@
     </div>
 
     <div class="advanced" id="advanced">
-      <button class="adv-toggle" id="adv-toggle" aria-expanded="false">Advanced ▸</button>
+      <button class="adv-toggle" id="adv-toggle" aria-expanded="false"><span data-i18n="cert.advanced">Advanced</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.22 5.52L15.02 11.35Q15.78 12 15.02 12.65L8.22 18.48"/></svg></button>
       <div class="adv-body">
         <div class="cert" id="cert"></div>
         <button class="proceed" id="btn-proceed">Continue to <span id="proceed-host"></span> anyway</button>

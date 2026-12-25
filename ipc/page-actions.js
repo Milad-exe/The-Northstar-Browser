@@ -17,7 +17,7 @@ const { signalEnter, playOutThenHide } = require('../features/overlay-anim');
 const { clipboard } = require('electron');
 const { createOverlayView } = require('../features/overlay-view');
 const popupDismiss = require('../features/popup-dismiss');
-const { panelBounds, PANEL_RADIUS, W_SM } = require('../features/overlay-bounds');
+const { panelBounds, withShadow, W_SM } = require('../features/overlay-bounds');
 
 const PANEL_W = W_SM;
 /* Sized to the content: one action row, three rows, a separator pair and the
@@ -30,15 +30,10 @@ async function ensurePanel(wd) {
             await wd.pageActionsReady;
         return wd.pageActions;
     }
-    /* The view is rounded to match the card, and the card fills it exactly.
-       This panel briefly carried a shadow gutter — a transparent margin inside
-       the view so a drop shadow had somewhere to render. Panels do not have
-       drop shadows any more (renderer/styles/surface.css), so that margin was
-       just a 12px transparent border swallowing clicks around the panel. */
     const view = createOverlayView(wd.window, {
         preload: 'page-actions-preload.js',
         page: 'renderer/PageActions/index.html',
-        radius: PANEL_RADIUS,
+        shadow: true,
         hidden: true,
         webPreferences: { transparent: true },
         logTag: 'page-actions',
@@ -85,9 +80,9 @@ function register(ipcMain, { wm }) {
             return hidePanel(wd);
         try {
             const view = await ensurePanel(wd);
-            view.setBounds(panelBounds(wd.window, {
+            view.setBounds(withShadow(panelBounds(wd.window, {
                 anchor: anchor || null, width: PANEL_W, height: PANEL_H,
-            }));
+            })));
             // Raise above the active tab's view (CLAUDE.md invariant 4).
             try {
                 wd.window.contentView.removeChildView(view);

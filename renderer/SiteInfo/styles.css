@@ -6,8 +6,9 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 
+html { --panel-inset: 6px; } /* on top of the shadow gutter (html.casts-shadow) */
 body {
-  margin: 0; padding: 6px;
+  margin: 0;
   font-family: var(--font);
   background: transparent; color: var(--text);
   font-size: var(--fs-body); -webkit-font-smoothing: antialiased;
@@ -60,7 +61,7 @@ body {
   border: none; border-radius: var(--r-sm); background: transparent; color: var(--text-3);
   font-family: inherit; font-size: var(--fs-micro); font-weight: 600;
   letter-spacing: var(--tracking);
-  height: 22px; padding: 0 var(--sp-4); cursor: pointer;
+  height: 22px; padding: 0 var(--sp-4); cursor: default;
   transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
 .seg button.on { background: var(--active-bg); color: var(--text); }
@@ -89,7 +90,7 @@ input, textarea { user-select: text; -webkit-user-select: text; }
 .style-field {
   display: block; width: 100%; resize: none;
   min-height: 84px; padding: var(--sp-3) var(--sp-4);
-  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-family: var(--code);
   font-size: var(--fs-small); line-height: 1.45;
   color: var(--text); background: var(--hover);
   border: none; border-radius: var(--r-md); box-shadow: var(--ring-2);

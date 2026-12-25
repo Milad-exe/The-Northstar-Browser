@@ -18,9 +18,18 @@
     // ─────────────────────────────────────────────────────────────────────────────
     // Constants
     // ─────────────────────────────────────────────────────────────────────────────
-    const FOLDER_SVG = `<svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,72H130.67L102.93,51.2a16.12,16.12,0,0,0-9.6-3.2H40A16,16,0,0,0,24,64V200a16,16,0,0,0,16,16H216.89A15.13,15.13,0,0,0,232,200.89V88A16,16,0,0,0,216,72Zm0,128H40V64H93.33L123.2,86.4A8,8,0,0,0,128,88h88Z"/></svg>`;
-    const BACK_ARROW_SVG = `<svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M165.66,202.34a8,8,0,0,1-11.32,11.32l-80-80a8,8,0,0,1,0-11.32l80-80a8,8,0,0,1,11.32,11.32L91.31,128Z"/></svg>`;
-    const CHEVRON_RIGHT_SVG = `<svg width="14" height="14" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M181.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L164.69,128,90.34,53.66a8,8,0,0,1,11.32-11.32l80,80A8,8,0,0,1,181.66,133.66Z"/></svg>`;
+    const FOLDER_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M2.05 5.62Q2.05 3.62 4.05 3.62L7.18 3.62Q8.86 3.62 9.9 4.93L9.9 4.93Q10.95 6.24 12.63 6.24L19.95 6.24Q21.95 6.24 21.95 8.24L21.95 18.37Q21.95 20.37 19.95 20.37L4.05 20.37Q2.05 20.37 2.05 18.37Z"/><path d="M2.05 5.62Q2.05 3.62 4.05 3.62L7.18 3.62Q8.86 3.62 9.9 4.93L9.9 4.93Q10.95 6.24 12.63 6.24L19.95 6.24Q21.95 6.24 21.95 8.24L21.95 18.37Q21.95 20.37 19.95 20.37L4.05 20.37Q2.05 20.37 2.05 18.37Z"/></svg>`;
+    const BACK_ARROW_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.78 5.52L8.98 11.35Q8.22 12 8.98 12.65L15.78 18.48"/></svg>`;
+    const CHEVRON_RIGHT_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.22 5.52L15.02 11.35Q15.78 12 15.02 12.65L8.22 18.48"/></svg>`;
+    // The bar's overflow list: not a folder, so nothing can be moved INTO it.
+    // Its rows live at the top level of the bookmark tree.
+    const BAR_ROOT = '__root__';
+    /** Put an item in a folder (or on the bar itself), before beforeId or last. */
+    function moveTo(itemId, folderId, beforeId) {
+        return folderId === BAR_ROOT
+            ? window.folderDropdown.moveOutOfFolder(itemId, folderId, beforeId)
+            : window.folderDropdown.moveIntoFolder(itemId, folderId, beforeId);
+    }
     const DRAG_SPRING_DELAY = 500;
     const MAX_HEIGHT = 480;
     // 244 + 16 = the shared small-panel width (features/overlay-bounds W_SM);
@@ -123,20 +132,11 @@
         renderPanel();
     });
     window.folderDropdown.onRefreshPanel(({ folderId, children, renameId }) => {
-        if (rootData && rootData.folderId === folderId) {
-            rootData = { ...rootData, children };
-        }
-        for (let i = 0; i < backStack.length; i++) {
-            if (backStack[i]?.id === folderId)
-                backStack[i] = { ...backStack[i], children };
-        }
-        if (currentNode && currentNode.id === folderId) {
-            currentNode = { ...currentNode, children };
-        }
-        if (!dragId && currentNode) {
-            currentNode = null;
-            backStack = [];
-        }
+        // Updated in place, so the folder on screen (at any depth) stays on
+        // screen and going back shows the same tree.
+        const node = findFolderPathById(folderId)?.pop();
+        if (node)
+            node.children = children;
         renderPanel();
         if (renameId)
             requestAnimationFrame(() => startInlineRename(renameId, ''));
@@ -378,7 +378,7 @@
             if (!targetId || srcId === targetId)
                 return;
             resetDragState();
-            await window.folderDropdown.moveIntoFolder(srcId, targetId, null);
+            await moveTo(srcId, targetId, null);
             window.folderDropdown.close();
         });
         list.addEventListener('contextmenu', (e) => {
@@ -451,7 +451,7 @@
             if (!parentFolderId || srcId === parentFolderId)
                 return;
             resetDragState();
-            await window.folderDropdown.moveIntoFolder(srcId, parentFolderId, null);
+            await moveTo(srcId, parentFolderId, null);
             window.folderDropdown.close();
         });
         return btn;
@@ -509,16 +509,23 @@
             clickInto(entry); });
     }
     function buildBookmarkItem(btn, entry) {
+        // No icon saved for the site: the globe a tab row shows, so the labels
+        // stay in one column.
+        const img = document.createElement('img');
+        const globe = () => {
+            const g = document.createElement('span');
+            g.className = 'item-globe';
+            img.replaceWith(g);
+        };
+        btn.appendChild(img);
         try {
-            const img = document.createElement('img');
-            btn.appendChild(img);
             // From the local favicon cache (visited sites) — no network fetch.
             const host = new URL(entry.url).host;
             window.folderDropdown?.cachedFavicon?.(host).then((d) => {
-                if (d) img.src = d; else img.remove();
-            }).catch(() => img.remove());
+                if (d) img.src = d; else globe();
+            }).catch(globe);
         }
-        catch (e) { window.northstarLog?.debug('dropdown', 'buildBookmarkItem: ' + e); }
+        catch (e) { globe(); window.northstarLog?.debug('dropdown', 'buildBookmarkItem: ' + e); }
         const lbl = document.createElement('span');
         lbl.className = 'item-label';
         try {
@@ -694,12 +701,13 @@
                 // Reorder within current folder: collect visible item ids, insert src before target
                 const ids = Array.from(document.querySelector('.items-list')?.querySelectorAll('.item[data-id]') || []).map(el => el.dataset.id).filter(id => id !== srcId);
                 const to = ids.indexOf(entry.id);
-                if (to !== -1) {
+                // The bar's list holds only its hidden tail, so place, don't reorder.
+                if (to !== -1 && curFolderId !== BAR_ROOT) {
                     ids.splice(to, 0, srcId);
                     await window.folderDropdown.reorderInFolder(curFolderId, ids);
                 }
                 else {
-                    await window.folderDropdown.moveIntoFolder(srcId, curFolderId, entry.id);
+                    await moveTo(srcId, curFolderId, entry.id);
                 }
             }
             window.folderDropdown.close();
@@ -770,9 +778,11 @@
     document.addEventListener('dragleave', (e) => {
         if (!dragId || !insidePanel)
             return;
-        const exited = e.clientX <= 2 || e.clientY <= 2
-            || e.clientX >= window.innerWidth - 3
-            || e.clientY >= window.innerHeight - 3;
+        // Off the card, not the view: the view is wider by the shadow's margin.
+        const r = document.getElementById('container').getBoundingClientRect();
+        const exited = e.clientX <= r.left + 2 || e.clientY <= r.top + 2
+            || e.clientX >= r.right - 3
+            || e.clientY >= r.bottom - 3;
         if (exited) {
             clearBackHoverTimer();
             leftDropdown = true;

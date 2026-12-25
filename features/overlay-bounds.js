@@ -34,6 +34,34 @@ const PANEL_RADIUS = 14;
 const W_SM = 280;
 const W_MD = 340;
 
+/* Room around a card for its shadow. A view clips at its bounds, so the view
+   is grown past the card by the reach of --shadow-panel (0 6px 16px: 20px to
+   the sides, 26px below, measured) and the page pads itself back in by the same
+   numbers (html.casts-shadow in renderer/styles/surface.css: change one,
+   change both). Above it takes only the shell gutter, so it never lies over
+   the button the panel hangs from.
+   The margin is see-through but the view still takes the pointer there, so
+   features/popup-dismiss.js treats a press in it as a press outside. */
+const SHADOW_GUTTER = { x: 20, top: SHELL_PAD, bottom: 26 };
+
+/** The view rect for a card at `r`. */
+function withShadow(r) {
+    const g = SHADOW_GUTTER;
+    return { x: r.x - g.x, y: r.y - g.top, width: r.width + g.x * 2, height: r.height + g.top + g.bottom };
+}
+
+/** The card's rect inside a view rect made by withShadow. */
+function cardRect(v) {
+    const g = SHADOW_GUTTER;
+    return { x: v.x + g.x, y: v.y + g.top, width: v.width - g.x * 2, height: v.height - g.top - g.bottom };
+}
+
+/** Is a point in the VIEW's own coordinates on its shadow margin? */
+function inShadow(v, x, y) {
+    const g = SHADOW_GUTTER;
+    return x < g.x || y < g.top || x >= v.width - g.x || y >= v.height - g.bottom;
+}
+
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi));
 
 /**
@@ -99,4 +127,4 @@ function panelBounds(win, { anchor = null, width, height, align = 'right' }) {
     return rect;
 }
 
-module.exports = { panelBounds, CARD_TOP, SHELL_TOP, SHELL_PAD, BAR_H, PANEL_RADIUS, W_SM, W_MD };
+module.exports = { panelBounds, withShadow, cardRect, inShadow, SHADOW_GUTTER, CARD_TOP, SHELL_TOP, SHELL_PAD, BAR_H, PANEL_RADIUS, W_SM, W_MD };

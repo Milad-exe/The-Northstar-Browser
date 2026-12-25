@@ -13,7 +13,7 @@
  * so it draws above the tab's WebContentsView.
  */
 const log = require('./log');
-const { panelBounds, PANEL_RADIUS, W_MD } = require('./overlay-bounds');
+const { panelBounds, withShadow, W_MD } = require('./overlay-bounds');
 const { createOverlayView } = require('./overlay-view');
 const popupDismiss = require('./popup-dismiss');
 const PANEL_W = W_MD;
@@ -101,12 +101,10 @@ async function showNext(wd) {
         return;
     let view = wd.permView;
     if (!view || view.webContents.isDestroyed()) {
-        /* The card fills the view now that it has no shadow to leave room for,
-           so the view carries the same radius as every other flush panel. */
         view = createOverlayView(wd.window, {
             preload: 'permission-prompt-preload.js',
             page: 'renderer/PermissionPrompt/index.html',
-            radius: PANEL_RADIUS,
+            shadow: true,
             logTag: 'permission-ui',
         });
         wd.permView = view;
@@ -145,7 +143,7 @@ async function showNext(wd) {
     // Hangs from the address field, like the site-info panel it sits beside.
     wd.permAnchor = { left: Math.round(anchor.x), bottom: Math.round(anchor.y) };
     // A first guess only; the page measures itself and calls back below.
-    view.setBounds(panelBounds(wd.window, { anchor: wd.permAnchor, align: 'left', width: PANEL_W, height: 150 }));
+    view.setBounds(withShadow(panelBounds(wd.window, { anchor: wd.permAnchor, align: 'left', width: PANEL_W, height: 150 })));
     view.setVisible(true);
     wd.permShownAt = Date.now();
     try { popupDismiss.arm(wd); } // a press outside parks it
@@ -257,10 +255,10 @@ function register(ipcMain, { wm }) {
                    320, so a prompt with a long host or a longer translation was
                    simply cut off and grew a scrollbar; panelBounds already trims
                    to the window, which is the only ceiling that means anything. */
-                wd.permView.setBounds(panelBounds(wd.window, {
+                wd.permView.setBounds(withShadow(panelBounds(wd.window, {
                     anchor: wd.permAnchor, align: 'left', width: PANEL_W,
                     height: Math.max(70, Math.round(height)),
-                }));
+                })));
             }
             catch (e) { log.debug('permission-ui', 'permission-ui-resize', e); }
         }

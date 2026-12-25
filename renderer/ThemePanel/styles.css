@@ -6,8 +6,7 @@
 
   html, body { height: 100%; }
   body {
-    /* No padding: the card fills the view (panels carry no drop shadow). */
-    margin: 0; padding: 0;
+    margin: 0;
     background: transparent; overflow: hidden;
     font-family: var(--font); color: var(--text);
     -webkit-font-smoothing: antialiased;

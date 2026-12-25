@@ -4,7 +4,7 @@
  *
  * The browser had TWO context-menu systems that looked nothing like each other.
  * Right-clicking the sidebar, a tab row or a space gave the themed overlay
- * (renderer/CtxMenu) — Onest, Phosphor icons, the app's radii and colours.
+ * (renderer/CtxMenu) — the UI face, Iconaut icons, the app's radii and colours.
  * Right-clicking a WEB PAGE, a bookmark, the folder dropdown or a glance gave a
  * native OS menu in the system font. Same gesture, two different products.
  *
@@ -59,7 +59,7 @@ function toRows(template) {
         // can never be made to fetch something.
         if (typeof item.iconUrl === 'string' && /^data:image\//.test(item.iconUrl))
             row.iconUrl = item.iconUrl;
-        // A named Phosphor icon (renderer/lib/menu-glyphs.js), for a row whose
+        // A named Iconaut icon (renderer/lib/menu-glyphs.js), for a row whose
         // label is data (a page title) and must not pick one by its wording.
         if (typeof item.glyph === 'string' && /^[a-zA-Z]+$/.test(item.glyph))
             row.glyph = item.glyph;

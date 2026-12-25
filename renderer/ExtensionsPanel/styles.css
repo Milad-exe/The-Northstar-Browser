@@ -14,7 +14,7 @@ html, body {
   user-select: none; -webkit-user-select: none;
 }
 
-#panel { display: flex; flex-direction: column; height: 100vh; }
+#panel { display: flex; flex-direction: column; height: 100%; }
 
 /* Two lines per row, so it grows past the standard 32px rather than crushing
    the version line under the name. */
@@ -42,7 +42,7 @@ html, body {
 /* DevTools-panel rows: a labelled group of destinations, so they read as list
    rows with a direction, not as another kind of extension. */
 .dt-row { padding-left: var(--sp-4); }
-.ext-arrow { flex-shrink: 0; font-size: var(--fs-small); color: var(--text-3); }
+.ext-arrow { display: flex; flex-shrink: 0; color: var(--text-3); }
 
 /* The store link is the panel's foot — one action, full width. */
 #store-link { text-decoration: none; }

@@ -400,6 +400,46 @@ async function omniboxNavigate(page, text) {
         await sleep(800);
     }
 
+    // ── Bookmark bar overflow ─────────────────────────────────────────────────
+    // "» N" used to open a list drawn in the chrome document, which the page's
+    // native view covers. It must be a view of its own, on top.
+    section('Bookmark bar overflow');
+    {
+        const chrome = await getChromePage(app);
+        const wasOn = await app.evaluate(() => !!global.__northstarTest.wm.getPrimaryWindow().tabs.persistence.get('bookmarkBarVisible'));
+        const toggleBar = () => app.evaluate(() => global.__northstarTest.wm.getPrimaryWindow().window.webContents.send('toggle-bookmark-bar'));
+        const added = await chrome.evaluate(async () => {
+            const ids = [];
+            for (let i = 0; i < 30; i++) ids.push(await window.browserBookmarks.addFolder('Overflow ' + i));
+            return ids.map(x => x?.id ?? x);
+        });
+        if (!wasOn) await toggleBar();
+        const state = () => app.evaluate(() => {
+            const wd = global.__northstarTest.wm.getPrimaryWindow(), kids = wd.window.contentView.children;
+            return { open: !!wd.folderDropdown, top: !!wd.folderDropdown && kids[kids.length - 1] === wd.folderDropdown };
+        });
+        await check('the overflow list opens above the page, with every hidden entry', async () => {
+            await chrome.waitForSelector('.bookmark-bar-more', { timeout: 5000 });
+            await sleep(400);
+            const n = Number(await chrome.textContent('.bookmark-bar-more'));
+            await chrome.click('.bookmark-bar-more');
+            await sleep(900);
+            const s = await state();
+            const list = app.windows().find(p => /FolderDropdown/.test(p.url()));
+            const rows = list ? await list.locator('.item').count() : 0;
+            if (!s.top || rows !== n) throw new Error(`open ${s.open}, on top ${s.top}, ${rows} rows of ${n}`);
+            return `${rows} rows`;
+        });
+        await check('a second click on the button closes it', async () => {
+            await chrome.click('.bookmark-bar-more');
+            await sleep(500);
+            return !(await state()).open;
+        });
+        if (!wasOn) await toggleBar();
+        await chrome.evaluate(async (ids) => { for (const id of ids) await window.browserBookmarks.removeById(id); }, added);
+        await sleep(400);
+    }
+
     // ── Essentials are tabs ───────────────────────────────────────────────────
     // An Essential is not a bookmark that spawns tabs: it owns one, you can
     // browse away inside it, and only "go back to its page" returns it.

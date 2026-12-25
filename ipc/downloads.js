@@ -12,7 +12,7 @@ const { createOverlayView } = require('../features/overlay-view');
 const popupDismiss = require('../features/popup-dismiss');
 const downloadManager = require('../features/download-manager');
 const { signalEnter, playOutThenHide } = require('../features/overlay-anim');
-const { panelBounds, PANEL_RADIUS, W_MD } = require('../features/overlay-bounds');
+const { panelBounds, withShadow, W_MD } = require('../features/overlay-bounds');
 const PANEL_WIDTH = W_MD;
 // Mirrors renderer/Downloads/styles.css + the shared panel anatomy: a
 // --bar-h head, a --row-h foot over its divider, and rows that are two lines
@@ -25,11 +25,11 @@ const EMPTY_H = 108;
 const MAX_PANEL_H = 500;
 function boundsFor(win, anchor, count) {
     const body = count > 0 ? count * ITEM_H + 8 : EMPTY_H;
-    return panelBounds(win, {
+    return withShadow(panelBounds(win, {
         anchor,
         width: PANEL_WIDTH,
         height: Math.min(MAX_PANEL_H, HEAD_H + FOOT_H + body),
-    });
+    }));
 }
 async function ensurePanel(wd) {
     if (wd.downloadsPanel) {
@@ -40,7 +40,7 @@ async function ensurePanel(wd) {
     const view = createOverlayView(wd.window, {
         preload: 'downloads-preload.js',
         page: 'renderer/Downloads/index.html',
-        radius: PANEL_RADIUS,
+        shadow: true,
         hidden: true,
         logTag: 'downloads',
     });

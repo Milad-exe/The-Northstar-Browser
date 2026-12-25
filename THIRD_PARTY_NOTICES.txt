@@ -4,13 +4,10 @@ Northstar includes the third-party software listed below. Each component is
 distributed under its own licence, reproduced in full.
 
 ------------------------------------------------------------------------------
-Onest and Geist Mono fonts
+Geist and Geist Mono fonts
 Licence: OFL-1.1
 
-Onest
-Copyright 2021 The Onest Project Authors (https://github.com/simpals/onest)
-
-Geist Mono
+Geist and Geist Mono
 Copyright (c) 2023 Vercel, in collaboration with basement.studio
 
 Both fonts are licensed under the SIL Open Font License, Version 1.1.
@@ -104,12 +101,13 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ------------------------------------------------------------------------------
-Phosphor Icons (icon paths in renderer/lib/menu-glyphs.js and renderer/assets)
+Iconaut and Keyline icons (icon paths throughout renderer/)
 Licence: MIT
 
 MIT License
 
-Copyright (c) 2023 Phosphor Icons
+Copyright (c) 2026 Iconaut
+Copyright (c) 2026 Keyline Icons
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

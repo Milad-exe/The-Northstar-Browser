@@ -27,6 +27,7 @@
  * The popups' own paths stay as they were; closing twice is a no-op.
  */
 const log = require('./log');
+const { inShadow } = require('./overlay-bounds');
 const { app, webContents } = require('electron');
 
 const inRect = (r, x, y) => !!r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
@@ -45,6 +46,9 @@ const POPUPS = [
         name: 'folder-dropdown',
         isOpen: wd => !!wd.folderDropdown,
         view: wd => wd.folderDropdown,
+        // A row's right-click menu works on the list under it (New Folder Here,
+        // Rename): choosing from it is not a press outside the list.
+        also: wd => wd.ctxMenuOpen ? [wd.ctxMenu, ...(wd.ctxSubs || [])] : [],
         close: wd => require('../ipc/utils').closeFolderDropdown(wd),
     },
     {
@@ -151,6 +155,13 @@ function viewWc(view) {
     catch { return null; }
 }
 
+/** A press on the see-through margin a panel keeps for its shadow is a press
+ *  beside the panel, not in it (features/overlay-bounds.js SHADOW_GUTTER). */
+function onShadow(view, input) {
+    try { return !!view?.castsShadow && inShadow(view.getBounds(), input.x, input.y); }
+    catch (e) { log.debug('popup-dismiss', 'shadow margin', e); return false; }
+}
+
 function closeOne(wd, p) {
     try { p.close(wd); }
     catch (e) { log.warn('popup-dismiss', `close ${p.name}`, e); }
@@ -174,7 +185,7 @@ function onPress(wd, wc, input) {
         return;
     const fromChrome = wc === wd.window.webContents;
     for (const p of POPUPS) {
-        if (!p.isOpen(wd) || viewWc(p.view(wd)) === wc
+        if (!p.isOpen(wd) || (viewWc(p.view(wd)) === wc && !onShadow(p.view(wd), input))
             || (p.also && p.also(wd).some(v => viewWc(v) === wc)))
             continue; // closed, or the press is inside it
         if (fromChrome) {

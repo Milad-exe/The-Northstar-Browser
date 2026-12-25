@@ -116,15 +116,13 @@
         };
         // The view is only as tall as the card; fit it when the wheel shows.
         const fit = () => requestAnimationFrame(() => {
-            // Measured in page terms (the gutter above the card is mirrored
-            // below it), so a scrolled panel still asks for its full height.
-            // The card fills the view, so its natural height is read with
-            // that lifted for a moment.
-            const top = card.offsetTop;
+            // The card's height; main adds the shadow's margin around it. The
+            // card fills the view, so its natural height is read with that
+            // lifted for a moment.
             card.style.height = 'auto';
             const h = card.offsetHeight;
             card.style.height = '';
-            window.overlayThemePanel?.resize?.(Math.ceil(top + h + top));
+            window.overlayThemePanel?.resize?.(Math.ceil(h));
             window.scrollTo(0, 0);
         });
         let customColor = null;   // the wheel colour as this mode wears it

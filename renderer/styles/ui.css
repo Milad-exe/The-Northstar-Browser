@@ -443,19 +443,19 @@
   }
 }
 @font-face {
-  font-family: 'Onest';
+  font-family: 'Geist';
   font-style: normal;
   font-weight: 100 900;
-  font-display: swap;
-  src: url('../assets/fonts/onest-latin-ext.woff2') format('woff2');
+  font-display: block;
+  src: url('../assets/fonts/geist-latin-ext.woff2') format('woff2');
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 @font-face {
-  font-family: 'Onest';
+  font-family: 'Geist';
   font-style: normal;
   font-weight: 100 900;
-  font-display: swap;
-  src: url('../assets/fonts/onest-latin.woff2') format('woff2');
+  font-display: block;
+  src: url('../assets/fonts/geist-latin.woff2') format('woff2');
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 @font-face {
@@ -492,8 +492,8 @@
   --accent-2: #5d95f2;
   --accent-wash: rgba(127,176,255,0.20);
   --danger: #ff7a6e;
-  --font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-  --mono: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font: 'Geist', 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --mono: 'Geist', 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   --code: 'Geist Mono', ui-monospace, 'Cascadia Mono', monospace;
   --radius: 10px;
   --radius-lg: 16px;
@@ -756,7 +756,15 @@ html[data-private-window="true"], html[data-private-tab="true"] {
                             downloads/extensions panels, history */
   --control-h: 32px;     /* icon buttons */
   --field-h:   36px;     /* omnibox and text inputs */
-  --icon:      18px;     /* glyph size inside a control */
+  /* Three icon sizes, no others (tests/unit.js holds the line): a control's
+     glyph; a small mark beside text (a check, a speaker, a row's action); an
+     arrow or a tab's close. All in --text-2 at rest, --text on hover. */
+  --icon:      18px;
+  --icon-sm:   14px;
+  --icon-xs:   12px;
+  --icon-stroke: 1.3px; /* one line weight at every size, beside Geist */
+  --icon-tint:   .22;  /* the soft fill inside the line; --icon-tint-on when its panel is open */
+  --icon-tint-on: .55;
   --gutter:    12px;     /* the sidebar's single content inset */
 
   /* Spacing scale (2px grid) */
@@ -767,7 +775,8 @@ html[data-private-window="true"], html[data-private-tab="true"] {
   --r-xs: 4px; --r-sm: 6px; --r-md: 10px; --r-lg: 14px; --r-xl: 18px; --r-pill: 999px;
 
   /* Type scale */
-  --fs-micro: 11px;   /* mono micro-labels */
+  --fs-badge: 10px;   /* a count or an initial inside a badge, nothing you read */
+  --fs-micro: 12px;   /* the smallest text: shortcut hints, hosts, sizes */
   --fs-small: 13px;   /* secondary text, badges */
   --fs-body:  14px;   /* rows, fields, buttons — the browser's default */
   --fs-lg:    16px;   /* dialog titles */
@@ -783,6 +792,11 @@ html[data-private-window="true"], html[data-private-tab="true"] {
        --ring        a real half-pixel hairline, drawn as a shadow so it never
                      takes part in layout the way a border does */
   --shadow-pop: 0 10px 30px rgba(0,0,0,0.28), 0 2px 6px rgba(0,0,0,0.18);
+  /* Menus and panels, each a view of its own that clips at its bounds: this
+     shadow's reach (20px sideways, 26px below) is the gutter those views are
+     given (SHADOW_GUTTER in features/overlay-bounds.js, PAD_X / PAD_BOTTOM in
+     ipc/suggestions.js). Change the colour freely; the geometry moves with them. */
+  --shadow-panel: 0 6px 16px rgba(0,0,0,0.40), 0 1px 4px rgba(0,0,0,0.24);
   --accent-ink: #0b1c38;   /* text/glyph colour ON an accent fill */
   --ring: inset 0 0 0 0.5px var(--border);
   --ring-2: inset 0 0 0 0.5px var(--border-2);
@@ -797,6 +811,7 @@ html[data-private-window="true"], html[data-private-tab="true"] {
      and --ease are the existing values; the rest are added for the chrome-feel
      work. This is the COMPILED copy pages link; keep it in step with themes.css. */
   --dur-instant: 50ms;   /* state-layer fades, press */
+  --dur-hover-in: 0ms;   /* a hover lights at once; it fades on the way OUT (--dur-1) */
   --dur-1: 110ms;        /* hover / colour washes */
   --dur-2: 190ms;        /* toggles, small moves */
   --dur-3: 250ms;        /* favicon handoff, chip collapse, panel in */
@@ -858,7 +873,7 @@ html[data-private-window="true"], html[data-private-tab="true"] {
    Mirror every change in themes.css / ui.css.
    ═══════════════════════════════════════════════════════════════════════════ */
 :root {
-  --font-display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: 'Geist', 'Segoe UI Variable Display', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   --fs-title: 28px;              /* internal page titles: Settings, History, Bookmarks */
   --tracking-display: -0.022em;  /* titles in the display cut */
   --tracking-label: 0.01em;      /* small quiet labels (section names, group heads) */
@@ -889,15 +904,23 @@ html[data-private-window="true"], html[data-private-tab="true"] {
   /* Form controls do not inherit type: a <button> falls back to the UA's
      control font (Arial at 13.33px on Windows), which is how the space name in
      the sidebar foot and the "New tab" row came to be set in Arial beside
-     Segoe UI Variable. Every control takes its page's face; components that
+     the UI face. Every control takes its page's face; components that
      want another still set one. */
   button, input, select, textarea { font-family: inherit; letter-spacing: inherit; }
+
+  /* Icons (Iconaut two-tone, 24 grid) keep one line weight whatever size they are
+     drawn at: scaled with the drawing, a 12px arrow came out at 0.75px, a hair
+     beside 13px text, and a 40px illustration at 2.5px. */
+  svg[viewBox="0 0 24 24"][stroke-width="1.75"] > path { vector-effect: non-scaling-stroke; stroke-width: var(--icon-stroke); }
+  .i-tint { fill-opacity: var(--icon-tint); }
+  /* The system pages' illustrations sit over a title, not beside a label. */
+  svg[viewBox="0 0 24 24"][width="28"] > path, svg[viewBox="0 0 24 24"][width="40"] > path { stroke-width: 1.7px; }
 
   /* A space's identity (renderer/lib/space-glyphs.js): its emoji drawn as a
      line icon in the surrounding ink, or — for an emoji with no drawn
      equivalent — the emoji's monochrome TEXT presentation, never 3D colour. */
   .space-glyph-svg { display: inline-flex; align-items: center; justify-content: center; }
-  .space-glyph-svg > svg { width: var(--glyph-size, 16px); height: var(--glyph-size, 16px); flex-shrink: 0; }
+  .space-glyph-svg > svg { width: var(--glyph-size, var(--icon)); height: var(--glyph-size, var(--icon)); flex-shrink: 0; }
   .space-glyph-text {
     font-family: 'Segoe UI Symbol', 'Apple Symbols', 'Segoe UI Emoji', sans-serif;
     font-variant-emoji: text; filter: grayscale(1); line-height: 1;
@@ -920,11 +943,11 @@ html[data-private-window="true"], html[data-private-tab="true"] {
   .toggle { position: relative; display: inline-flex; flex-shrink: 0; }
   .toggle input {
     position: absolute; inset: 0; width: 100%; height: 100%;
-    margin: 0; opacity: 0; cursor: pointer;
+    margin: 0; opacity: 0; cursor: default;
   }
   .switch-track {
     display: block; width: 36px; height: 20px; border-radius: var(--r-pill);
-    background: var(--hover); box-shadow: var(--ring-2); cursor: pointer;
+    background: var(--hover); box-shadow: var(--ring-2); cursor: default;
     transition: background var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
   }
   .switch-track::after {
@@ -952,7 +975,7 @@ html[data-private-window="true"], html[data-private-tab="true"] {
     background: transparent; box-shadow: var(--ring-2);
     color: var(--text);
     font-family: var(--font); font-size: var(--fs-body); font-weight: 500;
-    letter-spacing: var(--tracking); white-space: nowrap; cursor: pointer;
+    letter-spacing: var(--tracking); white-space: nowrap; cursor: default;
     transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease),
                 box-shadow var(--dur-1) var(--ease), filter var(--dur-1) var(--ease),
                 transform var(--dur-1) var(--ease);
@@ -990,7 +1013,7 @@ html[data-private-window="true"], html[data-private-tab="true"] {
     width: 16px; height: 16px; flex-shrink: 0; margin: 0;
     border: none; border-radius: var(--r-xs);
     background: transparent; box-shadow: var(--ring-2);
-    cursor: pointer; position: relative;
+    cursor: default; position: relative;
     transition: background var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
   }
   .check-box:checked { background: var(--accent); box-shadow: none; }
@@ -1013,7 +1036,7 @@ html[data-private-window="true"], html[data-private-tab="true"] {
     width: 16px; height: 16px; flex-shrink: 0; margin: 0;
     border: none; border-radius: 50%;
     background: transparent; box-shadow: var(--ring-2);
-    cursor: pointer;
+    cursor: default;
     transition: box-shadow var(--dur-1) var(--ease);
   }
   .radio:checked { box-shadow: inset 0 0 0 5px var(--accent); }
@@ -1125,6 +1148,7 @@ html[data-theme="halo-light"]:not([data-private-window="true"]):not([data-privat
   --surface-grad: none;
   --shadow-lift: 0 1px 2px rgba(20,20,30,0.08);
   --shadow-pop: 0 12px 32px rgba(20,20,30,0.14), 0 2px 6px rgba(20,20,30,0.08);
+  --shadow-panel: 0 6px 16px rgba(20,20,30,0.14), 0 1px 4px rgba(20,20,30,0.10);
   --shadow-card: 0 0 0 1px rgba(0,0,0,0.06), 0 10px 28px -14px rgba(20,20,30,0.22);
   --shell-light: none;
   --light-pool: rgba(255,255,255,0.6);
@@ -1298,3 +1322,21 @@ html[data-theme^="halo"][data-theme] .omnibox:has(#searchBar:focus) {
 html[data-theme^="halo"][data-theme] .ntp-omni:focus-within:has(#q:placeholder-shown) {
   box-shadow: var(--track-shadow);
 }
+
+/* ── Hover answers at once ──────────────────────────────────────────────────
+   A row or button lights the moment the pointer arrives and fades only as it
+   leaves, the way native controls do: a fade IN on every row trails the pointer
+   down a list and reads as lag. Colour washes only. Movement keeps its own
+   timing, and so do tabs while the strip is animating them in or re-flowing.
+   Unlayered, and led by an id, so it outranks each component's `transition`. */
+:is(
+  #tab-bar:not(.relayout-anim) .tab-button:not(.tab-enter-active),
+  .surface-row, .surface-foot, .surface-icon-btn, .item, .back-btn, .pa-btn, .seg button,
+  .nav-btn, .icon-btn, .omni-action, .omni-icon, .dev-chip, .tab-close, #new-tab-btn,
+  .space-header, .folder-header, .essential-tile, .sb-ws, .sb-ws-more,
+  .bookmark-bar-item,
+  .nav-item, .page-btn, .list-row, .ntp-recent-row, .ntp-customise, .lk-seg button, .lk-tint
+):hover,
+:is(#tab-bar .tab-button:hover) .tab-close { transition-duration: var(--dur-hover-in); }
+/* These also move (a press gives a little), and the move stays eased. */
+:is(.btn, .ntp-tile):hover { transition-property: transform; }

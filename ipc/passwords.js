@@ -9,7 +9,7 @@
 const log = require('../features/log');
 const store = require('../features/password-store');
 const { isTrustedInternalSender } = require('../features/ipc-guard');
-const { panelBounds, PANEL_RADIUS, W_MD } = require('../features/overlay-bounds');
+const { panelBounds, withShadow, W_MD } = require('../features/overlay-bounds');
 const { createOverlayView } = require('../features/overlay-view');
 const popupDismiss = require('../features/popup-dismiss');
 const PROMPT_W = W_MD;
@@ -113,14 +113,14 @@ function register(ipcMain, { wm }) {
                 const view = createOverlayView(wd.window, {
                     preload: 'password-prompt-preload.js',
                     page: 'renderer/PasswordPrompt/index.html',
-                    radius: PANEL_RADIUS,
+                    shadow: true,
                     logTag: 'passwords',
                 });
                 wd.passwordPrompt = view;
                 await new Promise(res => view.webContents.once('did-finish-load', () => res()));
             }
             const b = wd.window.getContentBounds();
-            wd.passwordPrompt.setBounds(panelBounds(wd.window, { width: PROMPT_W, height: PROMPT_H }));
+            wd.passwordPrompt.setBounds(withShadow(panelBounds(wd.window, { width: PROMPT_W, height: PROMPT_H })));
             try {
                 wd.window.contentView.removeChildView(wd.passwordPrompt);
                 wd.window.contentView.addChildView(wd.passwordPrompt);

@@ -96,6 +96,14 @@ async function ensureSub(wd, level) {
     return view;
 }
 
+/* A submenu's view is cut to its card so the pointer reaches the menu beside
+   it, which leaves no room for a shadow. The menu's own view covers the whole
+   window, so it draws the submenu's shadow, underneath it. */
+function subShadow(wd, msg) {
+    try { wd.ctxMenu?.webContents.send('ctxmenu:relay', { shadow: msg }); }
+    catch (e) { log.debug('ctxmenu', 'submenu shadow', e); }
+}
+
 /** Hide submenu level `from` and every deeper one. */
 function hideSubs(wd, from = 1) {
     for (let level = Math.max(1, from); level <= SUB_LEVELS; level++) {
@@ -107,6 +115,7 @@ function hideSubs(wd, from = 1) {
         try { v.setVisible(false); }
         catch (e) { log.debug('ctxmenu', 'hide submenu', e); }
     }
+    subShadow(wd, { from });
 }
 
 /** The submenu level (1, 2) `wc` is the view of, or 0. */
@@ -268,10 +277,12 @@ function register(ipcMain, { wm }) {
         const view = wd.ctxSubs[level - 1];
         const n = (v) => Math.round(Number.isFinite(+v) ? +v : 0);
         try {
-            view.setBounds({ x: n(box.x), y: n(box.y), width: Math.max(1, n(box.w)), height: Math.max(1, n(box.h)) });
+            const at = { x: n(box.x), y: n(box.y), width: Math.max(1, n(box.w)), height: Math.max(1, n(box.h)) };
+            view.setBounds(at);
             wd.window.contentView.removeChildView(view);
             wd.window.contentView.addChildView(view);
             view.setVisible(true);
+            subShadow(wd, { from: level, level, ...at });
         }
         catch (e) { log.warn('ctxmenu', 'show submenu', e); }
     });

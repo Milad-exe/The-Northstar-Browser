@@ -7,8 +7,9 @@
 *, *::before, *::after { box-sizing: border-box; }
 
 html, body { height: 100%; }
+html { --panel-inset: 4px; } /* on top of the shadow gutter (html.casts-shadow) */
 body {
-  margin: 0; padding: 4px;
+  margin: 0;
   font-family: var(--font);
   background: transparent;
   font-size: var(--fs-body); color: var(--text);
@@ -32,18 +33,20 @@ body {
 @media (prefers-reduced-motion: reduce) { .container { animation: none; } }
 
 /* Menu labels read at full strength — a menu is a list of actions, not body
-   copy, so it should not sit at the dimmed secondary tone. Icons stay a touch
-   back and come up on hover. */
+   copy, so it should not sit at the dimmed secondary tone. Icons take the
+   secondary ink, as the toolbar's do, and come up on hover. */
 .menu-row { color: var(--text); }
-.menu-row svg { width: var(--icon); height: var(--icon); flex-shrink: 0; opacity: 0.75; }
-.menu-row:hover svg { opacity: 1; }
+.menu-row svg { width: var(--icon); height: var(--icon); flex-shrink: 0; color: var(--text-2); }
+.menu-row:hover svg { color: var(--text); }
+/* The arrow of a row that opens a list, as in the context menus. */
+.menu-row .sc svg { width: var(--icon-xs); height: var(--icon-xs); color: inherit; }
 
 /* The bookmark-bar row reads as a setting: a check appears where the shortcut
    hint would be, on the same right edge. */
-.check { width: 14px; height: 14px; flex-shrink: 0; margin-left: auto; color: var(--text-2); visibility: hidden; }
+.check { width: var(--icon-sm); height: var(--icon-sm); flex-shrink: 0; margin-left: auto; color: var(--text-2); visibility: hidden; }
 .check.visible { visibility: visible; }
-/* The same Phosphor check icon the context menus use — never a text glyph. */
-.menu-row .check svg { width: 14px; height: 14px; opacity: 1; }
+/* The same Iconaut check icon the context menus use — never a text glyph. */
+.menu-row .check svg { width: var(--icon-sm); height: var(--icon-sm); }
 
 /* ── Zoom ──────────────────────────────────────────────────────────────────
    A label on the left and −/value/+ on the right: the same row height, gutter
@@ -62,7 +65,7 @@ body {
 #zoom-reset {
   min-width: 46px; height: var(--control-h); padding: 0 var(--sp-3);
   border: none; border-radius: var(--r-md); background: transparent;
-  color: var(--text); cursor: pointer;
+  color: var(--text); cursor: default;
   font-family: var(--font); font-size: var(--fs-small); font-weight: 500;
   font-variant-numeric: tabular-nums; letter-spacing: var(--tracking);
   transition: background var(--dur-1) var(--ease);

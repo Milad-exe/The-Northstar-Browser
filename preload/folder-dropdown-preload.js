@@ -42,5 +42,5 @@ contextBridge.exposeInMainWorld('folderDropdown', {
     updateById: (id, updates) => ipcRenderer.invoke('bookmarks-update-by-id', id, updates),
     reorderInFolder: (folderId, ids) => ipcRenderer.invoke('bookmarks-reorder-in-folder', folderId, ids),
     moveIntoFolder: (itemId, folderId, beforeId) => ipcRenderer.invoke('bookmarks-move-into-folder', itemId, folderId, beforeId ?? null),
-    moveOutOfFolder: (itemId, folderId) => ipcRenderer.invoke('bookmarks-move-out-of-folder', itemId, folderId, null),
+    moveOutOfFolder: (itemId, folderId, beforeId) => ipcRenderer.invoke('bookmarks-move-out-of-folder', itemId, folderId, beforeId ?? null),
 });

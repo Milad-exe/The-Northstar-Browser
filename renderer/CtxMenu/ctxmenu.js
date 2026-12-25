@@ -15,6 +15,7 @@
     const LEVEL = ({ '#sub1': 1, '#sub2': 2 })[location.hash] || 0;
     const MAX_LEVEL = 2;          // deeper than this draws in the last window
     const IS_SUB = LEVEL > 0;
+    document.documentElement.classList.toggle('is-sub', IS_SUB);
     let basePath = [];            // a submenu's rows sit at this path in the menu
     let subRow = null;            // the row whose submenu window is open
     let kbdLevel = 0;             // the menu: which level the keyboard is in
@@ -32,7 +33,22 @@
     // plain roving-focus keys. Set per open().
     let useMnemonics = false;
 
-    const clear = () => { chain.forEach(m => m.remove()); chain = []; };
+    // The shadows of the submenus standing in their own windows, by level. Those
+    // windows are cut to the card, so this full-window one draws them.
+    const subShadows = new Map();
+    const setShadow = ({ from = 1, level, x, y, width, height }) => {
+        for (const [l, el] of subShadows)
+            if (l >= from) { el.remove(); subShadows.delete(l); }
+        if (!level || !chain.length)
+            return;
+        const el = document.createElement('div');
+        el.className = 'ctx-sub-shadow';
+        el.style.cssText = `left:${x}px;top:${y}px;width:${width}px;height:${height}px`;
+        surface.appendChild(el);
+        subShadows.set(level, el);
+    };
+
+    const clear = () => { chain.forEach(m => m.remove()); chain = []; setShadow({}); };
 
     // Give each row in ONE menu level a unique access key: its first letter/digit
     // not already claimed by a row above it. Mutates the rows with __ki (index of
@@ -189,15 +205,24 @@
                 ic.appendChild(img);
             }
             else if (glyph && window.Northstar?.menuGlyphs?.[glyph]) {
-                // A named Phosphor icon (renderer/lib/menu-glyphs.js), drawn
+                // A named Iconaut icon (renderer/lib/menu-glyphs.js), drawn
                 // from the map so the row's data never becomes markup.
                 const NS = 'http://www.w3.org/2000/svg';
                 const svg = document.createElementNS(NS, 'svg');
-                svg.setAttribute('viewBox', '0 0 256 256');
-                svg.setAttribute('fill', 'currentColor');
-                const p = document.createElementNS(NS, 'path');
-                p.setAttribute('d', window.Northstar.menuGlyphs[glyph]);
-                svg.appendChild(p);
+                svg.setAttribute('viewBox', '0 0 24 24');
+                svg.setAttribute('fill', 'none');
+                svg.setAttribute('stroke', 'currentColor');
+                svg.setAttribute('stroke-width', '1.75');
+                svg.setAttribute('stroke-linecap', 'round');
+                svg.setAttribute('stroke-linejoin', 'round');
+                const [line, tint] = window.Northstar.menuGlyphs[glyph];
+                for (const [d, attrs] of [[tint, window.Northstar.menuGlyphs.TINT], [line, {}]]) {
+                    if (!d) continue;
+                    const p = document.createElementNS(NS, 'path');
+                    for (const k in attrs) p.setAttribute(k, attrs[k]);
+                    p.setAttribute('d', d);
+                    svg.appendChild(p);
+                }
                 ic.appendChild(svg);
             }
             else if (r.icon) {
@@ -228,15 +253,15 @@
             trail.className = 'ctx-trail';
             trail.setAttribute('aria-hidden', 'true');
             if (r.checked) {
-                // Phosphor `check`, 14px — an icon, never a text glyph.
+                // Iconaut `check`, 14px — an icon, never a text glyph.
                 trail.classList.add('ctx-check');
-                trail.innerHTML = '<svg viewBox="0 0 256 256" width="14" height="14" fill="currentColor"><path d="M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z"/></svg>';
+                trail.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3.9 12.54L8.59 17.23Q9.3 17.94 9.97 17.2L20.1 6.06"/></svg>';
                 b.setAttribute('aria-checked', 'true');
             }
             else if (r.sub) {
-                // Phosphor `caret-right`, 12px.
+                // Iconaut `chevron-right`, 12px.
                 trail.classList.add('ctx-sub-arrow');
-                trail.innerHTML = '<svg viewBox="0 0 256 256" width="12" height="12" fill="currentColor"><path d="M181.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L164.69,128,90.34,53.66a8,8,0,0,1,11.32-11.32l80,80A8,8,0,0,1,181.66,133.66Z"/></svg>';
+                trail.innerHTML = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8.22 5.52L15.02 11.35Q15.78 12 15.02 12.65L8.22 18.48"/></svg>';
             }
             else if (r.accelerator && window.Northstar?.keys?.formatAccelerator) {
                 trail.classList.add('surface-kbd');
@@ -285,7 +310,7 @@
     // Emoji picker shares the overlay so it also paints above the page.
     const buildEmoji = (data) => {
         const menu = document.createElement('div');
-        // `icons`: a space's picker — drawn Phosphor icons (space-glyphs.js),
+        // `icons`: a space's picker — drawn Iconaut icons (space-glyphs.js),
         // keyed by the emoji the space model stores. Otherwise plain emoji.
         const glyphs = data.icons ? window.Northstar?.spaceGlyphs : null;
         menu.className = 'ctx-menu emoji-pop' + (glyphs ? ' icon-pop' : '');
@@ -541,6 +566,7 @@
     };
 
     window.overlayMenu.onRelay?.((m) => {
+        if (m?.shadow) { if (!IS_SUB) setShadow(m.shadow); return; }
         if (!m || !chain.length) return;
         if (!IS_SUB) {
             // From a submenu: its pick, its dismissal, or the keyboard going deeper.

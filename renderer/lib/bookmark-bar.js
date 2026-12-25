@@ -18,6 +18,8 @@
 (function (root) {
     'use strict';
     root.Northstar = root.Northstar || {};
+    // Iconaut chevron-double-right.
+    const MORE = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.25 5.52L12.05 11.35Q12.81 12 12.05 12.65L5.25 18.48M11.19 5.52L17.99 11.35Q18.75 12 17.99 12.65L11.19 18.48"/></svg>';
     root.Northstar.createBookmarkBar = function createBookmarkBar(ctx) {
         const bookmarkBar = ctx.bar;
         const bookmarkBarItems = ctx.items;
@@ -30,389 +32,15 @@
         let hasBookmarks = false;
         let renamingFolderId = null;
         let refreshSeq = 0;
-        let openDropdownId = null; // id of the anchor button whose dropdown is open
-        let dropdownCleanup = null;
         // Bookmark bar
         // ─────────────────────────────────────────────────────────────────────────
-        // ── Dropdown (overflow + folder sub-panels) ──────────────────────────────
-        function closeDropdown() {
-            document.getElementById('bm-dropdown')?.remove();
-            document.getElementById('bm-subdropdown')?.remove();
-            if (dropdownCleanup) {
-                dropdownCleanup();
-                dropdownCleanup = null;
-            }
-            openDropdownId = null;
-        }
-        function openDropdown(anchorBtn, anchorId, buildFn) {
-            if (openDropdownId === anchorId) {
-                closeDropdown();
-                return;
-            }
-            closeDropdown();
-            openDropdownId = anchorId;
-            const panel = document.createElement('div');
-            panel.id = 'bm-dropdown';
-            panel.className = 'bookmark-overflow-dropdown';
-            buildFn(panel);
-            document.body.appendChild(panel);
-            const rect = anchorBtn.getBoundingClientRect();
-            const panelW = 200;
-            panel.style.left = Math.min(rect.left, window.innerWidth - panelW - 4) + 'px';
-            panel.style.top = rect.bottom + 'px';
-            const handler = (e) => {
-                if (!panel.contains(e.target) && e.target !== anchorBtn) {
-                    closeDropdown();
-                    document.removeEventListener('mousedown', handler, true);
-                }
-            };
-            document.addEventListener('mousedown', handler, true);
-            // A press on a page (its own native view) or in another app never
-            // reaches this document; the chrome losing focus is the signal.
-            const onBlur = () => closeDropdown();
-            window.addEventListener('blur', onBlur);
-            dropdownCleanup = () => {
-                document.removeEventListener('mousedown', handler, true);
-                window.removeEventListener('blur', onBlur);
-            };
-        }
-        // ── Dropdown item builder ─────────────────────────────────────────────────
-        function makeDropdownItem(entry, parentFolderId) {
-            if (entry.type === 'divider') {
-                const sep = document.createElement('div');
-                sep.className = 'bookmark-overflow-sep';
-                return sep;
-            }
-            const item = document.createElement('button');
-            item.className = 'bookmark-overflow-item';
-            item.dataset.id = entry.id;
-            item.dataset.parentFolderId = parentFolderId || '';
-            if (parentFolderId) {
-                item.draggable = true;
-                item.addEventListener('dragstart', (e) => {
-                    dragSrcId = entry.id;
-                    dragSrcFolderId = parentFolderId;
-                    bmDragActive = true;
-                    e.dataTransfer.effectAllowed = 'move';
-                    e.dataTransfer.setData('text/plain', entry.id);
-                    closeDropdown();
-                });
-                item.addEventListener('dragend', () => {
-                    dragSrcId = null;
-                    dragSrcFolderId = null;
-                    bmDragActive = false;
-                    clearDragClasses();
-                    clearSpring(true);
-                });
-            }
-            if (entry.type === 'folder') {
-                item.classList.add('bookmark-overflow-folder-item');
-                item.appendChild(makeFolderIcon('bookmark-overflow-folder-icon'));
-                const lbl = document.createElement('span');
-                lbl.textContent = entry.title || 'Folder';
-                item.appendChild(lbl);
-                const arrow = document.createElement('span');
-                arrow.className = 'bookmark-overflow-submenu-arrow';
-                arrow.textContent = '▶';
-                item.appendChild(arrow);
-                // Hover to open
-                item.addEventListener('mouseenter', () => {
-                    clearTimeout(overflowCloseTimer);
-                    clearTimeout(overflowHoverTimer);
-                    overflowHoverTimer = setTimeout(() => openFolderSubPanel(item, entry), 220);
-                });
-                item.addEventListener('mouseleave', (e) => {
-                    clearTimeout(overflowHoverTimer);
-                    const sub = document.getElementById('bm-subdropdown');
-                    if (sub && (e.relatedTarget === sub || sub.contains(e.relatedTarget)))
-                        return;
-                    overflowCloseTimer = setTimeout(() => {
-                        document.getElementById('bm-subdropdown')?.remove();
-                        document.querySelectorAll('#bm-dropdown .has-submenu-open')
-                            .forEach(el => el.classList.remove('has-submenu-open'));
-                    }, 220);
-                });
-                // Click also opens (fallback)
-                item.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    clearTimeout(overflowHoverTimer);
-                    const existing = document.getElementById('bm-subdropdown');
-                    if (existing && existing.dataset.forId === entry.id) {
-                        existing.remove();
-                        item.classList.remove('has-submenu-open');
-                    }
-                    else {
-                        openFolderSubPanel(item, entry);
-                    }
-                });
-            }
-            else {
-                const img = document.createElement('img');
-                img.className = 'bookmark-bar-favicon';
-                item.appendChild(img);
-                paintCachedFavicon(img, entry.url);
-                const lbl = document.createElement('span');
-                try {
-                    lbl.textContent = entry.title || new URL(entry.url).hostname;
-                }
-                catch {
-                    lbl.textContent = entry.url;
-                }
-                item.appendChild(lbl);
-                item.addEventListener('click', () => { closeDropdown(); window.tab.loadUrl(ctx.activeTabIndex(), entry.url); });
-                item.addEventListener('auxclick', (e) => {
-                    if (e.button !== 1)
-                        return;
-                    e.preventDefault();
-                    closeDropdown();
-                    window.browserBookmarks.openInNewTab(entry.url, false);
-                });
-            }
-            item.addEventListener('contextmenu', (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                window.browserBookmarks.showBarContextMenu({ type: entry.type, id: entry.id, url: entry.url, title: entry.title });
-            });
-            return item;
-        }
         // ── Folder bar click → floating folder WebContentsView ───────────────────
         async function openFolderPanel(btn, entry) {
             const rect = btn.getBoundingClientRect();
-            closeDropdown();
             try {
                 await window.electronAPI.openFolderDropdown({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }, entry);
             }
             catch (e) { window.northstarLog?.debug('bookmark-bar', 'openFolderPanel: ' + e); }
-        }
-        /**
-         * Fill a panel div with the items of a folder entry.
-         * Each folder item shows a ▶ arrow; hovering over it for 300ms opens a
-         * side-panel (same pattern as the overflow subfolder).
-         * Drag from any item sets dragSrcId/FolderId and closes the panel.
-         */
-        function buildFolderPanelItems(panel, folderEntry) {
-            const folderId = folderEntry.id;
-            const children = folderEntry.children || [];
-            if (!children.length) {
-                const empty = document.createElement('div');
-                empty.className = 'bookmark-overflow-empty';
-                empty.textContent = '(empty)';
-                panel.appendChild(empty);
-                return;
-            }
-            // Local spring state for subfolders within this panel
-            let panelSpringTimer = null;
-            let panelSpringRow = null;
-            function clearPanelSpring() {
-                if (panelSpringTimer) {
-                    clearTimeout(panelSpringTimer);
-                    panelSpringTimer = null;
-                }
-                panelSpringRow = null;
-            }
-            children.forEach(child => {
-                if (child.type === 'divider') {
-                    const sep = document.createElement('div');
-                    sep.className = 'bookmark-overflow-sep';
-                    panel.appendChild(sep);
-                    return;
-                }
-                const row = document.createElement('button');
-                row.className = 'bookmark-overflow-item';
-                row.dataset.id = child.id;
-                row.dataset.parentFolderId = folderId;
-                if (child.type === 'folder') {
-                    row.classList.add('bookmark-overflow-folder-item');
-                    row.appendChild(makeFolderIcon('bookmark-overflow-folder-icon'));
-                    const lbl = document.createElement('span');
-                    lbl.textContent = child.title || 'Folder';
-                    row.appendChild(lbl);
-                    const arr = document.createElement('span');
-                    arr.className = 'bookmark-overflow-submenu-arrow';
-                    arr.textContent = '▶';
-                    row.appendChild(arr);
-                    // Click drills in: rebuild the panel contents for the subfolder
-                    row.addEventListener('click', (e) => {
-                        e.stopPropagation();
-                        // Clear current contents down to the header+sep then refill
-                        const panelEl = document.getElementById('bm-dropdown');
-                        if (!panelEl)
-                            return;
-                        // Remove everything after the separator
-                        while (panelEl.children.length > 2)
-                            panelEl.removeChild(panelEl.lastChild);
-                        // Update header text
-                        const hdr = panelEl.querySelector('.bookmark-folder-panel-header');
-                        if (hdr)
-                            hdr.textContent = child.title || 'Folder';
-                        buildFolderPanelItems(panelEl, child);
-                    });
-                }
-                else {
-                    const img = document.createElement('img');
-                    img.className = 'bookmark-bar-favicon';
-                    row.appendChild(img);
-                    paintCachedFavicon(img, child.url);
-                    const lbl = document.createElement('span');
-                    try {
-                        lbl.textContent = child.title || new URL(child.url).hostname;
-                    }
-                    catch {
-                        lbl.textContent = child.url;
-                    }
-                    row.appendChild(lbl);
-                    row.addEventListener('click', () => {
-                        closeDropdown();
-                        window.tab.loadUrl(ctx.activeTabIndex(), child.url);
-                    });
-                    row.addEventListener('auxclick', (e) => {
-                        if (e.button !== 1)
-                            return;
-                        e.preventDefault();
-                        closeDropdown();
-                        window.browserBookmarks.openInNewTab(child.url, false);
-                    });
-                }
-                // Drag — same pattern as makeDropdownItem
-                row.draggable = true;
-                row.addEventListener('dragstart', (e) => {
-                    dragSrcId = child.id;
-                    dragSrcFolderId = folderId;
-                    bmDragActive = true;
-                    e.dataTransfer.effectAllowed = 'move';
-                    e.dataTransfer.setData('text/plain', child.id);
-                    closeDropdown();
-                });
-                row.addEventListener('dragend', () => {
-                    dragSrcId = null;
-                    dragSrcFolderId = null;
-                    bmDragActive = false;
-                    clearDragClasses();
-                    clearSpring(true);
-                });
-                // Drag-over target: spring into subfolder, or show drop-before line
-                row.addEventListener('dragenter', (e) => {
-                    if (!bmDragActive || dragSrcId === child.id)
-                        return;
-                    e.preventDefault();
-                    if (panelSpringRow === row)
-                        return;
-                    clearDragClasses();
-                    clearPanelSpring();
-                    if (child.type === 'folder') {
-                        row.classList.add('drag-into');
-                        panelSpringRow = row;
-                        panelSpringTimer = setTimeout(() => {
-                            if (panelSpringRow !== row)
-                                return;
-                            panelSpringRow = null;
-                            panelSpringTimer = null;
-                            const panelEl = document.getElementById('bm-dropdown');
-                            if (!panelEl)
-                                return;
-                            while (panelEl.children.length > 2)
-                                panelEl.removeChild(panelEl.lastChild);
-                            const hdr = panelEl.querySelector('.bookmark-folder-panel-header');
-                            if (hdr)
-                                hdr.textContent = child.title || 'Folder';
-                            buildFolderPanelItems(panelEl, child);
-                        }, 500);
-                    }
-                    else {
-                        row.classList.add('drop-before');
-                    }
-                });
-                row.addEventListener('dragover', (e) => {
-                    if (!bmDragActive || dragSrcId === child.id)
-                        return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    e.dataTransfer.dropEffect = 'move';
-                });
-                row.addEventListener('dragleave', (e) => {
-                    if (row.contains(e.relatedTarget))
-                        return;
-                    const moved = e.relatedTarget?.closest?.('.bookmark-overflow-item');
-                    if (moved && moved !== row) {
-                        if (panelSpringRow === row)
-                            clearPanelSpring();
-                        row.classList.remove('drop-before', 'drag-into');
-                    }
-                });
-                row.addEventListener('drop', async (e) => {
-                    if (!dragSrcId || dragSrcId === child.id)
-                        return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    row.classList.remove('drop-before', 'drag-into');
-                    clearSpring(true);
-                    clearPanelSpring();
-                    if (child.type === 'folder') {
-                        await window.browserBookmarks.moveIntoFolder(dragSrcId, child.id, null);
-                    }
-                    else {
-                        await window.browserBookmarks.moveIntoFolder(dragSrcId, folderId, child.id);
-                    }
-                });
-                row.addEventListener('contextmenu', (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    window.browserBookmarks.showBarContextMenu({
-                        type: child.type, id: child.id, url: child.url, title: child.title,
-                    });
-                });
-                panel.appendChild(row);
-            });
-            // Drop on empty space within the panel → append to folder end
-            panel.addEventListener('dragover', (e) => {
-                if (!bmDragActive || e.target.closest('.bookmark-overflow-item, .bookmark-overflow-sep'))
-                    return;
-                e.preventDefault();
-                e.dataTransfer.dropEffect = 'move';
-            });
-            panel.addEventListener('drop', async (e) => {
-                if (!dragSrcId || e.target.closest('.bookmark-overflow-item, .bookmark-overflow-sep'))
-                    return;
-                e.preventDefault();
-                clearSpring(true);
-                await window.browserBookmarks.moveIntoFolder(dragSrcId, folderId, null);
-            });
-        }
-        function openFolderSubPanel(anchorItem, entry) {
-            document.querySelectorAll('#bm-dropdown .has-submenu-open')
-                .forEach(el => el.classList.remove('has-submenu-open'));
-            document.getElementById('bm-subdropdown')?.remove();
-            const sub = document.createElement('div');
-            sub.id = 'bm-subdropdown';
-            sub.className = 'bookmark-overflow-dropdown';
-            sub.dataset.forId = entry.id;
-            if (!entry.children?.length) {
-                const empty = document.createElement('div');
-                empty.className = 'bookmark-overflow-empty';
-                empty.textContent = '(empty)';
-                sub.appendChild(empty);
-            }
-            else {
-                entry.children.forEach(child => sub.appendChild(makeDropdownItem(child, entry.id)));
-            }
-            document.body.appendChild(sub);
-            const r = anchorItem.getBoundingClientRect();
-            // Flip left if sub would overflow the right edge
-            const subW = 200;
-            const spaceRight = window.innerWidth - r.right;
-            sub.style.left = (spaceRight >= subW ? r.right : r.left - subW) + 'px';
-            sub.style.top = r.top + 'px';
-            anchorItem.classList.add('has-submenu-open');
-            // Keep sub open while cursor is inside it
-            sub.addEventListener('mouseenter', () => clearTimeout(overflowCloseTimer));
-            sub.addEventListener('mouseleave', (e) => {
-                if (e.relatedTarget === anchorItem || anchorItem.contains(e.relatedTarget))
-                    return;
-                overflowCloseTimer = setTimeout(() => {
-                    sub.remove();
-                    anchorItem.classList.remove('has-submenu-open');
-                }, 220);
-            });
         }
         // ── Drag and drop ─────────────────────────────────────────────────────────
         let dragSrcId = null;
@@ -424,9 +52,6 @@
         let springTimer = null;
         let springFolderId = null;
         let springOpen = false;
-        // Overflow dropdown subfolder hover-open state
-        let overflowHoverTimer = null;
-        let overflowCloseTimer = null;
         function clearDragClasses() {
             document.querySelectorAll('.drag-into, .drop-before')
                 .forEach(el => el.classList.remove('drag-into', 'drop-before'));
@@ -438,7 +63,6 @@
             }
             springFolderId = null;
             if (closePanel && springOpen) {
-                closeDropdown();
                 window.electronAPI.closeFolderDropdown();
                 springOpen = false;
             }
@@ -447,9 +71,7 @@
         document.addEventListener('dragover', (e) => {
             if (!bmDragActive)
                 return;
-            const inBar = !!e.target.closest('#bookmark-bar');
-            const inDropdown = !!e.target.closest('#bm-dropdown');
-            if (!inBar && !inDropdown)
+            if (!e.target.closest('#bookmark-bar'))
                 e.stopPropagation();
         }, true);
         function makeDraggable(el, item, getAllFn) {
@@ -490,7 +112,6 @@
                                 el.classList.remove('drop-before');
                                 el.classList.add('drag-into');
                                 const rect = el.getBoundingClientRect();
-                                closeDropdown();
                                 try {
                                     await window.electronAPI.openFolderDropdown({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }, item);
                                 }
@@ -503,14 +124,10 @@
                     el.classList.add('drop-before');
                 }
             });
-            el.addEventListener('dragleave', (e) => {
+            el.addEventListener('dragleave', () => {
                 clearDragClasses();
-                if (item.type === 'folder' && springFolderId === item.id) {
-                    const dropdown = document.getElementById('bm-dropdown');
-                    if (dropdown?.contains(e.relatedTarget))
-                        return;
+                if (item.type === 'folder' && springFolderId === item.id)
                     clearSpring(false);
-                }
             });
             el.addEventListener('drop', async (e) => {
                 e.preventDefault();
@@ -538,72 +155,6 @@
                 }
             });
         }
-        /** Build a spring-loaded folder panel where every row is a drop target. */
-        function buildSpringPanel(panel, folderEntry) {
-            const children = folderEntry.children || [];
-            function makeDropRow(child) {
-                const row = makeDropdownItem(child, folderEntry.id);
-                row.addEventListener('dragenter', (e) => {
-                    if (!bmDragActive || dragSrcId === child.id)
-                        return;
-                    e.preventDefault();
-                    clearDragClasses();
-                    // Show drop target. Folders get drag-into (drop inside), bookmarks get drop-before.
-                    // No sub-spring: rebuilding the panel DOM during a live drag causes macOS to
-                    // fire spurious dragleave/dragend. Drop onto a folder moves into it directly.
-                    row.classList.add(child.type === 'folder' ? 'drag-into' : 'drop-before');
-                });
-                row.addEventListener('dragover', (e) => {
-                    if (!bmDragActive || dragSrcId === child.id)
-                        return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    e.dataTransfer.dropEffect = 'move';
-                });
-                row.addEventListener('dragleave', (e) => {
-                    if (row.contains(e.relatedTarget))
-                        return;
-                    row.classList.remove('drop-before', 'drag-into');
-                });
-                row.addEventListener('drop', async (e) => {
-                    if (!dragSrcId || dragSrcId === child.id)
-                        return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    row.classList.remove('drop-before', 'drag-into');
-                    clearSpring(true);
-                    if (child.type === 'folder') {
-                        await window.browserBookmarks.moveIntoFolder(dragSrcId, child.id, null);
-                    }
-                    else {
-                        await window.browserBookmarks.moveIntoFolder(dragSrcId, folderEntry.id, child.id);
-                    }
-                });
-                return row;
-            }
-            if (!children.length) {
-                const empty = document.createElement('div');
-                empty.className = 'bookmark-overflow-empty';
-                empty.textContent = '(empty)';
-                panel.appendChild(empty);
-            }
-            else {
-                children.forEach(child => panel.appendChild(makeDropRow(child)));
-            }
-            panel.addEventListener('dragover', (e) => {
-                if (!bmDragActive || e.target.closest('.bookmark-overflow-item, .bookmark-overflow-sep'))
-                    return;
-                e.preventDefault();
-                e.dataTransfer.dropEffect = 'move';
-            });
-            panel.addEventListener('drop', async (e) => {
-                if (!dragSrcId || e.target.closest('.bookmark-overflow-item, .bookmark-overflow-sep'))
-                    return;
-                e.preventDefault();
-                clearSpring(true);
-                await window.browserBookmarks.moveIntoFolder(dragSrcId, folderEntry.id, null);
-            });
-        }
         // ── Extern drag (from folder dropdown to bookmark bar) ────────────────────
         window.electronAPI.onExternBookmarkDragStart((id, folderId) => {
             dragSrcId = id;
@@ -618,14 +169,9 @@
             clearDragClasses();
             const el = document.elementFromPoint(x, y);
             const barItem = el?.closest('.bookmark-bar-item, .bookmark-bar-divider');
-            const overflowItem = el?.closest('.bookmark-overflow-item');
             if (barItem) {
                 externLastTarget = barItem;
                 barItem.classList.add(barItem.classList.contains('bookmark-bar-folder') ? 'drag-into' : 'drop-before');
-            }
-            else if (overflowItem && overflowItem.dataset.id && overflowItem.dataset.id !== externDragId) {
-                externLastTarget = overflowItem;
-                overflowItem.classList.add(overflowItem.classList.contains('bookmark-overflow-folder-item') ? 'drag-into' : 'drop-before');
             }
             else {
                 externLastTarget = null;
@@ -647,19 +193,6 @@
             const targetId = target.dataset.id;
             if (!targetId || targetId === srcId)
                 return;
-            // Target is inside a spring-opened overflow panel (subfolder)
-            if (target.classList.contains('bookmark-overflow-item')) {
-                const parentFolderId = target.dataset.parentFolderId;
-                if (target.classList.contains('bookmark-overflow-folder-item')) {
-                    // Drop onto a folder → append to its end
-                    await window.browserBookmarks.moveIntoFolder(srcId, targetId, null);
-                }
-                else if (parentFolderId) {
-                    // Drop before a bookmark inside the spring folder
-                    await window.browserBookmarks.moveIntoFolder(srcId, parentFolderId, targetId);
-                }
-                return;
-            }
             // Target is a bar item
             if (target.classList.contains('bookmark-bar-folder')) {
                 await window.browserBookmarks.moveIntoFolder(srcId, targetId);
@@ -769,7 +302,6 @@
         async function refreshBookmarkBar() {
             if (renamingFolderId)
                 return;
-            closeDropdown();
             bookmarkBarItems.innerHTML = '';
             if (!bookmarkBarVisible) {
                 hasBookmarks = false;
@@ -815,15 +347,15 @@
                     const count = hidden.filter(e => e.type !== 'divider').length;
                     const more = document.createElement('button');
                     more.className = 'bookmark-bar-item bookmark-bar-more';
-                    more.textContent = `» ${count}`;
+                    more.innerHTML = MORE;
+                    more.append(String(count));
                     more.title = `${count} more`;
-                    more.addEventListener('click', (e) => {
-                        e.stopPropagation();
-                        openDropdown(more, '__overflow__', (panel) => {
-                            // Pass '__root__' as parentFolderId so drag handlers are attached
-                            hidden.forEach(entry => panel.appendChild(makeDropdownItem(entry, '__root__')));
-                        });
-                    });
+                    // Opened as a folder is, in its own view: anything drawn in
+                    // this document sits beneath the page's native view. The id
+                    // is ipc/folder-dropdown.js BAR_ROOT, the bar itself.
+                    more.addEventListener('click', () => openFolderPanel(more, {
+                        id: '__root__', title: window.Northstar?.i18n?.t('menu.bookmarks') || 'Bookmarks', children: hidden,
+                    }));
                     bookmarkBarItems.appendChild(more);
                 }
             });

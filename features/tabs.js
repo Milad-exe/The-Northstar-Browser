@@ -6,6 +6,7 @@ const { overlayViewsOf } = require('./overlay-registry');
 const overlayMenu = require('./overlay-menu');
 const i18n = require('./i18n');
 const preloadForPage = require('./tabs/preload-for-page');
+const pageGround = require('./tabs/page-ground');
 const { isTrustedInternalUrl } = require('./ipc-guard');
 const path = require('path');
 const UserAgent = require('./user-agent');
@@ -1078,28 +1079,20 @@ class Tabs {
         this.sendTabUpdate(index, tab, 'home', INTERNAL_PAGES.home.title);
     }
     _applyTabBackground(tab, urlOrType) {
-        const t = urlOrType || '';
-        const internal = t === 'newtab' || t === 'settings' || t === 'history' || t === 'bookmarks' ||
-            (typeof t === 'string' && /\/(Settings|History|Bookmarks)\//.test(t));
-        try {
-            /* A web page keeps the engine's white ground, as in Chrome: a site
-               that sets no background of its own is drawn for white, and the
-               theme's dark ground behind it made dark text look dimmed. Pages
-               are told prefers-color-scheme and nothing else. App surfaces stay
-               see-through over the card. */
-            tab.setBackgroundColor(internal ? '#00000000' : '#ffffff');
-        }
-        catch (e) { log.debug('tabs', '_applyTabBackground', e); }
+        /* A web page keeps the engine's white ground, as in Chrome: a site
+           that sets no background of its own is drawn for white, and the
+           theme's dark ground behind it made dark text look dimmed. Pages
+           are told prefers-color-scheme and nothing else. App surfaces stay
+           see-through over the card, and so does a web page until its first
+           paint, so a new tab never flashes white (tabs/page-ground.js). */
+        const t = urlOrType || 'newtab';
+        pageGround.apply(tab, t === 'newtab' || !!parseInternalToken(t) || isAppFileUrl(t));
     }
 
     /** Re-tint every open page view — called when the theme changes. */
     repaintTabBackgrounds() {
-        for (const [idx, tab] of this.tabMap) {
-            const url = this.tabUrls.get(idx) || '';
-            const internal = url === 'newtab' || /^(settings|history|bookmarks)(\/|$)/.test(url);
-            try { tab.setBackgroundColor(internal ? '#00000000' : '#ffffff'); }
-            catch (e) { log.debug('tabs', 'repaintTabBackgrounds', e); }
-        }
+        for (const [idx, tab] of this.tabMap)
+            this._applyTabBackground(tab, this.tabUrls.get(idx));
     }
 
     _colorSchemeMode() {
@@ -1486,6 +1479,7 @@ class Tabs {
             tab.setBounds(this.getTabBounds());
             try { tab.setBorderRadius(this._pageRadius()); } catch (e) { log.debug('tabs', 'showTab', e); }
             tab.setVisible(true);
+            pageGround.settle(tab); // loaded while hidden: it can paint now
             this._emulateColorScheme(tab, this._colorSchemeMode());
             // Sleep bookkeeping: the outgoing tab starts ageing now; the incoming
             // tab is fresh. Wake it if the sleep scan discarded its renderer.

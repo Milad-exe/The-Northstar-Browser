@@ -51,8 +51,8 @@
                 imgEl.remove();
         }).catch(() => imgEl.remove());
     }
-    /** Folder icon: Phosphor folder-simple, regular weight (one weight browser-wide). */
-    const FOLDER_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,72H130.67L102.93,51.2a16.12,16.12,0,0,0-9.6-3.2H40A16,16,0,0,0,24,64V200a16,16,0,0,0,16,16H216.89A15.13,15.13,0,0,0,232,200.89V88A16,16,0,0,0,216,72Zm0,128H40V64H93.33L123.2,86.4A8,8,0,0,0,128,88h88Z"/></svg>';
+    /** Folder icon: Iconaut folder. */
+    const FOLDER_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M2.05 5.62Q2.05 3.62 4.05 3.62L7.18 3.62Q8.86 3.62 9.9 4.93L9.9 4.93Q10.95 6.24 12.63 6.24L19.95 6.24Q21.95 6.24 21.95 8.24L21.95 18.37Q21.95 20.37 19.95 20.37L4.05 20.37Q2.05 20.37 2.05 18.37Z"/><path d="M2.05 5.62Q2.05 3.62 4.05 3.62L7.18 3.62Q8.86 3.62 9.9 4.93L9.9 4.93Q10.95 6.24 12.63 6.24L19.95 6.24Q21.95 6.24 21.95 8.24L21.95 18.37Q21.95 20.37 19.95 20.37L4.05 20.37Q2.05 20.37 2.05 18.37Z"/></svg>';
     /** Create a `<span>` containing the folder SVG. */
     function makeFolderIcon(cls) {
         const span = document.createElement('span');
@@ -780,8 +780,6 @@
             forwardBtn.disabled = !canGoForward;
             backBtn.style.opacity = canGoBack ? '1' : '0.5';
             forwardBtn.style.opacity = canGoForward ? '1' : '0.5';
-            backBtn.style.cursor = canGoBack ? 'pointer' : 'not-allowed';
-            forwardBtn.style.cursor = canGoForward ? 'pointer' : 'not-allowed';
         }
         // ─────────────────────────────────────────────────────────────────────────
         // Address bar + URL suggestions overlay
@@ -2266,7 +2264,7 @@
             });
             // A new-tab page has no favicon of its own; the row shows the app's
             // mark instead of an empty icon column (as a native browser does).
-            const INTERNAL_ICONS = { settings: "<svg viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M128,80a48,48,0,1,0,48,48A48.05,48.05,0,0,0,128,80Zm0,80a32,32,0,1,1,32-32A32,32,0,0,1,128,160Zm88-29.84q.06-2.16,0-4.32l14.92-18.64a8,8,0,0,0,1.48-7.06,107.21,107.21,0,0,0-10.88-26.25,8,8,0,0,0-6-3.93l-23.72-2.64q-1.48-1.56-3-3L186,40.54a8,8,0,0,0-3.94-6,107.71,107.71,0,0,0-26.25-10.87,8,8,0,0,0-7.06,1.49L130.16,40Q128,40,125.84,40L107.2,25.11a8,8,0,0,0-7.06-1.48A107.6,107.6,0,0,0,73.89,34.51a8,8,0,0,0-3.93,6L67.32,64.27q-1.56,1.49-3,3L40.54,70a8,8,0,0,0-6,3.94,107.71,107.71,0,0,0-10.87,26.25,8,8,0,0,0,1.49,7.06L40,125.84Q40,128,40,130.16L25.11,148.8a8,8,0,0,0-1.48,7.06,107.21,107.21,0,0,0,10.88,26.25,8,8,0,0,0,6,3.93l23.72,2.64q1.49,1.56,3,3L70,215.46a8,8,0,0,0,3.94,6,107.71,107.71,0,0,0,26.25,10.87,8,8,0,0,0,7.06-1.49L125.84,216q2.16.06,4.32,0l18.64,14.92a8,8,0,0,0,7.06,1.48,107.21,107.21,0,0,0,26.25-10.88,8,8,0,0,0,3.93-6l2.64-23.72q1.56-1.48,3-3L215.46,186a8,8,0,0,0,6-3.94,107.71,107.71,0,0,0,10.87-26.25,8,8,0,0,0-1.49-7.06Zm-16.1-6.5a73.93,73.93,0,0,1,0,8.68,8,8,0,0,0,1.74,5.48l14.19,17.73a91.57,91.57,0,0,1-6.23,15L187,173.11a8,8,0,0,0-5.1,2.64,74.11,74.11,0,0,1-6.14,6.14,8,8,0,0,0-2.64,5.1l-2.51,22.58a91.32,91.32,0,0,1-15,6.23l-17.74-14.19a8,8,0,0,0-5-1.75h-.48a73.93,73.93,0,0,1-8.68,0,8,8,0,0,0-5.48,1.74L100.45,215.8a91.57,91.57,0,0,1-15-6.23L82.89,187a8,8,0,0,0-2.64-5.1,74.11,74.11,0,0,1-6.14-6.14,8,8,0,0,0-5.1-2.64L46.43,170.6a91.32,91.32,0,0,1-6.23-15l14.19-17.74a8,8,0,0,0,1.74-5.48,73.93,73.93,0,0,1,0-8.68,8,8,0,0,0-1.74-5.48L40.2,100.45a91.57,91.57,0,0,1,6.23-15L69,82.89a8,8,0,0,0,5.1-2.64,74.11,74.11,0,0,1,6.14-6.14A8,8,0,0,0,82.89,69L85.4,46.43a91.32,91.32,0,0,1,15-6.23l17.74,14.19a8,8,0,0,0,5.48,1.74,73.93,73.93,0,0,1,8.68,0,8,8,0,0,0,5.48-1.74L155.55,40.2a91.57,91.57,0,0,1,15,6.23L173.11,69a8,8,0,0,0,2.64,5.1,74.11,74.11,0,0,1,6.14,6.14,8,8,0,0,0,5.1,2.64l22.58,2.51a91.32,91.32,0,0,1,6.23,15l-14.19,17.74A8,8,0,0,0,199.87,123.66Z\"/></svg>", history: "<svg viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M136,80v43.47l36.12,21.67a8,8,0,0,1-8.24,13.72l-40-24A8,8,0,0,1,120,128V80a8,8,0,0,1,16,0Zm-8-48A95.44,95.44,0,0,0,60.08,60.15C52.81,67.51,46.35,74.59,40,82V64a8,8,0,0,0-16,0v40a8,8,0,0,0,8,8H72a8,8,0,0,0,0-16H49c7.15-8.42,14.27-16.35,22.39-24.57a80,80,0,1,1,1.66,114.75,8,8,0,1,0-11,11.64A96,96,0,1,0,128,32Z\"/></svg>", bookmarks: "<svg viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M184,32H72A16,16,0,0,0,56,48V224a8,8,0,0,0,12.24,6.78L128,193.43l59.77,37.35A8,8,0,0,0,200,224V48A16,16,0,0,0,184,32Zm0,177.57-51.77-32.35a8,8,0,0,0-8.48,0L72,209.57V48H184Z\"/></svg>" };
+            const INTERNAL_ICONS = { settings: "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path class=\"i-tint\" fill=\"currentColor\" stroke=\"none\" fill-opacity=\".22\" fill-rule=\"evenodd\" d=\"M8.89 6.61Q9.45 6.28 9.49 5.63L9.57 4.12Q9.68 2.12 11.68 2.12L12.32 2.12Q14.32 2.12 14.43 4.12L14.51 5.63Q14.55 6.28 15.12 6.61L15.12 6.61Q15.68 6.93 16.26 6.64L17.61 5.96Q19.4 5.06 20.4 6.79L20.72 7.33Q21.72 9.06 20.05 10.15L18.78 10.98Q18.23 11.34 18.23 12L18.23 12Q18.23 12.66 18.78 13.02L20.05 13.85Q21.72 14.94 20.72 16.67L20.4 17.21Q19.4 18.94 17.61 18.04L16.26 17.36Q15.68 17.07 15.12 17.4L15.12 17.4Q14.55 17.72 14.51 18.37L14.43 19.88Q14.32 21.88 12.32 21.88L11.68 21.88Q9.68 21.88 9.57 19.88L9.49 18.37Q9.45 17.72 8.89 17.4L8.89 17.4Q8.32 17.07 7.74 17.36L6.39 18.04Q4.6 18.94 3.6 17.21L3.28 16.67Q2.28 14.94 3.95 13.85L5.22 13.02Q5.77 12.66 5.77 12L5.77 12Q5.77 11.34 5.22 10.98L3.95 10.15Q2.28 9.06 3.28 7.33L3.6 6.79Q4.6 5.06 6.39 5.96L7.74 6.64Q8.32 6.93 8.89 6.61ZM8.87 12A3.13 3.13 0 1 1 15.13 12A3.13 3.13 0 1 1 8.87 12Z\"/><path d=\"M8.89 6.61Q9.45 6.28 9.49 5.63L9.57 4.12Q9.68 2.12 11.68 2.12L12.32 2.12Q14.32 2.12 14.43 4.12L14.51 5.63Q14.55 6.28 15.12 6.61L15.12 6.61Q15.68 6.93 16.26 6.64L17.61 5.96Q19.4 5.06 20.4 6.79L20.72 7.33Q21.72 9.06 20.05 10.15L18.78 10.98Q18.23 11.34 18.23 12L18.23 12Q18.23 12.66 18.78 13.02L20.05 13.85Q21.72 14.94 20.72 16.67L20.4 17.21Q19.4 18.94 17.61 18.04L16.26 17.36Q15.68 17.07 15.12 17.4L15.12 17.4Q14.55 17.72 14.51 18.37L14.43 19.88Q14.32 21.88 12.32 21.88L11.68 21.88Q9.68 21.88 9.57 19.88L9.49 18.37Q9.45 17.72 8.89 17.4L8.89 17.4Q8.32 17.07 7.74 17.36L6.39 18.04Q4.6 18.94 3.6 17.21L3.28 16.67Q2.28 14.94 3.95 13.85L5.22 13.02Q5.77 12.66 5.77 12L5.77 12Q5.77 11.34 5.22 10.98L3.95 10.15Q2.28 9.06 3.28 7.33L3.6 6.79Q4.6 5.06 6.39 5.96L7.74 6.64Q8.32 6.93 8.89 6.61ZM8.87 12a3.13 3.13 0 1 0 6.26 0a3.13 3.13 0 1 0 -6.26 0z\"/></svg>", history: "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path class=\"i-tint\" fill=\"currentColor\" stroke=\"none\" fill-opacity=\".22\" fill-rule=\"evenodd\" d=\"M2.61 12a9.67 9.67 0 1 0 19.34 0a9.67 9.67 0 1 0 -19.34 0\"/><path d=\"M2.6 12A9.67 9.67 0 1 0 5.29 5.23M2.07 2.86L2.07 7.24Q2.07 8.24 3.07 8.24L7.44 8.24M11.74 6.63L11.74 11Q11.74 12 12.6 12.51L15.18 14.04\"/></svg>", bookmarks: "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path class=\"i-tint\" fill=\"currentColor\" stroke=\"none\" fill-opacity=\".22\" fill-rule=\"evenodd\" d=\"M6.06 5.36Q6.06 3.36 8.06 3.36L15.94 3.36Q17.94 3.36 17.94 5.36L17.94 19.18Q17.94 21.18 16.39 19.91L13.55 17.59Q12 16.32 10.45 17.59L7.61 19.91Q6.06 21.18 6.06 19.18Z\"/><path d=\"M6.06 5.36Q6.06 3.36 8.06 3.36L15.94 3.36Q17.94 3.36 17.94 5.36L17.94 19.18Q17.94 21.18 16.39 19.91L13.55 17.59Q12 16.32 10.45 17.59L7.61 19.91Q6.06 21.18 6.06 19.18Z\"/></svg>" };
             const markHomeTab = (index, url) => {
                 const btn = tabs.get(index);
                 if (!btn)
@@ -3345,7 +3343,7 @@
                 emojiBtn.classList.toggle('is-dot', !val);
             };
             // Build the picker grid once: a "dot" (no icon) option, then every
-            // drawn Phosphor icon.
+            // drawn Iconaut icon.
             if (picker && !picker.dataset.built) {
                 picker.dataset.built = '1';
                 const none = document.createElement('button');
@@ -3532,9 +3530,9 @@
             const closeBtn = document.createElement('button');
             closeBtn.className = 'tab-close';
             closeBtn.tabIndex = -1;
-            // A drawn X (Phosphor), not the × character: the glyph sat off-centre
+            // A drawn X (Iconaut), not the × character: the glyph sat off-centre
             // and changed weight with the font.
-            closeBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>';
+            closeBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.98 4.98L19.02 19.02M19.02 4.98L4.98 19.02"/></svg>';
             closeBtn.setAttribute('aria-label', 'Close tab');
             // mousedown (not click) so the freeze is set before the removal's
             // relayout runs; the pointer is still over the strip (P1-3).
@@ -3544,7 +3542,7 @@
                 const shield = document.createElement('span');
                 shield.className = 'tab-private-icon';
                 shield.title = 'Private tab';
-                shield.innerHTML = '<svg width="10" height="10" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M208,40H48A16,16,0,0,0,32,56v56c0,52.72,25.52,84.67,46.93,102.19,23.06,18.86,46,25.26,47,25.53a8,8,0,0,0,4.2,0c1-.27,23.91-6.67,47-25.53C198.48,196.67,224,164.72,224,112V56A16,16,0,0,0,208,40Zm0,72c0,37.07-13.66,67.16-40.6,89.42A129.3,129.3,0,0,1,128,223.62a128.25,128.25,0,0,1-38.92-21.81C61.82,179.51,48,149.3,48,112l0-56,160,0ZM82.34,141.66a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35a8,8,0,0,1,11.32,11.32l-56,56a8,8,0,0,1-11.32,0Z"/></svg>';
+                shield.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M12 2.17C14.27 3.79 16.97 4.82 19.99 5.09L19.99 11.89C19.99 16.97 16.86 20.32 12 21.83C7.14 20.32 4.01 16.97 4.01 11.89L4.01 5.09C7.03 4.82 9.73 3.79 12 2.17Z"/><path d="M12 2.17C14.27 3.79 16.97 4.82 19.99 5.09L19.99 11.89C19.99 16.97 16.86 20.32 12 21.83C7.14 20.32 4.01 16.97 4.01 11.89L4.01 5.09C7.03 4.82 9.73 3.79 12 2.17ZM8.65 11.89L9.84 13.08Q11.03 14.27 12.19 13.05L15.35 9.73"/></svg>';
                 btn.appendChild(shield);
             }
             btn.appendChild(titleSpan);
@@ -4150,14 +4148,11 @@
             '<defs><linearGradient id="fg" x1="0" y1="0" x2="0" y2="1">' +
             '<stop offset="0" stop-color="var(--folder-sheen)"/>' +
             '<stop offset="1" stop-color="var(--folder-fill)"/></linearGradient></defs>';
+        // Iconaut folder and folder-open, the bookmark bar's folder.
+        const FOLDER_SVG_OPEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">';
         const FOLDER_GLYPH = {
-            closed: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round">' + FOLDER_DEFS +
-                '<path d="M2.5 6.2A1.7 1.7 0 0 1 4.2 4.5h3.1l1.6 1.9h7A1.7 1.7 0 0 1 17.5 8v6.3a1.7 1.7 0 0 1-1.7 1.7H4.2a1.7 1.7 0 0 1-1.7-1.7z" fill="url(#fg)"/>' +
-                '<path d="M3.6 8.4h12.8" stroke="var(--folder-sheen)" stroke-width="1.25" stroke-linecap="round" opacity="0.7"/></svg>',
-            open: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round">' + FOLDER_DEFS +
-                '<path d="M2.5 6.2A1.7 1.7 0 0 1 4.2 4.5h3.1l1.6 1.9h7A1.7 1.7 0 0 1 17.5 8v1.2H5.6z" fill="url(#fg)"/>' +
-                '<path d="M2.5 6.6l1.3 7.9a1.7 1.7 0 0 0 1.7 1.5h10.3a1.7 1.7 0 0 0 1.7-1.5l1-5.2H5.6z" fill="url(#fg)"/>' +
-                '<path d="M5.9 10.1h11.3" stroke="var(--folder-sheen)" stroke-width="1.25" stroke-linecap="round" opacity="0.55"/></svg>',
+            closed: FOLDER_SVG_OPEN + FOLDER_DEFS + '<path fill="url(#fg)" stroke="none" fill-rule="evenodd" d="M2.05 5.62Q2.05 3.62 4.05 3.62L7.18 3.62Q8.86 3.62 9.9 4.93L9.9 4.93Q10.95 6.24 12.63 6.24L19.95 6.24Q21.95 6.24 21.95 8.24L21.95 18.37Q21.95 20.37 19.95 20.37L4.05 20.37Q2.05 20.37 2.05 18.37Z"/><path d="M2.05 5.62Q2.05 3.62 4.05 3.62L7.18 3.62Q8.86 3.62 9.9 4.93L9.9 4.93Q10.95 6.24 12.63 6.24L19.95 6.24Q21.95 6.24 21.95 8.24L21.95 18.37Q21.95 20.37 19.95 20.37L4.05 20.37Q2.05 20.37 2.05 18.37Z"/></svg>',
+            open: FOLDER_SVG_OPEN + FOLDER_DEFS + '<path fill="url(#fg)" stroke="none" fill-rule="evenodd" d="M5.1 19.33Q3.1 19.33 3.56 17.38L4.73 12.38Q5.19 10.43 7.19 10.43L18.9 10.43Q20.9 10.43 20.44 12.38L19.27 17.38Q18.81 19.33 16.81 19.33Z"/><path d="M5.1 19.33Q3.1 19.33 3.56 17.38L4.73 12.38Q5.19 10.43 7.19 10.43L18.9 10.43Q20.9 10.43 20.44 12.38L19.27 17.38Q18.81 19.33 16.81 19.33ZM5.19 10.43L5.19 5.99Q5.19 4.15 7.03 4.15L7.18 4.15Q8.86 4.15 9.9 5.46L9.9 5.46Q10.95 6.77 12.63 6.77L19.07 6.77Q20.9 6.77 20.9 8.6L20.9 10.43"/></svg>',
         };
         function setFolderIcon(el, f) {
             if (f.icon) { el.innerHTML = ''; el.textContent = f.icon; return; }
@@ -4182,7 +4177,7 @@
                     startFolderRename(h, f.id);
                 }
             });
-            h.innerHTML = '<span class="folder-icon">📁</span><span class="folder-name"></span><span class="folder-count" aria-hidden="true"></span><button class="folder-del" title="Ungroup (keeps the tabs)" aria-label="Ungroup folder, keeping its tabs"><svg width="12" height="12" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg></button>';
+            h.innerHTML = '<span class="folder-icon">📁</span><span class="folder-name"></span><span class="folder-count" aria-hidden="true"></span><button class="folder-del" title="Ungroup (keeps the tabs)" aria-label="Ungroup folder, keeping its tabs"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.98 4.98L19.02 19.02M19.02 4.98L4.98 19.02"/></svg></button>';
             h.addEventListener('click', (e) => {
                 if (h.classList.contains('renaming') || e.target.closest('.folder-del')) return;
                 if (h.dataset.suppressClick) return; // a drag just ended here
@@ -4322,7 +4317,7 @@
                 const sub = Array.isArray(r[1]) ? r[1] : null;
                 // r[3] is optional row flags: { checked } draws a trailing check,
                 // { accelerator } a shortcut hint, { icon } an emoji in the icon column,
-                // { glyph } a named Phosphor icon (renderer/lib/menu-glyphs.js).
+                // { glyph } a named Iconaut icon (renderer/lib/menu-glyphs.js).
                 const f = r[3] || {};
                 return {
                     label: r[0], cls: r[2] || '',
@@ -4383,7 +4378,7 @@
                 ['✅', 'check done complete task'], ['📮', 'mail post inbox'], ['✉️', 'mail email message'], ['💬', 'chat message talk'],
             ];
         }
-        /* `icons`: a SPACE's picker. It offers the drawn Phosphor icons
+        /* `icons`: a SPACE's picker. It offers the drawn Iconaut icons
            (renderer/lib/space-glyphs.js CHOICES), not emoji — a space is shown
            as a line icon everywhere, so it is chosen as one. The value picked is
            still the icon's emoji key, which is what the space model stores. */
@@ -4683,10 +4678,10 @@
         }
         // ── Tab media indicator: audible/muted speaker, recording mic/camera ─────
         const INDICATOR_SVG = {
-            audio: '<svg width="11" height="11" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M155.51,24.81a8,8,0,0,0-8.42.88L77.25,80H32A16,16,0,0,0,16,96v64a16,16,0,0,0,16,16H77.25l69.84,54.31A8,8,0,0,0,160,224V32A8,8,0,0,0,155.51,24.81ZM32,96H72v64H32ZM144,207.64,88,164.09V91.91l56-43.55Zm54-106.08a40,40,0,0,1,0,52.88,8,8,0,0,1-12-10.58,24,24,0,0,0,0-31.72,8,8,0,0,1,12-10.58ZM248,128a79.9,79.9,0,0,1-20.37,53.34,8,8,0,0,1-11.92-10.67,64,64,0,0,0,0-85.33,8,8,0,1,1,11.92-10.67A79.83,79.83,0,0,1,248,128Z"/></svg>',
-            muted: '<svg width="11" height="11" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M155.51,24.81a8,8,0,0,0-8.42.88L77.25,80H32A16,16,0,0,0,16,96v64a16,16,0,0,0,16,16H77.25l69.84,54.31A8,8,0,0,0,160,224V32A8,8,0,0,0,155.51,24.81ZM32,96H72v64H32ZM144,207.64,88,164.09V91.91l56-43.55Zm101.66-61.3a8,8,0,0,1-11.32,11.32L216,139.31l-18.34,18.35a8,8,0,0,1-11.32-11.32L204.69,128l-18.35-18.34a8,8,0,0,1,11.32-11.32L216,116.69l18.34-18.35a8,8,0,0,1,11.32,11.32L227.31,128Z"/></svg>',
-            mic: '<svg width="11" height="11" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M128,176a48.05,48.05,0,0,0,48-48V64a48,48,0,0,0-96,0v64A48.05,48.05,0,0,0,128,176ZM96,64a32,32,0,0,1,64,0v64a32,32,0,0,1-64,0Zm40,143.6V240a8,8,0,0,1-16,0V207.6A80.11,80.11,0,0,1,48,128a8,8,0,0,1,16,0,64,64,0,0,0,128,0,8,8,0,0,1,16,0A80.11,80.11,0,0,1,136,207.6Z"/></svg>',
-            camera: '<svg width="11" height="11" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M251.77,73a8,8,0,0,0-8.21.39L208,97.05V72a16,16,0,0,0-16-16H32A16,16,0,0,0,16,72V184a16,16,0,0,0,16,16H192a16,16,0,0,0,16-16V159l35.56,23.71A8,8,0,0,0,248,184a8,8,0,0,0,8-8V80A8,8,0,0,0,251.77,73ZM192,184H32V72H192V184Zm48-22.95-32-21.33V116.28L240,95Z"/></svg>',
+            audio: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M2.28 10.98Q2.28 8.98 4.28 8.98L4.6 8.98Q6.6 8.98 8.07 7.63L10.53 5.36Q12 4.01 12 6.01L12 17.99Q12 19.99 10.53 18.64L8.07 16.37Q6.6 15.02 4.6 15.02L4.28 15.02Q2.28 15.02 2.28 13.02Z"/><path d="M2.28 9.98Q2.28 8.98 3.28 8.98L5.6 8.98Q6.6 8.98 7.34 8.3L11.26 4.69Q12 4.01 12 5.01L12 18.99Q12 19.99 11.26 19.31L7.34 15.7Q6.6 15.02 5.6 15.02L3.28 15.02Q2.28 15.02 2.28 14.02ZM15.13 8.44A5.4 5.4 0 0 1 15.13 15.56M18.48 5.95A9.5 9.5 0 0 1 18.48 18.05"/></svg>',
+            muted: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M2.28 10.98Q2.28 8.98 4.28 8.98L4.6 8.98Q6.6 8.98 8.07 7.63L10.53 5.36Q12 4.01 12 6.01L12 17.99Q12 19.99 10.53 18.64L8.07 16.37Q6.6 15.02 4.6 15.02L4.28 15.02Q2.28 15.02 2.28 13.02Z"/><path d="M2.28 9.98Q2.28 8.98 3.28 8.98L5.6 8.98Q6.6 8.98 7.34 8.3L11.26 4.69Q12 4.01 12 5.01L12 18.99Q12 19.99 11.26 19.31L7.34 15.7Q6.6 15.02 5.6 15.02L3.28 15.02Q2.28 15.02 2.28 14.02ZM15.78 8.98L21.72 15.02M21.72 8.98L15.78 15.02"/></svg>',
+            mic: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M12 2.06A3.13 3.13 0 0 0 8.87 5.2L8.87 11.03A3.13 3.13 0 0 0 15.13 11.03L15.13 5.2A3.13 3.13 0 0 0 12 2.06Z"/><path d="M12 2.06A3.13 3.13 0 0 0 8.87 5.2L8.87 11.03A3.13 3.13 0 0 0 15.13 11.03L15.13 5.2A3.13 3.13 0 0 0 12 2.06ZM6.06 10.7L6.06 10.92A5.94 5.94 0 0 0 17.94 10.92L17.94 10.7M12 16.86L12 20.64M8 20.64L16 20.64"/></svg>',
+            camera: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M2.28 8.06Q2.28 6.06 4.28 6.06L12.7 6.06Q14.7 6.06 14.7 8.06L14.7 15.94Q14.7 17.94 12.7 17.94L4.28 17.94Q2.28 17.94 2.28 15.94Z"/><path d="M2.28 8.06Q2.28 6.06 4.28 6.06L12.7 6.06Q14.7 6.06 14.7 8.06L14.7 15.94Q14.7 17.94 12.7 17.94L4.28 17.94Q2.28 17.94 2.28 15.94ZM14.7 10.16L19.45 7.39Q21.18 6.38 21.18 8.38L21.18 15.62Q21.18 17.62 19.45 16.61L14.7 13.84"/></svg>',
         };
         const INDICATOR_TITLE = {
             audio: 'Playing audio — click to mute',

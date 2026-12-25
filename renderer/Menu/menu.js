@@ -101,13 +101,14 @@
         // Measure the CARD, not documentElement.scrollHeight: html/body are
         // height:100% with overflow clipped, so scrollHeight only ever reported
         // the view's own (first-guess) height — a card taller than that stayed
-        // clipped, its last row cut off (U1-3). Card bottom + the body's bottom
-        // padding, rounded UP so fractional display scaling never shaves a pixel.
+        // clipped, its last row cut off (U1-3). The card plus its inset on both
+        // sides (main adds the shadow's margin), rounded UP so fractional
+        // display scaling never shaves a pixel.
         const container = document.querySelector('.container');
         const reportHeight = () => {
             try {
-                const padBottom = parseFloat(getComputedStyle(document.body).paddingBottom) || 0;
-                api.reportHeight?.(Math.ceil(container.getBoundingClientRect().bottom + padBottom));
+                const inset = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--panel-inset')) || 0;
+                api.reportHeight?.(Math.ceil(container.getBoundingClientRect().height + inset * 2));
             }
             catch (e) { window.northstarLog?.debug('menu', 'reportHeight: ' + e); }
         };

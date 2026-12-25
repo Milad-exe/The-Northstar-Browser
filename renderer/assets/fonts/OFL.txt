@@ -1,7 +1,4 @@
-Onest
-Copyright 2021 The Onest Project Authors (https://github.com/simpals/onest)
-
-Geist Mono
+Geist and Geist Mono
 Copyright (c) 2023 Vercel, in collaboration with basement.studio
 
 Both fonts are licensed under the SIL Open Font License, Version 1.1.

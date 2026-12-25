@@ -61,6 +61,7 @@ function closeFolderDropdown(windowData, { keepAlive = false } = {}) {
     const view = windowData.folderDropdown;
     windowData.folderDropdown = null;
     windowData.folderDropdownId = null;
+    windowData.folderDropdownAnchor = null;
     if (keepAlive) {
         try { windowData.window.contentView.removeChildView(view); }
         catch (e) { log.debug('utils', 'closeFolderDropdown', e); }

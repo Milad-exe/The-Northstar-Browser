@@ -7,7 +7,7 @@
 const log = require('../features/log');
 const { webContents, app, BrowserWindow } = require('electron');
 const { closeWindowMenu, closeFolderDropdown, closeBookmarkPrompt } = require('./utils');
-const { panelBounds, PANEL_RADIUS, W_MD } = require('../features/overlay-bounds');
+const { panelBounds, withShadow, cardRect, W_MD } = require('../features/overlay-bounds');
 const { createOverlayView } = require('../features/overlay-view');
 const popupDismiss = require('../features/popup-dismiss');
 // W_MD (340): at W_SM "New private window" + its Ctrl+Shift+N hint truncated,
@@ -101,7 +101,7 @@ function register(ipcMain, { wm }) {
         wd.menu = createOverlayView(wd.window, {
             preload: 'menu-preload.js',
             page: 'renderer/Menu/index.html',
-            radius: PANEL_RADIUS,
+            shadow: true,
             logTag: 'menu',
         });
         popupDismiss.arm(wd); // watch for a press outside it
@@ -110,7 +110,7 @@ function register(ipcMain, { wm }) {
         // chrome sees, and "click outside" closes the menu.
         try { wd.window.webContents.send('menu-capture', true); }
         catch (e) { log.debug('menu', 'menu-capture on', e); }
-        wd.menu.setBounds(alignCard(panelBounds(wd.window, { anchor: wd.menuAnchor, width: MENU_WIDTH, height: MENU_HEIGHT })));
+        wd.menu.setBounds(alignCard(withShadow(panelBounds(wd.window, { anchor: wd.menuAnchor, width: MENU_WIDTH, height: MENU_HEIGHT }))));
         const cleanups = [];
         let fired = false;
         const closeOnce = () => {
@@ -189,7 +189,7 @@ function register(ipcMain, { wm }) {
             return;
         for (const wd of wm.getAllWindows()) {
             if (wd.menu?.webContents === _e.sender) {
-                try { wd.menu.setBounds(alignCard(panelBounds(wd.window, { anchor: wd.menuAnchor || null, width: MENU_WIDTH, height }))); }
+                try { wd.menu.setBounds(alignCard(withShadow(panelBounds(wd.window, { anchor: wd.menuAnchor || null, width: MENU_WIDTH, height })))); }
                 catch (e) { log.debug('menu', 'report-height', e); }
                 return;
             }
@@ -208,7 +208,7 @@ function register(ipcMain, { wm }) {
         let x = 0, y = 0;
         try {
             const b = wd.menu.getBounds();
-            x = b.x + b.width;
+            x = cardRect(b).x + cardRect(b).width;
             const top = Number(row && row.top);
             y = b.y + (Number.isFinite(top) ? Math.max(0, Math.round(top)) : 0);
         }
@@ -225,7 +225,7 @@ function register(ipcMain, { wm }) {
     // ── Click-outside detection ───────────────────────────────────────────────
     // Any mousedown in a tab or floating WebContentsView sends this.
     // Close the menu, dismiss the bookmark prompt, and close the folder dropdown.
-    ipcMain.on('content-view-click', (_e) => {
+    ipcMain.on('content-view-click', (_e, x, y) => {
         const wd = wm.getWindowByWebContents(_e.sender);
         if (!wd)
             return;
@@ -241,7 +241,11 @@ function register(ipcMain, { wm }) {
             closeWindowMenu(wd);
         if (wd.bookmarkPrompt)
             closeBookmarkPrompt(wd);
-        if (wd.folderDropdown)
+        // A press on the button that opened the list is that button's toggle:
+        // its click closes the list. Closed here, the click opened it again.
+        const a = _e.sender === wd.window.webContents ? wd.folderDropdownAnchor : null;
+        const onOpener = !!a && x >= a.left && x <= a.right && y >= a.top && y <= a.bottom;
+        if (wd.folderDropdown && !onOpener)
             closeFolderDropdown(wd);
         // Forward click to chrome renderer only when it came from a child view
         // (e.g. a tab), not from the chrome renderer itself.
@@ -284,7 +288,7 @@ function register(ipcMain, { wm }) {
             return;
         if (wd.menu) {
             try {
-                const b = wd.menu.getBounds();
+                const b = cardRect(wd.menu.getBounds());
                 const outside = pos.x < b.x || pos.x > b.x + b.width ||
                     pos.y < b.y || pos.y > b.y + b.height;
                 if (outside)
@@ -296,7 +300,7 @@ function register(ipcMain, { wm }) {
         }
         if (wd.bookmarkPrompt) {
             try {
-                const b = wd.bookmarkPrompt.getBounds();
+                const b = cardRect(wd.bookmarkPrompt.getBounds());
                 const outside = pos.x < b.x || pos.x > b.x + b.width ||
                     pos.y < b.y || pos.y > b.y + b.height;
                 if (outside)

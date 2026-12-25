@@ -57,7 +57,7 @@ body {
      down EQUAL amounts of black and white, so the average is the untouched ground
      — texture on any theme (including vivid Blocks) with no hue/lightness shift.
      Earlier soft-light/masked versions only pushed one way and lightened it. */
-  --grain-tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3CfeColorMatrix type='matrix' values='1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 1 0 0 0 0'/%3E%3CfeComponentTransfer%3E%3CfeFuncR type='discrete' tableValues='0 1'/%3E%3CfeFuncG type='discrete' tableValues='0 1'/%3E%3CfeFuncB type='discrete' tableValues='0 1'/%3E%3CfeFuncA type='table' tableValues='1 0 1'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23g)'/%3E%3C/svg%3E");
+  --grain-tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3CfeColorMatrix type='matrix' values='1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 1 0 0 0 0'/%3E%3CfeComponentTransfer%3E%3CfeFuncR type='discrete' tableValues='0 1'/%3E%3CfeFuncG type='discrete' tableValues='0 1'/%3E%3CfeFuncB type='discrete' tableValues='0 1'/%3E%3CfeFuncA type='table' tableValues='1 0 1'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23g)'/>%3C/svg%3E");
 }
 body::after {
   content: ''; position: fixed; inset: 0; z-index: 0; pointer-events: none;
@@ -151,7 +151,7 @@ html[data-platform="darwin"] .menu-bar { right: 0; }
 .wc-mac { gap: 8px; padding-left: 4px; padding-right: 8px; }
 .wc-mac .wc-btn {
   width: 12px; height: 12px; border-radius: 50%;
-  border: none; cursor: pointer; padding: 0; transition: filter var(--dur-1) var(--ease);
+  border: none; cursor: default; padding: 0; transition: filter var(--dur-1) var(--ease);
 }
 .wc-mac .wc-close    { background: #ff5f57; }
 .wc-mac .wc-minimize { background: #febc2e; }
@@ -168,7 +168,7 @@ html[data-platform="darwin"] .menu-bar { right: 0; }
 }
 .wc-win .wc-btn {
   width: 46px; height: 42px; border: none;
-  background: transparent; color: var(--text-2); cursor: pointer;
+  background: transparent; color: var(--text-2); cursor: default;
   display: flex; align-items: center; justify-content: center;
   transition: background var(--dur-1) var(--ease); padding: 0; border-radius: 0;
 }
@@ -220,7 +220,7 @@ html.tab-dragging * { user-select: none !important; -webkit-user-select: none !i
 .tab-scroll-btn {
   position: relative; flex-shrink: 0; width: 0; min-width: 0; height: 100%;
   border: none; padding: 0; margin: 0; background: transparent; color: var(--text-2);
-  cursor: pointer; font-size: 18px;
+  cursor: default;
   display: flex; align-items: center; justify-content: center;
   opacity: 0; pointer-events: none; transition: opacity var(--dur-2) var(--ease);
   z-index: 10; overflow: hidden; white-space: nowrap;
@@ -232,7 +232,7 @@ html.tab-dragging * { user-select: none !important; -webkit-user-select: none !i
    hit target. */
 #tab-bar.scrollable-left  #tab-scroll-left,
 #tab-bar.scrollable-right #tab-scroll-right { width: 30px; opacity: 1; pointer-events: auto; }
-.tab-scroll-btn svg { width: 14px; height: 14px; }
+.tab-scroll-btn svg { width: var(--icon-sm); height: var(--icon-sm); }
 .tab-scroll-btn:hover { color: var(--text); }
 
 #tabs-container {
@@ -294,7 +294,7 @@ html[data-tabbar="top"] .space-header {
   display: flex; align-items: center; gap: var(--sp-3);
   flex: 0 0 auto; height: var(--control-h); max-width: 190px;
   padding: 0 var(--sp-4); border-radius: var(--r-md);
-  background: transparent; border: none; cursor: pointer; color: var(--text-2);
+  background: transparent; border: none; cursor: default; color: var(--text-2);
   -webkit-app-region: no-drag;
 }
 html[data-tabbar="top"] .space-header:hover,
@@ -361,7 +361,7 @@ html[data-tabbar="top"] .essential-tile .ess-fallback { background: transparent;
   color: var(--text-2);
   font-family: var(--font); font-size: var(--fs-small); font-weight: 400;
   letter-spacing: var(--tracking);
-  cursor: pointer;
+  cursor: default;
   transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease),
               box-shadow var(--dur-1) var(--ease);
   white-space: nowrap; flex-shrink: 1;
@@ -487,13 +487,14 @@ html[data-tabbar="top"][data-vibrancy="true"] #content-area {
 html[data-tabbar="side"] body {
   display: grid;
   grid-template-columns: var(--sidebar-w, 256px) minmax(0, 1fr);
-  grid-template-rows: auto auto minmax(0, 1fr);
+  /* toolbar, notice, bookmark bar, page */
+  grid-template-rows: auto auto auto minmax(0, 1fr);
 }
 /* The utility bar spans the full width at the top (as in compact mode) and the
    sidebar hangs below it, rather than the sidebar running the whole height. */
 html[data-tabbar="side"] #utility-bar { grid-column: 1 / -1; grid-row: 1; }
 html[data-tabbar="side"] #tab-bar {
-  grid-column: 1; grid-row: 2 / span 2;
+  grid-column: 1; grid-row: 2 / span 3;
   flex-direction: column; align-items: stretch;
   width: var(--sidebar-w, 256px); height: 100%;
   /* One inset for the column; every row inside then shares --gutter for its
@@ -539,12 +540,15 @@ html.menu-capturing * { -webkit-app-region: no-drag !important; }
 html.sidebar-resizing { cursor: col-resize; }
 html.sidebar-resizing * { pointer-events: none; user-select: none; }
 html.sidebar-resizing .sidebar-resizer { pointer-events: auto; }
-html[data-tabbar="side"] .bookmark-bar { grid-column: 2; grid-row: 2; }
+/* Placed by name: left to auto-placement the notice fell into a row of its own
+   under the sidebar, while its height still pushed the page view down. */
+html[data-tabbar="side"] .notice-bar { grid-column: 2; grid-row: 2; }
+html[data-tabbar="side"] .bookmark-bar { grid-column: 2; grid-row: 3; }
 html[data-tabbar="side"] #content-area {
   /* Hairline around the page card — the native view rounds its own corners, so
      this only has to trace them — and the card settling into the shell. */
   box-shadow: var(--ring), var(--shadow-card);
-  border-radius: var(--card-radius); grid-column: 2; grid-row: 3; }
+  border-radius: var(--card-radius); grid-column: 2; grid-row: 4; }
 
 /* In side mode the strip is a full-height working column, not a title bar, so
    it must NOT be a window-drag region — everything without an explicit no-drag
@@ -659,8 +663,8 @@ html[data-tabbar="side"] .tab-button:not(.has-favicon)::before {
 .tab-button[data-home="1"]:not(.has-favicon)::before {
   content: ''; width: var(--icon); height: var(--icon); flex: 0 0 var(--icon);
   background: var(--text-2);
-  -webkit-mask: url('../assets/compass-mask.svg') center / 88% no-repeat;
-          mask: url('../assets/compass-mask.svg') center / 88% no-repeat;
+  -webkit-mask: url('../assets/compass-mask.svg') center / contain no-repeat;
+          mask: url('../assets/compass-mask.svg') center / contain no-repeat;
 }
 /* No favicon: a globe glyph in the secondary ink, not a lettered tile. */
 html[data-tabbar] .tab-favicon.default.globe {
@@ -670,7 +674,7 @@ html[data-tabbar] .tab-favicon.default.globe {
 }
 html[data-tabbar="side"] .tab-favicon.default {
   display: flex; align-items: center; justify-content: center;
-  font-family: var(--font); font-size: 10px; font-weight: 700;
+  font-family: var(--font); font-size: var(--fs-badge); font-weight: 600;
   line-height: 1; letter-spacing: 0;
   color: var(--text-3); background: color-mix(in srgb, var(--text) 7%, transparent);
   border-radius: var(--r-xs);
@@ -701,7 +705,7 @@ html[data-tabbar="side"] .space-header {
   border: none; border-radius: var(--r-md); background: transparent;
   font-family: var(--font); font-size: var(--fs-body); font-weight: 500;
   letter-spacing: var(--tracking); color: var(--text-2);
-  cursor: pointer; text-align: left;
+  cursor: default; text-align: left;
   transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
 html[data-tabbar="side"] .space-header:hover,
@@ -714,7 +718,7 @@ html[data-tabbar="side"] .space-header:focus-visible {
 .space-badge {
   width: var(--icon); height: var(--icon); flex: 0 0 var(--icon);
   display: flex; align-items: center; justify-content: center;
-  font-size: 11px; line-height: 1;
+  font-size: var(--fs-micro); line-height: 1;
 }
 .space-name {
   flex: 1; min-width: 0;
@@ -731,7 +735,7 @@ html[data-tabbar="side"][data-rail="on"] .space-header { display: none; }
 html[data-tabbar="side"] .folder-header {
   grid-column: 1 / -1;
   display: flex; align-items: center; gap: var(--sp-5); height: var(--row-h);
-  padding: 0 var(--sp-3) 0 var(--gutter); border-radius: var(--r-md); cursor: pointer;
+  padding: 0 var(--sp-3) 0 var(--gutter); border-radius: var(--r-md); cursor: default;
   color: var(--text-2); position: relative;
   transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
@@ -774,8 +778,8 @@ html[data-tabbar="side"] .folder-header.drop-target {
   font-family: var(--font); font-size: var(--fs-body); font-weight: 500; outline: none;
 }
 .folder-del {
-  flex-shrink: 0; width: 20px; height: 20px; border: none; border-radius: var(--r-sm);
-  background: transparent; color: var(--text-3); cursor: pointer;
+  flex-shrink: 0; width: 20px; height: 20px; padding: 0; border: none; border-radius: var(--r-sm);
+  background: transparent; color: var(--text-3); cursor: default;
   display: flex; align-items: center; justify-content: center; opacity: 0;
 }
 .folder-header:hover .folder-del,
@@ -803,7 +807,7 @@ html[data-tabbar="top"] .folder-header {
   /* A faint resting fill so the folder reads as one defined group chip in the
      flow of tabs (Chrome's group label), not a run of loose text against them. */
   background: color-mix(in srgb, var(--text) 6%, transparent);
-  cursor: pointer; color: var(--text-2); position: relative;
+  cursor: default; color: var(--text-2); position: relative;
   transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
 html[data-tabbar="top"] .folder-header:hover { background: var(--hover); color: var(--text); }
@@ -877,11 +881,10 @@ html[data-tabbar="top"] .folder-collapsed { display: none !important; }
 /* Submenu parents keep the chevron hard right, so labels stay left-aligned
    with the plain rows above and below them. */
 .ctx-menu-item.has-sub { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
-.ctx-sub-arrow { color: var(--text-3); font-size: 14px; line-height: 1; flex-shrink: 0; }
 .ctx-menu-item {
   display: block; width: 100%; text-align: left; border: none; background: transparent;
   padding: 7px 11px; border-radius: 8px; color: var(--text); font-family: var(--font);
-  font-size: var(--fs-body); cursor: pointer;
+  font-size: var(--fs-body); cursor: default;
 }
 .ctx-menu-item:hover { background: var(--hover); }
 .ctx-menu-item.danger:hover { color: var(--danger); }
@@ -914,8 +917,8 @@ html[data-tabbar="side"] .tab-add-glyph {
   width: var(--icon); flex: 0 0 var(--icon);
   display: flex; align-items: center; justify-content: center;
 }
-/* Phosphor plus, not a "+" character (ui-polish rule 5). */
-.tab-add-glyph svg { width: 14px; height: 14px; display: block; }
+/* Iconaut plus, not a "+" character (ui-polish rule 5). */
+.tab-add-glyph svg { width: var(--icon); height: var(--icon); display: block; }
 html[data-tabbar="side"] .tab-add-label {
   display: block; min-width: 0;
   font-size: var(--fs-body); font-weight: 400; letter-spacing: var(--tracking);
@@ -941,7 +944,7 @@ html[data-tabbar="side"] .essentials {
 }
 html[data-tabbar="side"] .essentials:empty { display: none; }
 .essential-tile {
-  position: relative; height: 54px; border: none; cursor: pointer;
+  position: relative; height: 54px; border: none; cursor: default;
   border-radius: var(--r-lg);
   /* Lit from the top like the panels: a tile is a small piece of the same
      glass, not a flat swatch. */
@@ -980,14 +983,14 @@ html[data-tabbar] .essential-tile .ess-fallback.globe {
 .essential-tile.has-sound > .ess-fallback { display: none; }
 .essential-tile .ess-sound {
   width: 20px; height: 20px; padding: 0; border: none; border-radius: var(--r-sm);
-  background: transparent; color: var(--text-2); cursor: pointer;
+  background: transparent; color: var(--text-2); cursor: default;
   display: flex; align-items: center; justify-content: center;
   transition: color var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
 }
-.essential-tile .ess-sound svg { width: 16px; height: 16px; }
+.essential-tile .ess-sound svg { width: var(--icon); height: var(--icon); }
 .essential-tile .ess-sound:hover { color: var(--text); background: var(--hover); }
 .essential-tile .ess-sound.rec { color: var(--danger); cursor: default; }
-html[data-tabbar="top"] .essential-tile .ess-sound svg { width: 14px; height: 14px; }
+html[data-tabbar="top"] .essential-tile .ess-sound svg { width: var(--icon-sm); height: var(--icon-sm); }
 
 /* Tabs not in the active workspace are hidden from the strip. */
 .tab-button.ws-hidden { display: none !important; }
@@ -1057,7 +1060,7 @@ html[data-tabbar="side"][data-rail="on"] .tab-button .tab-title { display: none;
 html[data-tabbar="side"][data-rail="on"] .tab-button .tab-close {
   position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
   margin: 0; width: 20px; height: 20px; border-radius: 6px;
-  background: transparent; color: var(--text-2); font-size: 15px; opacity: 0;
+  background: transparent; color: var(--text-2); opacity: 0;
 }
 html[data-tabbar="side"][data-rail="on"] .tab-button:hover .tab-favicon,
 html[data-tabbar="side"][data-rail="on"] .tab-button:hover:not(.has-favicon)::after { opacity: 0; }
@@ -1109,7 +1112,7 @@ html[data-tabbar="side"] .sidebar-foot {
   padding: 0 var(--sp-2); border: none; border-radius: var(--r-md);
   background: transparent;
   color: var(--text-3); font: inherit; font-size: var(--fs-small); font-weight: 500;
-  font-variant-numeric: tabular-nums; cursor: pointer;
+  font-variant-numeric: tabular-nums; cursor: default;
   transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
 .sb-ws-more:hover { color: var(--text); background: var(--hover); }
@@ -1119,7 +1122,7 @@ html[data-tabbar="side"] .sidebar-foot {
   display: flex; align-items: center; justify-content: center; flex-shrink: 0;
   width: var(--control-h); height: var(--control-h); padding: 0; border: none;
   border-radius: var(--r-md);
-  background: transparent; cursor: pointer;
+  background: transparent; cursor: default;
   transition: background var(--dur-1) var(--ease);
   scroll-snap-align: center;
 }
@@ -1179,8 +1182,8 @@ html[data-tabbar="top"] #profile-btn .profile-name {
 .sb-ws.active .profile-badge,
 .sb-ws:hover .profile-badge { color: var(--text); }
 .sb-add-ws { flex-shrink: 0; width: var(--control-h); height: var(--control-h); display: flex; align-items: center; justify-content: center; color: var(--text-3); }
-/* Regular-weight strokes thin out below 16px; the + keeps the gear's weight. */
-.sb-add-ws svg { width: 16px; height: 16px; }
+/* The gear's size, across the bar from it. */
+.sb-add-ws svg { width: var(--icon); height: var(--icon); }
 .sb-add-ws:hover { color: var(--text); }
 .sb-settings, .sb-downloads { flex-shrink: 0; width: var(--control-h); height: var(--control-h); }
 .sb-downloads.hidden { display: none; }
@@ -1188,9 +1191,9 @@ html[data-tabbar="top"] #profile-btn .profile-name {
 .prf-row { display: flex; gap: 8px; align-items: center; }
 .prf-emoji {
   flex: 0 0 46px; width: 46px; height: 34px; padding: 0;
-  display: flex; align-items: center; justify-content: center; font-size: 18px;
+  display: flex; align-items: center; justify-content: center; font-size: var(--icon);
   border: 1px solid var(--border); border-radius: 9px;
-  background: var(--page); color: var(--text); cursor: pointer;
+  background: var(--page); color: var(--text); cursor: default;
   transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease);
 }
 .prf-emoji:hover { background: var(--hover); border-color: var(--border-2); }
@@ -1208,8 +1211,8 @@ html[data-tabbar="top"] #profile-btn .profile-name {
 }
 .emoji-picker.hidden { display: none; }
 .emoji-opt {
-  height: 28px; border: none; border-radius: 7px; background: transparent; cursor: pointer;
-  font-size: 16px; line-height: 1; display: flex; align-items: center; justify-content: center;
+  height: 28px; border: none; border-radius: 7px; background: transparent; cursor: default;
+  font-size: var(--icon); line-height: 1; display: flex; align-items: center; justify-content: center;
 }
 .emoji-opt:hover { background: var(--hover); }
 /* A space's icon, drawn (space-glyphs.js): in the grid it rests at secondary
@@ -1221,7 +1224,7 @@ html[data-tabbar="top"] #profile-btn .profile-name {
 .prf-pick {
   width: 100%; height: var(--field-h); margin-top: var(--sp-4); padding: 0 var(--sp-4);
   display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4);
-  border: none; border-radius: var(--r-md); background: transparent; cursor: pointer;
+  border: none; border-radius: var(--r-md); background: transparent; cursor: default;
   color: var(--text); font-family: var(--font); font-size: var(--fs-body); text-align: left;
   transition: background-color var(--dur-1) var(--ease);
 }
@@ -1255,7 +1258,7 @@ html[data-tabbar="top"] #profile-btn .profile-name {
   border-radius: var(--r-pill);
   background: var(--surface); border: 1px solid var(--border);
   box-shadow: var(--shadow-pop);
-  font-size: 12px; color: var(--text); white-space: nowrap;
+  font-size: var(--fs-micro); color: var(--text); white-space: nowrap;
   animation: iso-hint-in var(--dur-2) var(--ease-decel);
 }
 .iso-hint.hidden { display: none; }
@@ -1267,7 +1270,7 @@ html[data-tabbar="top"] #profile-btn .profile-name {
 .iso-hint-text { color: var(--text-2); }
 .iso-hint-close {
   border: none; background: var(--hover); color: var(--text);
-  font-size: 11px; font-weight: 600; padding: 4px 10px; border-radius: 999px; cursor: pointer;
+  font-size: var(--fs-micro); font-weight: 600; padding: 4px 10px; border-radius: 999px; cursor: default;
 }
 .iso-hint-close:hover { background: var(--active-bg); }
 @keyframes iso-hint-in { from { opacity: 0; transform: translate(-50%, -6px); } to { opacity: 1; transform: translate(-50%, 0); } }
@@ -1290,7 +1293,7 @@ html[data-tabbar="top"] #profile-btn .profile-name {
 .ri-input {
   width: 100%; height: 34px; padding: 0 10px; box-sizing: border-box;
   border: 1px solid var(--border); border-radius: 9px;
-  background: var(--page); color: var(--text); font-size: 13px;
+  background: var(--page); color: var(--text); font-size: var(--fs-small);
 }
 .ri-input:focus { outline: none; border-color: var(--accent); }
 .ri-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
@@ -1315,7 +1318,7 @@ html[data-tabbar="top"] #profile-btn .profile-name {
   width: 18px; height: 18px; color: var(--text-2);
 }
 .tab-indicator.rec { color: var(--danger); }
-.tab-indicator.clickable { cursor: pointer; }
+.tab-indicator.clickable { cursor: default; }
 .tab-indicator.clickable:hover { color: var(--text); }
 html[data-tabbar="side"] .tab-button.has-indicator:not(:hover) .tab-close { visibility: hidden; }
 /* Top-strip pinned tiles are icon-only, so sound takes the favicon's place, as
@@ -1328,7 +1331,7 @@ html[data-tabbar="side"] .tab-button.has-indicator:not(:hover) .tab-close { visi
 html[data-tabbar="top"] .tab-button:is(.pinned, .in-folder).has-indicator .tab-favicon,
 html[data-tabbar="top"] .tab-button:is(.pinned, .in-folder).has-indicator::before { display: none; }
 html[data-tabbar="top"] .tab-button:is(.pinned, .in-folder) .tab-indicator { width: var(--icon); height: var(--icon); }
-html[data-tabbar="top"] .tab-button:is(.pinned, .in-folder) .tab-indicator svg { width: 14px; height: 14px; }
+html[data-tabbar="top"] .tab-button:is(.pinned, .in-folder) .tab-indicator svg { width: var(--icon-sm); height: var(--icon-sm); }
 
 /* Loading throbber (P1-1): an inline SVG <circle> ring in the favicon slot, not
    a ::after border-spinner. The no-favicon placeholder that reserves the icon
@@ -1381,24 +1384,26 @@ html[data-tabbar="side"] .tab-throbber {
 .tab-button.slept .tab-favicon { opacity: 0.6; }
 .tab-button.crashed .tab-favicon { visibility: hidden; }
 .tab-button.crashed .tab-title { color: var(--text-2); }
+/* Iconaut warning, in the icon's own place: whatever mark the row had (a
+   favicon, or the ::before placeholder) steps aside for it. */
+.tab-button.crashed::before { background: transparent !important; }
 .tab-button.crashed::after {
-  content: '⚠'; position: absolute; top: 50%; margin-top: calc(var(--throbber-size) / -2);
-  left: calc(var(--sp-4, 8px) + var(--icon, 16px) / 2 - var(--throbber-size) / 2);
-  width: var(--throbber-size); height: var(--throbber-size);
-  display: flex; align-items: center; justify-content: center;
-  font-size: 11px; line-height: 1; color: var(--danger); pointer-events: none;
+  content: ''; position: absolute; top: 50%; margin-top: calc(var(--icon) / -2);
+  left: var(--sp-4); width: var(--icon); height: var(--icon);
+  background: var(--danger); pointer-events: none;
+  -webkit-mask: url('../assets/warning-mask.svg') center / contain no-repeat;
+          mask: url('../assets/warning-mask.svg') center / contain no-repeat;
 }
 /* The sidebar indents rows by --gutter rather than --sp-4. */
-html[data-tabbar="side"] .tab-button.crashed::after {
-  left: calc(var(--gutter, 12px) + var(--icon, 16px) / 2 - var(--throbber-size) / 2);
-}
-.tab-button.pinned.crashed::after { left: 50%; margin-left: calc(var(--throbber-size) / -2); }
+html[data-tabbar="side"] .tab-button.crashed::after { left: var(--gutter); }
+html .tab-button.pinned.crashed::after { left: 50%; margin-left: calc(var(--icon) / -2); }
 
+/* padding: 0 matters: a button's own padding left the 12px glyph 8px to fit in. */
 .tab-close {
   flex-shrink: 0; margin-left: auto;
-  width: 20px; height: 20px; border-radius: var(--r-pill);
+  width: 20px; height: 20px; padding: 0; border-radius: var(--r-pill);
   background: transparent; border: none; line-height: 1;
-  color: var(--text-2); cursor: pointer;
+  color: var(--text-2); cursor: default;
   display: flex; align-items: center; justify-content: center;
   opacity: 0; transition: opacity var(--dur-1) var(--ease), color var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
 }
@@ -1421,15 +1426,15 @@ html[data-tabbar="side"] .tab-button.pinned .tab-close { display: flex; }
 html[data-tabbar="top"] .tab-button.pinned { position: relative; }
 html[data-tabbar="top"] .tab-button.pinned .tab-close,
 .essential-tile .ess-remove {
-  position: absolute; top: -4px; right: -4px; width: 15px; height: 15px; margin: 0; padding: 0;
+  position: absolute; top: -4px; right: -4px; width: 16px; height: 16px; margin: 0; padding: 0;
   border: none; border-radius: 50%; background: var(--surface-2, var(--surface));
-  color: var(--text-2); cursor: pointer; box-shadow: var(--ring-2);
+  color: var(--text-2); cursor: default; box-shadow: var(--ring-2);
   display: flex; align-items: center; justify-content: center;
   opacity: 0; pointer-events: none;
   transition: opacity var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
 html[data-tabbar="top"] .tab-button.pinned .tab-close svg,
-.essential-tile .ess-remove svg { width: 8px; height: 8px; flex-shrink: 0; }
+.essential-tile .ess-remove svg { width: var(--icon-xs); height: var(--icon-xs); flex-shrink: 0; }
 html[data-tabbar="top"] .tab-button.pinned:hover .tab-close,
 html[data-tabbar="top"] .tab-button.pinned:focus-within .tab-close,
 .essential-tile.has-tab:hover .ess-remove,
@@ -1439,14 +1444,14 @@ html[data-tabbar="top"] .tab-button.pinned .tab-close:hover,
 /* The strip clips anything outside a tab, so the top-strip pin carries its ✕
    just inside its own corner (the Essentials tile in the sidebar has room
    to hang it outside). */
-html[data-tabbar="top"] .tab-button.pinned .tab-close { top: 1px; right: 1px; width: 13px; height: 13px; }
+html[data-tabbar="top"] .tab-button.pinned .tab-close { top: 1px; right: 1px; width: 14px; height: 14px; }
 
 #new-tab-btn {
   width: 30px; height: 30px; border-radius: 8px;
   display: inline-flex; align-items: center; justify-content: center;
   background: transparent; border: none;
-  color: var(--text-2); font-size: 18px; font-weight: 300;
-  cursor: pointer; transition: color var(--dur-1) var(--ease), background var(--dur-1) var(--ease); flex-shrink: 0;
+  color: var(--text-2);
+  cursor: default; transition: color var(--dur-1) var(--ease), background var(--dur-1) var(--ease); flex-shrink: 0;
 }
 #new-tab-btn:hover { color: var(--text); background: var(--hover); }
 .tab-add-label { display: none; }
@@ -1575,7 +1580,7 @@ html[data-tabbar="top"] .tab-button.pinned .tab-close { top: 1px; right: 1px; wi
 .nav-btn,
 .icon-btn {
   width: var(--control-h); height: var(--control-h); border: none; background: transparent;
-  border-radius: var(--r-md); color: var(--text-2); cursor: pointer;
+  border-radius: var(--r-md); color: var(--text-2); cursor: default;
   display: flex; align-items: center; justify-content: center;
   transition: color var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
   position: relative;
@@ -1631,7 +1636,7 @@ html[data-tabbar="top"] .tab-button.pinned .tab-close { top: 1px; right: 1px; wi
   /* Ink is near-black, not white: every profile colour (and the accent it
      falls back to) is a mid-to-light tone, and white on them read at 2-3:1. */
   background: var(--pf-color, var(--accent)); color: rgb(10 10 12 / 0.88);
-  font-family: var(--mono); font-size: var(--fs-micro); font-weight: 700; line-height: 1;
+  font-family: var(--mono); font-size: var(--fs-micro); font-weight: 600; line-height: 1;
   text-transform: uppercase; pointer-events: none;
 }
 /* Emoji avatar: the glyph carries the identity, no coloured fill. It is drawn
@@ -1639,7 +1644,7 @@ html[data-tabbar="top"] .tab-button.pinned .tab-close { top: 1px; right: 1px; wi
    the size the gear and the + beside it are drawn at. */
 .profile-badge.has-emoji {
   background: transparent; color: inherit; font-size: calc(var(--icon) - 4px); text-transform: none;
-  --glyph-size: calc(var(--icon) - 1px);
+  --glyph-size: var(--icon);
 }
 /* Opted out of an emoji → a small coloured dot in the profile's colour. */
 .profile-badge.is-dot { background: transparent; }
@@ -1730,7 +1735,7 @@ html[data-tabbar="top"] .omnibox:hover:not(:has(#searchBar:focus, :focus-visible
   display: flex; align-items: center; justify-content: center;
   width: 26px; height: 26px; margin-right: -3px;
   flex-shrink: 0; padding: 0; border: none; border-radius: var(--r-sm);
-  background: transparent; color: var(--text-2); cursor: pointer;
+  background: transparent; color: var(--text-2); cursor: default;
   transition: color var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
 }
 .omni-action svg { width: var(--icon); height: var(--icon); }
@@ -1745,7 +1750,7 @@ html[data-tabbar="top"] .omnibox:hover:not(:has(#searchBar:focus, :focus-visible
   display: flex; align-items: center; justify-content: center;
   width: 22px; height: 22px; margin-left: -3px; flex-shrink: 0;
   padding: 0; border: none; border-radius: var(--r-sm);
-  background: transparent; color: var(--text-3); cursor: pointer;
+  background: transparent; color: var(--text-3); cursor: default;
   transition: color var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
 }
 .omni-icon:hover { background: var(--hover); color: var(--text-2); }
@@ -1781,11 +1786,11 @@ html[data-tabbar="top"] .omnibox:hover:not(:has(#searchBar:focus, :focus-visible
   -webkit-app-region: no-drag;
 }
 .omni-perm[hidden] { display: none; }
-.omni-perm[data-state="parked"] { cursor: pointer; background: var(--accent-wash); }
+.omni-perm[data-state="parked"] { cursor: default; background: var(--accent-wash); }
 .omni-perm[data-state="parked"]:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .omni-perm[data-state="decided"] { color: var(--text-2); background: var(--hover); }
 .omni-perm-icon { display: flex; width: 16px; height: 16px; }
-.omni-perm-icon svg { width: 16px; height: 16px; }
+.omni-perm-icon svg { width: var(--icon); height: var(--icon); }
 .omni-perm-text {
   display: inline-block; overflow: hidden; max-width: 0; opacity: 0;
   transition: max-width var(--dur-3) var(--ease-accel), opacity var(--dur-3) var(--ease-accel);
@@ -1807,8 +1812,8 @@ html[data-tabbar="top"] .omnibox:hover:not(:has(#searchBar:focus, :focus-visible
    red in the default theme, so a valid https lock read as a warning and was
    indistinguishable from the insecure (--danger) state. Neutral for secure —
    the way current browsers show it — keeps --danger meaning "not secure". */
-.omnibox[data-omni="secure"]   .omni-icon { color: var(--text-2); cursor: pointer; }
-.omnibox[data-omni="insecure"] .omni-icon { color: var(--danger); cursor: pointer; }
+.omnibox[data-omni="secure"]   .omni-icon { color: var(--text-2); cursor: default; }
+.omnibox[data-omni="insecure"] .omni-icon { color: var(--danger); cursor: default; }
 .omnibox:is(:has(#searchBar:focus), :has(:focus-visible)) .omni-icon { color: var(--text-2); }
 .omnibox[data-omni="secure"]   .omni-icon:hover,
 .omnibox[data-omni="insecure"] .omni-icon:hover { filter: brightness(1.15); }
@@ -1855,11 +1860,11 @@ browser-action-list {
   --browser-action-badge-outline: var(--surface);
 }
 /* cursor: the action is a button in the list's shadow root, which the
-   toolbar's own `button { cursor: pointer }` rules cannot reach. */
-browser-action-list::part(action) { width: 30px; height: 30px; border-radius: 8px; background-size: 60%; cursor: pointer; }
+   toolbar's own `button { cursor: default }` rules cannot reach. */
+browser-action-list::part(action) { width: 30px; height: 30px; border-radius: 8px; background-size: 60%; cursor: default; }
 browser-action-list::part(badge) {
-  font-size: 8px; min-width: 12px; height: 12px; line-height: 12px;
-  border-radius: 6px; padding: 0 2px;
+  font-size: var(--fs-badge); min-width: 14px; height: 14px; line-height: 14px;
+  border-radius: var(--r-pill); padding: 0 3px;
 }
 
 .reader-btn.hidden, .pip-btn.hidden { display: none; }
@@ -1891,16 +1896,11 @@ browser-action-list::part(badge) {
   animation: thr-rot var(--throbber-rotate) linear infinite;
 }
 
-/* Phosphor pairs a LINE weight and a FILL weight as two different drawings, not
-   one path with a fill toggled — so an icon that has an on-state carries both
-   paths and the state flips which is shown. Pure CSS: a class change on the
-   button, no DOM swap, so toggling costs nothing on a tab switch. Icons with no
-   on-state ship the line path alone and stay one path. */
-.i-fill { display: none; }
-.icon-btn.active > svg > .i-fill,
-.icon-btn.on > svg > .i-fill { display: inline; }
-.icon-btn.active > svg > .i-line,
-.icon-btn.on > svg > .i-line { display: none; }
+/* An icon is a line over a soft tint of itself (.i-tint, ui.css). While its
+   panel is open the tint deepens: a class change on the button, no DOM swap,
+   so toggling costs nothing on a tab switch. */
+.icon-btn.active > svg > .i-tint,
+.icon-btn.on > svg > .i-tint { fill-opacity: var(--icon-tint-on); }
 
 #bookmark-btn .bookmark-filled { display: none; }
 #bookmark-btn.bookmarked .bookmark-outline { display: none; }
@@ -1927,7 +1927,7 @@ browser-action-list::part(badge) {
   display: flex; align-items: center; gap: var(--sp-3);
   padding: 0 var(--sp-4); height: var(--control-h);
   border: none; background: transparent; border-radius: var(--r-md);
-  cursor: pointer; font-family: var(--font); font-size: var(--fs-small); font-weight: 400;
+  cursor: default; font-family: var(--font); font-size: var(--fs-small); font-weight: 400;
   color: var(--text-2); white-space: nowrap; max-width: 160px;
   overflow: hidden; text-overflow: ellipsis;
   transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
@@ -1945,8 +1945,7 @@ browser-action-list::part(badge) {
 .bookmark-bar-more:hover { color: var(--text); }
 
 .bookmark-bar-folder { gap: var(--sp-3); }
-.bookmark-folder-icon { flex-shrink: 0; display: flex; align-items: center; opacity: 0.6; }
-.bookmark-bar-item:hover .bookmark-folder-icon { opacity: 0.9; }
+.bookmark-folder-icon { flex-shrink: 0; display: flex; align-items: center; }
 
 .bookmark-bar-rename-input {
   background: var(--page); border: 1px solid var(--accent); border-radius: var(--r-sm);
@@ -1973,46 +1972,6 @@ browser-action-list::part(badge) {
   outline: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); outline-offset: -1px;
 }
 
-/* shared dropdown panel (overflow + subfolder). Sits in the chrome stack
-   (pomodoro 1000 < this < modals 1300 < iso-hint 1400 < ctx menus 1500) — at
-   9999 it covered right-click menus, which must stay topmost. */
-.bookmark-overflow-dropdown {
-  position: fixed; z-index: 1200;
-  background: var(--surface); border: 1px solid var(--border-2);
-  min-width: 200px; max-width: 300px; padding: 5px;
-  border-radius: var(--r-md);
-  box-shadow: var(--shadow-pop);
-  overflow: hidden;
-}
-.bookmark-overflow-item {
-  display: flex; align-items: center; gap: 8px;
-  width: 100%; padding: 7px 10px;
-  border: none; border-radius: 7px; background: transparent; cursor: pointer;
-  font-family: var(--font); font-size: 12px;
-  color: var(--text-2); text-align: left;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease); position: relative;
-}
-.bookmark-overflow-item:hover,
-.bookmark-overflow-item.has-submenu-open { background: var(--active-bg); color: var(--text); }
-.bookmark-overflow-item.drop-before::before {
-  content: ''; position: absolute; top: 0; left: 8px; right: 8px;
-  height: 2px; background: var(--accent); border-radius: 2px; pointer-events: none;
-}
-.bookmark-overflow-item.drag-into { background: color-mix(in srgb, var(--accent) 15%, var(--hover)); color: var(--text); }
-.bookmark-overflow-folder-icon { flex-shrink: 0; display: flex; align-items: center; opacity: 0.6; }
-.bookmark-overflow-item:hover .bookmark-overflow-folder-icon,
-.bookmark-overflow-item.has-submenu-open .bookmark-overflow-folder-icon { opacity: 0.9; }
-.bookmark-overflow-submenu-arrow { font-size: 7px; opacity: 0.35; flex-shrink: 0; margin-left: auto; padding-left: 8px; }
-.bookmark-overflow-item:hover .bookmark-overflow-submenu-arrow,
-.bookmark-overflow-item.has-submenu-open .bookmark-overflow-submenu-arrow { opacity: 0.6; }
-.bookmark-overflow-sep { height: 1px; background: var(--border); margin: 4px 0; }
-.bookmark-folder-panel-header {
-  padding: 6px 12px 4px; font-size: var(--fs-small); font-weight: 600;
-  color: var(--text-2);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.bookmark-overflow-empty { padding: var(--sp-4) var(--sp-5); font-size: var(--fs-small); color: var(--text-2); }
 
 /* ── Content Area (behind the floating page card) ── */
 /* The page view floats over this. With no tab open (or a space emptied) the
@@ -2054,7 +2013,7 @@ html[data-tabbar="side"][data-compact="on"] #content-area { margin-left: var(--s
   height: var(--control-h); padding: 0 12px 0 9px; margin-right: var(--sp-3);
   border-radius: var(--r-md);
   background: var(--surface); border: 1px solid var(--border);
-  cursor: pointer; flex-shrink: 0;
+  cursor: default; flex-shrink: 0;
   transition: border-color var(--dur-2) var(--ease); user-select: none;
 }
 .pomodoro-pill.hidden { display: none; }
@@ -2074,7 +2033,7 @@ html[data-tabbar="side"][data-compact="on"] #content-area { margin-left: var(--s
 .pill-phase-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex-shrink: 0; transition: background var(--dur-3) var(--ease); }
 .pill-phase-dot.break { background: var(--accent-2); }
 .pill-time {
-  font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
+  font-size: var(--fs-micro); font-weight: 600; font-variant-numeric: tabular-nums;
   letter-spacing: 0.03em; color: var(--text); white-space: nowrap; font-family: var(--mono);
 }
 
@@ -2092,10 +2051,10 @@ html[data-tabbar="side"][data-compact="on"] #content-area { margin-left: var(--s
   align-items: center; gap: 20px; position: relative;
   box-shadow: var(--shadow-pop);
 }
-.pomodoro-phase { font-size: var(--fs-micro); font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase; color: var(--text-2); }
+.pomodoro-phase { font-size: var(--fs-micro); font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: var(--text-2); }
 .pomodoro-phase.break { color: var(--accent-2); }
 .pomodoro-time {
-  font-size: 64px; font-weight: 300; letter-spacing: -2px;
+  font-size: calc(var(--fs-display) * 1.6); font-weight: 300; letter-spacing: -2px;
   color: var(--text); line-height: 1; font-variant-numeric: tabular-nums; font-family: var(--mono);
 }
 /* The timer's controls are the shared buttons — .pom-btn only widens them,
@@ -2110,8 +2069,11 @@ html[data-tabbar="side"][data-compact="on"] #content-area { margin-left: var(--s
 /* ── Private tab / window ────────────────── */
 html[data-private-window="true"] .tab-button .tab-private-icon { display: none !important; }
 .tab-button[data-private="true"] .tab-private-icon {
-  color: var(--accent); display: flex; align-items: center; flex-shrink: 0; margin-right: 2px;
+  color: var(--accent); display: flex; align-items: center; flex-shrink: 0;
 }
+/* It stands in the icon column, so the row's title lines up with its
+   neighbours'; once the page has an icon of its own it sits beside that. */
+html:not([data-private-window="true"]) .tab-button[data-private="true"]:not(.has-favicon)::before { display: none; }
 .tab-button[data-private="true"].active { background: var(--active-bg); color: var(--accent); }
 .tab-button[data-private="true"] .tab-title { color: inherit; }
 
@@ -2143,12 +2105,12 @@ body:hover ::-webkit-scrollbar-thumb {
 
 @layer components {
 /* Pinned Essential icon (emoji) sits where the favicon would. */
-.ess-fallback.ess-icon { background: transparent; font-size: 17px; }
+.ess-fallback.ess-icon { background: transparent; font-size: var(--icon); }
 }
 
 @layer components {
 /* User-set tab icon sits where the favicon would, at emoji size. */
-.tab-favicon.custom-icon { display: flex; align-items: center; justify-content: center; font-size: 14px; background: transparent; }
+.tab-favicon.custom-icon { display: flex; align-items: center; justify-content: center; font-size: var(--fs-body); background: transparent; }
 }
 
 @layer components {
@@ -2287,7 +2249,7 @@ html[data-tabbar="side"] .tab-button.multi-selected { box-shadow: inset 0 0 0 1.
 /* A collapsed folder's chip shows when one of its hidden tabs plays sound or
    records (syncFolderSound in renderer.js). Expanded, the tabs show it. */
 .folder-sound { display: flex; align-items: center; flex-shrink: 0; color: var(--text-2); }
-.folder-sound svg { width: 14px; height: 14px; }
+.folder-sound svg { width: var(--icon-sm); height: var(--icon-sm); }
 .folder-sound.rec { color: var(--danger); }
 .folder-header:not(.collapsed) .folder-sound { display: none; }
 
@@ -2314,7 +2276,7 @@ html[data-tabbar="side"] .tab-button.multi-selected { box-shadow: inset 0 0 0 1.
 .dev-chip {
   display: flex; align-items: center; gap: 4px; flex-shrink: 0;
   height: 22px; padding: 0 7px; border: none; border-radius: var(--r-sm);
-  background: var(--hover); color: var(--text-2); cursor: pointer;
+  background: var(--hover); color: var(--text-2); cursor: default;
   font: inherit; font-size: var(--fs-micro); font-weight: 600;
   transition: color var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
 }

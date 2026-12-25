@@ -8,7 +8,10 @@
   <link rel="stylesheet" href="../styles/ui.css">
   <script src="../lib/i18n.js"></script>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    /* Only what the page itself uses: a universal padding reset is unlayered,
+       so it beat the shared .btn and left the buttons with no sides. */
+    * { box-sizing: border-box; }
+    html, body, h1, p { margin: 0; padding: 0; }
     html, body {
       height: 100%; font-family: var(--font);
       background: var(--page); color: var(--text);
@@ -27,10 +30,10 @@
       padding: 0 40px; text-align: center;
     }
     .glyph { color: var(--text-3); margin-bottom: 18px; }
-    .title { font-size: clamp(20px, 2.6vw, 26px); font-weight: 700; letter-spacing: -0.02em; }
-    .detail { font-size: 14px; color: var(--text-2); margin-top: 10px; max-width: 460px; line-height: 1.5; }
+    .title { font-family: var(--font-display, var(--font)); font-size: var(--fs-title); font-weight: 650; letter-spacing: var(--tracking-display); }
+    .detail { font-size: var(--fs-body); color: var(--text-2); margin-top: 10px; max-width: 460px; line-height: 1.5; }
     .url { font-family: var(--mono); font-size: var(--fs-body); color: var(--text-3); margin-top: 10px; max-width: 560px; word-break: break-all; user-select: text; }
-    .reason { font-family: var(--mono); font-size: 11px; color: var(--text-3); margin-top: 8px; letter-spacing: 0.04em; }
+    .reason { font-family: var(--mono); font-size: var(--fs-micro); color: var(--text-3); margin-top: 8px; letter-spacing: 0.04em; }
     .actions { display: flex; gap: 10px; margin-top: 26px; }
     /* Buttons are shared — see SHARED CONTROLS in renderer/styles/ui.css. */
   </style>
@@ -39,7 +42,7 @@
   <div class="scene" aria-hidden="true"></div>
   <main class="stage">
     <div class="glyph" aria-hidden="true">
-      <svg width="44" height="44" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M149.66,138.34a8,8,0,0,0-11.32,0L120,156.69,99.31,136l18.35-18.34a8,8,0,0,0-11.32-11.32L88,124.69,69.66,106.34a8,8,0,0,0-11.32,11.32L64.69,124,41.37,147.31a32,32,0,0,0,0,45.26l5.38,5.37-28.41,28.4a8,8,0,0,0,11.32,11.32l28.4-28.41,5.37,5.38a32,32,0,0,0,45.26,0L132,191.31l6.34,6.35a8,8,0,0,0,11.32-11.32L131.31,168l18.35-18.34A8,8,0,0,0,149.66,138.34Zm-52.29,65a16,16,0,0,1-22.62,0L52.69,181.25a16,16,0,0,1,0-22.62L76,135.31,120.69,180Zm140.29-185a8,8,0,0,0-11.32,0l-28.4,28.41-5.37-5.38a32.05,32.05,0,0,0-45.26,0L124,64.69l-6.34-6.35a8,8,0,0,0-11.32,11.32l80,80a8,8,0,0,0,11.32-11.32L191.31,132l23.32-23.31a32,32,0,0,0,0-45.26l-5.38-5.37,28.41-28.4A8,8,0,0,0,237.66,18.34Zm-34.35,79L180,120.69,135.31,76l23.32-23.31a16,16,0,0,1,22.62,0l22.06,22A16,16,0,0,1,203.31,97.37Z"/></svg>
+      <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M7.41 7.14L16.59 7.14Q17.94 7.14 17.94 8.49L17.94 9.84A5.94 5.94 0 0 1 6.06 9.84L6.06 8.49Q6.06 7.14 7.41 7.14Z"/><path d="M7.06 7.14L16.94 7.14Q17.94 7.14 17.94 8.14L17.94 9.84A5.94 5.94 0 0 1 6.06 9.84L6.06 8.14Q6.06 7.14 7.06 7.14ZM9.3 7.14L9.3 2.82M14.7 7.14L14.7 2.82M12 15.78L12 21.18"/></svg>
     </div>
     <h1 class="title" id="title" data-i18n="crash.title">This page stopped responding</h1>
     <p class="detail" id="detail" data-i18n="crash.detail">Its process ended unexpectedly. Reloading usually brings it back — the rest of your tabs are untouched.</p>

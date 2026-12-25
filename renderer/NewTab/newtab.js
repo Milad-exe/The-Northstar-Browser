@@ -438,8 +438,8 @@
         b.className = 'ntp-tile ntp-tile-add';
         const plus = document.createElement('span');
         plus.className = 'ntp-fav ntp-fav-add';
-        // Phosphor plus, not a "+" character (ui-polish rule 5).
-        plus.innerHTML = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg>';
+        // Iconaut plus, not a "+" character (ui-polish rule 5).
+        plus.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.9L12 20.1M3.9 12L20.1 12"/></svg>';
         const label = document.createElement('span');
         label.className = 'ntp-tile-label';
         label.textContent = T('ntp.addShortcut', 'Add shortcut');

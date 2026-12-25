@@ -13,7 +13,7 @@ const popupDismiss = require('../features/popup-dismiss');
 const { broadcastBookmarksChanged, closeBookmarkPrompt } = require('./utils');
 const { sanitizeUrl } = require('../features/url-security');
 // Bookmark-prompt popup dimensions
-const { panelBounds, PANEL_RADIUS, W_MD } = require('../features/overlay-bounds');
+const { panelBounds, withShadow, W_MD } = require('../features/overlay-bounds');
 const PROMPT_W = W_MD;
 const PROMPT_H = 260;
 function register(ipcMain, { wm, webContents }) {
@@ -149,15 +149,15 @@ function register(ipcMain, { wm, webContents }) {
                 // Its page loads on every open, below.
                 wd.bookmarkPrompt = createOverlayView(wd.window, {
                     preload: 'bookmark-prompt-preload.js',
-                    radius: PANEL_RADIUS,
+                    shadow: true,
                     logTag: 'bookmarks',
                 });
                 popupDismiss.arm(wd); // watch for a press outside it
             }
-            wd.bookmarkPrompt.setBounds(panelBounds(wd.window, {
+            wd.bookmarkPrompt.setBounds(withShadow(panelBounds(wd.window, {
                 anchor: { right: Math.floor(bounds.right), bottom: Math.floor(bounds.bottom) },
                 width: PROMPT_W, height: PROMPT_H,
-            }));
+            })));
             const view = wd.bookmarkPrompt;
             view.webContents.loadFile(resolveAppFile('renderer/BookmarkPrompt/index.html'));
             await new Promise(res => {

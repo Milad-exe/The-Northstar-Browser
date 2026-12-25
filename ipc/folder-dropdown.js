@@ -5,10 +5,13 @@
  * user clicks a folder in the bookmark bar. Because HTML5 drag events don't
  * cross WebContentsView boundaries, dragging an item out of the dropdown uses
  * a cursor-polling loop to forward position events to the bar renderer.
+ *
+ * The bar's overflow list ("» N") opens here too, as a folder whose id is
+ * BAR_ROOT and whose children are the entries that did not fit.
  */
 const log = require('../features/log');
 const overlayMenu = require('../features/overlay-menu');
-const { panelBounds, PANEL_RADIUS, W_SM } = require('../features/overlay-bounds');
+const { panelBounds, withShadow, cardRect, W_SM } = require('../features/overlay-bounds');
 const { Menu } = require('electron');
 const { closeFolderDropdown, destroyOverlayView, broadcastBookmarksChanged } = require('./utils');
 const { sanitizeUrl } = require('../features/url-security');
@@ -20,6 +23,9 @@ const EXTERN_DRAG_POLL_MS = 30;
 // Backstop: a drag whose end never reaches us (the page died, the drop landed
 // outside every surface) stops polling and frees the dropdown after this long.
 const EXTERN_DRAG_MAX_MS = 20000;
+// Not a real folder: its rows sit at the top level of the bookmark tree.
+// Mirrored in renderer/lib/bookmark-bar.js and renderer/FolderDropdown/dropdown.js.
+const BAR_ROOT = '__root__';
 function register(ipcMain, { wm, screen, webContents }) {
     // ── Open / close ──────────────────────────────────────────────────────────
     ipcMain.handle('folder-dropdown-open', async (_e, anchorRect, folderData) => {
@@ -38,12 +44,13 @@ function register(ipcMain, { wm, screen, webContents }) {
             const view = createOverlayView(wd.window, {
                 preload: 'folder-dropdown-preload.js',
                 page: 'renderer/FolderDropdown/index.html',
-                radius: PANEL_RADIUS,
+                shadow: true,
                 logTag: 'folder-dropdown',
             });
             wd.folderDropdown = view;
             popupDismiss.arm(wd); // watch for a press outside it
             wd.folderDropdownId = folderData.id;
+            wd.folderDropdownAnchor = anchorRect || null; // its button (ipc/menu.js content-view-click)
             view.setBounds(initialBounds(anchorRect, folderData, wd.window));
             await new Promise(res => {
                 view.webContents.once('did-finish-load', res);
@@ -99,13 +106,13 @@ function register(ipcMain, { wm, screen, webContents }) {
         if (!wd?.folderDropdown)
             return;
         try {
-            const b = wd.folderDropdown.getBounds();
+            const b = cardRect(wd.folderDropdown.getBounds());
             const winW = wd.window.getContentBounds().width;
             b.width = width;
             b.height = Math.min(height, 500);
             if (b.x + b.width > winW)
                 b.x = Math.max(0, winW - b.width);
-            wd.folderDropdown.setBounds(b);
+            wd.folderDropdown.setBounds(withShadow(b));
         }
         catch (e) { log.debug('folder-dropdown', 'folder-dropdown-update-bounds', e); }
     });
@@ -203,7 +210,10 @@ function register(ipcMain, { wm, screen, webContents }) {
 }
 // ── showFolderDropdownContextMenu ─────────────────────────────────────────────
 function showFolderDropdownContextMenu(wd, item, wm, webContents) {
-    const { type, id, url, title, parentFolderId } = item || {};
+    const { type, id, url, title } = item || {};
+    if (id === BAR_ROOT)
+        return; // the gaps of the overflow list; the bar has its own menu
+    const parentFolderId = item?.parentFolderId === BAR_ROOT ? null : item?.parentFolderId;
     const broadcast = () => broadcastBookmarksChanged(webContents);
     const closeAndFocus = () => { const was = focusReturn.idOf(wd.folderDropdown); closeFolderDropdown(wd); focusReturn.handBack(wd, was); };
     // Refresh the open dropdown panel for a specific folder without closing it.
@@ -258,8 +268,10 @@ function showFolderDropdownContextMenu(wd, item, wm, webContents) {
                     await wm.bookmarksFor(wd.profileId || "1").removeById(id);
                     if (parentFolderId)
                         await refreshPanel(parentFolderId);
-                    else
+                    else {
                         broadcast();
+                        closeAndFocus();
+                    }
                 } },
             ...addHereItems,
         ];
@@ -336,7 +348,7 @@ function initialBounds(anchorRect, folderData, win) {
     // (updateBounds). Rows are --row-h and separators are 1px inside --sp-2
     // margins, so an estimate built from 28px rows clipped the last item.
     const h = Math.min(itemCount * 32 + sepCount * 9 + 8, 480);
-    return panelBounds(win, { anchor: anchorRect, align: 'left', width: W_SM, height: h });
+    return withShadow(panelBounds(win, { anchor: anchorRect, align: 'left', width: W_SM, height: h }));
 }
 /** Recursively find a folder node by id inside the bookmark tree. */
 function findFolderDeep(items, targetId) {

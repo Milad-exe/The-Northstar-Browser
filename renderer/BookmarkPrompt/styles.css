@@ -5,8 +5,9 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 
+html { --panel-inset: var(--sp-2); } /* on top of the shadow gutter (html.casts-shadow) */
 body {
-  margin: 0; padding: var(--sp-2);
+  margin: 0;
   font-family: var(--font); background: transparent;
   font-size: var(--fs-body); color: var(--text);
   -webkit-font-smoothing: antialiased;

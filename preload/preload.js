@@ -232,6 +232,19 @@ if (!(INTERNAL && /\/Browser\/index\.html$/.test(location.pathname))) {
         catch (e) { }
     });
 }
+// The page has drawn something: main gives the view its white ground now, not
+// before, so a tab still loading is never a white card (features/tabs/page-ground.js).
+if (!INTERNAL && window.top === window) {
+    try {
+        const seen = new PerformanceObserver(() => {
+            seen.disconnect();
+            try { ipcRenderer.send('page:painted'); }
+            catch (e) { }
+        });
+        seen.observe({ type: 'paint', buffered: true });
+    }
+    catch (e) { }
+}
 // Hang watchdog (features/tabs/listeners.js): answering proves the page's
 // main thread is free. A page stuck in a loop can't, so the browser offers
 // to stop it.
@@ -706,7 +719,7 @@ document.addEventListener('mousedown', (e) => {
     if (e.button !== 0)
         return;
     try {
-        ipcRenderer.send('content-view-click');
+        ipcRenderer.send('content-view-click', e.clientX, e.clientY);
     }
     catch { }
 }, true);

@@ -39,22 +39,28 @@
        from one that reads as a grey rectangle. It is a highlight, not a
        shadow: nothing here pretends to float higher than it does.
 
-       NO --shadow-pop. Every panel is its own WebContentsView, and a view
-       CLIPS at its bounds: a 30px-blur shadow needs ~34px of clearance to the
-       sides and ~46px below before it reaches zero (measured), so a card drawn
-       anywhere near the view's edge ends in a hard band rather than a shadow.
-       Growing the views enough to contain it would wrap every panel in a
-       30-40px transparent halo that swallows clicks — so the panels carry
-       their edge the way the rest of the chrome does, on the ring and the
-       highlight. The ONE exception is the omnibox dropdown, which is anchored
-       to the address field and paints its own contained shadow
-       (renderer/Suggestions/styles.css). */
+       The drop shadow comes with html.casts-shadow, below: a panel is its own
+       view and CLIPS at its bounds, so only a view given the room may draw it.
+       Never --shadow-pop here (34px sideways, 46px below: too much margin). */
     box-shadow:
       var(--surface-hi, inset 0 0.5px 0 color-mix(in srgb, #fff 8%, transparent)),
       var(--ring-2);
     overflow: hidden;
     font-family: var(--font);
     -webkit-font-smoothing: antialiased;
+  }
+  /* A panel whose view leaves room for its card's shadow (overlay-view `shadow`,
+     placed by withShadow). The padding IS that room: SHADOW_GUTTER in
+     features/overlay-bounds.js. --panel-inset is a page's own inset on top. */
+  html.casts-shadow { height: 100%; }
+  html.casts-shadow > body {
+    height: 100%; box-sizing: border-box;
+    padding: calc(8px + var(--panel-inset, 0px)) calc(20px + var(--panel-inset, 0px)) calc(26px + var(--panel-inset, 0px));
+  }
+  html.casts-shadow .surface-card {
+    box-shadow:
+      var(--surface-hi, inset 0 0.5px 0 color-mix(in srgb, #fff 8%, transparent)),
+      var(--ring-2), var(--shadow-panel);
   }
   /* Enter motion (P1-6), driven by renderer/lib/surface-anim.js — as the
      native build: a short opacity fade-in as the panel shows (--dur-panel), no
@@ -80,7 +86,7 @@
     background: transparent; color: var(--text);
     font-family: var(--font); font-size: var(--fs-body); font-weight: 400;
     letter-spacing: var(--tracking);
-    text-align: left; cursor: pointer;
+    text-align: left; cursor: default;
     transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
   }
   /* Inside a menu (the app menu) a row is a menu row: denser. */
@@ -96,7 +102,7 @@
   .surface-row .row-icon-fallback {
     display: flex; align-items: center; justify-content: center;
     background: color-mix(in srgb, var(--text) 8%, transparent);
-    color: var(--text-3); font-size: 10px; font-weight: 700; line-height: 1;
+    color: var(--text-3); font-size: var(--fs-badge); font-weight: 600; line-height: 1;
   }
   .surface-row .row-title {
     flex: 1; min-width: 0;
@@ -155,11 +161,11 @@
     background: transparent; color: var(--text-2);
     font-family: var(--font); font-size: var(--fs-body); font-weight: 400;
     letter-spacing: var(--tracking);
-    text-align: left; cursor: pointer;
+    text-align: left; cursor: default;
     transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
   }
   .surface-foot:hover { background: var(--hover); color: var(--text); }
-  .surface-foot svg { width: var(--icon); height: var(--icon); flex-shrink: 0; opacity: 0.8; }
+  .surface-foot svg { width: var(--icon); height: var(--icon); flex-shrink: 0; }
 
   /* ── Controls ───────────────────────────────────────────────────────────── */
   /* Icon buttons are 30px whatever the glyph inside them is: a 13px ✕ with a
@@ -168,7 +174,7 @@
     display: flex; align-items: center; justify-content: center; flex-shrink: 0;
     width: var(--control-h); height: var(--control-h); padding: 0;
     border: none; border-radius: var(--r-md);
-    background: transparent; color: var(--text-3); cursor: pointer;
+    background: transparent; color: var(--text-3); cursor: default;
     transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
   }
   .surface-icon-btn:hover { background: var(--hover); color: var(--text); }
@@ -230,16 +236,10 @@
   }
 }
 
-/* ── Icon line/fill pairing ────────────────────────────────────────────────
-   Phosphor ships the line weight and the fill weight as two DIFFERENT
-   drawings, not one path with a fill applied — so a control with an on-state
-   carries both paths and the state decides which shows. Pure CSS, so toggling
-   is a class change with no DOM swap. Controls with no on-state ship the line
-   path alone. */
-.i-fill { display: none; }
-.on > svg > .i-fill,
-.active > svg > .i-fill,
-[aria-pressed="true"] > svg > .i-fill { display: inline; }
-.on > svg > .i-line,
-.active > svg > .i-line,
-[aria-pressed="true"] > svg > .i-line { display: none; }
+/* ── Icon on-state ─────────────────────────────────────────────────────────
+   An icon is a line over a soft tint of itself (.i-tint, ui.css). While its
+   control is on, the tint deepens. Pure CSS, so toggling is a class change
+   with no DOM swap. */
+.on > svg > .i-tint,
+.active > svg > .i-tint,
+[aria-pressed="true"] > svg > .i-tint { fill-opacity: var(--icon-tint-on); }

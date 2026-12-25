@@ -29,6 +29,9 @@ const PRELOAD_DIR = path.join(__dirname, '../preload');
  *                                      'renderer/Menu/index.html'; omit to load it yourself
  * @param {object} [opts.loadOptions]   passed to loadFile (e.g. { hash })
  * @param {number} [opts.radius]        view corner radius; omit for a square view
+ * @param {boolean} [opts.shadow]       the page draws its card's shadow inside the
+ *                                      view (html.casts-shadow): place it with
+ *                                      overlay-bounds withShadow(); never rounded
  * @param {boolean} [opts.hidden]       start invisible (shown once placed)
  * @param {Electron.Rectangle} [opts.bounds]  set before the view is added
  * @param {object} [opts.webPreferences]      extra preferences (sandbox, transparent, …)
@@ -36,7 +39,7 @@ const PRELOAD_DIR = path.join(__dirname, '../preload');
  * @returns {Electron.WebContentsView}
  */
 function createOverlayView(win, {
-    preload, page, loadOptions, radius, hidden = false, bounds, webPreferences, logTag = 'overlay-view',
+    preload, page, loadOptions, radius, shadow = false, hidden = false, bounds, webPreferences, logTag = 'overlay-view',
 }) {
     const view = new WebContentsView({
         webPreferences: {
@@ -47,7 +50,8 @@ function createOverlayView(win, {
         },
     });
     view.setBackgroundColor(TRANSPARENT);
-    if (radius != null) {
+    view.castsShadow = shadow;
+    if (radius != null && !shadow) {
         try { view.setBorderRadius(radius); }
         catch (e) { log.debug(logTag, 'setBorderRadius', e); }
     }

@@ -16,6 +16,7 @@
  * (Tabs.wakeTab delegates here).
  */
 const log = require('../log');
+const pageGround = require('./page-ground');
 
 const SCAN_INTERVAL_MS = 60_000;
 const DEFAULT_MINUTES = 30;
@@ -193,6 +194,7 @@ class TabSleeper {
         tab.slept = false;
         // Arm the did-finish-load scroll restore (no-op if nothing was saved).
         tab._restoreScroll = 'wake';
+        pageGround.reset(tab); // its renderer is gone: no white card while it reloads
         try { tab.webContents.reload(); }
         catch (e) { log.debug('tab-sleep', 'wake', e); }
     }

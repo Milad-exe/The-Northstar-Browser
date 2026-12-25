@@ -17,7 +17,7 @@ html, body {
 .hang-detail { font-size: var(--fs-small); color: var(--text-2); line-height: 1.4; }
 .hang-actions { display: flex; justify-content: flex-end; gap: var(--sp-5); margin-top: var(--sp-3); }
 .hang-btn {
-  padding: 6px 14px; border-radius: var(--r-md); border: none; cursor: pointer;
+  padding: 6px 14px; border-radius: var(--r-md); border: none; cursor: default;
   font-family: var(--font); font-size: var(--fs-body); font-weight: 500;
   background: var(--hover); color: var(--text);
   transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
