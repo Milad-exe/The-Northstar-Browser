@@ -2,7 +2,7 @@
 /**
  * Search and history data: the address bar's ranking (features/suggest.js via
  * ipc/omnibox.js), the History page's search (ipc/history.js), the new-tab
- * page's tiles and recent list, and how a visit is recorded
+ * page's tiles, and how a visit is recorded
  * (features/history.js).
  *
  * The golden tests run each path over one fixed, seeded 2,000-entry history
@@ -149,26 +149,6 @@ module.exports = ({ test, assert, root, path, fs }) => {
     }
     const TRUSTED = { sender: { getURL: () => pathToFileURL(path.join(root, 'renderer/Browser/index.html')).href } };
 
-    // The new-tab page's "recent" list selection (renderer/NewTab/newtab.js
-    // loadRecent, as it was): the reference the moved code must agree with.
-    function recentReference(history) {
-        const seen = new Set();
-        const perSite = new Map();
-        const out = [];
-        for (const h of history) {
-            if (!h?.url || !/^https?:/i.test(h.url) || seen.has(h.url)) continue;
-            if (util.isLowValueMatch(h.url, 2)) continue;
-            let site = '';
-            try { site = new URL(h.url).hostname.replace(/^www\./, ''); } catch { continue; }
-            if ((perSite.get(site) || 0) >= 2) continue;
-            perSite.set(site, (perSite.get(site) || 0) + 1);
-            seen.add(h.url);
-            out.push({ url: h.url, title: h.title });
-            if (out.length >= 8) break;
-        }
-        return out;
-    }
-
     // ── Outputs ──────────────────────────────────────────────────────────────
     async function omniboxRank(wm) {
         const ipc = handlersOf(omnibox, wm);
@@ -202,7 +182,6 @@ module.exports = ({ test, assert, root, path, fs }) => {
         rankScores: 'ead5902464f74581',
         omniboxSites: '123fc11b89c6339e',
         mostVisited: 'd288149416b548cf',
-        recent: 'b9522556f79c7d64',
         historySearch: '9fa51f97395fe04d',
         addToHistory: 'd35c31d849842f57',
     };
@@ -229,9 +208,6 @@ module.exports = ({ test, assert, root, path, fs }) => {
     serial('search golden: new-tab most visited', () => atTime(NOW, async () => {
         const h = makeHistory();
         check('mostVisited', [util.mostVisited(h, 16), util.mostVisited(h, 8, new Set(['https://github.com/', 'https://www.youtube.com/']))]);
-    }));
-    serial('search golden: new-tab recent pages', () => atTime(NOW, async () => {
-        check('recent', recentReference(makeHistory()));
     }));
     serial('search golden: history-search ordering', () => atTime(NOW, async () => {
         // A null row makes the whole search come back empty, so it is left out here.

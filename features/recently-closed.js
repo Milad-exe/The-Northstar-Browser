@@ -43,10 +43,8 @@ function recordWindow(tabs) {
     if (!tabs || tabs.isPrivateWindow)
         return;
     try {
-        // CREATION order, not the drawn one: reopening creates the tabs again in
-        // this order, and the layout then draws them exactly as they were (the
-        // sidebar draws a new tab at the top, so a drawn order would come back
-        // reversed).
+        // Strip order, not the drawn one: reopening creates the tabs again in
+        // this order, and the layout then draws them exactly as they were.
         const order = (Array.isArray(tabs.tabOrder) && tabs.tabOrder.length)
             ? tabs.tabOrder.filter(i => tabs.tabMap.has(i)) : [...tabs.tabMap.keys()];
         const list = [];

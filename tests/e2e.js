@@ -237,6 +237,74 @@ async function omniboxNavigate(page, text) {
         return r.n1 === r.n0 - 1;
     });
 
+    // ── Tabs on top ─────────────────────────────────────────────
+    section('Tabs on top');
+    {
+        const chrome = await getChromePage(app);
+        // Set, not assumed: this profile outlives a run (the default is pinned in persistence.test.js).
+        await app.evaluate(() => global.__northstarTest.wm.setTabBarSide('top'));
+        await sleep(800);
+        await check('the page sits exactly on its card', async () => {
+            const side = await chrome.evaluate(() => document.documentElement.dataset.tabbar);
+            const page = await app.evaluate(() => global.__northstarTest.wm.getPrimaryWindow().tabs.getTabBounds());
+            const card = await chrome.evaluate(() => {
+                const r = document.getElementById('content-area').getBoundingClientRect();
+                return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
+            });
+            const same = ['x', 'y', 'width', 'height'].every(k => page[k] === card[k]);
+            if (side !== 'top' || !same) throw new Error(`${side}: page ${JSON.stringify(page)} vs card ${JSON.stringify(card)}`);
+            return `at ${page.x},${page.y}`;
+        });
+        await check('the app menu opens below the toolbar, not over it', async () => {
+            // On a tab of its own: a site's permission prompt takes focus, which closes the menu.
+            const own = await app.evaluate(() => global.__northstarTest.wm.getPrimaryWindow().tabs.createTab(undefined, true, false));
+            await sleep(800);
+            const bar = await chrome.evaluate(() => Math.round(document.getElementById('utility-bar').getBoundingClientRect().bottom));
+            await chrome.click('#menu-btn');
+            await sleep(700);
+            const top = await app.evaluate(() => global.__northstarTest.wm.getPrimaryWindow().menu?.getBounds().y ?? -1);
+            await chrome.click('#menu-btn');
+            await app.evaluate((_el, i) => global.__northstarTest.wm.getPrimaryWindow().tabs.removeTab(i), own);
+            await sleep(400);
+            if (top < bar) throw new Error(`menu at ${top}, toolbar ends at ${bar}`);
+            return `menu ${top}, toolbar ends ${bar}`;
+        });
+    }
+    // Everything from here to Essentials is about the sidebar.
+    await app.evaluate(() => global.__northstarTest.wm.setTabBarSide('side'));
+    await sleep(800);
+
+    section('Sidebar order');
+    {
+        const chrome = await getChromePage(app);
+        const drawn = () => chrome.evaluate(() => [...document.querySelectorAll('.tab-button')]
+            .filter(b => b.offsetParent !== null).map(b => +b.dataset.index));
+        await check('a new tab goes to the bottom, and both layouts share one order', async () => {
+            const made = await app.evaluate(() => {
+                const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+                const a = t.createTab(undefined, true, false), b = t.createTab(undefined, false, false);
+                return { a, b, child: t.createTab(a, false, false) };
+            });
+            await sleep(700);
+            const side = await drawn();
+            const want = [made.a, made.child, made.b];
+            if (side.slice(-3).join() !== want.join()) throw new Error(`drew ${side}, wanted it to end ${want}`);
+            await app.evaluate(() => global.__northstarTest.wm.setTabBarSide('top'));
+            await sleep(500);
+            const top = await drawn();
+            await app.evaluate(() => global.__northstarTest.wm.setTabBarSide('side'));
+            await sleep(500);
+            const again = await drawn();
+            await app.evaluate((_e, ids) => {
+                const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+                for (const i of ids) t.removeTab(i);
+            }, want);
+            await sleep(500);
+            if (top.join() !== side.join() || again.join() !== side.join()) throw new Error(JSON.stringify({ side, top, again }));
+            return `${side.length} tabs`;
+        });
+    }
+
     // ── Sidebar context menus ─────────────────────────────────────────────────
     // Every menu ITEM worked; what was broken was reaching them — right-clicking
     // the rail's background opened nothing, which is where "New folder" lives.
@@ -270,11 +338,10 @@ async function omniboxNavigate(page, text) {
             // U1-2: the tab menu's close row is "Close" (its hint, Ctrl+W, sits in the trailing column).
             return rows.includes('Close') ? `${rows.length} items` : false;
         });
-        // The space-name header is hidden (the space is shown as an icon); the
-        // foot avatar is how the space menu is reached in the sidebar.
-        await check('the space header is hidden; the foot avatar opens the space menu', async () => {
+        // The toolbar's pill names the space, so the rail has no header for it.
+        await check('the space header is hidden; the toolbar pill opens the space menu', async () => {
             const hidden = await chrome.evaluate(() => getComputedStyle(document.getElementById('space-header')).display === 'none');
-            const avatar = await ctxRows('.sb-ws');
+            const avatar = await ctxRows('#profile-btn');
             return hidden && avatar.length > 3 ? `${avatar.length} items` : false;
         });
         // The space menu is shared by the pill and the foot avatar; its actions
@@ -354,8 +421,9 @@ async function omniboxNavigate(page, text) {
             wide.css === wide.card && wide.css > narrow.css
                 ? `both ${wide.css}` : `chrome ${wide.css}, page ${wide.card}`);
         await chrome.evaluate(() => {
-            document.documentElement.style.setProperty('--sidebar-w', '256px');
-            window.tabsUI.commitSidebarWidth(256);
+            const w = Northstar.util.clampSidebarWidth(256, window.innerWidth);
+            document.documentElement.style.setProperty('--sidebar-w', w + 'px');
+            window.tabsUI.commitSidebarWidth(w);
         });
         await sleep(400);
     }
@@ -382,9 +450,21 @@ async function omniboxNavigate(page, text) {
                 nativeLeft: card.x, agree: css.l === card.x,
             };
         };
+        await check('the toolbar is the top of the card, and New tab the foot of the rail', async () => {
+            const page = await app.evaluate(() => global.__northstarTest.wm.getPrimaryWindow().tabs.getTabBounds());
+            const css = await chrome.evaluate(() => {
+                const box = (id) => document.getElementById(id).getBoundingClientRect();
+                const bar = box('utility-bar'), row = box('new-tab-btn'), list = box('tabs-container');
+                return { x: Math.round(bar.x), right: Math.round(bar.right), under: row.top >= list.bottom, gap: Math.round(innerHeight - row.bottom) };
+            });
+            if (css.x !== page.x || css.right !== page.x + page.width || !css.under || css.gap > 8)
+                throw new Error(JSON.stringify({ css, page }));
+            return `toolbar ${css.x}–${css.right}`;
+        });
         await check('expanded: the chrome card sits exactly where the page does', async () => {
             const g = await gutters();
-            return g.agree ? `both at ${g.nativeLeft}` : `chrome ${g.cssLeft} vs page ${g.nativeLeft}`;
+            if (!g.agree) throw new Error(`chrome ${g.cssLeft} vs page ${g.nativeLeft}`);
+            return `both at ${g.nativeLeft}`;
         });
         // Through the bridge, not the button: in compact mode the toolbar
         // collapses, so the button that got us here is no longer clickable.
@@ -392,9 +472,9 @@ async function omniboxNavigate(page, text) {
         await sleep(1000);
         await check('compact: the card has the same gutter on both sides', async () => {
             const g = await gutters();
-            return (g.cssLeft === g.cssRight && g.agree)
-                ? `left ${g.cssLeft}, right ${g.cssRight}`
-                : `left ${g.cssLeft}, right ${g.cssRight}, page at ${g.nativeLeft}`;
+            const said = `left ${g.cssLeft}, right ${g.cssRight}, page at ${g.nativeLeft}`;
+            if (g.cssLeft !== g.cssRight || !g.agree) throw new Error(said);
+            return said;
         });
         await chrome.evaluate(() => window.tabsUI.toggleCompact());
         await sleep(800);
@@ -485,6 +565,38 @@ async function omniboxNavigate(page, text) {
             home.activeUrl.includes('example.com/deep/page') && home.tabs === opened.tabs
                 ? home.activeUrl : `url ${home.activeUrl}, tabs ${home.tabs}`);
 
+        await check('its tile stays marked, and keeps its tab, when the grid is redrawn', async () => {
+            await chrome.evaluate((u) => window.essentials.rename(u, null, 'Renamed'), KEY);
+            await sleep(700);
+            const tile = await chrome.evaluate(() => {
+                const t = document.querySelector('.essential-tile');
+                return { tip: t.dataset.tip, active: t.classList.contains('is-active'), tab: t.dataset.tabIndex };
+            });
+            if (tile.tip !== 'Renamed' || !tile.active || !tile.tab) throw new Error(JSON.stringify(tile));
+        });
+        await check('a tile shows its card beside the rail, a toolbar button its name below it', async () => {
+            const card = async (sel) => {
+                await chrome.hover(sel);
+                await sleep(1500);
+                const r = await app.evaluate(() => {
+                    const w = global.__northstarTest.wm.getPrimaryWindow();
+                    return { open: !!w.hoverCardOpen, ...w.hoverCard?.getBounds() };
+                });
+                // With the bookmark bar out, the name fits in the chrome itself.
+                const own = await chrome.evaluate(() => {
+                    const l = document.querySelector('.hover-label.shown');
+                    return l && { open: true, x: l.offsetLeft, y: l.offsetTop };
+                });
+                await chrome.mouse.move(400, 300);
+                await sleep(500);
+                return own || r;
+            };
+            const tile = await card('.essential-tile'), label = await card('#reload-btn');
+            const rail = await chrome.evaluate(() => document.getElementById('tab-bar').getBoundingClientRect().right);
+            const bar = await chrome.evaluate(() => document.getElementById('reload-btn').getBoundingClientRect().bottom);
+            if (!tile.open || tile.x < rail || !label.open || label.y < bar) throw new Error(JSON.stringify({ tile, label, rail, bar }));
+        });
+
         await chrome.evaluate((u) => window.essentials.setHome(u, null, 'https://example.com/'), KEY);
         await sleep(700);
         await check('the page it goes back to is editable', async () => {
@@ -498,9 +610,110 @@ async function omniboxNavigate(page, text) {
         });
         await sleep(900);
         await check('closing its tab unbinds it', async () => (await st()).bound.length === 0);
+        await check('the empty slot beside a lone tile adds the tab you are in, never a private one', async () => {
+            const click = async (priv) => {
+                await app.evaluate((el, priv) => {
+                    const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+                    t.loadUrl(t.createTab(undefined, true, priv), 'https://example.org/');
+                }, priv);
+                await sleep(2500);
+                await chrome.click('.ess-slot');
+                await sleep(900);
+                const urls = await chrome.evaluate(async () => (await window.essentials.list()).map(e => e.url));
+                const slots = await chrome.evaluate(() => document.querySelectorAll('.ess-slot').length);
+                await app.evaluate(() => { const t = global.__northstarTest.wm.getPrimaryWindow().tabs; t.removeTab(t.activeTabIndex); });
+                await sleep(400);
+                return { urls, slots };
+            };
+            const priv = await click(true), own = await click(false);
+            for (const u of own.urls) if (u !== KEY) await chrome.evaluate((x) => window.essentials.remove(x, null), u);
+            await sleep(400);
+            if (priv.urls.length !== 1 || own.urls.length !== 2 || !/example\.org/.test(own.urls[1]) || own.slots) throw new Error(JSON.stringify({ priv, own }));
+        });
         await chrome.evaluate((u) => window.essentials.remove(u, null), KEY);
         await sleep(500);
+
+        // ── Home screen toggles ───────────────────────────────────────────────
+        section('Home screen');
+        await check('the Tabs toggle makes the field search open tabs, and nothing else', async () => {
+            const [idx, home] = await app.evaluate(() => {
+                const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+                return [t.createLazyTab('https://toggle.example/', 'Toggle target', false), t.openNewTabPage(false)];
+            });
+            let page = null;
+            for (let i = 0; i < 40 && !page; i++) {
+                await sleep(250);
+                page = app.windows().filter(w => /NewTab\/index\.html(#(?!.*(tabs|private)).*)?$/.test(w.url())).pop();
+            }
+            if (!page) throw new Error('no home page: ' + app.windows().map(w => w.url()).join(' '));
+            await page.waitForSelector('[data-mode="tabs"]');
+            await sleep(500);
+            const state = () => page.evaluate(() => ({
+                on: document.querySelector('[data-mode="tabs"]').getAttribute('aria-pressed'),
+                rows: [...document.querySelectorAll('.ntp-sug-title')].map(e => e.textContent),
+                none: !!document.querySelector('.ntp-sug-none'),
+            }));
+            await page.click('[data-mode="tabs"]');
+            await sleep(400);
+            await page.keyboard.type('toggle tar');
+            await sleep(400);
+            const found = await state();
+            await page.fill('#q', 'example.com');
+            await page.keyboard.type('zz');
+            await sleep(300);
+            await page.keyboard.press('Enter'); // no match: not an address to visit
+            await sleep(500);
+            const missed = await state();
+            await page.fill('#q', 'toggle');
+            await sleep(300);
+            await page.keyboard.press('Enter');
+            await sleep(700);
+            const active = await app.evaluate((_el, ids) => {
+                const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+                const a = t.activeTabIndex;
+                ids.forEach(i => t.removeTab(i));
+                return a;
+            }, [idx, home]);
+            await sleep(400);
+            if (found.rows.join() !== 'Toggle target' || found.on !== 'true' || !missed.none || active !== idx)
+                throw new Error(JSON.stringify({ found, missed, active, idx }));
+        });
+
+        // ── Tidy ──────────────────────────────────────────────────────────────────
+        section('Tidy');
+        await check('the sidebar heading closes duplicates and undo puts them back in place', async () => {
+            const urls = ['https://tidy.example/a', 'https://other.example/', 'https://tidy.example/a'];
+            const drawn = () => chrome.evaluate(() => [...document.querySelectorAll('#tabs-container .tab-button:not(.ws-hidden):not(.is-essential) .tab-title')].map(e => e.textContent).filter(t => t.startsWith('tidy ')));
+            await app.evaluate((_el, us) => {
+                const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+                us.forEach((u, n) => t.createLazyTab(u, 'tidy ' + n, false));
+            }, urls);
+            await sleep(500);
+            const shown = await chrome.evaluate(() => document.getElementById('tidy-btn').offsetWidth > 0);
+            await chrome.click('#tidy-btn');
+            await sleep(700);
+            const menu = app.windows().find(w => /CtxMenu\/index\.html/.test(w.url()));
+            await menu.getByText(/duplicate/).first().click({ timeout: 4000 });
+            await sleep(600);
+            const after = await drawn();
+            await chrome.click('#notice-primary', { timeout: 4000 });
+            await sleep(600);
+            const undone = await drawn();
+            const main = await app.evaluate((_el, us) => {
+                const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+                const mine = t.tabOrder.filter(i => us.includes(t.tabUrls.get(i)));
+                const got = mine.map(i => t.tabUrls.get(i));
+                mine.forEach(i => t.removeTab(i));
+                return got;
+            }, urls);
+            await sleep(400);
+            if (!shown || after.length !== 2 || undone.join() !== 'tidy 0,tidy 1,tidy 2' || main.join() !== urls.join())
+                throw new Error(JSON.stringify({ shown, after, undone, main }));
+        });
     }
+
+    await app.evaluate(() => global.__northstarTest.wm.setTabBarSide('top'));
+    await sleep(600);
 
     // ── Page context menu ─────────────────────────────────────────────────────
     // Built in main from the click's params, so it can be built and INVOKED

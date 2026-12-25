@@ -682,6 +682,7 @@ module.exports = {
                 (count) => { if (!this.mainWindow?.isDestroyed()) this.mainWindow.webContents.send('tab-dev-errors', { index: tabIndex, count }); });
         }
         catch (e) { log.debug('tabs', 'dev console watch', e); }
+        this.pageTint.attach(tabIndex, tab);
         tab.webContents.on('did-start-loading', () => {
             clearTimeout(tab._loadingCapTimer);
             this.sendLoadingState(tabIndex, true, 'waiting');

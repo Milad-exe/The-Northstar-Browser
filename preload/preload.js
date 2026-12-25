@@ -295,6 +295,7 @@ exposeInternal("tab", {
     // End a Ctrl+Shift+A tab search: jump to `index` (null = back where it began)
     // and close the search page.
     searchDone: (index) => ipcRenderer.invoke('tabs:search-done', index),
+    openSearch: () => ipcRenderer.invoke('tabs:search-open'),
     // The command bar in tab search: the commands it offers, and running one.
     listCommands: () => ipcRenderer.invoke('tabs:list-commands'),
     runCommand: (id) => ipcRenderer.invoke('tabs:run-command', id),
@@ -350,12 +351,19 @@ exposeInternal("tab", {
     onTabSwitched: (callback) => ipcRenderer.on('tab-switched', callback),
     onUrlUpdated: (callback) => ipcRenderer.on('url-updated', callback),
     onNavigationUpdated: (callback) => ipcRenderer.on('navigation-updated', callback),
+    onTabTint: (callback) => ipcRenderer.on('tab-tint', (_e, d) => callback(d || {})), // features/tabs/page-tint.js
     onTabLoading: (callback) => ipcRenderer.on('tab-loading', callback),
     onTabSlept: (callback) => ipcRenderer.on('tab-slept', callback),   // P1-8
     onTabCrashed: (callback) => ipcRenderer.on('tab-crashed', callback), // P1-8
     onMediaIndicator: (callback) => ipcRenderer.on('tab-media-indicator', callback)
 });
 // Essentials — pinned favourites at the top of the tab sidebar.
+// Tidy: duplicates, idle tabs and sites to group (features/tabs/tidy.js).
+exposeInternal('tidy', {
+    summary: () => ipcRenderer.invoke('tidy:summary'),
+    run: (kind) => ipcRenderer.invoke('tidy:run', kind),
+    undo: () => ipcRenderer.invoke('tidy:undo'), // → the strip order to draw
+});
 exposeInternal('essentials', {
     list: () => ipcRenderer.invoke('essentials:list'),
     add: (url, title, profile) => ipcRenderer.invoke('essentials:add', url, title, profile),
@@ -584,7 +592,6 @@ exposeInternal("browserHistory", {
     get: () => ipcRenderer.invoke('history-get'),
     // The new-tab page's most-visited sites and recent pages (exclude: array of urls).
     topSites: (n, exclude) => ipcRenderer.invoke('history-top-sites', n, exclude),
-    recent: (n) => ipcRenderer.invoke('history-recent', n),
     search: (query, limit) => ipcRenderer.invoke('history-search', query, limit),
     // The address bar's ranked local rows (open tabs, bookmarks, history).
     rank: (query, tabs, limit) => ipcRenderer.invoke('omnibox-rank', query, tabs, limit),

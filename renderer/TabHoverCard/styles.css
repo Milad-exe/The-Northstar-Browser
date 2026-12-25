@@ -9,9 +9,13 @@ html, body {
 }
 #card {
   display: inline-flex; flex-direction: column; gap: var(--sp-1);
-  box-sizing: border-box; min-width: 200px; max-width: 300px;
+  /* Its own width, not what is left of the view's last size. */
+  box-sizing: border-box; width: max-content; min-width: 200px; max-width: 300px;
   margin: 0; padding: var(--sp-4) var(--sp-5);
 }
+/* A button's name, drawn here when the page is where it has to go. */
+#card.is-label { min-width: 0; padding: var(--sp-2) var(--sp-4); border-radius: var(--r-sm); }
+#card.is-label .hc-title { display: block; white-space: nowrap; text-overflow: ellipsis; font-size: var(--fs-small); font-weight: 500; }
 .hc-title {
   font-size: var(--fs-body); font-weight: 600; color: var(--text); line-height: 1.35;
   /* Two lines, then an ellipsis — the strip already shows the first few words. */

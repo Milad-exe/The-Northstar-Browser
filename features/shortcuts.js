@@ -863,9 +863,8 @@ class Shortcuts {
         // switching the whole window's context to a space you are not in. Cycling
         // must stay within the active space, exactly like the sidebar shows.
         const inWs = this.tabManager.tabsInWorkspace(this.tabManager.profileId);
-        // ...and in the order the sidebar DRAWS them. The sidebar puts a new tab
-        // at the top of the loose tabs while tabOrder appends it, so following
-        // tabOrder sent Ctrl+1 to the bottom-most tab. The renderer reports its
+        // ...and in the order they are DRAWN: pinned tabs and folders are
+        // grouped first, which tabOrder doesn't know. The renderer reports its
         // drawn order (ipc 'tabs:visual-order'); any tab it hasn't reported yet
         // falls in after, in tabOrder.
         const visual = this.tabManager.visualOrder;

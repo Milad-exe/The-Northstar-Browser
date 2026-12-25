@@ -1,55 +1,81 @@
 /* New-tab page (P2 pivot). A quiet, themed page: a centered field, then the
-   space's quick links and recent pages. Uses the shared tokens so it follows
+   space's quick links. Uses the shared tokens so it follows
    the active theme like the other internal pages. */
 .ntp {
   display: flex; min-height: 100vh; margin: 0;
   justify-content: center;
-  /* A pool of light over the mark and the field, falling off into the page —
-     the same top light the shell carries (FINISH in themes.css), stronger here
-     because this page is the room you arrive in. Neutral, never the accent:
-     the accent stays for selection, the primary action and focus. Only the
-     image is set, so .page (and macOS vibrancy) still own the ground colour. */
-  background-image: radial-gradient(ellipse 62% 46% at 50% 0%,
-    var(--light-pool, rgba(255,255,255,0.05)), transparent 72%);
-  background-repeat: no-repeat;
 }
-.ntp-tabsearch, .ntp-minimal { background-image: none; }
 /* `hidden` must always win. Any rule here that sets `display` (the sections are
    flex) outranks the UA's [hidden] { display: none }, so a section switched off
    in Customise stayed on screen and the tiles only shifted. One rule for the
    whole page rather than one per class. */
 .ntp [hidden] { display: none !important; }
 .ntp-wrap {
-  width: 100%; max-width: 680px;
-  padding: 20vh var(--sp-6, 24px) var(--sp-7, 48px);
+  width: 100%; max-width: 700px;
+  padding: 24vh var(--sp-6, 24px) var(--sp-7, 48px);
   display: flex; flex-direction: column; gap: var(--sp-7, 48px);
 }
-/* Buttons do not inherit the page's font by default — the tiles and recent
-   rows were rendering in the UA's Arial while the field used the UI face. */
+/* Buttons do not inherit the page's font by default — the tiles
+   were rendering in the UA's Arial while the field used the UI face. */
 .ntp button, .ntp input { font-family: inherit; }
-/* No mark above the field: the page is the field, the shortcuts and the
-   recent pages. The app's sticker mark lives on the app icon and in Settings ›
-   About; on this page it was the one decorative thing on screen. */
+/* The mark, one tone off the page: a quiet place-holder over the field. */
+.ntp-mark {
+  width: 50px; height: 50px; margin: 0 auto calc(28px - var(--sp-7));
+  background: color-mix(in srgb, var(--text) 13%, var(--page));
+  -webkit-mask: url('../assets/compass-mask.svg') center / contain no-repeat;
+          mask: url('../assets/compass-mask.svg') center / contain no-repeat;
+}
+.ntp-tabsearch :is(.ntp-mark, .ntp-omni-row) { display: none; }
 
 /* The field — the hero of the page, echoing the omnibox but larger. */
 .ntp-omni {
-  display: flex; align-items: center; gap: var(--sp-5, 12px);
-  /* A pill, like the toolbar's address field, one tone off the page. Focus is
-     a solid accent edge — no glow: a glowing ring read as an alert. */
-  height: 48px; padding: 0 var(--sp-6, 20px);
-  background: color-mix(in srgb, var(--text) 6%, var(--page)); border-radius: var(--r-pill);
-  /* Flat: a tone off the page and a hairline, nothing lit or raised. */
-  box-shadow: var(--ring);
+  /* A raised box, a clear step above the page: the field, and under it what
+     else you can do from here. */
+  display: flex; flex-direction: column; cursor: text;
+  background: color-mix(in srgb, var(--text) 12%, var(--page)); border-radius: var(--r-xl, 18px);
+  box-shadow: var(--ring), 0 12px 32px rgba(0, 0, 0, 0.12);
   transition: box-shadow var(--dur-2) var(--ease), background var(--dur-2) var(--ease);
 }
-.ntp-omni:hover:not(:focus-within) { background-color: color-mix(in srgb, var(--text) 9%, var(--page)); }
-.ntp-omni:focus-within { background-color: var(--page); box-shadow: var(--ring); }
+/* On a light page the box is lifted by its shadow, not by a grey fill. */
+html[data-theme="halo-light"] .ntp-omni, html[data-theme="halo-light"] .ntp-omni:hover:not(:focus-within) { background: var(--surface); }
+.ntp-omni:hover:not(:focus-within) { background-color: color-mix(in srgb, var(--text) 14%, var(--page)); }
 /* The field takes focus when the page opens, so a focus ring would be how the
    page looks at rest. The caret shows focus until there is text; then the
    edge takes the accent. */
 .ntp-omni:focus-within:has(#q:not(:placeholder-shown)) {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent);
 }
+.ntp-omni-field { display: flex; align-items: center; gap: var(--sp-4); height: 68px; padding: 0 var(--sp-6); }
+.ntp-tabsearch .ntp-omni-field { height: 60px; }
+.ntp-omni-row { display: flex; align-items: center; justify-content: space-between; padding: 0 var(--sp-5) var(--sp-5); margin-top: calc(var(--sp-1) * -1); }
+.ntp-omni-row svg { width: var(--icon-sm); height: var(--icon-sm); }
+.ntp-omni-pill {
+  display: inline-flex; align-items: center; gap: var(--sp-3); height: 32px; padding: 0 var(--sp-5);
+  border: none; border-radius: var(--r-pill); background: transparent; cursor: default;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text); font-size: var(--fs-small); font-weight: 500;
+  transition: background var(--dur-1) var(--ease);
+}
+.ntp-modes { display: flex; gap: var(--sp-3); min-width: 0; }
+.ntp-omni-pill:hover { background: var(--hover); }
+/* On: the field searches only this. */
+.ntp-omni-pill[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.ntp-omni-pill[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+@media (max-width: 540px) {
+  .ntp-omni-pill { width: 32px; padding: 0; justify-content: center; }
+  .ntp-omni-pill span { display: none; }
+}
+.ntp-omni-go {
+  display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0;
+  border: none; border-radius: var(--r-pill); cursor: default;
+  background: var(--text); color: var(--page);
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.ntp-omni:has(#q:placeholder-shown) .ntp-omni-go { background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--text-2); }
+.ntp-omni-pill:focus-visible, .ntp-omni-go:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .ntp-omni-icon { width: var(--icon); height: var(--icon); color: var(--text-3); flex-shrink: 0; }
 
 /* Suggestions — floated over the page so the tiles below hold still while
@@ -72,6 +98,7 @@
   border-radius: var(--r-md); cursor: pointer; min-width: 0;
   font-size: var(--fs-body); letter-spacing: var(--tracking); color: var(--text-2);
 }
+.ntp-sug-none { display: flex; align-items: center; min-height: var(--list-row-h); padding: 0 var(--sp-4); font-size: var(--fs-body); color: var(--text-2); }
 .ntp-sug:hover { background: var(--hover); }
 .ntp-sug.active { background: var(--active-bg); }
 /* The same 18px icon column the address-bar dropdown uses (ui-polish U1-4). */
@@ -104,33 +131,18 @@
   letter-spacing: var(--tracking-label, 0.01em);
 }
 
-/* Quick-link tiles. */
-/* Shortcut tiles: a round icon bubble and a label, no card until hovered —
-   the shape a browser's home page uses, centred under the field. */
-.ntp-tiles {
-  display: flex; flex-wrap: wrap; justify-content: center;
-  gap: var(--sp-3, 6px);
-}
-.ntp-tiles > * { width: 112px; }
+/* Shortcuts: a row of small pills under the box, favicon and name. */
+.ntp-tiles { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-4); }
 .ntp-tile {
-  display: flex; flex-direction: column; align-items: center; gap: var(--sp-4, 8px);
-  padding: var(--sp-5, 14px) var(--sp-3, 6px) var(--sp-4, 10px);
-  border: none; border-radius: var(--r-md, 12px); cursor: pointer;
-  background: transparent; color: var(--text);
-  transition: background var(--dur-1) var(--ease), transform var(--dur-1) var(--ease);
+  display: flex; align-items: center; gap: var(--sp-3);
+  height: 32px; max-width: 170px; padding: 0 var(--sp-5) 0 var(--sp-4);
+  border: none; border-radius: var(--r-pill); cursor: pointer;
+  background: color-mix(in srgb, var(--text) 5%, var(--page)); color: var(--text);
+  transition: background var(--dur-1) var(--ease);
 }
-/* The bubble is a flat disc, one tone off the page. On hover it darkens a
-   step and the tile behind it takes a faint wash. */
-.ntp-tile > .ntp-fav, .ntp-tile > .ntp-fav-img {
-  width: 48px; height: 48px; border-radius: var(--r-pill);
-  background: color-mix(in srgb, var(--text) 8%, var(--page));
-  transition: background-color var(--dur-1) var(--ease);
-}
-.ntp-tile > .ntp-fav-img { padding: 12px; box-sizing: border-box; object-fit: contain; }
-.ntp-tile:hover { background: color-mix(in srgb, var(--hover) 60%, transparent); }
-.ntp-tile:hover > .ntp-fav, .ntp-tile:hover > .ntp-fav-img {
-  background-color: color-mix(in srgb, var(--text) 11%, var(--page));
-}
+.ntp-tile > .ntp-fav, .ntp-tile > .ntp-fav-img { width: var(--icon-sm); height: var(--icon-sm); border-radius: var(--r-xs); background: transparent; }
+.ntp-tile > .ntp-fav-globe::after { inset: 0; }
+.ntp-tile:hover { background: color-mix(in srgb, var(--text) 9%, var(--page)); }
 .ntp-tile:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
 .ntp-fav, .ntp-fav-img {
   width: 32px; height: 32px; border-radius: var(--r-md); flex-shrink: 0;
@@ -146,40 +158,16 @@
   -webkit-mask: url('../assets/globe-mask.svg') center / contain no-repeat;
           mask: url('../assets/globe-mask.svg') center / contain no-repeat;
 }
-.ntp-recent-row .ntp-fav-globe, .ntp-sug .ntp-fav-globe { background: transparent; }
-.ntp-recent-row .ntp-fav-globe::after, .ntp-sug .ntp-fav-globe::after { inset: 0; }
+.ntp-sug .ntp-fav-globe { background: transparent; }
+.ntp-sug .ntp-fav-globe::after { inset: 0; }
 .ntp-tile-label {
-  max-width: 100%; font-size: var(--fs-small); color: var(--text);
+  min-width: 0; font-size: var(--fs-small); font-weight: 500; color: var(--text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-
-/* Recent rows. */
-.ntp-recent { display: flex; flex-direction: column; }
-.ntp-recent-row {
-  display: flex; align-items: baseline; gap: var(--sp-5, 12px);
-  width: 100%; min-height: var(--list-row-h); padding: 0 var(--sp-5, 12px);
-  border: none; border-radius: var(--r-md, 10px); cursor: default;
-  background: transparent; color: var(--text); text-align: left;
-  transition: background var(--dur-1) var(--ease);
-}
-.ntp-recent-row:hover { background: var(--hover); }
-.ntp-recent-row:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
-.ntp-recent-title {
-  font-size: var(--fs-body, 14px); color: var(--text);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; max-width: 55%;
-}
-.ntp-recent-url {
-  font-size: var(--fs-micro, 12px); color: var(--text-3);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.ntp-recent-row { align-items: center; }
-.ntp-recent-row .ntp-fav { width: var(--icon); height: var(--icon); border-radius: var(--r-xs); font-size: var(--fs-micro); }
 
 @media (prefers-reduced-motion: reduce) {
   .ntp-suggest { animation: none; }
-  .ntp-omni, .ntp-tile, .ntp-recent-row { transition: none; }
-  .ntp-tile:active,
-  .ntp-tile:hover > .ntp-fav, .ntp-tile:hover > .ntp-fav-img { transform: none; }
+  .ntp-omni, .ntp-tile { transition: none; }
 }
 
 /* Tab search (Ctrl+Shift+A): the field and its tab list are the whole page;
@@ -191,14 +179,15 @@
 .ntp-tile-wrap { position: relative; display: flex; }
 .ntp-tile-wrap .ntp-tile { flex: 1; min-width: 0; }
 .ntp-tile-act {
-  position: absolute; top: 4px; width: 22px; height: 22px;
+  /* At the pill's corner, clear of its name. */
+  position: absolute; top: -8px; width: 20px; height: 20px; box-shadow: var(--ring);
   display: flex; align-items: center; justify-content: center;
   border: none; border-radius: var(--r-pill); cursor: default;
   background: var(--surface-2); color: var(--text-2); font-size: var(--fs-small); line-height: 1;
   opacity: 0; transition: opacity var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
 }
-.ntp-tile-act.is-remove { right: 4px; }
-.ntp-tile-act.is-edit { right: 30px; }
+.ntp-tile-act.is-remove { right: -4px; }
+.ntp-tile-act.is-edit { right: 18px; }
 .ntp-tile-wrap:hover .ntp-tile-act,
 .ntp-tile-wrap:focus-within .ntp-tile-act { opacity: 1; }
 .ntp-tile-act:hover { background: var(--hover); color: var(--text); }
@@ -206,7 +195,7 @@
 .ntp-tile-add { background: transparent; }
 .ntp-tile-add:hover { background: var(--hover); }
 .ntp-fav-add { color: var(--text-2); }
-.ntp-fav-add svg { width: var(--icon); height: var(--icon); }
+.ntp-fav-add svg { width: var(--icon-sm); height: var(--icon-sm); }
 
 /* Minimal: the field alone, a little lower on the page. */
 .ntp-minimal .ntp-wrap { padding-top: 28vh; }

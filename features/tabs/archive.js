@@ -48,8 +48,15 @@ class TabArchiver {
         return HOURS.includes(h) ? h : 0;
     }
 
-    /** May tab `i` be archived now? (Pure checks on Tabs state; fails safe.) */
+    /** May tab `i` be archived now? Closable, and unused since `cutoff`. */
     eligible(i, cutoff, now = Date.now()) {
+        const at = this.tabs.tabLastActive.get(i);
+        return at != null && at <= cutoff && this.closable(i, now); // unknown counts as just used
+    }
+
+    /** Can tab `i` close without losing anything? (Pure checks on Tabs state;
+     *  fails safe. Tidy asks this too: features/tabs/tidy.js.) */
+    closable(i, now = Date.now()) {
         const t = this.tabs;
         const tab = t.tabMap.get(i);
         if (!tab || i === t.activeTabIndex)
@@ -67,8 +74,6 @@ class TabArchiver {
             return false;
         if (require('../dev-mode').isDevUrl(url))
             return false; // a local dev server's tab is work in progress
-        if (!t.tabLastActive.has(i) || t.tabLastActive.get(i) > cutoff)
-            return false; // unknown counts as just used
         if (tab.dirty || tab.inPiP || (tab.capturing && tab.capturing.size))
             return false;
         if ((tab.lastAudibleAt || 0) > now - 60 * 60_000 || tab.hasPlayingMedia)

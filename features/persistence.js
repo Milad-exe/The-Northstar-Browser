@@ -75,8 +75,8 @@ const DEFAULTS = {
     extPinned: {},
     // One-time hint shown the first time a tab runs in an isolated session
     isolationHintSeen: false,
-    // Tab strip placement: 'side' (left sidebar, default) or 'top'
-    tabBarSide: 'side',
+    // Tab strip placement: 'top' (default) or 'side' (left sidebar)
+    tabBarSide: 'top',
     // Width of the left tab sidebar (px), drag-resizable.
     sidebarWidth: 256, // Tabs.SIDEBAR_W
     // History retention: age window in days (0 = only the entry cap applies)
@@ -98,7 +98,7 @@ const DEFAULTS = {
     // The new-tab page (renderer/NewTab): which sections show (both off = the
     // minimal, field-only page), the user's own shortcut tiles
     // [{ url, title }], and the urls of tiles they removed with ×.
-    newTabPage: { shortcuts: true, recent: true, tiles: [], hidden: [] },
+    newTabPage: { shortcuts: true, tiles: [], hidden: [] },
     // Check for, download and install updates in the background (features/updates.js).
     autoUpdate: true,
     // One-shot: the relaunch into an update keeps every tab (set by

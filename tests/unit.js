@@ -759,6 +759,31 @@ test('a panel anchored to the address field hangs from it, not from the corner',
     assert.strictEqual(b.y, CARD_TOP);
 });
 
+test('with tabs on top, toolbar panels open below the strip AND the toolbar', () => {
+    const { setTabsOnTop, TABSTRIP_H } = require(path.join(root, 'features/overlay-bounds'));
+    const a = toolbarAnchor(1304);
+    setTabsOnTop(true);
+    try {
+        const b = panelBounds(fakeWin(), { anchor: { ...a, top: a.top + TABSTRIP_H, bottom: a.bottom + TABSTRIP_H }, width: 320, height: 177 });
+        assert.strictEqual(b.y, CARD_TOP + TABSTRIP_H);
+        assert.strictEqual(b.x + b.width, 1440 - SHELL_PAD, 'still the shared toolbar corner');
+    }
+    finally { setTabsOnTop(false); }
+});
+
+test('the tab strip is one height in the CSS, the page geometry and the panels', () => {
+    const { TABSTRIP_H } = require(path.join(root, 'features/overlay-bounds'));
+    const tabsSrc = fs.readFileSync(path.join(root, 'features/tabs.js'), 'utf8');
+    const num = (re, s) => Number(re.exec(s)?.[1]);
+    assert.strictEqual(num(/static TAB_BAR_H = (\d+)/, tabsSrc), TABSTRIP_H);
+    for (const f of ['themes.css', 'ui.css']) {
+        const css = fs.readFileSync(path.join(root, 'renderer/styles', f), 'utf8');
+        assert.strictEqual(num(/--tabstrip-h:\s*(\d+)px/, css), TABSTRIP_H, f);
+        assert.strictEqual(num(/--frame-pad:\s*(\d+)px/, css), num(/static FRAME_PAD = (\d+)/, tabsSrc), f);
+        assert.strictEqual(num(/--frame-radius:\s*(\d+)px/, css), num(/static FRAME_RADIUS = (\d+)/, tabsSrc), f);
+    }
+});
+
 test('a panel taller than the window stops at the bottom gutter', () => {
     const b = panelBounds(fakeWin(), { anchor: toolbarAnchor(1304), width: 320, height: 1200 });
     assert.strictEqual(b.y + b.height, 900 - SHELL_PAD);
@@ -969,6 +994,14 @@ test('permission chip names what was decided', () => {
     assert.strictEqual(chipText('location', true), 'Location allowed');
     assert.strictEqual(chipText('notifications', false), 'Notifications blocked');
     assert.strictEqual(chipText('nonsense', true), 'Permission allowed');
+});
+
+test('brandColor finds an icon\u2019s hue and leaves grey icons alone', () => {
+    const icon = (...runs) => runs.flatMap(([n, ...rgba]) => Array(n).fill(rgba).flat());
+    assert.strictEqual(chromeUtil.brandColor(icon([200, 255, 102, 0, 255], [56, 255, 255, 255, 255])), 'rgb(255, 102, 0)');
+    assert.strictEqual(chromeUtil.brandColor(icon([100, 20, 20, 20, 255], [156, 240, 240, 240, 255])), null, 'black and white');
+    assert.strictEqual(chromeUtil.brandColor(icon([250, 255, 0, 0, 0], [6, 10, 10, 10, 255])), null, 'transparent pixels do not count');
+    assert.strictEqual(chromeUtil.brandColor([]), null);
 });
 
 // ── Hover label placement (ui-polish U1-7) ───────────────────────────────────
@@ -1970,10 +2003,9 @@ test('tab cycling never leaves the current space', () => {
 });
 
 // ── Ctrl+1–9 / Ctrl+Tab follow the order the sidebar DRAWS ──────────────────
-// The sidebar puts a new tab at the TOP of the loose tabs, while main's
-// tabOrder appends it — so Ctrl+1 landed on the bottom-most tab. The renderer
-// reports its drawn order (tabs.visualOrder); cycling must follow it, still
-// scoped to the space, with any unreported tab falling in after.
+// Pinned tabs and folders are drawn first, which main's tabOrder doesn't know.
+// The renderer reports its drawn order (tabs.visualOrder); cycling must follow
+// it, still scoped to the space, with any unreported tab falling in after.
 test('tab shortcuts follow the drawn (visual) order', () => {
     const Shortcuts = require(path.join(root, 'features/shortcuts'));
     const shown = [];

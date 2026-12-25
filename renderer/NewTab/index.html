@@ -11,22 +11,31 @@
 </head>
 <body class="page ntp">
   <main class="ntp-wrap">
+    <div class="ntp-mark" aria-hidden="true"></div>
     <div class="ntp-box">
       <form id="omni" class="ntp-omni" role="search" autocomplete="off">
+        <div class="ntp-omni-field">
         <svg class="ntp-omni-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M10.38 3.25A7.13 7.13 0 1 0 10.38 17.51A7.13 7.13 0 0 0 10.38 3.25Z"/><path d="M10.38 3.25A7.13 7.13 0 1 0 10.38 17.51A7.13 7.13 0 0 0 10.38 3.25ZM15.56 15.56L21.18 21.18"/></svg>
         <input id="q" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggest"
                aria-label="Search or enter address" placeholder="Search or enter address"
                data-i18n-placeholder="ntp.placeholder" data-i18n-label="ntp.placeholder" autofocus spellcheck="false" />
+        </div>
+        <div class="ntp-omni-row">
+          <!-- What the field searches: at most one on; none is the web and everything. -->
+          <div class="ntp-modes" role="group" aria-label="Search only" data-i18n-label="ntp.modes">
+            <button class="ntp-omni-pill" type="button" data-mode="tabs" aria-pressed="false" title="Tabs" data-i18n-title="ntp.modeTabs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M2.5 5.5Q2.5 3.5 4.5 3.5L19.5 3.5Q21.5 3.5 21.5 5.5L21.5 18.5Q21.5 20.5 19.5 20.5L4.5 20.5Q2.5 20.5 2.5 18.5Z"/><path d="M2.5 5.5Q2.5 3.5 4.5 3.5L19.5 3.5Q21.5 3.5 21.5 5.5L21.5 18.5Q21.5 20.5 19.5 20.5L4.5 20.5Q2.5 20.5 2.5 18.5ZM6.17 7.25L6.18 7.25M10.11 7.25L10.12 7.25M14.05 7.25L14.06 7.25"/></svg><span data-i18n="ntp.modeTabs">Tabs</span></button>
+            <button class="ntp-omni-pill" type="button" data-mode="bookmarks" aria-pressed="false" title="Bookmarks" data-i18n-title="ntp.modeBookmarks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M11.53 3.16Q12 2.05 12.47 3.16L14.31 7.51Q14.78 8.62 15.98 8.72L20.69 9.14Q21.89 9.24 20.98 10.03L17.42 13.13Q16.51 13.92 16.78 15.09L17.85 19.7Q18.12 20.87 17.09 20.25L13.03 17.81Q12 17.19 10.97 17.81L6.91 20.25Q5.88 20.87 6.15 19.7L7.22 15.09Q7.49 13.92 6.58 13.13L3.02 10.03Q2.11 9.24 3.31 9.14L8.02 8.72Q9.22 8.62 9.69 7.51Z"/><path d="M11.53 3.16Q12 2.05 12.47 3.16L14.31 7.51Q14.78 8.62 15.98 8.72L20.69 9.14Q21.89 9.24 20.98 10.03L17.42 13.13Q16.51 13.92 16.78 15.09L17.85 19.7Q18.12 20.87 17.09 20.25L13.03 17.81Q12 17.19 10.97 17.81L6.91 20.25Q5.88 20.87 6.15 19.7L7.22 15.09Q7.49 13.92 6.58 13.13L3.02 10.03Q2.11 9.24 3.31 9.14L8.02 8.72Q9.22 8.62 9.69 7.51Z"/></svg><span data-i18n="ntp.modeBookmarks">Bookmarks</span></button>
+            <button class="ntp-omni-pill" type="button" data-mode="history" aria-pressed="false" title="History" data-i18n-title="ntp.history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M2.61 12a9.67 9.67 0 1 0 19.34 0a9.67 9.67 0 1 0 -19.34 0"/><path d="M2.6 12A9.67 9.67 0 1 0 5.29 5.23M2.07 2.86L2.07 7.24Q2.07 8.24 3.07 8.24L7.44 8.24M11.74 6.63L11.74 11Q11.74 12 12.6 12.51L15.18 14.04"/></svg><span data-i18n="ntp.history">History</span></button>
+            <button class="ntp-omni-pill" type="button" data-mode="actions" aria-pressed="false" title="Actions" data-i18n-title="ntp.modeActions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.84 6.33L14.84 17.67A2.84 2.84 0 1 0 17.67 14.84L6.33 14.84A2.84 2.84 0 1 0 9.17 17.67L9.17 6.33A2.84 2.84 0 1 0 6.33 9.17L17.67 9.17A2.84 2.84 0 1 0 14.84 6.33"/></svg><span data-i18n="ntp.modeActions">Actions</span></button>
+          </div>
+          <button class="ntp-omni-go" type="submit" title="Go" aria-label="Go" data-i18n-title="ntp.go" data-i18n-label="ntp.go"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20.1L12 4.2M5.2 10.7L11.29 4.6Q12 3.9 12.71 4.6L18.8 10.7"/></svg></button>
+        </div>
       </form>
       <div id="suggest" class="ntp-suggest" role="listbox" hidden></div>
     </div>
     <p id="private-note" class="ntp-private" hidden data-i18n="ntp.privateNote">Private tab. Pages you visit here aren't saved to your history, and the tab's cookies and site data are deleted when you close it.</p>
     <section id="links" class="ntp-section" hidden>
       <div id="links-grid" class="ntp-tiles"></div>
-    </section>
-    <section id="recent" class="ntp-section" hidden>
-      <h2 class="ntp-h" data-i18n="ntp.recent">Recent</h2>
-      <div id="recent-list" class="ntp-recent"></div>
     </section>
   </main>
 
@@ -36,8 +45,6 @@
   </button>
   <div id="custom-panel" class="ntp-panel" role="dialog" aria-label="Customize" data-i18n-label="ntp.customise" hidden>
     <label class="ntp-opt"><span data-i18n="ntp.showShortcuts">Shortcuts</span><span class="toggle"><input id="opt-shortcuts" type="checkbox" role="switch"><span class="switch-track"></span></span></label>
-    <label class="ntp-opt"><span data-i18n="ntp.showRecent">Recent pages</span><span class="toggle"><input id="opt-recent" type="checkbox" role="switch"><span class="switch-track"></span></span></label>
-    <label class="ntp-opt"><span data-i18n="ntp.minimal">Minimal: only the search field</span><span class="toggle"><input id="opt-minimal" type="checkbox" role="switch"><span class="switch-track"></span></span></label>
     <button id="opt-restore" class="ntp-panel-btn" type="button" data-i18n="ntp.restoreHidden" hidden>Restore hidden shortcuts</button>
   </div>
 

@@ -1,5 +1,5 @@
 const { ipcMain } = require('electron');
-const { CARD_TOP, SHELL_PAD, W_MD } = require('./overlay-bounds');
+const { cardTop, SHELL_PAD, W_MD } = require('./overlay-bounds');
 const FIND_W = W_MD;
 const FIND_H = 64; // one row: renderer/FindDialog/styles.css .find-bar + its padding
 const log = require('./log');
@@ -110,7 +110,7 @@ class FindDialog {
         catch (e) { log.debug('find', 'bounds', e); }
         if (!area) {
             const b = this.parentWindow.getContentBounds();
-            area = { x: SHELL_PAD, y: CARD_TOP, width: b.width - 2 * SHELL_PAD, height: b.height - CARD_TOP - SHELL_PAD };
+            area = { x: SHELL_PAD, y: cardTop(), width: b.width - 2 * SHELL_PAD, height: b.height - cardTop() - SHELL_PAD };
         }
         const width = Math.min(FIND_W, Math.max(200, area.width));
         return { x: Math.round(area.x + area.width - width), y: Math.round(area.y), width, height: FIND_H };

@@ -395,16 +395,6 @@ html[data-tabbar="top"] .essential-tile .ess-fallback { background: transparent;
    "you are here" faster and with less furniture. */
 html[data-tabbar="top"] .tab-button:not(.active) { background: transparent; }
 html[data-tabbar="top"] .tab-button:not(.active):hover { background: var(--hover); }
-/* A hairline between two resting tabs, as a native strip has: without it a
-   row of flat titles read as loose labels. It is painted as a background image
-   on the tab's leading edge (the pseudo-elements carry the slept/crashed and
-   split marks), and it drops out next to the active or hovered tab, whose fill
-   already separates it. Pinned tiles and folder members have their own shape. */
-html[data-tabbar="top"] .tab-button:not(.pinned):not(.in-folder):not(.active):not(:hover)
-  + .tab-button:not(.pinned):not(.in-folder):not(.active):not(:hover) {
-  background-image: linear-gradient(var(--border-2), var(--border-2));
-  background-size: 1px 16px; background-position: left center; background-repeat: no-repeat;
-}
 html[data-tabbar="top"] .tab-favicon { flex: 0 0 var(--icon); }
 /* Titles use the whole tab. ✕ floats over the trailing edge instead of holding
    a slot, and the title fades out rather than ending in "…" — so a resting tab
@@ -899,10 +889,6 @@ html[data-tabbar="top"] .folder-collapsed { display: none !important; }
 .emoji-search:focus { border-color: var(--accent); }
 html[data-tabbar="side"] .tab-scroll-btn { display: none; }
 html[data-tabbar="side"] #tab-actions { padding: 0; grid-column: 1 / -1; }
-/* The one divider in the panel: folder block above, tab list below. */
-html[data-tabbar="side"] #tab-actions.after-folders {
-  margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--border-2);
-}
 /* "+ New Tab" labelled row, not a bare plus. The glyph occupies the same
    icon column a favicon would, so the label starts on the tab titles' left
    edge — the row is built from real spans, not ::before/::after content, so
@@ -929,8 +915,6 @@ html[data-tabbar="side"] #tab-drag-spacer { width: auto; min-width: 0; height: a
 /* The sidebar has no status/clock strip — the foot carries downloads, spaces
    and add. Kept for top-strip mode, hidden here. */
 html[data-tabbar="side"] #tab-bar.merge-target::after { inset: 6px 4px; }
-/* The profile avatar lives in the sidebar foot here — drop the toolbar copy. */
-html[data-tabbar="side"] #profile-btn { display: none; }
 
 /* Essentials grid: favourite sites as icon tiles (sidebar mode only). */
 .essentials { display: none; }
@@ -1144,12 +1128,12 @@ html[data-tabbar="side"] .sidebar-foot {
    name in the toolbar's own type, flat like the buttons beside it — the hover
    is the only fill. Bare grey text beside a loose emoji read as a stray label. */
 #profile-btn .profile-name { display: none; }
-html[data-tabbar="top"] #profile-btn {
+html[data-tabbar] #profile-btn {
   width: auto; max-width: 168px; height: 28px; gap: var(--sp-3);
   padding: 0 var(--sp-4) 0 var(--sp-3);
   border-radius: var(--r-pill);
 }
-html[data-tabbar="top"] #profile-btn .profile-badge {
+html[data-tabbar] #profile-btn .profile-badge {
   width: 22px; height: 22px;
   /* The theme's own quiet fill, not the space colour: it sits among the
      toolbar's buttons and wears what they wear. */
@@ -1158,12 +1142,12 @@ html[data-tabbar="top"] #profile-btn .profile-badge {
 }
 /* With a drawn glyph the badge needs no disc behind it: an icon in a grey
    bubble read as a sticker. The letter fallback keeps its disc. */
-html[data-tabbar="top"] #profile-btn .profile-badge.has-emoji {
+html[data-tabbar] #profile-btn .profile-badge.has-emoji {
   width: var(--icon); height: var(--icon); background: transparent; color: var(--text-2);
 }
-html[data-tabbar="top"] #profile-btn:hover .profile-badge.has-emoji { color: var(--text); }
-html[data-tabbar="top"] #profile-btn .profile-badge.is-dot::before { display: none; }
-html[data-tabbar="top"] #profile-btn .profile-name {
+html[data-tabbar] #profile-btn:hover .profile-badge.has-emoji { color: var(--text); }
+html[data-tabbar] #profile-btn .profile-badge.is-dot::before { display: none; }
+html[data-tabbar] #profile-btn .profile-name {
   display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-family: var(--font); font-size: var(--fs-small); font-weight: 500; color: var(--text);
   letter-spacing: var(--tracking);
@@ -1945,7 +1929,9 @@ browser-action-list::part(badge) {
 .bookmark-bar-more:hover { color: var(--text); }
 
 .bookmark-bar-folder { gap: var(--sp-3); }
-.bookmark-folder-icon { flex-shrink: 0; display: flex; align-items: center; }
+.bookmark-folder-icon { flex-shrink: 0; display: flex; align-items: center; color: var(--text-2); }
+.bookmark-bar-chevron { width: var(--icon-xs); height: var(--icon-xs); flex-shrink: 0; margin-left: var(--sp-1); color: var(--text-3); }
+html[data-tabbar] .bookmark-bar-item { color: var(--text); }
 
 .bookmark-bar-rename-input {
   background: var(--page); border: 1px solid var(--accent); border-radius: var(--r-sm);
@@ -2293,3 +2279,280 @@ html[data-tabbar="side"] .tab-button.multi-selected { box-shadow: inset 0 0 0 1.
   color: var(--text-3);
 }
 .tab-button:hover .tab-reload-countdown { color: var(--text-2); }
+
+/* ── One card in a quiet frame (both layouts) ────────────────────────────────
+   The toolbar (and, on top, the active tab) is the top of the page: it takes its colour
+   (--tint, features/tabs/page-tint.js; the theme's page ground until a page has
+   one) and sits with it in a slim frame. Geometry is mirrored by FRAME_PAD and
+   FRAME_RADIUS in features/tabs.js. Unlayered, with [data-theme] in the
+   selectors, because Halo's component rules in ui.css are unlayered too. */
+html {
+  --tint: var(--page); --tint-ink: var(--text); --rail-ink: var(--text);
+  --frame: color-mix(in srgb, var(--text) 8%, var(--page));
+}
+/* Beside the page a dark rail sits one step off it, not two. */
+html[data-tabbar="side"][data-theme="halo"] { --frame: color-mix(in srgb, var(--text) 3%, var(--page)); }
+html[data-tabbar], html[data-tabbar] body,
+html[data-tabbar][data-vibrancy="true"], html[data-tabbar][data-vibrancy="true"] body { background: var(--frame); }
+html[data-tabbar] body::before, html[data-tabbar]::after { display: none; }
+
+/* Everything on the card reads its ink from the tint. */
+html[data-tabbar] :is(#utility-bar, #bookmark-bar, #notice-bar) {
+  --text: var(--tint-ink);
+  --text-2: color-mix(in srgb, var(--tint-ink) 78%, var(--tint));
+  --text-3: color-mix(in srgb, var(--tint-ink) 58%, var(--tint));
+  --hover: color-mix(in srgb, var(--tint-ink) 8%, transparent);
+  --active-bg: color-mix(in srgb, var(--tint-ink) 13%, transparent);
+  --border: color-mix(in srgb, var(--tint-ink) 10%, transparent);
+  --shell: var(--tint); --page: var(--tint); --surface: var(--tint);
+  width: auto; margin: 0 var(--frame-pad);
+  color: var(--text); background: var(--tint); box-shadow: inset 0 -1px 0 var(--border);
+  transition: background-color var(--dur-2) var(--ease);
+}
+html[data-tabbar] #utility-bar {
+  border-radius: var(--frame-radius) var(--frame-radius) 0 0;
+  padding: 0 var(--sp-3);
+}
+html[data-tabbar] #utility-bar:has(~ #bookmark-bar:not(.hidden)) { box-shadow: none; }
+/* The native view rounds all four corners, so the card behind it carries the
+   toolbar's colour at the top and the frame's own corner at the bottom. */
+html[data-tabbar] #content-area,
+html[data-tabbar][data-vibrancy="true"] #content-area {
+  margin: 0 var(--frame-pad) var(--frame-pad); box-shadow: none;
+  border-radius: 0 0 var(--frame-radius) var(--frame-radius);
+  background: linear-gradient(var(--tint) var(--frame-radius), var(--page) 0);
+}
+
+/* The strip */
+html[data-tabbar="top"] #tab-bar { padding: 0 var(--sp-5) 0 var(--sp-3); gap: var(--sp-2); }
+html[data-tabbar="top"][data-theme] #tabs-container { align-self: stretch; height: auto; padding: 0 var(--sp-4); gap: 0; }
+html[data-tabbar="top"][data-theme] #tabs-container > .tab-button:not(.in-folder) {
+  align-self: stretch; height: auto; border-radius: var(--frame-radius); isolation: isolate;
+}
+html[data-tabbar="top"][data-theme] .tab-button:not(.active):not(.pinned):not(.in-folder) {
+  color: var(--text-2); background-image: none;
+}
+html[data-tabbar="top"][data-theme] .tab-button:not(.active):not(.pinned):not(.in-folder):hover { background: transparent; color: var(--text); }
+.tab-shape { display: none; }
+html[data-tabbar="top"] .tab-button:not(.pinned):not(.in-folder) .tab-shape {
+  display: block; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  border-radius: var(--r-sm);
+}
+/* Hover is a plate inside the row; only the active tab touches the toolbar. */
+html[data-tabbar="top"] .tab-button:not(.active):not(.pinned):not(.in-folder):hover .tab-shape { inset: var(--sp-2) var(--sp-1); background: var(--hover); }
+html[data-tabbar="top"][data-theme] #tabs-container > .tab-button.active.active:not(.in-folder):not(.pinned) {
+  z-index: 1; background: none; box-shadow: none; color: var(--tint-ink); font-weight: 400;
+  --text: var(--tint-ink); --hover: color-mix(in srgb, var(--tint-ink) 10%, transparent);
+  --text-2: color-mix(in srgb, var(--tint-ink) 78%, var(--tint));
+}
+html[data-tabbar="top"] .tab-button.active:not(.pinned):not(.in-folder) .tab-shape {
+  --f: var(--sp-4); --c: var(--frame-radius); --t: var(--tint);
+  inset: 0 calc(var(--f) * -1); border-radius: 0;
+  background:
+    radial-gradient(circle at 0 0, transparent calc(var(--f) - 0.5px), var(--t) var(--f)) left bottom / var(--f) var(--f),
+    radial-gradient(circle at 100% 0, transparent calc(var(--f) - 0.5px), var(--t) var(--f)) right bottom / var(--f) var(--f),
+    radial-gradient(circle at 100% 100%, var(--t) calc(var(--c) - 0.5px), transparent var(--c)) left var(--f) top / var(--c) var(--c),
+    radial-gradient(circle at 0 100%, var(--t) calc(var(--c) - 0.5px), transparent var(--c)) right var(--f) top / var(--c) var(--c),
+    linear-gradient(var(--t), var(--t)) center top / calc(100% - (var(--f) + var(--c)) * 2) var(--c),
+    linear-gradient(var(--t), var(--t)) center bottom / calc(100% - var(--f) * 2) calc(100% - var(--c) + 0.5px);
+  background-repeat: no-repeat;
+  /* A fine edge, so the tab still reads when its page is as dark as the frame. */
+  filter: drop-shadow(0 0 0.5px color-mix(in srgb, var(--text) 45%, transparent));
+}
+/* Crowded: the favicon is the tab; the active one trades it for ✕ on hover. */
+html[data-tabbar="top"] .narrow-tabs .tab-button:not(.pinned):not(.in-folder) {
+  padding: 0; justify-content: center;
+}
+html[data-tabbar="top"] .narrow-tabs .tab-button:not(.pinned):not(.in-folder) .tab-title,
+html[data-tabbar="top"] .narrow-tabs .tab-button:not(.pinned):not(.in-folder):not(.active:hover) .tab-close,
+html[data-tabbar="top"] .narrow-tabs .tab-button.active:hover:not(.pinned):not(.in-folder) :is(.tab-favicon, .tab-indicator),
+html[data-tabbar="top"] .narrow-tabs .tab-button.has-indicator:not(.pinned):not(.in-folder) .tab-favicon { display: none; }
+html[data-tabbar="top"] .narrow-tabs .tab-button.active:hover:not(.pinned):not(.in-folder) .tab-close { position: static; margin: 0; }
+
+/* Pinned tabs and Essentials: icons sharing one plate. */
+html[data-tabbar="top"][data-theme] .essentials {
+  align-self: stretch; align-items: stretch; gap: 0; padding: 0; margin-bottom: 1px; overflow: hidden;
+  border-radius: var(--frame-radius); background: color-mix(in srgb, var(--text) 9%, transparent); box-shadow: none;
+}
+html[data-tabbar="top"][data-theme] .essentials:not(:empty)::after { display: none; }
+html[data-tabbar="top"][data-theme] .essential-tile { height: auto; border-radius: 0; }
+html[data-tabbar="top"][data-theme] #tabs-container > .tab-button.pinned {
+  margin-bottom: 1px; border-radius: 0; box-shadow: none;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+html[data-tabbar="top"][data-theme] #tabs-container > .tab-button.pinned:not(.tab-button.pinned + .tab-button) {
+  border-top-left-radius: var(--frame-radius); border-bottom-left-radius: var(--frame-radius);
+}
+html[data-tabbar="top"][data-theme] #tabs-container > .tab-button.pinned:not(:has(+ .tab-button.pinned)) {
+  border-top-right-radius: var(--frame-radius); border-bottom-right-radius: var(--frame-radius); margin-right: var(--sp-3);
+}
+html[data-tabbar="top"][data-theme] :is(.essential-tile:not(.is-active), #tabs-container > .tab-button.pinned:not(.active)):hover { background: color-mix(in srgb, var(--text) 16%, transparent); }
+html[data-tabbar="top"][data-theme] :is(.essential-tile.is-active, #tabs-container > .tab-button.pinned.active.active) {
+  background: color-mix(in srgb, var(--text) 24%, transparent); box-shadow: none;
+}
+html[data-tabbar="top"] #new-tab-btn { width: 28px; height: 28px; color: var(--text-3); }
+html[data-tabbar="top"] #new-tab-btn:hover { color: var(--text); }
+#tab-search-btn { display: none; }
+html[data-tabbar="top"] #tab-search-btn { display: flex; order: 7; width: 28px; height: 28px; color: var(--text-3); -webkit-app-region: no-drag; }
+html[data-tabbar="top"] #tab-search-btn:hover { color: var(--text); }
+html[data-tabbar="top"] .tab-scroll-btn { --shell: var(--frame); }
+
+/* The toolbar */
+html[data-tabbar="top"] .lead-cluster { display: none; }
+html[data-tabbar] .nav-buttons { gap: var(--sp-3); margin-right: var(--sp-5); }
+html[data-tabbar] #utility-bar :is(.nav-btn, .icon-btn:not(#profile-btn)) { width: 28px; height: 28px; border-radius: var(--r-sm); }
+html[data-tabbar] .trailing-icons { min-width: 0; }
+
+/* The address is text on the toolbar, not a box in it, until you use it. */
+html[data-tabbar] .omnibox-wrapper { padding-right: var(--sp-4); }
+html[data-tabbar][data-theme] .omnibox {
+  height: 28px; padding: 0 var(--sp-3); gap: var(--sp-3); border-radius: var(--r-sm);
+  background: transparent; box-shadow: none;
+}
+html[data-tabbar][data-theme][data-theme] .omnibox:not(:has(#searchBar:focus, :focus-visible)) { background: transparent; box-shadow: none; }
+html[data-tabbar][data-theme][data-theme] .omnibox:is(:has(#searchBar:focus), :has(:focus-visible)) {
+  background: var(--hover); box-shadow: inset 0 0 0 1px var(--border);
+}
+html[data-tabbar] #url-display { color: var(--text-3); }
+/* Site controls wait at the field's end until the bar is pointed at. A page
+   that is not secure says so in front of its address at all times. */
+html[data-tabbar] .omnibox[data-omni="secure"] .omni-icon { order: 2; margin: 0; }
+html[data-tabbar] .omnibox :is(#bookmark-btn, #page-actions-btn) { order: 3; margin: 0; }
+html[data-tabbar] .omni-divider { display: none; }
+html[data-tabbar] :is(.omnibox[data-omni="secure"] .omni-icon, .omni-action) { width: 24px; height: 24px; }
+html[data-tabbar] :is(.omnibox[data-omni="secure"] .omni-icon, #bookmark-btn:not(.bookmarked), #page-actions-btn:not(.active)) {
+  opacity: 0; transition: opacity var(--dur-1) var(--ease);
+}
+html[data-tabbar] #utility-bar:is(:hover, :focus-within) :is(.omni-icon, .omni-action) { opacity: 1; }
+
+/* The space you are in: the bar's one filled button. */
+html[data-tabbar] #profile-btn {
+  height: 28px; margin-left: var(--sp-2); padding: 0 var(--sp-5) 0 var(--sp-4);
+  border-radius: var(--r-md); background: var(--active-bg);
+}
+html[data-tabbar] #profile-btn:hover { background: color-mix(in srgb, var(--tint-ink) 20%, transparent); }
+html[data-tabbar] #profile-btn .profile-name { font-size: var(--fs-body); }
+
+/* ── Sidebar: a full-height column beside the card ───────────────────────────
+   Window buttons and search in its head, then Essentials, the tab list, and
+   New tab as its footer. The toolbar belongs to the card (grid column 2). */
+html[data-tabbar="side"] body { background: var(--frame); }
+html[data-tabbar="side"] #utility-bar { grid-column: 2; grid-row: 1; }
+html[data-tabbar="side"]:not([data-compact="on"]) :is(#utility-bar, #bookmark-bar, #notice-bar, #content-area) { margin-left: 0; }
+html[data-tabbar="side"] #content-area { border-radius: 0 0 var(--frame-radius) var(--frame-radius); }
+html[data-tabbar="side"] #tab-bar { grid-row: 1 / -1; position: relative; padding: 0 var(--frame-pad); gap: 0; min-height: 0; }
+
+/* The head: one toolbar tall. The spacer is what drags the window, so it starts
+   after the toggle (drag regions follow DOM order, and the toggle comes first). */
+html[data-tabbar="side"]:not([data-platform="darwin"]) #tab-bar { padding-top: var(--bar-h); }
+html[data-platform="darwin"][data-tabbar="side"] #tab-bar > #window-controls {
+  display: block; order: -2; width: auto !important; height: var(--bar-h); flex: 0 0 var(--bar-h); align-self: stretch;
+  margin: 0 36px 0 calc(var(--lights-w) + 28px); padding: 0;
+}
+html[data-tabbar="side"] { --lights-w: 84px; }
+html[data-tabbar="side"]:not([data-platform="darwin"]) { --lights-w: 0px; }
+html[data-tabbar="side"] .lead-cluster { width: auto; min-width: 0; padding: 0; }
+html[data-platform="darwin"][data-tabbar="side"][data-compact="on"] .lead-cluster { padding-left: calc(var(--lights-w) - var(--sp-2)); }
+html[data-tabbar="side"][data-compact="on"] .lead-cluster { margin-right: var(--sp-4); }
+html[data-tabbar="side"]:not([data-compact="on"]) #compact-btn {
+  position: fixed; left: calc(var(--frame-pad) + var(--lights-w)); top: calc(var(--frame-pad) + (var(--bar-h) - 28px) / 2);
+  --hover: color-mix(in srgb, var(--rail-ink) 8%, transparent);
+  --text: var(--rail-ink); color: color-mix(in srgb, var(--rail-ink) 58%, transparent);
+}
+html[data-tabbar="side"] #tab-search-btn {
+  display: flex; position: absolute; right: calc(var(--frame-pad) + var(--sp-1)); top: calc((var(--bar-h) - 28px) / 2);
+  width: 28px; height: 28px; color: var(--text-3); -webkit-app-region: no-drag;
+}
+html[data-tabbar="side"] #tab-search-btn:hover { color: var(--text); }
+html[data-tabbar="side"] #tab-search-btn .ts-list, html[data-tabbar="top"] #tab-search-btn .ts-find { display: none; }
+html[data-tabbar="side"] .private-badge { align-self: flex-start; order: -1; margin: 0 0 var(--sp-3) var(--sp-2); }
+
+/* Essentials: two wide tiles a row, three once there are more than four. An
+   empty slot closes a short last row and adds the tab you are in. */
+html[data-tabbar="side"][data-theme] .essentials {
+  grid-template-columns: 1fr 1fr; gap: var(--sp-3);
+  padding: var(--sp-2) 0; margin: 0;
+}
+html[data-tabbar="side"][data-theme] .essentials.is-many { grid-template-columns: repeat(3, 1fr); }
+.ess-slot { display: none; }
+html[data-tabbar="side"]:not([data-rail="on"]) .ess-slot {
+  display: flex; align-items: center; justify-content: center; height: 41px; padding: 0;
+  border: 1px dashed color-mix(in srgb, var(--text) 16%, transparent); border-radius: var(--frame-radius);
+  background: transparent; color: color-mix(in srgb, var(--text) 38%, transparent); cursor: default;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+html[data-tabbar="side"] .ess-slot:hover { background: color-mix(in srgb, var(--text) 5%, transparent); color: var(--text-2); }
+html[data-tabbar="side"] .ess-slot:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ess-slot svg { width: var(--icon); height: var(--icon); }
+/* The heading over the tab list. */
+.tabs-label { display: none; }
+html[data-tabbar="side"]:not([data-rail="on"]) .tabs-label {
+  display: flex; align-items: flex-end; justify-content: space-between; flex: 0 0 38px; padding: 0 0 var(--sp-3) 11px;
+  font-size: var(--fs-small); font-weight: 500; color: color-mix(in srgb, var(--text) 50%, transparent);
+}
+.tidy-btn {
+  height: 24px; margin: 0 0 -4px; padding: 0 var(--sp-3); border: 0; border-radius: var(--r-sm);
+  background: transparent; color: inherit; font: inherit; cursor: default;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.tidy-btn:hover { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
+.tidy-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tabs-label [hidden] { display: none; }
+html[data-tabbar="side"][data-theme] .essential-tile {
+  height: 41px; border-radius: var(--frame-radius); box-shadow: none;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+html[data-tabbar="side"][data-theme] .essential-tile:hover { background: color-mix(in srgb, var(--text) 15%, transparent); }
+/* The one you are in: outlined in its site's colour (--brand, essentials.js). */
+html[data-tabbar="side"][data-theme] .essential-tile.is-active {
+  --edge: color-mix(in srgb, var(--brand, var(--text-2)) 85%, var(--text));
+  background: color-mix(in srgb, var(--edge) 14%, transparent); box-shadow: inset 0 0 0 1.5px var(--edge);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-tabbar="side"] :is(.tab-button:not(.dragging), .essential-tile):active { transform: scale(0.98); }
+}
+
+/* Rows: a little apart, favicon and title close, the title fading out. The tab
+   you are in is the lightest thing on the rail. The list spans
+   the rail so the line that shows it has scrolled runs edge to edge. */
+html[data-tabbar="side"] #tabs-container {
+  flex: 1 1 auto; margin: 0 calc(var(--frame-pad) * -1); padding: 0 var(--frame-pad) var(--sp-2); gap: 3px;
+  border-top: 1px solid transparent;
+}
+html[data-tabbar="side"] .list-scrolled #tabs-container { border-top-color: color-mix(in srgb, var(--text) 10%, transparent); }
+html[data-tabbar="side"]:not([data-rail="on"]) :is(.tab-button, .folder-header, .tab-button.pinned) {
+  height: calc(var(--row-h) + 2px); gap: var(--sp-4);
+}
+html[data-tabbar="side"]:not([data-rail="on"]) #new-tab-btn { height: var(--row-h); gap: var(--sp-4); }
+html[data-tabbar="side"]:not([data-rail="on"]) :is(.tab-button, .tab-button.pinned) { padding: 0 var(--sp-3) 0 var(--sp-4); }
+html[data-tabbar="side"]:not([data-rail="on"]) #new-tab-btn { padding: 0 var(--sp-4); }
+html[data-tabbar="side"] .folder-header { padding-left: calc(var(--sp-4) + var(--depth, 0) * var(--icon)); }
+html[data-tabbar="side"] :is(.tab-button, .tab-button.pinned) .tab-title {
+  font-size: var(--fs-small); font-weight: 500; text-overflow: clip;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
+          mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
+}
+html[data-tabbar="side"] :is(.folder-name, .tab-add-label) { font-size: var(--fs-small); font-weight: 500; }
+html[data-tabbar="side"] .tab-button:not(.active) { color: color-mix(in srgb, var(--text) 86%, transparent); }
+html[data-tabbar="side"]:not([data-rail="on"]) .tab-button:not(:hover):not(.active) .tab-close { display: none; }
+html[data-tabbar="side"][data-theme][data-theme][data-theme] .tab-button.active.active {
+  background: color-mix(in srgb, var(--text) 19%, var(--frame)); background-image: none; color: var(--text);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--text) 16%, transparent);
+}
+html[data-tabbar="side"][data-theme="halo-light"][data-theme][data-theme] .tab-button.active.active { background: var(--surface); }
+html[data-tabbar="side"] .tab-button.in-split:not(.active) { background: color-mix(in srgb, var(--text) 6%, transparent); box-shadow: none; }
+.run-divider { height: 1px; margin: var(--sp-2) var(--sp-4); background: color-mix(in srgb, var(--text) 10%, transparent); }
+
+/* The footer: New tab, ruled off from the list edge to edge. */
+html[data-tabbar="side"] #tab-drag-spacer { display: none; }
+html[data-tabbar="side"] #tab-actions {
+  flex: 0 0 auto; margin: 0 calc(var(--frame-pad) * -1); padding: 1px var(--frame-pad) 2px;
+  border-top: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+}
+html[data-tabbar="side"] #new-tab-btn { color: color-mix(in srgb, var(--text) 60%, transparent); }
+/* The toolbar's pill names the space. The row of spaces is for switching, so
+   it appears once there is another to switch to (or a download to watch). */
+html[data-tabbar="side"] .sb-ws.active { width: var(--control-h); padding: 0; }
+html[data-tabbar="side"] .sb-ws.active .sb-ws-name { display: none; }
+html[data-tabbar="side"] .sidebar-foot { margin: 0; padding: 0 0 var(--sp-2); border-top: none; }
+html[data-tabbar="side"] .sidebar-foot:not(:has(.sb-ws ~ .sb-ws)):not(:has(.sb-downloads:not(.hidden))) { display: none; }

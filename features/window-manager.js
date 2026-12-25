@@ -13,7 +13,14 @@ const i18n = require('./i18n');
 const log = require('./log');
 const { isOverlayOf } = require('./overlay-registry');
 const overlayMenu = require('./overlay-menu');
+const { setTabsOnTop } = require('./overlay-bounds');
 const appIcon = require('./app-icon');
+// Centred on the row beside them: the tab strip (top) or the toolbar (side).
+function trafficLights(side) {
+    return side === 'side'
+        ? { x: 18, y: Tabs.SHELL_TOP + Math.round(Tabs.UTILITY_BAR_H / 2) - 7 }
+        : { x: 18, y: Tabs.SHELL_TOP + Math.round(Tabs.TAB_BAR_H / 2) - 7 };
+}
 class WindowManager {
     windows; // windowId → { id, window, tabs, shortcuts, menu, … overlays }
     nextWindowId;
@@ -202,12 +209,15 @@ class WindowManager {
     // every window re-lays its chrome (renderer) and re-fits its page views.
     setTabBarSide(value) {
         const v = value === 'top' ? 'top' : 'side';
+        setTabsOnTop(v === 'top');
         try { this.persistence.set('tabBarSide', v); }
         catch (e) { log.debug('window-manager', 'setTabBarSide', e); }
         for (const w of this.windows.values()) {
             try {
                 w.window.webContents.send('tabbar-side-changed', v);
                 require('./theme-runtime').paintCaption(w, v);
+                if (process.platform === 'darwin')
+                    w.window.setWindowButtonPosition(trafficLights(v));
                 w.tabs.resizeAllTabs();
             }
             catch (e) { log.debug('window-manager', 'setTabBarSide reflow', e); }
@@ -275,6 +285,7 @@ class WindowManager {
         catch (e) { log.debug('window-manager', '_persistPrimaryWindowBounds', e); }
     }
     createWindow(width = 800, height = 600, options = {}) {
+        setTabsOnTop(this.persistence?.get('tabBarSide') === 'top');
         const windowId = this.nextWindowId++;
         // Restore saved size/position when there are no open windows
         const savedState = this.windows.size === 0
@@ -336,10 +347,7 @@ class WindowManager {
             // exactly what broke the in-chrome Alt bar (it needs the raw Alt via
             // before-input-event). macOS uses the system menu bar.
             ...(process.platform === 'linux' ? { autoHideMenuBar: true } : {}),
-            // Centre on the utility bar, which spans the top: shell-top inset
-            // plus half the bar height, less half a 12px light. Derived rather
-            // than hardcoded so it follows the bar height.
-            trafficLightPosition: { x: 14, y: Tabs.SHELL_TOP + Math.round(Tabs.UTILITY_BAR_H / 2) - 6 },
+            trafficLightPosition: trafficLights(this.persistence?.get('tabBarSide')),
             // macOS otherwise swallows the first click on a window that is not
             // key: it activates the window and the control never sees it. That
             // is the "I had to click twice" feeling when coming back from
@@ -654,6 +662,8 @@ class WindowManager {
                             tabs.navigationHistory.restoreTab(key, t.history, t.historyIndex || 0);
                         if (t.scroll > 0)
                             tabs.tabScroll.set(key, t.scroll);
+                        if (t.seen > 0)
+                            tabs.tidier.seen.set(key, t.seen);
                     });
                     // Restore tab folders (tab groups) + their tab membership.
                     if (Array.isArray(state.folders) && state.folders.length) {

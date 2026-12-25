@@ -2,6 +2,7 @@ const { WebContentsView, Menu, dialog } = require('electron');
 const { resolveAppFile, isAppFileUrl } = require('../app-paths');
 const log = require('./log');
 const { TabSleeper } = require('./tabs/sleep');
+const { PageTint } = require('./tabs/page-tint');
 const { overlayViewsOf } = require('./overlay-registry');
 const overlayMenu = require('./overlay-menu');
 const i18n = require('./i18n');
@@ -163,12 +164,14 @@ class Tabs {
         // Tab sleeping is a COLLABORATOR (features/tabs/sleep.js), not a mixin:
         // it owns its own timer and names exactly what it reads off Tabs.
         this.sleeper = new TabSleeper(this);
+        this.pageTint = new PageTint(this);
         this.sleeper.start();
         // "Reload every…" on a tab's menu (features/tabs/auto-reload.js).
         this.autoReload = new (require('./tabs/auto-reload').AutoReloader)(this);
         // Auto-archive of unused tabs, opt-in (features/tabs/archive.js).
         this.archiver = new (require('./tabs/archive').TabArchiver)(this);
         this.archiver.start();
+        this.tidier = new (require('./tabs/tidy').TabTidier)(this);
         // The sleeper reads this for the kNotificationsEnabled protection — a tab
         // whose origin may show notifications is never discarded (features/tabs/sleep.js).
         this.sitePermissions = require('./site-permissions');
@@ -335,7 +338,7 @@ class Tabs {
             webPrefs.session = profiles.sessionFor(workspace);
         }
         const tab = new WebContentsView({ webPreferences: webPrefs });
-        try { tab.setBorderRadius(Tabs.PAGE_RADIUS); } catch (e) { log.debug('tabs', 'container', e); }
+        try { tab.setBorderRadius(this._pageRadius()); } catch (e) { log.debug('tabs', 'container', e); }
         if (makePrivate) {
             tab.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
             tab.privateSession = webPrefs.session; // wiped when the tab closes
@@ -671,7 +674,7 @@ class Tabs {
             webPrefs.session = profiles.sessionFor(this.profileId);
         }
         const tab = new WebContentsView({ webPreferences: webPrefs });
-        try { tab.setBorderRadius(Tabs.PAGE_RADIUS); } catch (e) { log.debug('tabs', 'container', e); }
+        try { tab.setBorderRadius(this._pageRadius()); } catch (e) { log.debug('tabs', 'container', e); }
         if (makePrivate) {
             tab.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
             tab.privateSession = webPrefs.session; // wiped when the tab closes
@@ -931,7 +934,7 @@ class Tabs {
                 nodeIntegration: false
             }
         });
-        try { tab.setBorderRadius(Tabs.PAGE_RADIUS); } catch (e) { log.debug('tabs', 'createTabWithPage', e); }
+        try { tab.setBorderRadius(this._pageRadius()); } catch (e) { log.debug('tabs', 'createTabWithPage', e); }
         this.mainWindow.contentView.addChildView(tab);
         tab.webContents.loadFile(resolveAppFile(pagePath), section ? { hash: section } : undefined);
         // A page tab's preload (Settings' especially) is privileged and fixed at
@@ -1142,18 +1145,15 @@ class Tabs {
             }
         }
     }
-    // Shell margin around the floating page card (matches the shell padding in
-    // Browser/styles.css). The page floats in a rounded card on a tinted shell
-    // instead of filling the window edge-to-edge.
+    // The gap panels keep from the window's edges (overlay-bounds.js).
     static SHELL_PAD = 8;
-    static PAGE_RADIUS = 12;   // = --card-radius (themes.css / ui.css)
     // Width of the left tab sidebar (tabBarSide: 'side').
     static SIDEBAR_W = 256;
     static SIDEBAR_MAX = 460; // resize clamp (min 180)
     // Shell inset above the tab strip (matches body padding-top in
     // Browser/styles.css) so the space above the tabs matches the space below.
     static SHELL_TOP = 6;
-    // Chrome geometry. These MUST match the --bar-h / --tabstrip-h / --card-radius
+    // Chrome geometry. These MUST match the --bar-h / --tabstrip-h / --frame-*
     // tokens in renderer/styles/themes.css: the page view is positioned
     // underneath the chrome from here, and there is no build step sharing values
     // between the two, so changing one side alone silently misaligns the page.
@@ -1161,20 +1161,17 @@ class Tabs {
     static MAX_RESTORED_HISTORY = 25; // back/forward entries kept per tab in the session file
     // Glance geometry lives in features/tabs/glance.js with its methods.
     static UTILITY_BAR_H = 40;
-    static TAB_BAR_H = 44;
-    // The page card is inset from the shell by SHELL_PAD on every side — top
-    // included. (Browser/styles.css mirrors this with margin on #content-area;
-    // an unmatched gap here showed as a sliver of chrome above the page.)
+    static TAB_BAR_H = 36;
+    // The frame left around the page, and the page's corner, in both layouts.
+    // The page is one card with the toolbar above it (--frame-pad / --frame-radius).
+    static FRAME_PAD = 6;
+    static FRAME_RADIUS = 10;
 
     // 0 while a video (or the OS) is truly fullscreen — the page must be
     // edge-to-edge and square there; otherwise the rounded floating card.
     _pageRadius() {
         const fs = this.isHtmlFullScreen || this.pageFullScreen || (this.mainWindow && this.mainWindow.isSimpleFullScreen && this.mainWindow.isSimpleFullScreen());
-        // Top strip: the page is flush with the window under the toolbar band,
-        // square like any top-tabs browser (Browser/styles.css mirrors this on
-        // #content-area). Only the sidebar layout keeps the rounded card.
-        const top = (this.persistence?.get('tabBarSide') ?? 'side') === 'top';
-        return (fs || top) ? 0 : Tabs.PAGE_RADIUS;
+        return fs ? 0 : Tabs.FRAME_RADIUS;
     }
 
     // The rendered sidebar width for THIS window, using the renderer's own
@@ -1196,19 +1193,19 @@ class Tabs {
         if (this.mainWindow && (this.isHtmlFullScreen || this.pageFullScreen || this.mainWindow.isSimpleFullScreen())) {
             return { x: 0, y: 0, width: contentBounds.width, height: contentBounds.height };
         }
-        const pad = Tabs.SHELL_PAD;
+        const frame = Tabs.FRAME_PAD;
         // An open extension side panel reserves a column on the right, so the
         // page card shrinks rather than being covered (matching Chrome).
         const rightInset = this.sidePanelWidth || 0;
-        // Sidebar mode: tabs live in a left column, so the page starts after it
-        // and only the utility bar (+ optional bookmark bar) sits above.
+        // Sidebar mode: tabs live in a full-height left column; the card beside
+        // it is the toolbar (+ optional bookmark bar) with the page under it.
         if ((this.persistence?.get('tabBarSide') ?? 'side') !== 'top') {
-            const yOffset = Tabs.UTILITY_BAR_H + Tabs.SHELL_PAD + Tabs.SHELL_TOP + (this.bookmarkBarHeight || 0);
+            const yOffset = Tabs.UTILITY_BAR_H + Tabs.SHELL_TOP + (this.bookmarkBarHeight || 0);
             // Compact mode: the sidebar is hidden, so the page spans full width
             // (unless a peek has it out for a moment — features/tabs/sidebar-peek.js).
-            const leftInset = this.isCompactLayout() ? pad : this.sidebarWidth;
-            let width = contentBounds.width - leftInset - pad - rightInset;
-            let height = contentBounds.height - yOffset - pad;
+            const leftInset = this.isCompactLayout() ? frame : this.sidebarWidth;
+            let width = contentBounds.width - leftInset - frame - rightInset;
+            let height = contentBounds.height - yOffset - frame;
             if (width < 0)
                 width = 0;
             if (height < 0)
@@ -1216,19 +1213,18 @@ class Tabs {
             return { x: leftInset, y: yOffset, width: Math.floor(width), height: Math.floor(height) };
         }
         // Top strip: shell top inset (body padding-top) + tab strip + toolbar
-        // band + optional bookmark bar, then the page FLUSH to the window's
-        // left, right and bottom edges — no card inset, as in any top-tabs
-        // browser. Browser/styles.css mirrors this (html[data-tabbar="top"]
-        // #content-area { margin: 0 }).
+        // band + optional bookmark bar, then the page inside a slim frame on
+        // the left, right and bottom. Browser/styles.css mirrors this
+        // (html[data-tabbar="top"] #content-area).
         const yOffset = Tabs.TAB_BAR_H + Tabs.UTILITY_BAR_H
             + Tabs.SHELL_TOP + (this.bookmarkBarHeight || 0);
-        let width = contentBounds.width - rightInset;
-        let height = contentBounds.height - yOffset;
+        let width = contentBounds.width - frame * 2 - rightInset;
+        let height = contentBounds.height - yOffset - frame;
         if (width < 0)
             width = 0;
         if (height < 0)
             height = 0;
-        return { x: 0, y: yOffset, width: Math.floor(width), height: Math.floor(height) };
+        return { x: frame, y: yOffset, width: Math.floor(width), height: Math.floor(height) };
     }
     isYouTubeUrl(url) {
         try {
@@ -1485,6 +1481,7 @@ class Tabs {
             // tab is fresh. Wake it if the sleep scan discarded its renderer.
             this.tabLastActive.set(this.activeTabIndex, Date.now());
             this.tabLastActive.set(index, Date.now());
+            this.tidier.seen.delete(index);
             if (tab.slept)
                 this.sleeper.wake(tab);
             // Eager background tabs load muted; restore sound on first view.
@@ -1820,6 +1817,7 @@ class Tabs {
             this.tabOrder = this.tabOrder.filter(i => i !== index);
             this.tabScroll.delete(index);
             this.tabLastActive.delete(index);
+            this.tidier.seen.delete(index);
             // Per-tab customisations and reader state die with the tab (the
             // reader map can hold a whole article's HTML).
             this.tabLabels.delete(index);
@@ -1966,6 +1964,7 @@ class Tabs {
             this.tabOrder = this.tabOrder.filter(i => i !== index);
             this.tabScroll.delete(index);
             this.tabLastActive.delete(index);
+            this.tidier.seen.delete(index);
             // Per-tab customisations and reader state die with the tab (the
             // reader map can hold a whole article's HTML).
             this.tabLabels.delete(index);
@@ -2186,6 +2185,7 @@ class Tabs {
                 icon: this.tabIcons.get(idx) || null,
                 home: this.pinnedHome.get(idx) || null,
                 scroll: essentialHome ? 0 : (this.tabScroll.get(idx) || 0),
+                seen: this.tidier.seenAt(idx),
                 ...(history ? { history, historyIndex } : {}),
             };
         });

@@ -199,9 +199,7 @@ module.exports = {
             return false; // off the window altogether
         if (x < (T.SHELL_PAD || 8))
             return true; // the edge strip, full height
-        // The docked sidebar: under the toolbar, to the bottom of the window.
-        const top = (T.SHELL_TOP || 6) + (T.UTILITY_BAR_H || 40);
-        return x <= this.sidebarWidth && y >= top - 4;
+        return x <= this.sidebarWidth; // the docked sidebar, full height
     },
 
     _peekPoll(p) {

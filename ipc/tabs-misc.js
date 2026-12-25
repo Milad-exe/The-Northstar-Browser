@@ -176,6 +176,10 @@ function register(ipcMain, { wm }) {
         }
         return out;
     });
+    // The strip's chevron: the same search Ctrl+Shift+A opens.
+    ipcMain.handle('tabs:search-open', (e) => {
+        windowOf(e)?.tabs?.openTabSearch();
+    });
     // A Ctrl+Shift+A tab-search page is done: jump to `index` (null = back to
     // where the search began) and close the search page that sent this.
     ipcMain.handle('tabs:search-done', (e, index) => {

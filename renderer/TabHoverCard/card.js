@@ -32,6 +32,7 @@
     window.hoverCard?.onData((d) => {
         title.textContent = d.title || d.site || T('hovercard.untitled', 'Untitled');
         site.textContent = d.site || '';
+        card.classList.toggle('is-label', !!d.label);
         const s = d.state && STATE[d.state] ? STATE[d.state]() : null;
         state.hidden = !s;
         state.textContent = s ? s[0] : '';

@@ -6,8 +6,9 @@
  * that the page is a native WebContentsView stacked OVER the chrome, so a label
  * that overlaps the page card would be hidden behind it. placeHoverLabel tries
  * below → above → left → right and takes the first spot that fits the window
- * and stays off the page card (null when none does — show nothing rather than
- * a hidden label).
+ * and stays off the page card (null when none does). When the page is what
+ * keeps it from sitting under its control, `over` draws it in an overlay view
+ * instead: pushed sideways it covered the buttons next to it.
  *
  * Every `title` the chrome sets — in markup or later from script — is moved to
  * `data-tip` by a MutationObserver (and becomes the aria-label of an icon-only
@@ -65,6 +66,7 @@
     let current = null;     // the element the label is (or is about to be) for
     let timer = null;
     let lastHidden = 0;
+    let overPage = false;   // the label is up in the overlay view
     const GRACE_MS = 300;
 
     function delayMs() {
@@ -88,7 +90,7 @@
         el.dataset.tip = t;
         if (!el.getAttribute('aria-label') && !(el.textContent || '').trim())
             el.setAttribute('aria-label', t);
-        if (current === el && label && !label.hidden) render(el); // label text follows a live title change
+        if (current === el && label && (!label.hidden || overPage)) render(el); // label text follows a live title change
     }
     function sweep(node) {
         if (!node || node.nodeType !== 1) return;
@@ -127,12 +129,28 @@
         let avoid = null;
         try { avoid = opts && opts.avoid ? opts.avoid() : null; } catch { avoid = null; }
         const at = placeHoverLabel(a, size, { width: innerWidth, height: innerHeight }, avoid, 6);
+        if (opts?.over && at?.side !== 'below' && a.bottom + 6 + size.height + EDGE <= innerHeight) {
+            label.hidden = true;
+            label.classList.remove('shown');
+            overPage = true;
+            opts.over(lines, a);
+            watchHover(el);
+            return;
+        }
+        endOver();
         if (!at) { hide(); return; }
         label.style.left = at.x + 'px';
         label.style.top = at.y + 'px';
         label.dataset.side = at.side;
         label.classList.add('shown');
         watchHover(el);
+    }
+
+    function endOver() {
+        if (!overPage) return;
+        overPage = false;
+        lastHidden = Date.now();
+        opts.overEnd?.();
     }
 
     // The label goes once its control is no longer hovered. The pointer can
@@ -154,7 +172,7 @@
         current = el;
         // Already showing one (moving straight along the toolbar or tab strip),
         // or one hid moments ago: follow at once. Otherwise wait the delay.
-        const showing = label && !label.hidden;
+        const showing = label && (!label.hidden || overPage);
         const wait = (showing || Date.now() - lastHidden < GRACE_MS) ? 0 : delayMs();
         // Following along the toolbar: no delay AND no fade-in.
         if (label) label.classList.toggle('instant', wait === 0);
@@ -163,6 +181,7 @@
 
     function hide() {
         clearTimeout(timer);
+        endOver();
         if (label && !label.hidden) {
             label.hidden = true;
             label.classList.remove('shown');

@@ -4,7 +4,7 @@ const fs = require('fs').promises;
 const { app } = require('electron');
 const { encrypt, isEncrypted } = require('./encryption');
 const { atomicWriteFile, atomicWriteFileSync, rescueUnreadable } = require('./atomic-write');
-const { mostVisited, isLowValueMatch } = require('../renderer/lib/util');
+const { mostVisited } = require('../renderer/lib/util');
 /**
  * Browsing history — kept in memory, persisted with a write-behind.
  *
@@ -38,8 +38,6 @@ const TYPED_WINDOW_MS = 30000;
 // The new-tab page's most-visited sites fade with the age of each visit, so a
 // result kept for an unchanged history is still refreshed this often.
 const TOP_SITES_TTL_MS = 60000;
-// The new-tab page's recent list: at most this many pages of one site.
-const RECENT_PER_SITE = 2;
 /** An address's site: host without www., lower-cased; null when it has none. */
 function siteOf(url) {
     try {
@@ -389,10 +387,6 @@ class History {
         this._topSites = { ask, version: this.version, at: Date.now(), sites };
         return sites;
     }
-    /** The new-tab page's recent pages: the newest n, as { url, title } (see recentPages). */
-    async recentPages(n) {
-        return recentPages(await this.loadHistory(), n);
-    }
     /**
      * The address bar is sending a tab to `url` (typed, or a suggestion
      * picked): the visit that follows within TYPED_WINDOW_MS counts as typed.
@@ -446,37 +440,6 @@ class History {
 // ── Helpers ──────────────────────────────────────────────────────────────────
 /** One address under one container profile: how visits are deduplicated. */
 const entryKey = (url, profile) => url + '\u0000' + (profile || '');
-
-/**
- * The newest `n` pages worth going back to, newest first, as { url, title }:
- * web pages only, each once, not sign-in screens or redirect hops, and at
- * most RECENT_PER_SITE of one site, so a run of videos or articles doesn't
- * fill the list.
- */
-function recentPages(entries, n) {
-    const seen = new Set();
-    const perSite = new Map();
-    const out = [];
-    for (const h of entries) {
-        if (out.length >= n)
-            break;
-        if (!h?.url || !/^https?:/i.test(h.url) || seen.has(h.url) || isLowValueMatch(h.url, 2))
-            continue;
-        const site = siteOfPage(h.url);
-        if (site === null || (perSite.get(site) || 0) >= RECENT_PER_SITE)
-            continue;
-        perSite.set(site, (perSite.get(site) || 0) + 1);
-        seen.add(h.url);
-        out.push({ url: h.url, title: h.title });
-    }
-    return out;
-}
-
-/** A page's site for the recent list: host without a leading www. (case kept); null when it doesn't parse. */
-function siteOfPage(url) {
-    try { return new URL(url).hostname.replace(/^www\./, ''); }
-    catch { return null; }
-}
 
 /**
  * Is `title` Chromium's stand-in rather than the page's own?

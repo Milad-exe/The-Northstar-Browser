@@ -11,7 +11,7 @@
  */
 const log = require('./log');
 const { createOverlayView } = require('./overlay-view');
-const { CARD_TOP, SHELL_PAD } = require('./overlay-bounds');
+const { cardTop, SHELL_PAD } = require('./overlay-bounds');
 const { signalEnter, playOutThenHide } = require('./overlay-anim');
 
 const WIDTH = 360;
@@ -31,7 +31,7 @@ function boundsFor(wd) {
     catch (e) { log.debug('hang-prompt', 'bounds', e); }
     const w = Math.min(WIDTH, Math.max(240, area.width - 2 * SHELL_PAD));
     const x = Math.round(area.x + (area.width - w) / 2);
-    const y = Math.round((area.y || 0) + SHELL_PAD) || CARD_TOP;
+    const y = Math.round((area.y || 0) + SHELL_PAD) || cardTop();
     return { x, y, width: w, height: HEIGHT };
 }
 

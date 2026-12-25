@@ -13,21 +13,72 @@
  *   openCtxMenu(x, y, rows)
  *   openEmojiPicker(x, y, onPick, allowNone)
  *   promptForText(title, value, onSave)
+ *   addCurrentTab()              make the tab you are in an Essential
  */
 (function (root) {
     'use strict';
     root.Northstar = root.Northstar || {};
     root.Northstar.createEssentials = function createEssentials(ctx) {
-        const { tabs, paintCachedFavicon, paintEssentialSound, openCtxMenu, openEmojiPicker, promptForText } = ctx;
+        const { tabs, paintCachedFavicon, paintEssentialSound, openCtxMenu, openEmojiPicker, promptForText, addCurrentTab } = ctx;
+        let refreshIcon = () => {};
         function init() {
             const grid = document.getElementById('essentials');
             if (!grid)
                 return;
+            let live = [];
+            // Main says which Essentials currently own a tab, and which one you
+            // are looking at — the tile is the tab, so it shows its own state.
+            // Kept, because a re-render builds new tiles that need it again.
+            const paintTabs = () => {
+                const byKey = new Map(live.map(x => [x.key, x]));
+                for (const tile of grid.querySelectorAll('.essential-tile')) {
+                    const state = byKey.get(tile.dataset.key || '');
+                    tile.classList.toggle('has-tab', !!state);
+                    tile.classList.toggle('is-active', !!state?.active);
+                    tile.dataset.tabIndex = state ? String(state.index) : '';
+                    // Re-draw its sound state now the tile knows its tab.
+                    paintEssentialSound(tile, state ? (tabs.get(state.index)?._indicator || null) : null);
+                }
+            };
+            // The selected tile is outlined in its site's own colour.
+            const paintBrand = (tile, img) => {
+                try {
+                    const c = Object.assign(document.createElement('canvas'), { width: 16, height: 16 }).getContext('2d');
+                    c.drawImage(img, 0, 0, 16, 16);
+                    const color = root.Northstar.util.brandColor(c.getImageData(0, 0, 16, 16).data);
+                    if (color) tile.style.setProperty('--brand', color);
+                }
+                catch (e) { window.northstarLog?.debug('renderer', 'essential brand: ' + e); }
+            };
+            const paintIcon = (tile, url) => {
+                const fb = tile.querySelector('.ess-fallback');
+                const img = document.createElement('img');
+                img.style.display = 'none';
+                img.addEventListener('load', () => { img.style.display = ''; fb.style.display = 'none'; paintBrand(tile, img); });
+                paintCachedFavicon(img, url);
+                tile.prepend(img);
+            };
+            // A site opened for the first time only gets its icon now.
+            refreshIcon = (index) => setTimeout(() => {
+                const tile = grid.querySelector(`.essential-tile[data-tab-index="${index}"]`);
+                if (tile && !tile.querySelector('img, .ess-icon')) paintIcon(tile, tile.dataset.key.split('|')[0]);
+            }, 800);
+            const slot = () => {
+                const el = document.createElement('button');
+                el.className = 'ess-slot';
+                const v = root.Northstar.i18n?.t('chrome.addEssential');
+                el.title = (!v || v === 'chrome.addEssential') ? 'Add this tab to Essentials' : v;
+                el.setAttribute('aria-label', el.title);
+                el.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path transform="translate(-2.2 3.2) scale(.9)" d="M12 16.2L12 21.17M9.68 2.05L14.32 2.05A2.16 2.16 0 0 1 16.48 4.21L16.48 6.21C16.48 7.18 14.54 7.07 14.54 8.26L14.54 9.34C14.54 11.28 18.64 11.61 18.64 13.77L18.64 15.2Q18.64 16.2 17.64 16.2L6.36 16.2Q5.36 16.2 5.36 15.2L5.36 13.77C5.36 11.61 9.46 11.28 9.46 9.34L9.46 8.26C9.46 7.07 7.52 7.18 7.52 6.21L7.52 4.21A2.16 2.16 0 0 1 9.68 2.05Z"/><path d="M20 1.8L20 8.2M16.8 5L23.2 5"/></svg>';
+                el.addEventListener('click', addCurrentTab);
+                return el;
+            };
             const render = async () => {
                 let items = [];
                 try { items = (await window.essentials.list()) || []; }
                 catch (e) { window.northstarLog?.debug('renderer', 'render: ' + e); }
                 grid.innerHTML = '';
+                grid.classList.toggle('is-many', items.length > 4);
                 for (const it of items) {
                     const tile = document.createElement('button');
                     tile.className = 'essential-tile';
@@ -50,12 +101,8 @@
                         tile.appendChild(fb);
                     }
                     else {
-                        const img = document.createElement('img');
-                        img.style.display = 'none';
-                        img.addEventListener('load', () => { img.style.display = ''; fb.style.display = 'none'; });
-                        paintCachedFavicon(img, it.url);
-                        tile.appendChild(img);
                         tile.appendChild(fb);
+                        paintIcon(tile, it.url);
                     }
                     const rm = document.createElement('button');
                     rm.className = 'ess-remove';
@@ -129,28 +176,21 @@
                     });
                     grid.appendChild(tile);
                 }
+                if (!window.northstarPrivate?.isPrivateWindowSync?.() && items.length && items.length % (items.length > 4 ? 3 : 2)) grid.appendChild(slot());
+                paintTabs();
             };
             render();
-            // Main says which Essentials currently own a tab, and which one you
-            // are looking at — the tile is the tab, so it shows its own state.
             try {
-                window.essentials.onTabs?.((live) => {
-                    const byKey = new Map((live || []).map(x => [x.key, x]));
-                    for (const tile of grid.querySelectorAll('.essential-tile')) {
-                        const state = byKey.get(tile.dataset.key || '');
-                        tile.classList.toggle('has-tab', !!state);
-                        tile.classList.toggle('is-active', !!state?.active);
-                        tile.dataset.tabIndex = state ? String(state.index) : '';
-                        // Re-draw its sound state now the tile knows its tab.
-                        paintEssentialSound(tile, state ? (tabs.get(state.index)?._indicator || null) : null);
-                    }
+                window.essentials.onTabs?.((list) => {
+                    live = list || [];
+                    paintTabs();
                     /* An Essential IS its tile — it does not also get a row in
                        the strip below. Two entries for one thing meant the strip
                        filled with the pages you had pinned precisely so they
                        would stop taking up room in it, and closing the row left
                        a tile claiming a tab that was gone. The view is a real
                        tab in every other respect; the tile is how you reach it. */
-                    const owned = new Set((live || []).map(x => x.index));
+                    const owned = new Set(live.map(x => x.index));
                     for (const [index, btn] of tabs)
                         btn.classList.toggle('is-essential', owned.has(index));
                 });
@@ -159,6 +199,6 @@
             try { window.essentials.onChanged(render); }
             catch (e) { window.northstarLog?.debug('renderer', 'render: ' + e); }
         }
-        return { init };
+        return { init, refreshIcon: (index) => refreshIcon(index) };
     };
 })(typeof window !== 'undefined' ? window : globalThis);

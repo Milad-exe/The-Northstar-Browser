@@ -115,7 +115,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         assert.strictEqual(p._loadFailed, false);
         assert.strictEqual(p.get('sidebarWidth'), 300);
         assert.strictEqual(p.get('theme'), 'halo');
-        assert.strictEqual(p.get('tabBarSide'), 'side', 'missing keys come from DEFAULTS');
+        assert.strictEqual(p.get('tabBarSide'), 'top', 'missing keys come from DEFAULTS');
     }));
 
     test('persistence: a legacy plaintext settings file still loads', () => withUserData(({ dir }) => {

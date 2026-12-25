@@ -28,15 +28,6 @@ function register(ipcMain, { wm }) {
             return [];
         }
     });
-    ipcMain.handle('history-recent', async (_e, n) => {
-        try {
-            return await wm.historyFor(wm.profileOf(_e.sender)).recentPages(n);
-        }
-        catch (err) {
-            log.warn('history', 'history-recent', err);
-            return [];
-        }
-    });
     ipcMain.handle('history-search', async (_e, query, limit = 50) => {
         try {
             const items = await wm.historyFor(wm.profileOf(_e.sender)).loadHistory();

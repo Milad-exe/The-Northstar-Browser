@@ -23,6 +23,15 @@ const SHELL_PAD = 8;   // gutter around the page card (--shell-pad)
 /** The page card's top edge: where a toolbar-anchored panel starts. */
 const CARD_TOP = SHELL_TOP + BAR_H + SHELL_PAD;
 
+/* With tabs on top the strip sits above the toolbar, so everything hung off it
+   starts that much lower. One app-wide setting, so one flag: set by
+   WindowManager when it reads or changes tabBarSide. */
+const TABSTRIP_H = 36; // top-mode tab strip        (--tabstrip-h)
+let tabsOnTop = false;
+const setTabsOnTop = (on) => { tabsOnTop = !!on; };
+const toolbarBottom = () => SHELL_TOP + BAR_H + (tabsOnTop ? TABSTRIP_H : 0);
+const cardTop = () => toolbarBottom() + SHELL_PAD;
+
 /** Panel corner radius — the same step as .surface-card's --r-lg. */
 const PANEL_RADIUS = 14;
 
@@ -79,9 +88,10 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi));
  */
 function panelBounds(win, { anchor = null, width, height, align = 'right' }) {
     const b = win.getContentBounds ? win.getContentBounds() : win.getBounds();
+    const top = cardTop();
     const maxX = Math.max(SHELL_PAD, b.width - SHELL_PAD - width);
     // Anything whose trigger sits in the toolbar strip belongs to the toolbar.
-    const fromToolbar = !anchor || (anchor.bottom ?? 0) <= SHELL_TOP + BAR_H;
+    const fromToolbar = !anchor || (anchor.bottom ?? 0) <= toolbarBottom();
 
     let x;
     if (align === 'left' && anchor)
@@ -97,14 +107,14 @@ function panelBounds(win, { anchor = null, width, height, align = 'right' }) {
 
     // Below the trigger, but never above the page card's top edge — a panel
     // must not tuck under the toolbar.
-    let y = clamp(anchor ? Math.round((anchor.bottom ?? 0) + SHELL_PAD) : CARD_TOP,
-        CARD_TOP, Math.max(CARD_TOP, b.height - SHELL_PAD));
+    let y = clamp(anchor ? Math.round((anchor.bottom ?? 0) + SHELL_PAD) : top,
+        top, Math.max(top, b.height - SHELL_PAD));
     let h = Math.min(height, b.height - y - SHELL_PAD);
     // Triggered from low in the window (the sidebar foot): open upwards rather
     // than being squashed against the bottom edge.
     if (h < height && anchor && Number.isFinite(anchor.top)) {
         const above = Math.round(anchor.top) - SHELL_PAD - height;
-        if (above >= CARD_TOP) {
+        if (above >= top) {
             y = above;
             h = height;
         }
@@ -116,7 +126,7 @@ function panelBounds(win, { anchor = null, width, height, align = 'right' }) {
        out of view. Sliding keeps the panel whole and merely stops it tracking
        the click exactly, which is the right thing to give up. */
     if (h < height) {
-        const slid = Math.max(CARD_TOP, b.height - SHELL_PAD - height);
+        const slid = Math.max(top, b.height - SHELL_PAD - height);
         if (b.height - SHELL_PAD - slid >= height) {
             y = slid;
             h = height;
@@ -127,4 +137,4 @@ function panelBounds(win, { anchor = null, width, height, align = 'right' }) {
     return rect;
 }
 
-module.exports = { panelBounds, withShadow, cardRect, inShadow, SHADOW_GUTTER, CARD_TOP, SHELL_TOP, SHELL_PAD, BAR_H, PANEL_RADIUS, W_SM, W_MD };
+module.exports = { panelBounds, withShadow, cardRect, inShadow, SHADOW_GUTTER, CARD_TOP, cardTop, setTabsOnTop, TABSTRIP_H, SHELL_TOP, SHELL_PAD, BAR_H, PANEL_RADIUS, W_SM, W_MD };

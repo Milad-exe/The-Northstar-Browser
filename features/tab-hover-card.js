@@ -180,7 +180,7 @@ async function ensureView(wd) {
 }
 
 /** Where the card goes for a tab at `rect` (chrome coordinates), `size` big. */
-function place(wd, rect, size, side) {
+function place(wd, rect, size, side, label) {
     const area = wd.window.getContentBounds();
     const w = Math.ceil(size.width), h = Math.ceil(size.height);
     let x, y;
@@ -191,7 +191,7 @@ function place(wd, rect, size, side) {
     }
     else {
         // Top strip: under the tab, left-aligned with it.
-        x = rect.left;
+        x = label ? (rect.left + rect.right - w) / 2 : rect.left;
         y = rect.bottom + GAP;
     }
     x = Math.max(EDGE, Math.min(x, area.width - w - EDGE));
@@ -230,7 +230,7 @@ async function show(wd, data) {
         }
         if (wd.hoverCardSeq !== seq)
             return;
-        view.setBounds(place(wd, data.rect, size, !!data.side));
+        view.setBounds(place(wd, data.rect, size, !!data.side, !!data.label));
         const wasOpen = wd.hoverCardOpen;
         // Back within the fade-out: cancel the pending hide.
         if (wd.hoverCardCancelHide) { wd.hoverCardCancelHide(); wd.hoverCardCancelHide = null; }

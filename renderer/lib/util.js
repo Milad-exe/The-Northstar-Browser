@@ -163,6 +163,37 @@
      * schemes and credential forms would otherwise fall back to domain-only and
      * make the rest of the URL vanish from the bar.
      */
+    /**
+     * The colour an icon reads as: the strongest hue in its pixels (RGBA), or
+     * null for one that is black, white or grey.
+     */
+    function brandColor(px) {
+        const hues = Array.from({ length: 12 }, () => [0, 0, 0, 0]);
+        let opaque = 0, coloured = 0;
+        for (let i = 0; i < px.length; i += 4) {
+            if (px[i + 3] < 128) continue;
+            opaque++;
+            const [r, g, b] = [px[i], px[i + 1], px[i + 2]];
+            const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+            if (max < 50 || d / max < 0.3) continue;
+            coloured++;
+            const h = max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+            const bucket = hues[Math.floor(h * 2) % 12], w = d / max;
+            bucket[0] += r * w; bucket[1] += g * w; bucket[2] += b * w; bucket[3] += w;
+        }
+        if (!opaque || coloured / opaque < 0.1) return null;
+        const top = hues.reduce((a, b) => (b[3] > a[3] ? b : a));
+        return `rgb(${top.slice(0, 3).map((v) => Math.round(v / top[3])).join(', ')})`;
+    }
+    /** Black or white, whichever contrasts more with a '#rrggbb' ground (WCAG). */
+    function inkOn(hex) {
+        const [r, g, b] = [1, 3, 5].map((i) => {
+            const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+            return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+        });
+        const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        return (lum + 0.05) / 0.05 > 1.05 / (lum + 0.05) ? '#000000' : '#ffffff';
+    }
     function urlDisplayParts(url) {
         let u;
         try {
@@ -664,7 +695,7 @@
     }
 
     return {
-        devHost,
+        devHost, inkOn, brandColor,
         debounce, throttle, looksLikeUrl, normalizeUrl, linkScore, isLowValueMatch,
         cleanliness, urlDisplayParts, keywordEngine, searchUrl, toNavigableUrl,
         sidebarLimits, clampSidebarWidth, suggestionKey, reindexActive, preconnectOrigin,

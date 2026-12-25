@@ -8,12 +8,6 @@
  * A "row" is a tab button: anything with `classList.contains(name)` and
  * `dataset.index` (a stringified tab index). Folder assignment is the chrome's
  * `folderState.assign` (Map: tab index → folder id).
- *
- * The sidebar is the strip turned on its side — left → right there is
- * bottom → top here — so it holds each run of tabs (the loose tabs, each
- * folder's tabs) in REVERSE; the pinned block keeps its order. Main's tabOrder
- * is always strip order: stripOrder() converts what the sidebar holds back to
- * it, and flipRuns() turns the runs over when the layout changes.
  */
 (function (root, factory) {
     'use strict';
@@ -25,53 +19,7 @@
 })(typeof window !== 'undefined' ? window : globalThis, function () {
     'use strict';
 
-    const PINNED = 'pinned';
-    const LOOSE = 'loose';
-
     const tabIndexOf = (btn) => +btn.dataset.index;
-
-    /**
-     * Consecutive rows that share a run key: 'pinned', a folder id, or 'loose'.
-     * @param {Iterable<object>} rows   tab buttons in drawn order
-     * @param {Map<number, string>} assign  tab index → folder id
-     * @returns {{ key: string, btns: object[] }[]}
-     */
-    function tabRuns(rows, assign) {
-        const runs = [];
-        for (const btn of rows) {
-            const key = btn.classList.contains(PINNED) ? PINNED : (assign.get(tabIndexOf(btn)) || LOOSE);
-            const last = runs[runs.length - 1];
-            if (last && last.key === key) last.btns.push(btn);
-            else runs.push({ key, btns: [btn] });
-        }
-        return runs;
-    }
-
-    /**
-     * Strip order (main's tabOrder) of what is drawn. In the sidebar every run
-     * but the pinned block is held reversed, so it is turned back here.
-     * @param {{ key: string, btns: object[] }[]} runs  from tabRuns()
-     * @param {boolean} sideways  the tab bar is the sidebar
-     * @returns {number[]} tab indexes
-     */
-    function stripOrder(runs, sideways) {
-        const ordered = runs.map((run) => (sideways && run.key !== PINNED ? [...run.btns].reverse() : run.btns));
-        return ordered.flat().map(tabIndexOf);
-    }
-
-    /**
-     * Turn every run but the pinned block over in place, inside `container`.
-     * Used when the layout switches between the top strip and the sidebar.
-     * @param {{ insertBefore: Function }} container  the rows' parent
-     * @param {{ key: string, btns: object[] }[]} runs  from tabRuns()
-     */
-    function flipRuns(container, runs) {
-        for (const run of runs) {
-            if (run.key === PINNED || run.btns.length < 2) continue;
-            const anchor = run.btns[run.btns.length - 1].nextSibling;
-            for (const btn of run.btns.slice().reverse()) container.insertBefore(btn, anchor);
-        }
-    }
 
     /**
      * The order the tabs are DRAWN in, top to bottom — what Ctrl+1–9 and
@@ -145,5 +93,5 @@
         return kinds;
     }
 
-    return { tabRuns, stripOrder, flipRuns, drawnOrder, bucketByFolder, childrenByParent, folderIndicators };
+    return { drawnOrder, bucketByFolder, childrenByParent, folderIndicators };
 });
