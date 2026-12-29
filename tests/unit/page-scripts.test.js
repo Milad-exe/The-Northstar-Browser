@@ -15,6 +15,12 @@ module.exports = ({ test, assert, root, path, fs }) => {
             });
         });
 
+        // getElementById only finds the first, so the second would do nothing
+        test(`${page} uses every id once`, () => {
+            const ids = [...read(page).matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
+            assert.deepStrictEqual(ids.filter((id, i) => ids.indexOf(id) !== i), []);
+        });
+
         test(`${page} loads every script and stylesheet next to it`, () => {
             const html = read(page);
             const dir = path.posix.dirname(page);

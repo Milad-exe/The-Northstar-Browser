@@ -27,9 +27,12 @@
         document.getElementById('export-passwords')?.addEventListener('click', async () => {
             report(await window.userData.exportPasswords(), 'export', 'password');
         });
-        document.getElementById('export-history')?.addEventListener('click', async () => {
-            report(await window.userData.exportHistory(), 'export', 'history entry');
-        });
+        // on the Data page and on Import & export
+        for (const button of document.querySelectorAll('.export-history')) {
+            button.addEventListener('click', async () => {
+                report(await window.userData.exportHistory(), 'export', 'history entry');
+            });
+        }
         (async () => {
             const api = window.northstarImport;
             const $ = (id) => document.getElementById(id);
