@@ -2442,9 +2442,14 @@ html[data-platform="win32"][data-tabbar="side"] :is(#bookmark-bar, #notice-bar).
   border-top-right-radius: var(--frame-radius);
 }
 
-/* The head: one toolbar tall. The spacer is what drags the window, so it starts
-   after the toggle (drag regions follow DOM order, and the toggle comes first). */
+/* The head: one toolbar tall. Its empty part drags the window. It starts after
+   the toggle, which comes earlier in the page and so would be covered (the later
+   of two overlapping regions wins); the search button and the resizer come later. */
 html[data-tabbar="side"]:not([data-platform="darwin"]) #tab-bar { padding-top: var(--bar-h); }
+html[data-tabbar="side"]:not([data-platform="darwin"]) #tab-bar::before {
+  content: ''; position: absolute; top: 0; right: 0; height: var(--bar-h);
+  left: calc(var(--frame-pad) + 28px); -webkit-app-region: drag;
+}
 html[data-platform="darwin"][data-tabbar="side"] #tab-bar > #window-controls {
   display: block; order: -2; width: auto !important; height: var(--bar-h); flex: 0 0 var(--bar-h); align-self: stretch;
   margin: 0 36px 0 calc(var(--lights-w) + 28px); padding: 0;
