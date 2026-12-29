@@ -86,11 +86,15 @@ async function ensureSub(wd, level) {
         logTag: 'ctxmenu',
     });
     wd.ctxSubs[i] = view;
-    // A press in a submenu focuses its view; the menu keeps the keyboard.
-    view.webContents.on('focus', () => {
+    // A press in a submenu focuses its view; the menu keeps the keyboard. So
+    // does being made: the menu took that for you leaving, and closed.
+    // A moment later: given back while it is still being taken, it is lost.
+    const keepOnMenu = () => setImmediate(() => {
         try { if (wd.ctxMenuOpen) wd.ctxMenu?.webContents.focus(); }
         catch (e) { log.debug('ctxmenu', 'refocus menu', e); }
     });
+    view.webContents.on('focus', keepOnMenu);
+    keepOnMenu(); // it took it while being made, before this listened
     wd.ctxSubReady[i] = new Promise(res => view.webContents.once('did-finish-load', () => res()));
     await wd.ctxSubReady[i];
     return view;

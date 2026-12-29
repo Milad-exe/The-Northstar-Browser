@@ -17,6 +17,7 @@
  */
 const path = require('path');
 const log = require('./log');
+const focusReturn = require('./focus-return');
 const { createOverlayView } = require('./overlay-view');
 const { signalEnter, playOutThenHide } = require('./overlay-anim');
 
@@ -174,6 +175,11 @@ async function ensureView(wd) {
         logTag: 'tab-hover-card',
     });
     wd.hoverCard = view;
+    // Its page takes the keyboard as it loads, hidden or not, and every key you
+    // typed after the first hover went nowhere. Whoever had it keeps it.
+    const keepKeyboard = () => setImmediate(() => focusReturn.handBack(wd, view));
+    view.webContents.on('focus', keepKeyboard);
+    keepKeyboard(); // it took it while being made, before this listened
     wd.hoverCardReady = new Promise(res => view.webContents.once('did-finish-load', () => res()));
     await wd.hoverCardReady;
     return view;

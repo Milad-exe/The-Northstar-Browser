@@ -190,6 +190,9 @@
             // stand aside while a modal is up (same as the profile modal).
             try { window.focusMode.overlayOpen(); }
             catch (e) { window.northstarLog?.debug('renderer', 'promptForText: ' + e); }
+            // The page had the keyboard (the menu that asked hands it back there).
+            try { window.tabsUI.focusChrome(); }
+            catch (e) { window.northstarLog?.debug('renderer', 'promptForText focus: ' + e); }
             input.focus();
             input.select();
             const close = () => {

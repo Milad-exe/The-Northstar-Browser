@@ -67,11 +67,11 @@ module.exports = ({ test, assert, root, path, electronStub, tabsWith }) => {
         BrowserWindow: { getAllWindows: () => windows.map((wd) => wd.window) },
     });
     // On these stand-ins, not the copies other tests may have loaded.
-    const mine = ['focus-return', 'overlay-view', 'popup-dismiss', 'panel', 'permission-ui'].map((f) => path.join(root, 'features', f + '.js'));
+    const mine = ['focus-return', 'overlay-view', 'popup-dismiss', 'panel', 'permission-ui', 'tab-hover-card', '../ipc/ctxmenu'].map((f) => path.join(root, 'features', f + '.js'));
     const kept = mine.map((f) => [f, require.cache[f]]);
     for (const f of mine)
         delete require.cache[f];
-    const [focusReturn, , popups, { definePanel }, permissions] = mine.map((f) => require(f));
+    const [focusReturn, , popups, { definePanel }, permissions, hoverCard, ctxMenu] = mine.map((f) => require(f));
     for (const [f, m] of kept) {
         if (m)
             require.cache[f] = m;
@@ -260,6 +260,39 @@ module.exports = ({ test, assert, root, path, electronStub, tabsWith }) => {
         assert.deepStrictEqual([second(), wd.permView.shown], [refused, false], 'while it is showing, too');
         assert.deepStrictEqual(chips(), ['pending', 'parked', 'clear', 'pending', 'clear']);
         assert.strictEqual(page.listenerCount('did-start-navigation'), 0);
+    });
+
+    it('the tab hover card never takes the keyboard, not even while it is made', async ({ wd, page, chrome }) => {
+        const load = Wc.prototype.loadFile;
+        Wc.prototype.loadFile = function () { this.focus(); }; // as a page does when it starts to load
+        try { hoverCard.show(wd, { rect: BUTTON, active: true }); }
+        finally { Wc.prototype.loadFile = load; }
+        const card = wd.hoverCard.webContents;
+        assert.ok(card.isFocused());
+        await nap(5);
+        assert.ok(page.isFocused());
+        chrome.focus();
+        card.focus();
+        await nap(5);
+        assert.ok(chrome.isFocused(), 'back to whoever had it');
+    });
+
+    it('the first submenu of a session leaves the keyboard with its menu', async ({ wd }) => {
+        const on = {};
+        ctxMenu.register({ on: (channel, fn) => { on[channel] = fn; }, handle: (channel, fn) => { on[channel] = fn; } }, { wm });
+        const load = Wc.prototype.loadFile;
+        Wc.prototype.loadFile = function () { this.focus(); setTimeout(() => this.emit('did-finish-load'), 1); };
+        try {
+            await on['ctxmenu:open']({ sender: wd.window.webContents }, { rows: [] });
+            const menu = wd.ctxMenu.webContents;
+            assert.ok(menu.isFocused());
+            await on['ctxmenu:sub']({ sender: menu }, { level: 1, rows: [], rect: {} });
+            assert.ok(wd.ctxSubs[0] && menu.isFocused());
+            wd.ctxSubs[0].webContents.focus();
+            await nap(5);
+            assert.ok(menu.isFocused(), 'a press in it, too');
+        }
+        finally { Wc.prototype.loadFile = load; }
     });
 
     test('every panel has its place in the overlay list, and its files', () => {
