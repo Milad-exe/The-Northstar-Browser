@@ -1,20 +1,12 @@
 "use strict";
-/* The page-actions panel.
-
-   It owns no state. The chrome already knows which actions apply to the tab you
-   are on (it is the thing that used to show and hide the toolbar icons), so it
-   sends that down and this renders it. Pressing a row sends the action back and
-   closes — the panel is a remote control, not a second place where the answer
-   to "is this bookmarked?" lives. */
+// keeps no state, the chrome sends it and handles whatever gets picked
 (() => {
     const api = window.overlayPageActions;
     if (!api)
         return;
 
     const el = (id) => document.getElementById(id);
-    /* Await the action before closing. Both are IPC invokes on different
-       channels, and firing them back to back left the close racing the run —
-       the panel could be torn down while its own action was still in flight. */
+    // wait for it, otherwise closing can tear this down before the action has run
     const send = async (action) => {
         try { await api.run(action); }
         finally { api.close(); }
@@ -33,9 +25,7 @@
         el(id)?.addEventListener('click', () => send(action));
     }
 
-    /* State from the chrome: which actions apply, and what the page is.
-       `available` is the set the toolbar would have SHOWN; anything outside it
-       is dimmed rather than hidden, so the panel keeps one shape. */
+    // `available` lists what applies to this page, the rest is dimmed so the layout doesn't change
     api.onState((s) => {
         const has = new Set(s?.available || []);
         for (const [id, key] of [['pa-reader', 'reader'], ['pa-pip', 'pip'], ['pa-downloads', 'downloads']]) {
@@ -57,7 +47,6 @@
             host.textContent = s?.host || '';
     });
 
-    // Escape closes wherever focus happens to be.
     document.addEventListener('keydown', (e) => {
         if (e.key !== 'Escape')
             return;
@@ -65,9 +54,7 @@
         api.close();
     }, true);
 })();
-// Overlay enter/exit motion (P1-6): fade the card in on show, play the close
-// fade on hide then let main hide the view. No-ops cleanly if the bits are
-// missing (card stays visible), and collapses under reduced motion.
+// main hides the view once the exit is done
 (function () {
     try {
         var card = document.getElementById('panel');
@@ -77,5 +64,5 @@
             window.overlayAnim.onLeave(function () { surfaceAnim.exitCard(card, function () { window.overlayAnim.leaveDone(); }); });
         }
     }
-    catch (e) { /* animation is non-essential */ }
+    catch (e) { /* the animation is optional */ }
 })();

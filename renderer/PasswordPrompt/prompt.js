@@ -1,6 +1,4 @@
 "use strict";
-// IIFE: compiled as a classic <script>; the wrapper keeps this page's
-// top-level names out of the shared global scope.
 (() => {
     (function () {
         'use strict';

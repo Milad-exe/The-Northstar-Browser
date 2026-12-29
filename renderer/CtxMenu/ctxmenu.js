@@ -1,40 +1,26 @@
 "use strict";
-// Context-menu overlay. Runs in its own WebContentsView so menus paint ABOVE the
-// page (chrome DOM cannot: the page view is composited over it).
-//
-// Each level of a menu is a window of its own: this page with no hash is the
-// menu, `#sub1` / `#sub2` its submenus (overlays.rs SUBMENUS). One window shows
-// one box, so a submenu drawn beside the menu in the menu's window brought the
-// empty corner between them along as a panel. The menu keeps the keyboard and
-// owns the pick; a submenu reports both back to it (`relay`).
-//
-// Rows arrive as plain data — functions can't cross IPC — and a pick is reported
-// back as a path of indices ([2] or [4, 1]) that the chrome maps to its handler.
+// context menus get their own view so they show up above the page
+// submenus use this same page in views of their own (#sub1, #sub2), the main menu keeps the
+// focus and reports the pick
+// callbacks can't cross IPC, so a pick goes back as a path of row indexes, e.g. [2] or [4, 1]
 (() => {
     const surface = document.getElementById('surface');
     const LEVEL = ({ '#sub1': 1, '#sub2': 2 })[location.hash] || 0;
-    const MAX_LEVEL = 2;          // deeper than this draws in the last window
+    const MAX_LEVEL = 2;          // anything deeper gets drawn in the last view
     const IS_SUB = LEVEL > 0;
     document.documentElement.classList.toggle('is-sub', IS_SUB);
-    let basePath = [];            // a submenu's rows sit at this path in the menu
-    let subRow = null;            // the row whose submenu window is open
-    let kbdLevel = 0;             // the menu: which level the keyboard is in
+    let basePath = [];            // path of the row this submenu belongs to
+    let subRow = null;
+    let kbdLevel = 0;             // main menu only, the level that gets the keys
     let hoverTimer = 0;
-    // A submenu lays out against the WINDOW (data.view), not its own view: its
-    // view is cut to the card once placed (ipc/ctxmenu.js), and a clamp or a
-    // flip measured against that small view would move the card off its row.
+    // a submenu's view gets cropped to its card, so use the window's size to position it
     let VIEW = null;
-    // Shortcut hints are formatted per platform (renderer/lib/keys.js).
     const IS_MAC = /Mac/i.test(navigator.platform || navigator.userAgent || '');
-    let chain = []; // menu elements, root first
-    // The in-chrome menu bar opens its dropdowns with mnemonics on: each row gets
-    // an underlined access-key letter and the keyboard drives the whole chain
-    // (see features/menu-bar.js). Right-click menus leave this off and keep the
-    // plain roving-focus keys. Set per open().
+    let chain = []; // open menus, outermost first
+    // on for the menu bar's menus: underlined letters, and the keys work across all levels
     let useMnemonics = false;
 
-    // The shadows of the submenus standing in their own windows, by level. Those
-    // windows are cut to the card, so this full-window one draws them.
+    // level -> shadow. submenu views are cropped to the card, so the main menu draws their shadows
     const subShadows = new Map();
     const setShadow = ({ from = 1, level, x, y, width, height }) => {
         for (const [l, el] of subShadows)
@@ -50,9 +36,8 @@
 
     const clear = () => { chain.forEach(m => m.remove()); chain = []; setShadow({}); };
 
-    // Give each row in ONE menu level a unique access key: its first letter/digit
-    // not already claimed by a row above it. Mutates the rows with __ki (index of
-    // the character in the label) and __key (that character, lowercased).
+    // first letter or digit that no row above is using
+    // sets __ki (index in the label) and __key (lowercase)
     const assignRowKeys = (rows) => {
         const used = new Set();
         for (const r of rows) {
@@ -71,10 +56,8 @@
         const w = menu.offsetWidth, h = menu.offsetHeight;
         const vw = VIEW ? VIEW.w : window.innerWidth, vh = VIEW ? VIEW.h : window.innerHeight;
         let left = x;
-        // Submenus flip to the parent's left edge when they'd leave the window.
         if (parentRect && left + w > vw - 6) left = parentRect.left - w + 2;
-        // A degenerate viewport must not clamp, or every bound collapses to the
-        // margin and the menu lands in the corner instead of under the cursor.
+        // don't clamp while the viewport is 0, the menu would end up in the corner
         menu.style.left = (vw > w ? Math.max(6, Math.min(left, vw - w - 6)) : Math.max(6, left)) + 'px';
         menu.style.top = (vh > h ? Math.max(6, Math.min(y, vh - h - 6)) : Math.max(6, y)) + 'px';
     };
@@ -82,23 +65,16 @@
     const place = (menu, x, y, parentRect) => {
         surface.appendChild(menu);
         clampInto(menu, x, y, parentRect);
-        /* The first menu of a session is measured before the web font has
-           loaded, so it is shorter than it will be — and a clamp computed from
-           that height let it hang off the bottom of the window with its last
-           row cut off. Re-run once layout has settled. */
+        // the first menu gets measured before the font has loaded and ends up too short, so check again
         const reclamp = () => { if (menu.isConnected) clampInto(menu, x, y, parentRect); };
         requestAnimationFrame(reclamp);
-        /* The overlay view is resized to the window as it opens, and the page
-           can still report the OLD (even zero) viewport at this point — a zero
-           viewport skips the clamp, so a wide menu opened near the right edge
-           ran off the window. Re-clamp when the viewport catches up; don't rely
-           on the frame above alone (a just-shown view's frames can lag). */
+        // the viewport can still have its old size (even 0) right after opening
         window.addEventListener('resize', reclamp, { once: true });
         try { document.fonts?.ready.then(reclamp); }
-        catch (e) { /* re-clamp is best effort; the first pass already placed it */ }
+        catch (e) { /* it's already placed, this is just a correction */ }
     };
 
-    // The pointer's recent path, for submenu aim (see the row mouseenter).
+    // used to tell if the pointer is heading for the submenu
     const pointerPath = [];
     document.addEventListener('mousemove', (e) => {
         pointerPath.push({ x: e.screenX, y: e.screenY, t: performance.now() });
@@ -108,7 +84,7 @@
     const aimingSideways = () => {
         const now = performance.now();
         const recent = pointerPath.filter(p => now - p.t < 120);
-        if (recent.length < 2) return false; // still: it has settled
+        if (recent.length < 2) return false; // not moving
         const a = recent[0], z = recent[recent.length - 1];
         const dx = Math.abs(z.x - a.x), dy = Math.abs(z.y - a.y);
         return dx > 2 && dx >= dy * 0.6;
@@ -116,7 +92,7 @@
 
     const closeFrom = (depth) => { while (chain.length > depth) chain.pop().remove(); };
 
-    // The submenu window this level opened closes (with any deeper one).
+    // closes deeper ones too
     const closeSubWindow = () => {
         clearTimeout(hoverTimer);
         if (!subRow) return;
@@ -126,7 +102,7 @@
         if (!IS_SUB && kbdLevel > 0) kbdLevel = 0;
     };
 
-    // A row's submenu: in the next level's window, or drawn here past the last.
+    // past MAX_LEVEL it's drawn in here
     const openSub = (b, r, depth, here, viaKeys) => {
         clearTimeout(hoverTimer);
         closeFrom(depth + 1);
@@ -153,7 +129,7 @@
         place(child, rc.right - 2, rc.top - 5, rc);
     };
 
-    // A leaf was chosen: the menu reports it (a submenu hands it to the menu).
+    // a submenu passes it on to the main menu
     const finishPick = (path) => {
         clear();
         if (IS_SUB) window.overlayMenu.relay(0, { pick: path });
@@ -174,30 +150,20 @@
             }
             const here = path.concat(i);
             const b = document.createElement('button');
-            /* One row anatomy for every menu (ui-polish U1-1), shared with the
-               app menu via .surface-row.menu-row:
-                 [ icon column, always reserved ][ label ][ ONE trailing item ]
-               The trailing item is a check, a submenu chevron or a shortcut hint
-               — never more than one. `disabled` and `checked` come from Electron
-               templates routed through features/overlay-menu.js — a page or
-               bookmark menu can have a greyed row or a tick, and dropping them
-               would have made those menus lie. */
+            // icon column, label, and one item at the end (check, arrow or shortcut)
             b.className = 'surface-row menu-row ctx-menu-item' + (r.cls ? ' ' + r.cls : '')
                 + (r.sub ? ' has-sub' : '') + (r.checked ? ' is-checked' : '');
             if (r.disabled)
                 b.disabled = true;
-            // Icon column: reserved even when empty, so every label shares one
-            // left edge. `icon` is TEXT (an emoji), never markup.
+            // kept when empty so the labels line up. `icon` is text, never markup
             const iconEl = document.createElement('span');
             iconEl.className = 'ctx-icon';
             iconEl.setAttribute('aria-hidden', 'true');
-            // No icon named: the label picks one (menu-glyphs forLabel), so every
-            // right-click menu carries icons — template menus included. The
-            // menu bar's File/Edit/… dropdowns stay text, as menu bars are.
+            // no icon set, so pick one from the label. menu bar menus have none
             const glyph = r.glyph || (!r.icon && !useMnemonics
                 ? window.Northstar?.menuGlyphs?.forLabel?.(r.label) : null);
             if (r.iconUrl && /^data:image\//.test(r.iconUrl)) {
-                // A site's favicon (recently closed): data: images only.
+                // data: urls only
                 const img = document.createElement('img');
                 img.className = 'ctx-icon-img';
                 img.alt = '';
@@ -205,8 +171,7 @@
                 iconEl.appendChild(img);
             }
             else if (glyph && window.Northstar?.menuGlyphs?.[glyph]) {
-                // A named Iconaut icon (renderer/lib/menu-glyphs.js), drawn
-                // from the map so the row's data never becomes markup.
+                // built with DOM calls, so row data can't inject markup
                 const SVG_NS = 'http://www.w3.org/2000/svg';
                 const svg = document.createElementNS(SVG_NS, 'svg');
                 svg.setAttribute('viewBox', '0 0 24 24');
@@ -226,9 +191,7 @@
                 iconEl.appendChild(svg);
             }
             else if (r.icon) {
-                // An emoji (a space, a container): drawn as its line icon when
-                // one exists (renderer/lib/space-glyphs.js), else monochrome text
-                // — a colour emoji beside line icons read as clip-art.
+                // show the line icon if there is one, otherwise the emoji as plain text
                 if (window.Northstar?.spaceGlyphs) window.Northstar.spaceGlyphs.render(iconEl, r.icon);
                 else iconEl.textContent = r.icon;
             }
@@ -236,8 +199,7 @@
             const label = document.createElement('span');
             label.className = 'row-title ctx-label';
             if (useMnemonics && r.__ki >= 0) {
-                // Underline the access-key letter, built from text nodes so the
-                // label is never treated as markup.
+                // text nodes, so the label is never parsed as html
                 b.dataset.key = r.__key;
                 if (r.__ki > 0) label.appendChild(document.createTextNode(r.label.slice(0, r.__ki)));
                 const u = document.createElement('u');
@@ -253,13 +215,11 @@
             trail.className = 'ctx-trail';
             trail.setAttribute('aria-hidden', 'true');
             if (r.checked) {
-                // Iconaut `check`, 14px — an icon, never a text glyph.
                 trail.classList.add('ctx-check');
                 trail.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3.9 12.54L8.59 17.23Q9.3 17.94 9.97 17.2L20.1 6.06"/></svg>';
                 b.setAttribute('aria-checked', 'true');
             }
             else if (r.sub) {
-                // Iconaut `chevron-right`, 12px.
                 trail.classList.add('ctx-sub-arrow');
                 trail.innerHTML = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8.22 5.52L15.02 11.35Q15.78 12 15.02 12.65L8.22 18.48"/></svg>';
             }
@@ -270,15 +230,11 @@
             if (trail.className !== 'ctx-trail') b.appendChild(trail);
             b.__open = (viaKeys) => openSub(b, r, depth, here, viaKeys);
             b.addEventListener('mouseenter', () => {
-                // Leaving an open submenu's row for another waits a moment: a
-                // pointer on its way into the submenu crosses the rows between.
+                // wait a moment, the pointer may just be crossing this row on its way to the submenu
                 clearTimeout(hoverTimer);
                 if (depth === 0 && subRow && subRow !== b) {
-                    // Aim, not just delay: a pointer still moving more sideways
-                    // than down is on its way into the open submenu, so the
-                    // switch waits until it settles on this row (Chrome's
-                    // safe triangle). Leaving this window for the submenu's
-                    // cancels it outright (the document mouseleave below).
+                    // still moving mostly sideways means it's heading for the
+                    // submenu, so wait until it stops
                     const settle = () => {
                         if (aimingSideways())
                             hoverTimer = setTimeout(settle, 90);
@@ -293,8 +249,7 @@
             b.addEventListener('click', (e) => {
                 if (r.sub) {
                     e.stopPropagation();
-                    // Enter on the row (a click with no pointer) takes the
-                    // keyboard into the submenu.
+                    // detail is 0 when Enter triggered the click
                     const viaKeys = e.detail === 0;
                     openSub(b, r, depth, here, viaKeys);
                     if (viaKeys && !IS_SUB && depth === 0) kbdLevel = 1;
@@ -307,11 +262,9 @@
         return menu;
     };
 
-    // Emoji picker shares the overlay so it also paints above the page.
     const buildEmoji = (data) => {
         const menu = document.createElement('div');
-        // `icons`: a space's picker — drawn Iconaut icons (space-glyphs.js),
-        // keyed by the emoji the space model stores. Otherwise plain emoji.
+        // icons = true shows the line icons used for spaces
         const glyphs = data.icons ? window.Northstar?.spaceGlyphs : null;
         menu.className = 'ctx-menu emoji-pop' + (glyphs ? ' icon-pop' : '');
         const search = document.createElement('input');
@@ -359,15 +312,13 @@
         return menu;
     };
 
-    let shownAt = 0;   // when the current menu went up, for the blur guard
-    let shownSeq = 0;  // which open it was, so push and pull don't both build it
+    let shownAt = 0;   // used by the blur check
+    let shownSeq = 0;  // so push and pull don't both build the same menu
 
     const open = (data) => {
         if (!data)
             return;
-        // The push and the pull below can both deliver the FIRST menu. Building
-        // it twice is not just wasted work: the rebuild moves keyboard focus
-        // back to the first row under a user who has already pressed Down.
+        // already open, building it again would move the selection back to the first row
         if (data.seq && data.seq === shownSeq)
             return;
         shownSeq = data.seq || 0;
@@ -379,30 +330,25 @@
         basePath = IS_SUB && Array.isArray(data.path) ? data.path : [];
         VIEW = IS_SUB && data.view && data.view.w > 0 && data.view.h > 0 ? data.view : null;
         if (VIEW) {
-            // The surface keeps the window's size (and, being transformed, is
-            // what the fixed-position card is laid out in), so cutting the view
-            // down to the card neither squeezes nor moves it.
+            // keep the window's size, so cropping the view doesn't move or squeeze the card
             surface.style.cssText = `right:auto;bottom:auto;width:${VIEW.w}px;height:${VIEW.h}px;transform:translate(0px,0px)`;
         }
         const root = data.kind === 'emoji' ? buildEmoji(data) : build(data.rows || [], 0, basePath);
         chain.push(root);
-        // A submenu sits beside its row, flipping to the row's left near an edge.
+        // flips to the left if there's no room
         place(root, data.x, data.y, IS_SUB ? data.rect : undefined);
         shownAt = Date.now();
         if (IS_SUB) {
             if (data.select) selectIn(root, 0);
             if (VIEW) fitView(root, shownSeq);
-            return;   // the menu holds the keyboard, not a submenu
+            return;   // the main menu has the focus
         }
         armKeys();
-        // No pre-selection — opening a dropdown should not highlight a row. The
-        // arrows start from an end (ArrowDown → first) and mnemonics activate a
-        // row directly, neither of which needs an initial selection.
+        // nothing selected at first, the arrows start from either end
     };
 
-    // A submenu's view is cut to its card: once the card is placed (after the
-    // web font, which changes its size), shift the surface so the card sits at
-    // the view's corner and tell main the card's box in window coordinates.
+    // move the card into the corner of the view and send main its position in the window
+    // has to wait for the font, that changes the size
     const fitView = (root, seq) => {
         const go = () => {
             if (!root.isConnected || shownSeq !== seq || !VIEW)
@@ -420,60 +366,42 @@
     };
 
     window.overlayMenu.onOpen(open);
-    /* …and ask what is already pending. This view is created BY the first
-       right-click, so that click's data can be sent before this script is
-       listening — which is why the first right-click of a session opened an
-       empty menu and the second one worked. */
+    // the first right-click creates this view, so its data may have been sent before we were listening
     try { window.overlayMenu.ready?.().then(open); }
-    catch (e) { /* the push above is the normal path */ }
+    catch (e) { /* the push above normally does it */ }
 
-    // Clear the chain as well as telling main to hide us, so the view never
-    // holds a stale menu that could flash on the next open.
+    // clear it too, otherwise the old menu flashes the next time this opens
     const dismiss = () => {
         clear();
         if (IS_SUB) window.overlayMenu.relay(0, { dismiss: true });
         else window.overlayMenu.dismiss();
     };
-    // A press anywhere outside the open menu chain closes it. Listen on the
-    // document in CAPTURE so it fires whichever element takes the event — the
-    // bare surface, a submenu gutter, the search field — rather than relying on
-    // the press landing on #surface specifically (a left-click just outside a
-    // menu was landing on nothing the surface listener saw, so it never closed).
-    // pointerdown covers mouse, pen and touch in one.
+    // capture on the document, a listener on #surface missed some clicks right next to the menu
     document.addEventListener('pointerdown', (e) => {
         if (!chain.some(m => m.contains(e.target))) dismiss();
     }, true);
-    // A context menu you can only click is half a menu: arrows move, Enter
-    // activates, Escape closes, and typing jumps by first letter. Re-armed on
-    // every open because the rows are rebuilt each time.
+    // the rows are new every time, so this has to run on every open
     const armKeys = () => {
-        // Menu-bar dropdowns drive their own keyboard (mnemonics + full chain nav,
-        // below), so the generic roving-focus/type-ahead helper would fight it.
+        // menu bar menus handle their own keys below
         if (useMnemonics)
             return;
         const top = chain[chain.length - 1];
-        // No focusFirst: opening a menu with the mouse should not pre-select a
-        // row (right-clicking the sidebar highlighting the first item read as a
-        // stray selection). Arrow keys still start from the top/bottom.
+        // no focusFirst, a highlighted first row looks like it was picked
         window.Northstar?.keys?.rows(top || document, { selector: '.ctx-menu-item', onEscape: dismiss });
     };
 
-    // ── Mnemonic / keyboard navigation for menu-bar dropdowns ────────────────
     const itemsOf = (menu) => menu ? [...menu.querySelectorAll('.ctx-menu-item')].filter(b => !b.disabled) : [];
     function selectIn(menu, i) {
         const items = itemsOf(menu);
         if (!items.length)
             return;
         const idx = (i + items.length) % items.length;
-        // Class-only selection — no .focus(). The overlay view already holds the
-        // keyboard, and focusing individual rows left stray focus rings around.
+        // just a class, real focus left focus rings behind
         items.forEach(b => b.classList.remove('kbd-sel'));
         items[idx].classList.add('kbd-sel');
     }
-    /** Open the submenu of `button` (reusing the same builder the mouse uses) and
-     *  select its first row. */
     function openSubOf(button, menu) {
-        // In the next level's window: the keyboard follows it there.
+        // opens in its own view and gets the keys from now on
         if (LEVEL < MAX_LEVEL && menu === chain[0]) {
             button.__open?.(true);
             if (IS_SUB) window.overlayMenu.relay(0, { kbd: LEVEL + 1 });
@@ -486,9 +414,6 @@
             selectIn(deep, 0);
     }
 
-    // ── Keys across the levels ──────────────────────────────────────────────
-    // The menu's window has the keyboard. While it is in a submenu, the menu
-    // hands each key to that level's window; Left and Escape step back out.
     if (!IS_SUB) {
         window.addEventListener('keydown', (e) => {
             if (!chain.length)
@@ -511,8 +436,7 @@
                 window.overlayMenu.relay(kbdLevel, { key: e.key });
                 return;
             }
-            // A menu opened by a click has no row focused, and the row keys
-            // listen on the menu: the first arrow steps into it from an end.
+            // nothing is focused after a click, so the first arrow key goes to the first or last row
             if (!useMnemonics && !chain[0].contains(document.activeElement)
                 && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
                 const items = itemsOf(chain[0]);
@@ -535,7 +459,7 @@
         }, true);
     }
 
-    // A submenu driven by keys the menu passed on.
+    // keys passed on by the main menu
     const subKey = (k) => {
         const menu = chain[0];
         const items = itemsOf(menu);
@@ -569,7 +493,6 @@
         if (m?.shadow) { if (!IS_SUB) setShadow(m.shadow); return; }
         if (!m || !chain.length) return;
         if (!IS_SUB) {
-            // From a submenu: its pick, its dismissal, or the keyboard going deeper.
             if (m.pick) finishPick(m.pick);
             else if (m.dismiss) dismiss();
             else if (typeof m.kbd === 'number') kbdLevel = m.kbd;
@@ -594,7 +517,6 @@
             return;
         }
         if (k === 'ArrowLeft') {
-            // Step back out of a submenu; at the root there is nowhere to go.
             if (chain.length > 1) { e.preventDefault(); closeFrom(chain.length - 1); }
             return;
         }
@@ -602,7 +524,7 @@
             if (selected) { e.preventDefault(); selected.classList.contains('has-sub') ? openSubOf(selected, menu) : selected.click(); }
             return;
         }
-        // The access key: open a submenu row, or activate a leaf.
+        // opens a submenu or runs the row
         if (k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
             const hit = items.find(b => b.dataset.key === k.toLowerCase());
             if (hit) {
@@ -614,21 +536,13 @@
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') dismiss();
     });
-    /* The window losing focus should not leave a menu stranded on screen, but
-       two kinds of blur are not the user leaving, and acting on either told main
-       to hide the menu that had since taken this one's place — which is why
-       every other right-click drew nothing. One: opening focuses this view, and
-       raising it churns focus for a frame. Two: main hands focus back to the
-       chrome when it hides us, so every dismissal echoes back here. A click on
-       the surface is different — that one always dismisses, or a full-window
-       overlay would be left eating clicks. */
+    // ignore the blur right after opening, showing the view moves the focus around
+    // and the one after closing, that would hide whatever menu opened since
     window.addEventListener('blur', () => {
-        // A submenu never has the keyboard: its window's blur means nothing.
+        // submenus never have the focus
         if (IS_SUB || !chain.length || Date.now() - shownAt < 250)
             return;
-        // A press in a submenu's view takes the focus for a moment and main
-        // hands it straight back (ipc/ctxmenu.js): only a blur that lasts is
-        // the user leaving.
+        // clicking in a submenu blurs this for a moment, main gives the focus right back
         setTimeout(() => { if (chain.length && !document.hasFocus()) dismiss(); }, 80);
     });
 })();

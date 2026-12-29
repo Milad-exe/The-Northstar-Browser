@@ -1,6 +1,4 @@
 "use strict";
-// IIFE: compiled as a classic <script>; the wrapper keeps this page's
-// top-level names out of the shared global scope.
 (() => {
     document.addEventListener('DOMContentLoaded', () => {
         const translate = (key, fallback) => {
@@ -20,14 +18,14 @@
         let currentMatchIndex = 0;
         let totalMatches = 0;
         let searchTimeout = null;
-        let lastSearched = ''; // the term the current find session is for
+        let lastSearched = ''; // what the current matches are for
         findInput.focus();
         window.findAPI.onPrefill?.((term) => {
             if (!term || findInput.value)
                 return;
             findInput.value = term;
             findInput.select();
-            findInput.dispatchEvent(new Event('input')); // highlight its matches again
+            findInput.dispatchEvent(new Event('input')); // highlights the matches again
         });
         findInput.addEventListener('input', (e) => {
             const searchTerm = e.target.value.trim();
@@ -57,10 +55,7 @@
                 const searchTerm = findInput.value.trim();
                 if (!searchTerm)
                     return;
-                // A new (or still-debouncing) term starts its search, which
-                // lands on the first match. The same term steps through the
-                // matches — it used to restart the search on every Enter, so
-                // the highlight jumped back to the start before stepping.
+                // a new term starts a search, the same one goes to the next match
                 if (searchTerm !== lastSearched) {
                     lastSearched = searchTerm;
                     window.findAPI.search(searchTerm);

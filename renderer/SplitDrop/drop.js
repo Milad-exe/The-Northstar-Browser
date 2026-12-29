@@ -1,6 +1,7 @@
 (() => {
     'use strict';
-    // Which edge the pointer is closest to; the middle means "no split".
+    // share of the page along each edge that splits, the middle does nothing
+    // same value as DROP_EDGE in ipc/tabs-drag.js
     const EDGE = 0.32;
     let zone = null;
     const setZone = (z) => {
@@ -22,8 +23,7 @@
                 best = k;
         return d[best] <= EDGE ? best : null;
     };
-    // The drag began in the chrome, so this view only ever sees the move and the
-    // release — no pointerdown. Any move over it means the drag is here.
+    // the drag starts in the chrome, so there's never a pointerdown here
     document.addEventListener('pointermove', (e) => {
         document.body.classList.add('armed');
         setZone(zoneAt(e.clientX, e.clientY));
@@ -39,13 +39,12 @@
         if (e.key === 'Escape')
             window.splitDrop.cancel();
     });
-    // A drag that started in ANOTHER window: main pushes the zone in, since the
-    // pointer events go to the window the drag belongs to.
+    // a drag from another window sends no pointer events here, so main tells us the zone
     window.splitDrop.onHint?.((z) => {
         document.body.classList.add('armed');
         setZone(z);
     });
-    // Reused for the next drag — drop whatever the last one left painted.
+    // the view is reused between drags
     window.splitDrop.onReset?.(() => {
         document.body.classList.remove('armed');
         setZone(null);

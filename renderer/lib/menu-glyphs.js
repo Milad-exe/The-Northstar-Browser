@@ -1,10 +1,5 @@
-/**
- * Icons for context-menu rows, by name: Iconaut (two-tone, MIT), the
- * set the rest of the chrome draws with. Its line is --icon-stroke wide at every
- * size, which sits with Geist's text weight. A row asks for one with { glyph: 'name' };
- * the overlay draws the path itself, so a row can never inject markup.
- * UMD like util.js.
- */
+// menu icons by name (Iconaut, MIT)
+// a row only sends a name, so it can't inject any markup
 (function (root, factory) {
     'use strict';
     const api = factory();
@@ -14,7 +9,7 @@
     root.Northstar.menuGlyphs = api;
 })(typeof window !== 'undefined' ? window : globalThis, function () {
     'use strict';
-    // The soft fill inside the line (.i-tint, ui.css): drawn under it.
+    // the soft fill, drawn under the line
     const TINT = Object.freeze({ class: 'i-tint', fill: 'currentColor', stroke: 'none', 'fill-opacity': '.22', 'fill-rule': 'evenodd' });
     const PATHS = {
         "lock": ["M4.22 11.84Q4.22 9.84 6.22 9.84L17.78 9.84Q19.78 9.84 19.78 11.84L19.78 19.72Q19.78 21.72 17.78 21.72L6.22 21.72Q4.22 21.72 4.22 19.72ZM7.68 9.84L7.68 6.6A4.32 4.32 0 0 1 16.32 6.6L16.32 9.84M12 14.38L12 16.97", "M4.22 11.84Q4.22 9.84 6.22 9.84L17.78 9.84Q19.78 9.84 19.78 11.84L19.78 19.72Q19.78 21.72 17.78 21.72L6.22 21.72Q4.22 21.72 4.22 19.72Z"],
@@ -75,11 +70,8 @@
         "image": ["M2.33 5.4Q2.33 3.4 4.33 3.4L19.68 3.4Q21.68 3.4 21.68 5.4L21.68 18.6Q21.68 20.6 19.68 20.6L4.33 20.6Q2.33 20.6 2.33 18.6ZM5.77 8.13A1.72 1.72 0 1 0 9.21 8.13A1.72 1.72 0 1 0 5.77 8.13ZM2.33 17.91L5.75 14.49Q7.16 13.08 8.58 14.49L9.51 15.43Q10.93 16.84 12.18 15.28L13.98 13.02Q15.23 11.46 16.64 12.87L21.68 17.91", "M2.33 5.4Q2.33 3.4 4.33 3.4L19.68 3.4Q21.68 3.4 21.68 5.4L21.68 18.6Q21.68 20.6 19.68 20.6L4.33 20.6Q2.33 20.6 2.33 18.6ZM5.77 8.13A1.72 1.72 0 1 1 9.21 8.13A1.72 1.72 0 1 1 5.77 8.13ZM2.92 17.32L5.75 14.49A2 2 0 0 1 8.57 14.49L9.35 15.26A2 2 0 0 0 12.32 15.1L13.83 13.21A2 2 0 0 1 16.81 13.04L21.09 17.32A2 2 0 0 1 21.68 18.74L21.68 20.6L2.33 20.6L2.33 18.74A2 2 0 0 1 2.92 17.32Z"],
         "layout": ["M2.5 6.5Q2.5 4.5 4.5 4.5L19.5 4.5Q21.5 4.5 21.5 6.5L21.5 17.5Q21.5 19.5 19.5 19.5L4.5 19.5Q2.5 19.5 2.5 17.5ZM2.5 10L21.5 10", "M2.5 6.5Q2.5 4.5 4.5 4.5L19.5 4.5Q21.5 4.5 21.5 6.5L21.5 17.5Q21.5 19.5 19.5 19.5L4.5 19.5Q2.5 19.5 2.5 17.5ZM4.5 4.5L19.5 4.5A2 2 0 0 1 21.5 6.5L21.5 10L2.5 10L2.5 6.5A2 2 0 0 1 4.5 4.5Z"],
     };
-    /* Every menu row gets an icon (ui-polish: one menu row, reserved icon
-       column). A caller that names one ({ glyph }) wins; otherwise the row's
-       label picks it, so menus built from Electron templates (the page menu,
-       bookmarks) and any new row are covered without each site remembering.
-       First match wins — the specific rules sit above the general ones. */
+    // picks an icon from the label when a row doesn't set one
+    // the first match wins, so keep the specific ones at the top
     const RULES = [
         [/^(close (other|all but|tabs (below|to the right)|duplicate))|close others/i, 'closeOthers'],
         [/close split|split with|beside this page|split/i, 'split'],

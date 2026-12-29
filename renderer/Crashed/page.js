@@ -1,5 +1,4 @@
-// Moved out of index.html so the page can run under script-src 'self'.
-// Localise before reading any label back out of the DOM.
+// translate first, the code below reads labels back from the page
 try { window.Northstar.i18n.init((window.northstarSettings?.getSync() || {}).i18n || {}); window.Northstar.i18n.apply(document); } catch {}
 const translate = (k, v) => { try { return window.Northstar.i18n.t(k, v); } catch { return k; } };
 const p = new URLSearchParams(location.search);

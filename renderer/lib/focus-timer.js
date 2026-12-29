@@ -1,14 +1,4 @@
-/**
- * Browser chrome — the compact and focus buttons and the Pomodoro timer.
- *
- * Split out of renderer/renderer.js. Classic script, no bundler: it registers
- * a factory on `window.Northstar` that renderer.js calls before its init
- * sequence (CLAUDE.md invariant 2); `init()` runs in that sequence.
- *
- * `ctx` (from renderer.js):
- *   getPomSetting(key, fallback)   a numeric Pomodoro setting, read at init
- *   releaseFocusToPage(btn)        hand focus back to the page after a click
- */
+// the compact and focus buttons, and the focus timer
 (function (root) {
     'use strict';
     root.Northstar = root.Northstar || {};
@@ -33,12 +23,12 @@
             const resetBtn = document.getElementById('pomodoro-reset');
             const sessionDots = document.getElementById('pomodoro-sessions');
             const closeBtn = document.getElementById('pomodoro-close');
-            // Config from settings (seconds)
+            // settings are in minutes
             const FOCUS_SECONDS = getPomSetting('pomWork', 25) * 60;
             const SHORT_BREAK_SECONDS = getPomSetting('pomShortBreak', 5) * 60;
             const LONG_BREAK_SECONDS = getPomSetting('pomLongBreak', 15) * 60;
             const SESSIONS_PER_ROUND = getPomSetting('pomSessions', 4);
-            const RING_LENGTH = 2 * Math.PI * 11; // pill ring r=11
+            const RING_LENGTH = 2 * Math.PI * 11; // ring radius is 11
             let timerState = {
                 phase: 'focus', running: false, elapsed: 0,
                 total: FOCUS_SECONDS, sessionsDone: 0, timer: null, shown: false,
@@ -66,7 +56,7 @@
                     : (timerState.sessionsDone % SESSIONS_PER_ROUND === 0 ? 'Long Break' : 'Short Break');
                 pillTime.textContent = timeStr;
                 pillRingFill.style.strokeDashoffset = String(RING_LENGTH * (timerState.elapsed / timerState.total));
-                // SVG elements: className is read-only (throws in strict mode) — use setAttribute.
+                // className is read-only on SVG elements
                 pillRingFill.setAttribute('class', 'pill-ring-fill' + (isFocus ? '' : ' break'));
                 pillPhaseDot.setAttribute('class', 'pill-phase-dot' + (isFocus ? '' : ' break'));
                 timeEl.textContent = timeStr;

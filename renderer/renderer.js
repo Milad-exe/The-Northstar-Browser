@@ -1,26 +1,10 @@
 "use strict";
-// IIFE: compiled as a classic <script>; the wrapper keeps this page's
-// top-level names out of the shared global scope.
+// IIFE keeps the top-level names out of the shared global scope
 (() => {
-    /**
-     * Browser chrome renderer — tab bar, address bar, bookmark bar, focus mode,
-     * Pomodoro timer, and window controls.
-     *
-     * Everything runs inside a single DOMContentLoaded callback that owns all
-     * shared state. Init functions below are defined with `function` declarations
-     * (hoisted) and called in order at the top of the callback.
-     *
-     * Module-level helpers (pure utilities, no DOM/state access) live above the
-     * DOMContentLoaded listener.
-     */
-    // ── Module-level utilities ────────────────────────────────────────────────────
-    /**
-     * Translate, with the English already in the source as the fallback.
-     * `Northstar.i18n.t` returns the KEY for an unknown string, which would paint
-     * "chrome.newTab" into a menu — this returns the fallback instead. Declared
-     * up here because the init sequence runs near the top of the file (a const
-     * declared below it would be in its TDZ when the chrome first paints).
-     */
+    // the browser chrome. everything runs in one DOMContentLoaded callback that owns the state, the
+    // init functions are hoisted and called at the top of it
+    // i18n.t returns the key when a string is missing, so use the English text instead
+    // has to stay up here, the init code uses it right away
     const translate = (key, fallback) => {
         try {
             const v = window.Northstar?.i18n?.t(key);
@@ -28,12 +12,10 @@
         }
         catch (e) { return fallback; }
     };
-    /** Sanitize an HTML string with DOMPurify. Fails closed: without it the
-     *  markup is reduced to its text rather than passed through raw. */
+    // without DOMPurify it falls back to plain text
     const sanitizeHtml = (typeof DOMPurify !== 'undefined')
         ? (html) => DOMPurify.sanitize(html, { FORCE_BODY: false })
         : (html) => { const d = document.createElement('div'); d.textContent = String(html); return d.innerHTML; };
-    /** Returns a debounced wrapper around `fn` with a `.cancel()` method. */
     function paintCachedFavicon(imgEl, url) {
         let host = '';
         try {
@@ -51,58 +33,37 @@
                 imgEl.remove();
         }).catch(() => imgEl.remove());
     }
-    /** Folder icon: Iconaut folder. */
     const FOLDER_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M2.05 5.62Q2.05 3.62 4.05 3.62L7.18 3.62Q8.86 3.62 9.9 4.93L9.9 4.93Q10.95 6.24 12.63 6.24L19.95 6.24Q21.95 6.24 21.95 8.24L21.95 18.37Q21.95 20.37 19.95 20.37L4.05 20.37Q2.05 20.37 2.05 18.37Z"/><path d="M2.05 5.62Q2.05 3.62 4.05 3.62L7.18 3.62Q8.86 3.62 9.9 4.93L9.9 4.93Q10.95 6.24 12.63 6.24L19.95 6.24Q21.95 6.24 21.95 8.24L21.95 18.37Q21.95 20.37 19.95 20.37L4.05 20.37Q2.05 20.37 2.05 18.37Z"/></svg>';
-    /** Create a `<span>` containing the folder SVG. */
     function makeFolderIcon(cls) {
         const span = document.createElement('span');
         span.className = cls || 'bookmark-folder-icon';
         span.innerHTML = FOLDER_SVG;
         return span;
     }
-    // ── Entry point ───────────────────────────────────────────────────────────────
     document.addEventListener('DOMContentLoaded', () => {
-        // ── Fully synchronous startup ─────────────────────────────────────────────
-        // The main process sends tab-created / tab-switched / url-updated /
-        // navigation-updated from its did-finish-load handler, which fires after
-        // this callback. IF this callback were async, those IPC handlers could run
-        // during an await — before the const DOM refs (searchBar, backBtn, …) and
-        // the suggestion state below are initialized — throwing "Cannot access X
-        // before initialization" and leaving the address bar/nav buttons dead.
-        // Loading settings synchronously keeps the entire setup in one tick, so no
-        // IPC is processed until every declaration and init function has run.
-        let tabs = new Map(); // tabIndex → <div.tab-button>
-        let splitPair = null; // [idxA, idxB] when split view is active
-        // Holding a dragged tab still over another this long arms a split. Long
-        // enough that the pause a person makes to aim a reorder never does: at
-        // 420 ms nearly every real reorder drop opened a split view instead.
+        let tabs = new Map(); // tabIndex -> .tab-button
+        let splitPair = null; // [indexA, indexB] while in split view
+        // ms. at 420 almost every reorder ended up opening a split view
         const SPLIT_DWELL_MS = 1200;
-        let activeTabDrag = null; // { cancel } while a tab drag is in flight
-        let folderState = { folders: [], assign: new Map() }; // tab folders
-        let tabUrls = new Map(); // tabIndex → url string
-        let tabPrivate = new Map(); // tabIndex → boolean (private flag)
-        let tabLoading = new Set(); // tabIndexes currently loading
-        // Top-strip close freeze (P1-3): while the pointer is still over the strip
-        // after a mouse close, keep every tab its current width so the NEXT tab's
-        // ✕ slides under the cursor — repeated clicks close consecutive tabs. The
-        // strip re-lays out once, animated, on mouseleave. Keyboard/programmatic
-        // closes never set this (Chrome's CloseTabSource::kFromNonUIEvent).
+        let activeTabDrag = null; // { cancel } while dragging a tab
+        let folderState = { folders: [], assign: new Map() };
+        let tabUrls = new Map(); // tabIndex -> url
+        let tabPrivate = new Map(); // tabIndex -> bool
+        let tabLoading = new Set(); // tabIndexes
+        // after closing a tab with the mouse the others keep their width until
+        // the pointer leaves the strip
+        // so the next close button ends up under the cursor. only for mouse closes
         let closingFreeze = false;
         function freezeTopStripClose() { if (!sideTabs()) closingFreeze = true; }
-        // While frozen, each closed tab's width is given back as trailing padding
-        // on the strip, so its scrollable width never shrinks: in an overflowing
-        // (scrolled) strip a shrink clamps scrollLeft and shifts every tab
-        // sideways, and the next ✕ would no longer be under the cursor.
+        // adds the closed tabs' width back as padding, otherwise a scrolled strip shifts and
+        // the next button moves away
         let frozenPad = 0;
-        // Tab insert/remove motion (P1-2). The enter animation is skipped for the
-        // burst of rows created while the window boots (session restore) — a stagger
-        // of fade-ins there just competes with first paint.
+        // no enter animation for tabs created while the window starts up
         const chromeBootAt = Date.now();
         const prefersReducedMotion = () => {
             try { return matchMedia('(prefers-reduced-motion: reduce)').matches; }
             catch (e) { return false; }
         };
-        // Only the active space's tabs are shown in the strip.
         function filterTabsBySpace() {
             for (const [idx, btn] of tabs) {
                 const space = btn.dataset.ws || '1';
@@ -110,22 +71,14 @@
             }
         }
         let activeTabIndex = 0;
-        const tabTitles = new Map(); // tab index → page title
-        const tabTints = new Map();  // tab index → '#rrggbb' its page lends the toolbar
-        // ── Shared helpers (renderer/lib/util.js) ─────────────────────────────────
-        // Bound here, above the init sequence: anything declared after it is TDZ
-        // while init runs (see CLAUDE.md invariant 2).
-        // Strip order and folder grouping rules (renderer/lib/strip-order.js).
+        const tabTitles = new Map(); // tabIndex -> page title
+        const tabTints = new Map();  // tabIndex -> '#rrggbb', the page's color for the toolbar
         const stripOrderLib = window.Northstar.stripOrder;
-        // ── Settings (synchronous) ────────────────────────────────────────────────
         let settings = {};
         try {
             settings = window.northstarSettings.getSync() || {};
         }
         catch (e) { window.northstarLog?.debug('renderer', 'filterTabsByWorkspace: ' + e); }
-        // ── Localisation (renderer/lib/i18n.js) ───────────────────────────────────
-        // The catalogue rides along in the settings payload, so labels can be
-        // resolved before the first paint. Language changes re-apply live.
         const i18n = window.Northstar.i18n;
         i18n.init(settings.i18n || {});
         i18n.apply(document);
@@ -138,9 +91,7 @@
         catch (e) { window.northstarLog?.debug('renderer', 'language listener: ' + e); }
         try { window.tabsUI?.onSearchEngineChanged?.((id) => { settings.searchEngine = id; }); }
         catch (e) { window.northstarLog?.debug('renderer', 'search engine listener: ' + e); }
-        // Engines come from the main process (features/search-engines.js) so the
-        // built-ins have one definition; `engines-changed` keeps this fresh when
-        // the user edits them in Settings.
+        // comes from main so the built-in list only lives in one place
         let engineList = Array.isArray(settings.engines) && settings.engines.length
             ? settings.engines
             : [{ id: 'google', name: 'Google', keyword: 'g', url: 'https://www.google.com/search?q=%s' }];
@@ -149,14 +100,10 @@
         try { window.tabsUI?.onEnginesChanged?.((list) => { if (Array.isArray(list) && list.length) engineList = list; }); }
         catch (e) { window.northstarLog?.debug('renderer', 'engines listener: ' + e); }
         const getPomSetting = (key, def) => (typeof settings[key] === 'number' ? settings[key] : def);
-        /** The shortcut a chrome menu shows beside a command: from the one
-         *  command table (features/commands.js), which rides in the settings
-         *  payload resolved for this platform. A missing hint shows none. */
+        // undefined if the command has no shortcut
         const commandHint = (id) => settings.commandHints?.[id];
-        // Your own keys changed (Settings › Shortcuts): menus show the new ones.
         try { window.northstarSettings?.onCommandHints?.((h) => { settings.commandHints = h; }); }
         catch (e) { window.northstarLog?.debug('renderer', 'command hints: ' + e); }
-        // ── Private window detection (synchronous) ────────────────────────────────
         let isPrivateWindow = false;
         try {
             isPrivateWindow = window.northstarPrivate?.isPrivateWindowSync?.() ?? false;
@@ -171,12 +118,7 @@
             else
                 document.documentElement.removeAttribute('data-private-window');
         });
-        // ── Shared state ──────────────────────────────────────────────────────────
-        /**
-         * Ask for one line of text. Used by anything that edits a single value
-         * (an Essential's page, …) so those actions do not each grow their own
-         * dialog. Resolves through `onSave` only when the user commits.
-         */
+        // onSave only runs if the user confirms
         function promptForText(title, value, onSave) {
             const modal = document.getElementById('text-prompt');
             const input = document.getElementById('tp-input');
@@ -186,11 +128,10 @@
             titleEl.textContent = title;
             input.value = value || '';
             modal.classList.remove('hidden');
-            // The page is a native view painted OVER the chrome, so it has to
-            // stand aside while a modal is up (same as the profile modal).
+            // the page is drawn above the chrome, so it has to get out of the way
             try { window.focusMode.overlayOpen(); }
             catch (e) { window.northstarLog?.debug('renderer', 'promptForText: ' + e); }
-            // The page had the keyboard (the menu that asked hands it back there).
+            // the page had the focus
             try { window.tabsUI.focusChrome(); }
             catch (e) { window.northstarLog?.debug('renderer', 'promptForText focus: ' + e); }
             input.focus();
@@ -212,7 +153,6 @@
             document.getElementById('tp-cancel').addEventListener('click', close);
             input.addEventListener('keydown', onKey);
         }
-        // ── DOM references ─────────────────────────────────────────────────────────
         const tabBar = document.getElementById('tab-bar');
         const tabsContainer = document.getElementById('tabs-container');
         const backBtn = document.getElementById('back-btn');
@@ -224,10 +164,6 @@
         const bookmarkBtn = document.getElementById('bookmark-btn');
         const bookmarkBar = document.getElementById('bookmark-bar');
         const bookmarkBarItems = document.getElementById('bookmark-bar-items');
-        // ── Bookmark bar (renderer/lib/bookmark-bar.js) ───────────────────────────
-        // Constructed BEFORE the init sequence below: `initBookmarkBar` is a const,
-        // so calling it from the init calls while this line sits further down the
-        // file is a TDZ throw (CLAUDE.md invariant 2 — it bit exactly here).
         const bookmarks = window.Northstar.createBookmarkBar({
             bar: bookmarkBar,
             items: bookmarkBarItems,
@@ -240,11 +176,6 @@
             makeFolderIcon,
         });
         const initBookmarkBar = bookmarks.init;
-        /* ── Notice bar ────────────────────────────────────────────────────
-           Browser-level messages, one at a time, every one dismissible. Declared
-           HERE rather than further down the file because the init sequence below
-           reaches it (CLAUDE.md invariant 2 — a const declared after those calls
-           is TDZ when they run, and it has bitten in exactly this spot). */
         const noticeBar = document.getElementById('notice-bar');
         const noticeText = document.getElementById('notice-text');
         const noticePrimary = document.getElementById('notice-primary');
@@ -262,21 +193,16 @@
             bookmarks.reportHeight();
             if (back) showNotice(back);
         }
-        /* showNotice({ id, text, action, onAction }) — `id` is what a dismissal
-           is remembered against, so a notice the user has said no to never comes
-           back. A notice with no action is just a statement and shows only the
-           dismiss button. */
+        // dismissals are remembered by `id`, w/o an action it only gets a dismiss button
         function showNotice(n) {
             if (!noticeBar || !n || !n.text)
                 return;
-            // A question that must be answered (`hold`) stays up; the next notice
-            // waits behind it.
+            // a `hold` notice stays until it's answered, the next one waits
             if (noticeCurrent?.hold && !n.forMs) {
                 noticeCurrent.over = n;
                 return;
             }
-            // `forMs` is a passing message: it goes by itself, and whatever it
-            // covered comes back.
+            // forMs: goes away by itself and brings back the one it covered
             if (n.forMs) {
                 n.over = noticeCurrent?.forMs ? noticeCurrent.over : noticeCurrent;
                 setTimeout(() => { if (noticeCurrent === n) hideNotice(false); }, n.forMs);
@@ -292,7 +218,7 @@
         }
         noticePrimary?.addEventListener('click', () => {
             const n = noticeCurrent;
-            // Acting on it settles the question, so it does not come back either.
+            // clicking the action counts as answered too
             hideNotice(true);
             try { n?.onAction?.(); }
             catch (e) { window.northstarLog?.debug('renderer', 'notice action: ' + e); }
@@ -303,26 +229,19 @@
             n?.onDismiss?.();
         });
 
-        /* What the main process already knows we should be asking. Pulled once
-           at startup rather than pushed, so a window opened later does not race
-           the check. */
+        // fetched once at startup, a push could arrive before a later window is ready
         const translateNotice = (k, fallback) => {
             const v = window.Northstar?.i18n?.t(k);
             return (!v || v === k) ? fallback : v;
         };
-        /* #ext-actions is <browser-action-list>, whose buttons live in a SHADOW
-           root — so CSS cannot tell whether it holds anything (:empty only sees
-           light-DOM children, and matched even with extensions installed, which
-           hid every extension button in the bar). Watch the shadow root and say
-           so with a class. */
+        // the buttons are in a shadow root, so :empty matches even when there are some
         function initExtActionsGap() {
             const el = document.getElementById('ext-actions');
             if (!el)
                 return;
             const sync = () => {
                 const root = el.shadowRoot;
-                // No shadow root yet = the element has not upgraded; assume it
-                // will have content rather than hiding it pre-emptively.
+                // no shadow root yet, so assume there's something in it
                 const count = root ? root.querySelectorAll('*').length : 1;
                 el.classList.toggle('is-empty', count === 0);
             };
@@ -331,15 +250,12 @@
                 if (el.shadowRoot)
                     new MutationObserver(sync).observe(el.shadowRoot, { childList: true, subtree: true });
                 else
-                    setTimeout(initExtActionsGap, 600); // wait for the upgrade
+                    setTimeout(initExtActionsGap, 600); // not upgraded yet
             }
             catch (e) { window.northstarLog?.debug('renderer', 'extActions: ' + e); }
         }
 
-        /* An update is downloaded and waiting: say so once per launch with a
-           Relaunch action (no id, so it is not "dismissed forever" — the next
-           launch is either the new version or asks again), and keep a dot on
-           the menu button until it is installed. */
+        // has no id on purpose, so it asks again next launch
         let updateNoticeShown = null;
         function applyUpdateState(s) {
             const ready = s?.status === 'ready';
@@ -364,7 +280,6 @@
                 window.electronAPI.pendingNotices?.().then((list) => {
                     const n = (list || [])[0];
                     if (n?.id === 'reopen-tabs') {
-                        // Northstar closed unexpectedly (features/session-recovery.js).
                         const one = n.count === 1;
                         showNotice({
                             hold: true,
@@ -377,8 +292,7 @@
                         });
                         return;
                     }
-                    // Not in a private window: it is a throwaway, and asking
-                    // there reads as the private window wanting to stay.
+                    // private windows are throwaway, so don't ask there
                     if (n?.id === 'default-browser' && !isPrivateWindow) {
                         showNotice({
                             id: 'default-browser',
@@ -390,9 +304,7 @@
                 }).catch(() => { });
             }
             catch (e) { window.northstarLog?.debug('renderer', 'initNotices: ' + e); }
-            /* A captive portal opens its sign-in page on its own; this says WHY
-               a tab just appeared. Not dismissible-forever — the next network
-               is a different question — so it carries no id. */
+            // explains why a tab just opened, no id since the next network is a new question
             try {
                 window.electronAPI.onNotice?.((n) => {
                     if (!n) return;
@@ -403,12 +315,6 @@
         }
 
         const updateBookmarkBtn = bookmarks.updateButton;
-        // ── Chrome modules (renderer/lib/*.js) ────────────────────────────────────
-        // Constructed HERE, above the init sequence, for the same reason as the
-        // bookmark bar: the init calls below reach these consts, and a const
-        // declared after them is TDZ when they run (CLAUDE.md invariant 2). The
-        // helpers passed in are hoisted function declarations or state declared
-        // above; each factory only reads them when its init() runs.
         const addressBar = window.Northstar.createAddressBar({
             els: {
                 field: document.getElementById('searchBar'),
@@ -440,8 +346,7 @@
             showNotice,
             onFolders: (cb) => window.folders?.onChanged(cb),
             async setStripOrder(order) {
-                // Folders first: laid out with the old ones, the tabs that were
-                // in a folder would be pulled together again.
+                // folders first, otherwise their tabs get laid out as loose ones
                 const data = await window.folders.list();
                 folderState.folders = data.folders;
                 folderState.assign = new Map(data.assignments.map(([i, f]) => [Number(i), f]));
@@ -499,9 +404,8 @@
         const initMenuBar = window.Northstar.createMenuBar({
             reportChromeHeight: () => bookmarks.reportHeight(),
         }).init;
-        // ── Init sequence ─────────────────────────────────────────────────────────
-        initTabBarSide(); // set side/top layout BEFORE anything measures the strip
-        initTabBar(); // registers all tab IPC listeners
+        initTabBarSide(); // has to run before anything measures the strip
+        initTabBar();
         initWindowControls();
         initNavButtons();
         addressBar.init();
@@ -526,19 +430,6 @@
         initHoverLabel();
         initTabHoverCard();
         initPermissionChip();
-        // ─────────────────────────────────────────────────────────────────────────
-        // Hover label (ui-polish U1-7) — the chrome's own tooltip, replacing OS
-        // tooltips (renderer/lib/hover-label.js). Tabs get title + host, but
-        // only where the title can be cut short: the top strip and compact mode
-        // (sidebar rows already show it in full). Everything else shows its
-        // former `title`. It never lands on the page card (a native view drawn
-        // over the chrome would hide it).
-        // ─────────────────────────────────────────────────────────────────────────
-        // ─────────────────────────────────────────────────────────────────────────
-        // Permission chip (chrome-ux P2-2). Main reports, per tab, a request that
-        // is pending / parked (doorhanger dismissed: click to reopen) or a decision
-        // to confirm ("Camera allowed" for 2.5 s, then it collapses away).
-        // ─────────────────────────────────────────────────────────────────────────
         function initPermissionChip() {
             const el = document.getElementById('omni-perm');
             const api = window.permissionChip;
@@ -546,7 +437,7 @@
             if (!el || !api || !icons) return;
             const iconEl = el.querySelector('.omni-perm-icon');
             const textEl = el.querySelector('.omni-perm-text');
-            const byTab = new Map(); // tab index → { state, iconType, allowed }
+            const byTab = new Map(); // tabIndex -> { state, iconType, allowed }
             let collapseTimer = null;
             const CONFIRM_MS = 2500;
             const label = (state) => {
@@ -581,7 +472,7 @@
                     collapseTimer = setTimeout(() => {
                         el.classList.add('collapsing');
                         el.classList.remove('expanded');
-                        // Gone once the collapse has played.
+                        // after the collapse animation
                         collapseTimer = setTimeout(() => { byTab.delete(activeTabIndex); render(); }, 260);
                     }, CONFIRM_MS);
                 }
@@ -596,17 +487,14 @@
                 else byTab.set(d.tab, { state: d.state, iconType: d.iconType || 'generic', allowed: !!d.allowed });
                 if (d.tab === activeTabIndex) render();
             });
-            el.addEventListener('mousedown', (e) => e.preventDefault()); // keep focus where it was
+            el.addEventListener('mousedown', (e) => e.preventDefault()); // keep the focus where it was
             el.addEventListener('click', () => { if (byTab.get(activeTabIndex)?.state === 'parked') api.click(); });
             window.tab.onTabSwitched(() => setTimeout(render, 0));
             window.tab.onTabRemoved?.((_e, d) => { if (d && d.index != null) byTab.delete(d.index); });
         }
-        /* Tab hover card: rest on a tab or an Essential and a card shows its full title, its
-           site and its state (sleeping, crashed, audio, camera, private). Same
-           timing as the hover label — --tooltip-delay before the first, then
-           instant while you move along the strip (a 300ms grace after one
-           hides). Any click, scroll, drag or key puts it away. The card is an
-           overlay view (features/tab-hover-card.js) so it can cover the page. */
+        // waits --tooltip-delay for the first one, then shows right away while you move
+        // along the strip (300 ms grace)
+        // it's its own view so it can cover the page, see features/tab-hover-card.js
         function initTabHoverCard() {
             const api = window.tabHoverCard;
             const strip = document.getElementById('tabs-container');
@@ -629,7 +517,7 @@
                 return null;
             };
             const showTile = (tile) => {
-                // The tile stands for its tab, or for its address before it has one.
+                // an Essential may not have a tab yet
                 const index = tile.dataset.tabIndex ? Number(tile.dataset.tabIndex) : null;
                 const r = tile.getBoundingClientRect();
                 const side = document.documentElement.dataset.tabbar !== 'top';
@@ -640,7 +528,7 @@
                     site: siteOf(tabUrls.get(index) || (tile.dataset.key || '').split('|')[0]),
                     state: tabs.has(index) ? stateOf(tabs.get(index), index) : null,
                     side,
-                    // Beside the rail, so it never covers the tiles next to it.
+                    // beside the sidebar, so it doesn't cover the other tiles
                     rect: { left: r.left, top: r.top, right: side ? tabBar.getBoundingClientRect().right : r.right, bottom: r.bottom },
                 });
                 open = true;
@@ -696,10 +584,9 @@
             hoverLabel.init({
                 content(el) {
                     const tab = el.closest('#tabs-container .tab-button, .essential-tile');
-                    if (!tab || el.classList.contains('ess-remove') || el.closest('.tab-close, .tab-indicator')) return undefined; // controls inside a tab: their own tip
-                    // A tab row's label is its hover card (initTabHoverCard), which
-                    // can sit over the page; this label can't. Fall back to the
-                    // label only if the card isn't available.
+                    // buttons inside a tab have their own label
+                    if (!tab || el.classList.contains('ess-remove') || el.closest('.tab-close, .tab-indicator')) return undefined;
+                    // only used when the hover card isn't available
                     if (window.tabHoverCard) return null;
                     const root = document.documentElement;
                     if (root.dataset.tabbar !== 'top' && root.dataset.compact !== 'on') return null;
@@ -718,13 +605,6 @@
                 overEnd: () => window.tabHoverCard?.hide(),
             });
         }
-        // ─────────────────────────────────────────────────────────────────────────
-        // Window controls
-        // ─────────────────────────────────────────────────────────────────────────
-        // Windows/Linux draw their own min/max/close. In TOP mode they live in the
-        // tab strip (the topmost row); in SIDE mode that row is the sidebar, so they
-        // move into the top utility bar instead — otherwise there are no controls at
-        // all on Windows in side mode. macOS uses native traffic lights, untouched.
         function placeWindowControls() {
             const wc = document.getElementById('window-controls');
             if (!wc || !window.windowControls || window.windowControls.platform === 'darwin')
@@ -738,22 +618,20 @@
             const container = document.getElementById('window-controls');
             if (!container || !window.windowControls)
                 return;
-            // Marks the root so layout can key off the platform (mac reserves room
-            // for the native traffic lights; win/linux pin our controls top-right).
+            // macOS leaves room for the traffic lights, elsewhere our own buttons go top right
             document.documentElement.dataset.platform = window.windowControls.platform;
             if (window.windowControls.platform === 'darwin') {
-                container.style.width = '72px'; // space for native traffic lights
+                container.style.width = '72px'; // room for the traffic lights
                 container.classList.add('wc-mac');
                 return;
             }
-            // Windows: the system draws the caption buttons over this corner
-            // (titleBarOverlay — it gives Snap Layouts); keep their room free.
+            // Windows draws the caption buttons itself, so leave room for them
             if (window.windowControls.platform === 'win32') {
                 container.classList.add('wc-native');
                 placeWindowControls();
                 return;
             }
-            // Linux: render our own controls on the right side
+            // only Linux gets our own buttons
             container.innerHTML = `
             <button class="wc-btn wc-minimize" id="wc-minimize" title="Minimize">
               <svg viewBox="0 0 10 1"><rect width="10" height="1" fill="currentColor"/></svg>
@@ -768,9 +646,7 @@
             document.getElementById('wc-close')?.addEventListener('click', () => window.windowControls.close());
             document.getElementById('wc-minimize')?.addEventListener('click', () => window.windowControls.minimize());
             document.getElementById('wc-maximize')?.addEventListener('click', () => window.windowControls.maximize());
-            // Maximized, the caption buttons run to the screen's top and right
-            // edges (CSS keys off data-maximized), so the pointer can be thrown
-            // into the corner to hit Close — as every Windows app behaves.
+            // lets the buttons reach the corner of the screen when maximized
             const markMaximized = (isMax) => { document.documentElement.dataset.maximized = isMax ? '1' : ''; };
             window.windowControls.isMaximized?.().then(markMaximized).catch((e) => window.northstarLog?.debug('renderer', 'isMaximized: ' + e));
             window.windowControls.onMaximizeChanged((isMax) => {
@@ -785,9 +661,6 @@
             });
             placeWindowControls();
         }
-        // ─────────────────────────────────────────────────────────────────────────
-        // Navigation buttons (back / forward / reload)
-        // ─────────────────────────────────────────────────────────────────────────
         function initNavButtons() {
             setupNavButton(backBtn, () => window.tab.goBack(activeTabIndex), 'back');
             setupNavButton(forwardBtn, () => window.tab.goForward(activeTabIndex), 'forward');
@@ -799,35 +672,18 @@
                 releaseFocusToPage(reloadBtn);
             });
             addBtn.addEventListener('click', () => window.tab.newPage());
-            // Whatever had focus before, a press in the chrome means the chrome
-            // is what you are using — take focus on the way DOWN so the click
-            // itself lands on the control rather than paying for the focus.
+            // take the focus on pointerdown, otherwise the first click only focuses the chrome
             window.addEventListener('pointerdown', (e) => {
                 try { window.tabsUI?.focusChrome?.(); }
                 catch (err) { window.northstarLog?.debug('renderer', 'focusChrome: ' + err); }
-                // A press outside the address bar gives it up AT ONCE. The menu
-                // bar acts on the field (Edit > Select All, Paste), so pressing
-                // that must not: blurred, the chrome's next focus sent the
-                // keyboard to the page and typing went nowhere.
+                // the menu bar works on the address field (Edit > Paste etc.), so
+                // clicking it can't blur the field
                 if (!e.target.closest?.('.omnibox, #menu-bar'))
                     addressBar.leave();
             }, true);
         }
-        /**
-         * Back/forward buttons — click navigates one step; holding the button
-         * (or right-clicking it) shows the tab's history list.
-         */
-        /**
-         * Drop the focus ring a toolbar click leaves behind.
-         *
-         * This used to hand OS focus to the page view as well, which is what a
-         * single-process browser does — but the chrome and the page are
-         * SEPARATE WebContentsViews here, and a view that does not hold focus
-         * spends the next click getting it. That is the "first click on the
-         * sidebar does nothing" bug: reload stole focus, and the rail had to
-         * buy it back. The chrome keeps focus; clicking the page gives the page
-         * focus, which is the same gesture that would have typed into it.
-         */
+        // only removes the focus ring. don't focus the page here, the next click in the sidebar
+        // would then only focus the chrome
         function releaseFocusToPage(btn) {
             try { btn?.blur(); }
             catch (e) { window.northstarLog?.debug('renderer', 'releaseFocusToPage: ' + e); }
@@ -835,9 +691,8 @@
         function setupNavButton(btn, action, which) {
             let pressTimer = null;
             let menuShown = false;
-            /* Middle-click — or Ctrl/Cmd+click — opens that page in a new tab
-               behind this one, carrying this tab's history, as in other
-               browsers. Stops the middle button's autoscroll from arming. */
+            // middle or Ctrl/Cmd+click opens that page in a new tab
+            // preventDefault stops the autoscroll
             const openInNewTab = () => { if (!btn.disabled) window.tab.openHistoryInNewTab(activeTabIndex, which); };
             btn.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
             btn.addEventListener('auxclick', (e) => {
@@ -862,15 +717,13 @@
                 if (menuShown) {
                     menuShown = false;
                     return;
-                } // long-press already handled
+                } // the long press already handled it
                 if (e.ctrlKey || e.metaKey) {
                     openInNewTab();
                     return;
                 }
                 action();
-                // Clicking a toolbar button focuses it. Every browser hands the
-                // keyboard back to the page afterwards; without this, the next
-                // keystroke went to the chrome and did nothing.
+                // otherwise the button keeps the focus and swallows the next key press
                 releaseFocusToPage(btn);
             });
             btn.addEventListener('contextmenu', (e) => {
@@ -885,9 +738,8 @@
             backBtn.style.opacity = canGoBack ? '1' : '0.5';
             forwardBtn.style.opacity = canGoForward ? '1' : '0.5';
         }
-        /** A stray drop on the chrome does nothing, rather than navigating the
-         *  chrome itself (which opened an empty window). Only when no drop
-         *  target took it: those set their own effect. */
+        // a file dropped on the chrome would navigate the chrome itself
+        // only if nothing else took the drop
         function initStrayDrops() {
             document.addEventListener('dragover', (e) => {
                 if (e.defaultPrevented) return;
@@ -896,16 +748,12 @@
             });
             document.addEventListener('drop', (e) => e.preventDefault());
         }
-        // Alt-tab return: a native tab view doesn't regain focus on window
-        // activation on its own, so the page you were reading came back unfocused
-        // (no scrolling/typing until a click). Hand focus back to the active page —
-        // unless it was in a chrome field (the address bar, a rename box), which
-        // keeps its DOM focus across the switch and should stay put.
+        // the page doesn't get its focus back after alt-tab, so do it here
+        // unless a field in the chrome had it
         window.addEventListener('focus', () => {
             const ae = document.activeElement;
             const inField = !!(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable));
-            // A control the keyboard put focus on (Shift+F6 to the tab list, a
-            // Tab walk) keeps it; only a mouse-clicked one hands back.
+            // keep the focus on a button you got to with the keyboard, only clicked ones give it back
             let keyboardFocused = false;
             try { keyboardFocused = !!(ae && ae !== document.body && ae.matches(':focus-visible')); }
             catch (e) { window.northstarLog?.debug('renderer', 'focus-visible check: ' + e); }
@@ -914,7 +762,7 @@
                 catch (e) { window.northstarLog?.debug('renderer', 'refocus page: ' + e); }
             }
         });
-        /** The other tabs that show a page, for the address bar to suggest. */
+        // for the address bar's suggestions
         function otherWebTabs() {
             const out = [];
             tabs.forEach((btn, index) => {
@@ -925,24 +773,13 @@
             });
             return out;
         }
-        /* A space's accent is picked in a popup over the chrome, not on a trip
-           to Settings: you are choosing a colour for the thing you are looking
-           at, and the answer should appear next to it (renderer/ThemePanel). */
-        /* Where the last context menu was opened. Row handlers are invoked with
-           no arguments, so an action that needs to know where the user clicked
-           — the theme panel hangs off that point — has nowhere else to read it
-           from. Declared HERE, above its reader: a `let` further down the file
-           is in the temporal dead zone while the init sequence runs (CLAUDE.md
-           invariant 2). */
+        // handlers get no arguments, so the theme panel reads the click position from here
+        // declared up here because the init code runs before anything further
+        // down the file is initialized
         let lastCtxPoint = null;
 
         function openThemePanel(spaceId = null) {
-            /* At the cursor. The panel is about the space you just clicked, so it
-               opens where the click was — not pinned to the sidebar's right edge,
-               which drifts far from the pointer once the sidebar is widened.
-               panelBounds() (align:left) puts the panel's left/top at this point
-               and clamps it on-screen, so it reads as coming from the click the
-               way the context menu it was launched from did. */
+            // open it at the cursor, the sidebar's edge can be far away
             let anchor = null;
             try {
                 const p = lastCtxPoint;
@@ -951,8 +788,7 @@
                     anchor = { left: x, right: x, top: y, bottom: y };
                 }
                 else {
-                    // No click point (opened from a non-menu path): fall back to
-                    // beside the sidebar, level with its top.
+                    // not opened from a menu, so put it beside the sidebar
                     const rail = document.getElementById('tab-bar')?.getBoundingClientRect();
                     if (rail) {
                         const edge = Math.round(rail.right), mid = Math.round(rail.top + 40);
@@ -965,12 +801,6 @@
             catch (e) { window.northstarLog?.debug('renderer', 'openThemePanel: ' + e); }
         }
 
-        /* ── Page actions ──────────────────────────────────────────────────
-           One button in the bar, a panel behind it. The panel holds no state and
-           reimplements nothing: it reports which action was pressed and the
-           chrome presses the button that already does it. The state it renders
-           is read off those same buttons, so "is this bookmarked?" has exactly
-           one answer and it is the one the toolbar already had. */
         function pageActionsState() {
             const isVisible = (id) => {
                 const b = document.getElementById(id);
@@ -979,12 +809,7 @@
             const available = [];
             if (isVisible('reader-btn')) available.push('reader');
             if (isVisible('pip-btn')) available.push('pip');
-            /* Downloads is always offered. Reader and PiP genuinely depend on
-               what the page contains, but the downloads list is browser-level:
-               the toolbar icon hid itself when the list was empty because an
-               icon that is always there says nothing, whereas a PANEL row that
-               is dead until you have downloaded something is just a dead row —
-               and its panel already has an empty state to show. */
+            // always on, the panel has its own empty state
             available.push('downloads');
             const url = String(tabUrls.get(activeTabIndex) || '');
             const internal = !/^https?:/i.test(url);
@@ -1012,7 +837,6 @@
                 }
                 catch (err) { window.northstarLog?.debug('renderer', 'pageActions: ' + err); }
             });
-            // The panel presses the button that already owns the behaviour.
             try {
                 window.pageActions?.onAction((action) => {
                     const target = {
@@ -1027,16 +851,13 @@
                         document.getElementById('omni-icon')?.click();
                         return;
                     }
-                    // `copy-link` never reaches here — ipc/page-actions.js does it in
-                    // the main process, where the clipboard does not depend on which
-                    // renderer happens to be focused.
+                    // copy-link is handled in ipc/page-actions.js
                 });
             }
             catch (e) { window.northstarLog?.debug('renderer', 'pageActions wiring: ' + e); }
         }
 
-        // ── Dev chip (local dev pages; features/dev-mode.js) ───────────────
-        const devErrors = new Map(); // tab index → console errors since load
+        const devErrors = new Map(); // tabIndex -> console errors since the page loaded
         function updateDevChip() {
             const chip = document.getElementById('dev-chip');
             if (!chip)
@@ -1049,10 +870,7 @@
             count.classList.toggle('hidden', !n);
             chip.setAttribute('aria-label', n ? `Developer tools · ${n} console error${n === 1 ? '' : 's'}` : 'Developer tools for this local page');
         }
-        // ── Periodic reload countdown (features/tabs/auto-reload.js) ─────────
-        // A tab reloading on a timer shows the time to its next reload in its
-        // row. One 1 s clock, running only while some tab has a timer.
-        const autoReloads = new Map(); // tab index → nextAt (ms)
+        const autoReloads = new Map(); // tabIndex -> time of the next reload (ms)
         let autoReloadClock = null;
         function paintAutoReload() {
             const now = Date.now();
@@ -1111,14 +929,8 @@
                     updateDevChip();
             });
         }
-        // Loading state → tab spinner + reload/stop button toggle.
-        // Inline SVG throbber (P1-1). Built lazily per tab and removed when the
-        // load ends, so idle rows carry no extra DOM. One <circle r=7> (C≈44, the
-        // dasharray the CSS animates); colour (wait grey vs load accent) and the
-        // favicon handoff are pure CSS off the waiting/loading classes.
-        // The rotation runs on an HTML wrapper, not the <svg>: Chromium won't
-        // hand an SVG element's transform animation to the compositor, so an
-        // animated <svg> re-ran the chrome's main thread every frame.
+        // r=7 so the circumference is ~44, the CSS dasharray relies on it
+        // rotate the wrapper and not the svg, Chromium animates an svg on the main thread
         const THROBBER_SVG = '<span class="tab-throbber" aria-hidden="true"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="7"/></svg></span>';
         function setTabLoading(index, loading, phase = 'loading') {
             if (loading)
@@ -1128,10 +940,9 @@
             const btn = tabs.get(index);
             if (btn) {
                 btn.classList.toggle('loading', !!loading);
-                // 'waiting' only before the response commits; 'loading' replaces it.
+                // 'waiting' until the server responds, then 'loading'
                 btn.classList.toggle('waiting', !!loading && phase === 'waiting');
-                // Loading starting clears the slept/crashed row states (P1-8): a
-                // woken tab reloads, and a reloaded crashed tab is live again.
+                // a reload brings back a sleeping or crashed tab
                 if (loading)
                     btn.classList.remove('slept', 'crashed');
                 let throbber = btn.querySelector('.tab-throbber');
@@ -1139,7 +950,7 @@
                     btn.insertAdjacentHTML('afterbegin', THROBBER_SVG);
                 }
                 else if (!loading && throbber) {
-                    throbber.remove(); // load done → favicon pops to full (CSS)
+                    throbber.remove();
                 }
             }
             if (index === activeTabIndex)
@@ -1150,14 +961,8 @@
             reloadBtn.classList.toggle('loading', loading);
             reloadBtn.title = loading ? 'Stop' : 'Reload';
         }
-        // ─────────────────────────────────────────────────────────────────────────
-        // ─────────────────────────────────────────────────────────────────────────
-        // Tab bar
-        // ─────────────────────────────────────────────────────────────────────────
         function initTabBar() {
-            // Release the close-freeze (P1-3) when the pointer leaves the strip:
-            // the survivors have held their widths through a run of closes; now
-            // re-lay-out once, animated by the tab-button width transition.
+            // back to normal widths once the pointer leaves the strip
             tabBar.addEventListener('mouseleave', () => {
                 if (!closingFreeze)
                     return;
@@ -1167,17 +972,14 @@
                 tabBar.classList.add('relayout-anim');
                 updateTabWidths(tabs.size);
                 updateScrollShadows();
-                // Drop the transition class once the move has played, so later
-                // width changes (resize, drag) stay instant.
+                // remove the class after the animation, otherwise resizing would animate too
                 setTimeout(() => tabBar.classList.remove('relayout-anim'), 240);
             });
-            // Another window's torn-off tab is hovering over our strip → light up.
+            // a tab dragged from another window is over the strip
             window.dragdrop.onMergeHover?.((v) => tabBar.classList.toggle('merge-target', !!v));
-            // Released over the page card: the drop sheet there handled it, and
-            // this side never saw a pointerup — drop the gesture.
+            // released over the page, so there was no pointerup here
             window.dragdrop.onDragEnded?.(() => { try { activeTabDrag?.cancel(); } catch (e) { window.northstarLog?.debug('renderer', 'initTabBar: ' + e); } });
             window.pinActiveTab = () => window.tab.pin(activeTabIndex);
-            // ── IPC events from main process ──────────────────────────────────────
             window.tab.onTabCreated((_e, data) => {
                 tabPrivate.set(data.index, !!data.private);
                 createTabButton(data.index, data.title, data.afterIndex ?? null, data.active !== false, !!data.private, !!data.container, data.workspace || '1', !!data.essential);
@@ -1187,7 +989,6 @@
                 }
                 setTimeout(() => { updateTabWidths(data.totalTabs); updateScrollShadows(); }, 10);
             });
-            // Speaker on audible tabs; mic/camera in danger colour while recording.
             window.tab.onMediaIndicator?.((_e, d) => updateTabIndicator(d.index, d));
             window.tab.onTabRemoved((_e, data) => {
                 tabUrls.delete(data.index);
@@ -1197,17 +998,13 @@
                 addressBar.close();
                 setTimeout(() => { updateTabWidths(data.totalTabs); updateScrollShadows(); }, 10);
             });
-            // A new-tab page has no favicon of its own; the row shows the app's
-            // mark instead of an empty icon column (as a native browser does).
             const INTERNAL_ICONS = { settings: "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path class=\"i-tint\" fill=\"currentColor\" stroke=\"none\" fill-opacity=\".22\" fill-rule=\"evenodd\" d=\"M8.89 6.61Q9.45 6.28 9.49 5.63L9.57 4.12Q9.68 2.12 11.68 2.12L12.32 2.12Q14.32 2.12 14.43 4.12L14.51 5.63Q14.55 6.28 15.12 6.61L15.12 6.61Q15.68 6.93 16.26 6.64L17.61 5.96Q19.4 5.06 20.4 6.79L20.72 7.33Q21.72 9.06 20.05 10.15L18.78 10.98Q18.23 11.34 18.23 12L18.23 12Q18.23 12.66 18.78 13.02L20.05 13.85Q21.72 14.94 20.72 16.67L20.4 17.21Q19.4 18.94 17.61 18.04L16.26 17.36Q15.68 17.07 15.12 17.4L15.12 17.4Q14.55 17.72 14.51 18.37L14.43 19.88Q14.32 21.88 12.32 21.88L11.68 21.88Q9.68 21.88 9.57 19.88L9.49 18.37Q9.45 17.72 8.89 17.4L8.89 17.4Q8.32 17.07 7.74 17.36L6.39 18.04Q4.6 18.94 3.6 17.21L3.28 16.67Q2.28 14.94 3.95 13.85L5.22 13.02Q5.77 12.66 5.77 12L5.77 12Q5.77 11.34 5.22 10.98L3.95 10.15Q2.28 9.06 3.28 7.33L3.6 6.79Q4.6 5.06 6.39 5.96L7.74 6.64Q8.32 6.93 8.89 6.61ZM8.87 12A3.13 3.13 0 1 1 15.13 12A3.13 3.13 0 1 1 8.87 12Z\"/><path d=\"M8.89 6.61Q9.45 6.28 9.49 5.63L9.57 4.12Q9.68 2.12 11.68 2.12L12.32 2.12Q14.32 2.12 14.43 4.12L14.51 5.63Q14.55 6.28 15.12 6.61L15.12 6.61Q15.68 6.93 16.26 6.64L17.61 5.96Q19.4 5.06 20.4 6.79L20.72 7.33Q21.72 9.06 20.05 10.15L18.78 10.98Q18.23 11.34 18.23 12L18.23 12Q18.23 12.66 18.78 13.02L20.05 13.85Q21.72 14.94 20.72 16.67L20.4 17.21Q19.4 18.94 17.61 18.04L16.26 17.36Q15.68 17.07 15.12 17.4L15.12 17.4Q14.55 17.72 14.51 18.37L14.43 19.88Q14.32 21.88 12.32 21.88L11.68 21.88Q9.68 21.88 9.57 19.88L9.49 18.37Q9.45 17.72 8.89 17.4L8.89 17.4Q8.32 17.07 7.74 17.36L6.39 18.04Q4.6 18.94 3.6 17.21L3.28 16.67Q2.28 14.94 3.95 13.85L5.22 13.02Q5.77 12.66 5.77 12L5.77 12Q5.77 11.34 5.22 10.98L3.95 10.15Q2.28 9.06 3.28 7.33L3.6 6.79Q4.6 5.06 6.39 5.96L7.74 6.64Q8.32 6.93 8.89 6.61ZM8.87 12a3.13 3.13 0 1 0 6.26 0a3.13 3.13 0 1 0 -6.26 0z\"/></svg>", history: "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path class=\"i-tint\" fill=\"currentColor\" stroke=\"none\" fill-opacity=\".22\" fill-rule=\"evenodd\" d=\"M2.61 12a9.67 9.67 0 1 0 19.34 0a9.67 9.67 0 1 0 -19.34 0\"/><path d=\"M2.6 12A9.67 9.67 0 1 0 5.29 5.23M2.07 2.86L2.07 7.24Q2.07 8.24 3.07 8.24L7.44 8.24M11.74 6.63L11.74 11Q11.74 12 12.6 12.51L15.18 14.04\"/></svg>", bookmarks: "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path class=\"i-tint\" fill=\"currentColor\" stroke=\"none\" fill-opacity=\".22\" fill-rule=\"evenodd\" d=\"M6.06 5.36Q6.06 3.36 8.06 3.36L15.94 3.36Q17.94 3.36 17.94 5.36L17.94 19.18Q17.94 21.18 16.39 19.91L13.55 17.59Q12 16.32 10.45 17.59L7.61 19.91Q6.06 21.18 6.06 19.18Z\"/><path d=\"M6.06 5.36Q6.06 3.36 8.06 3.36L15.94 3.36Q17.94 3.36 17.94 5.36L17.94 19.18Q17.94 21.18 16.39 19.91L13.55 17.59Q12 16.32 10.45 17.59L7.61 19.91Q6.06 21.18 6.06 19.18Z\"/></svg>" };
             const markHomeTab = (index, url) => {
                 const btn = tabs.get(index);
                 if (!btn)
                     return;
                 btn.dataset.home = (url === 'home' || url === 'newtab') ? '1' : '';
-                /* Settings, History and Bookmarks are pages with no favicon of
-                   their own; their tab showed an empty icon column. Give each
-                   its glyph (a page's own favicon arriving later replaces it). */
+                // our own pages have no favicon
                 const page = String(url || '').split('/')[0];
                 if (INTERNAL_ICONS[page]) {
                     const el = document.createElement('div');
@@ -1236,7 +1033,7 @@
                 updateBookmarkBtn(data.url || '');
                 tabs.get(data.index)?.scrollIntoView({ behavior: SMOOTH(), block: 'nearest', inline: 'nearest' });
                 updateScrollShadows();
-                // Show per-tab private indicator on address bar (only in non-private windows)
+                // private windows show it for the whole window instead
                 if (!isPrivateWindow) {
                     if (tabPrivate.get(data.index)) {
                         document.documentElement.setAttribute('data-private-tab', 'true');
@@ -1267,7 +1064,6 @@
                 if (data.index === activeTabIndex) {
                     addressBar.show({ tab: data.index, url: data.url, title: data.title });
                     updateBookmarkBtn(data.url || '');
-                    // Sync private-tab attribute
                     if (!isPrivateWindow) {
                         if (tabPrivate.get(data.index)) {
                             document.documentElement.setAttribute('data-private-tab', 'true');
@@ -1279,8 +1075,7 @@
                 }
                 const _b = tabs.get(data.index);
                 if (_b && data.icon !== undefined) _b.dataset.customIcon = data.icon || '';
-                // A page with no title yet (loading, or waiting on a sign-in)
-                // shows where it is, not its raw address (ui-polish §4).
+                // no title yet, so show the site and not the full url
                 const shownUrl = window.Northstar?.displayUrl ? window.Northstar.displayUrl(data.url) : data.url;
                 updateTabTitle(data.index, data.title || shownUrl, data.favicon);
                 if (_b) _b.dataset.customLabel = data.hasCustomLabel ? '1' : '';
@@ -1292,8 +1087,7 @@
             window.tab.onTabLoading((_e, data) => {
                 setTabLoading(data.index, data.loading, data.phase);
             });
-            // Slept / crashed row states (P1-8). Cleared by setTabLoading when the
-            // tab next starts loading (wake reloads; a reloaded crash is live).
+            // setTabLoading clears these
             window.tab.onTabSlept?.((_e, data) => tabs.get(data.index)?.classList.add('slept'));
             window.tab.onTabCrashed?.((_e, data) => tabs.get(data.index)?.classList.add('crashed'));
             try { window.tab.onIconChanged(({ index, icon }) => applyCustomTabIcon(Number(index), icon)); }
@@ -1304,9 +1098,8 @@
                     return;
                 const isPinned = btn.classList.toggle('pinned');
                 btn.dataset.pinned = isPinned ? '1' : '';
-                // Placement is layoutFolders' job — it is the only thing that
-                // knows the full panel order (pinned, folders, New Tab, tabs).
-                // Hand-placing here is what let pinned tabs land in the wrong spot.
+                // layoutFolders knows the full order, placing it by hand put
+                // pinned tabs in the wrong spot
                 layoutFolders();
                 const ordered = stripOrder();
                 if (ordered.length)
@@ -1314,8 +1107,6 @@
                 updateTabWidths(tabs.size);
                 updateScrollShadows();
                 });
-            // Split view: mark the two tabs that are on screen together so the strip
-            // shows the pairing (the focused one keeps the normal active highlight).
             try {
                 window.tabsUI?.onSplitChanged((pair) => {
                     splitPair = (Array.isArray(pair) && pair.length === 2) ? pair.map(Number) : null;
@@ -1323,7 +1114,6 @@
                 });
             }
             catch (e) { window.northstarLog?.debug('renderer', 'initTabBar: ' + e); }
-            // Folders: main sends the active space's folders + tab assignments.
             try {
                 const applyFolders = (data) => {
                     folderState.folders = Array.isArray(data?.folders) ? data.folders : [];
@@ -1331,8 +1121,7 @@
                     layoutFolders();
                 };
                 window.folders?.onChanged(applyFolders);
-                // A folder moved to another space takes its tabs with it, so re-tag
-                // them here or they'd stay visible in the space they just left.
+                // its tabs move to the other space too, otherwise they'd stay visible here
                 window.folders?.onTabsMoved(({ indices, workspace: space }) => {
                     for (const i of indices || []) {
                         const btn = tabs.get(Number(i));
@@ -1340,28 +1129,23 @@
                     }
                     filterTabsBySpace();
                 });
-                // Pull the current folders (restored ones exist before this listener).
-                // The session restore assigns folders and the active space on
-                // the main side at its own pace, so this first fetch can land on
-                // the pre-restore space and come back empty — re-fetch once
-                // shortly after rather than depend on main winning the race.
+                // the first fetch can come back empty while the session is still being
+                // restored, so try again a bit later
                 const pullFolders = () => window.folders?.list().then(applyFolders).catch(() => { });
                 pullFolders();
                 setTimeout(pullFolders, 600);
             }
             catch (e) { window.northstarLog?.debug('renderer', 'pullFolders: ' + e); }
-            // Called by the main process (executeJavaScript) when a tab dragged
-            // from ANOTHER window drops on our strip: x (px from our left edge) →
-            // where to insert it. Returns the data-index of the tab to insert
-            // after, -1 for "at the front", or null to append at the end.
+            // called from main (executeJavaScript) when a tab from another window is dropped
+            // here, x = px from the left
+            // returns the tab index to insert after, -1 = first, null = last
             window.__tabDropIndex = (x) => {
-                // The drop lands on the sidebar's head, where x says nothing
-                // about the list: it goes to the end like any other new tab.
+                // it lands on the top of the sidebar, where x means nothing
                 if (sideTabs()) return null;
                 const btns = [...tabsContainer.querySelectorAll('.tab-button')];
                 if (!btns.length)
                     return null;
-                let after = null; // null → before the first tab
+                let after = null; // null = before the first tab
                 for (const b of btns) {
                     const r = b.getBoundingClientRect();
                     if (x >= r.left + r.width / 2)
@@ -1369,7 +1153,7 @@
                     else
                         break;
                 }
-                // Incoming tabs are unpinned — clamp them past the pinned block.
+                // dropped tabs aren't pinned, so keep them after the pinned ones
                 const lastPinned = btns.filter(b => b.classList.contains('pinned')).pop();
                 if (lastPinned && (!after || after.classList.contains('pinned')))
                     after = lastPinned;
@@ -1377,10 +1161,6 @@
                     return -1;
                 return parseInt(after.dataset.index);
             };
-            // ── Drop links / images / files / text onto the tab bar ──────────────
-            // What a drop carries, as addresses: OS files as file://, a dragged
-            // URL (link, image, address-bar text), or plain text — a URL opens,
-            // any other text searches.
             function dropUrls(dataTransfer) {
                 const out = [];
                 for (const f of (dataTransfer.files || [])) {
@@ -1395,13 +1175,8 @@
                 if (text && isNaN(text)) return [addressBar.navigable(text)];
                 return [];
             }
-            /* Where a drag over the strip would land, as other browsers show it:
-               over the middle of a tab → that tab (the drop loads into it);
-               anywhere else → the gap between two rows, drawn as a line that
-               follows the pointer. A gap inside an open folder joins it; one
-               inside the pinned block is pushed past it. Rows are read off the
-               DOM as drawn, so folders and the pinned block need no special
-               ordering here. */
+            // middle of a tab = load into it, anywhere else = the gap between two tabs
+            // a gap inside an open folder joins the folder
             const dropLine = document.createElement('div');
             dropLine.className = 'tab-drop-line';
             dropLine.setAttribute('aria-hidden', 'true');
@@ -1417,19 +1192,17 @@
                 for (const el of rows) {
                     if (!el.classList.contains('tab-button')) continue;
                     const r = el.getBoundingClientRect(), len = endEdge(r) - startEdge(r);
-                    // The middle half of a full tab, the middle third of a tile.
+                    // middle half of a wide tab, middle third of a small one
                     const edge = len * (len < 48 ? 0.33 : 0.25);
                     if (p > startEdge(r) + edge && p < endEdge(r) - edge)
                         return { gap: false, tab: el };
                 }
                 let k = rows.findIndex(el => { const r = el.getBoundingClientRect(); return p < (startEdge(r) + endEdge(r)) / 2; });
                 if (k === -1) k = rows.length;
-                // Never inside the pinned block: a dropped tab is not pinned.
+                // a dropped tab isn't pinned
                 while (k < rows.length && rows[k].classList.contains('pinned')) k++;
                 const prevEl = rows[k - 1] || null, nextEl = rows[k] || null;
-                // The tab before the gap in DOM order — hidden members of a
-                // collapsed folder included, so a drop after a closed folder lands
-                // after its tabs, not inside it.
+                // counts hidden tabs too, so a drop after a closed folder lands after its tabs
                 let after = null;
                 for (const b of tabsContainer.querySelectorAll('.tab-button')) {
                     if (nextEl && (b === nextEl || (b.compareDocumentPosition(nextEl) & Node.DOCUMENT_POSITION_PRECEDING))) break;
@@ -1439,11 +1212,10 @@
                 let folder = null;
                 if (prevEl?.classList.contains('folder-header') && !prevEl.classList.contains('collapsed')) folder = prevEl.dataset.folder;
                 else if (nextEl?.classList.contains('in-folder') && prevEl?.classList.contains('in-folder') && folderOf(nextEl) === folderOf(prevEl)) folder = folderOf(nextEl);
-                // The line sits in the middle of the gap, across the row.
                 const bar = tabBar.getBoundingClientRect();
                 const pr = prevEl?.getBoundingClientRect(), nr = nextEl?.getBoundingClientRect();
                 const at = pr && nr ? (endEdge(pr) + startEdge(nr)) / 2 : pr ? endEdge(pr) + 2 : startEdge(nr) - 2;
-                // Sized off a full-width row (a folder tile or header may be inset).
+                // folder headers can be inset, so measure a normal row
                 const ref = [nextEl, prevEl].find(el => el && el.classList.contains('tab-button') && !el.classList.contains('in-folder'))?.getBoundingClientRect() || nr || pr;
                 const line = side
                     ? { x: ref.left - bar.left + 6, y: at - bar.top - 1, w: ref.width - 12, h: 2 }
@@ -1470,8 +1242,7 @@
                 return t.includes('Files') || t.includes('text/uri-list') || t.includes('text/plain') || t.includes('text/html');
             };
             tabBar.addEventListener('dragover', (e) => {
-                // External content only. (Tab reordering is pointer-tracked, not
-                // HTML5 drag-and-drop, so it never reaches here.)
+                // files and links only, tab dragging doesn't use HTML5 drag and drop
                 if (!isExternal(e.dataTransfer)) return;
                 e.preventDefault();
                 e.dataTransfer.dropEffect = 'copy';
@@ -1485,27 +1256,23 @@
                 const dataTransfer = e.dataTransfer;
                 const spot = dropSpot(e);
                 clearDrop();
-                // Only genuine external content; a numeric-only payload is a stray
-                // id (e.g. a bookmark drag) — let it fall through untouched.
+                // a plain number is one of our own drags, e.g. a bookmark
                 const urls = dropUrls(dataTransfer);
                 if (!urls.length) return;
                 e.preventDefault();
                 e.stopPropagation();
                 if (spot.gap === false) {
-                    // Onto a tab: it goes there, and you go to it.
                     const idx = +spot.tab.dataset.index;
                     window.tab.loadUrl(idx, urls[0]);
                     window.tab.switch(idx);
                     return;
                 }
-                // Into a gap: new tabs exactly there, in order, the first one shown.
                 let after = spot.after;
                 for (let n = 0; n < urls.length; n++) {
                     const idx = await window.tab.openAt(urls[n], after, spot.folder, n === 0);
                     if (Number.isInteger(idx)) after = idx;
                 }
             });
-            // ── Scroll controls ───────────────────────────────────────────────────
             const tabScrollLeft = document.getElementById('tab-scroll-left');
             const tabScrollRight = document.getElementById('tab-scroll-right');
             let scrollInterval = null;
@@ -1517,10 +1284,7 @@
             tabScrollLeft.addEventListener('click', () => scrollBy(-160));
             tabScrollRight.addEventListener('click', () => scrollBy(160));
             document.addEventListener('mouseup', stopScroll);
-            // Tabs on top: the strip scrolls sideways, so a vertical wheel is
-            // turned into a horizontal scroll. In the sidebar the list scrolls
-            // vertically on its own; remapping there swallowed every wheel
-            // and left tabs past the fold unreachable by mouse.
+            // the top strip scrolls sideways, but the sidebar has to keep its normal scrolling
             tabsContainer.addEventListener('wheel', (e) => {
                 if (document.documentElement.dataset.tabbar !== 'top')
                     return;
@@ -1528,50 +1292,40 @@
                 tabsContainer.scrollBy({ left: e.deltaY !== 0 ? e.deltaY : e.deltaX, behavior: SMOOTH() });
             }, { passive: false });
             tabsContainer.addEventListener('scroll', updateScrollShadows);
-            // Right-click the empty part of the tab list → a custom menu.
+            // right-click on the empty part of the tab list
             let frameClickAt = -1000;
             const emptyAreaMenu = async (e) => {
-                // Anything with its own menu handles itself.
                 if (e.target.closest('.tab-button') || e.target.closest('.folder-header')
                     || e.target.closest('.sidebar-foot') || e.target.closest('#space-header')
                     || e.target.closest('.essential-tile'))
                     return;
                 e.preventDefault(); e.stopPropagation();
-                // The title area's click, once more (see onChromeContextMenu).
+                // same click, already handled in onChromeContextMenu
                 if (!e.fromFrame && performance.now() - frameClickAt < 150)
                     return;
-                // Grouped as in the reference design doc. Only actions with a real
-                // implementation are listed — no placeholder rows.
                 const { clientX, clientY, fromFrame } = e;
                 const menuCommands = await commandRows(['toggleCompact', 'toggleTabBarSide', 'newTab', 'reopenClosedTab', 'reload',
                     'bookmarkPage', 'bookmarkAllTabs', 'minimize', 'closeWindow']);
                 const rows = [];
-                // Compact collapses the sidebar rail to icons; top mode has no
-                // rail, so the toggle did nothing there. Offer it only in side
-                // mode. (Compact is a single on/off state, so it is one row, not
-                // a submenu that only ever held one child.)
+                // compact only exists in the sidebar layout
                 if (document.documentElement.dataset.tabbar !== 'top')
                     rows.push(menuCommands('toggleCompact'));
-                // Switch the tab strip between the left sidebar and the top bar.
                 rows.push(menuCommands('toggleTabBarSide'));
                 rows.push(
                     menuCommands('newTab'),
                     ['New folder', newFolderInline],
                     menuCommands('reopenClosedTab'),
                     ['sep'],
-                    // Reload and Bookmark act on the current tab only, so they
-                    // don't say "selected" (several tabs can be selected).
+                    // these two only act on the current tab
                     ['Select all tabs', () => selectAllTabs()],
                     menuCommands('reload'),
                     menuCommands('bookmarkPage'),
                     menuCommands('bookmarkAllTabs'),
                     ['sep'],
-                    /* The sidebar you right-clicked belongs to a space, so this
-                       sets THAT space's accent — same as the space menu. */
+                    // only changes this space
                     ['Customize look…', () => openThemePanel(spacesUi.active()), '', { glyph: 'palette' }],
                 );
-                // A right-click on the title area (a drag region) also offers what
-                // that system menu would: Minimize, Maximize/Restore, Close.
+                // the window's own menu can't open here, so add its items
                 if (fromFrame && window.windowControls && window.windowControls.platform !== 'darwin') {
                     const maxed = await window.windowControls.isMaximized();
                     rows.push(['sep'],
@@ -1582,19 +1336,13 @@
                 openCtxMenu(clientX, clientY, rows);
             };
             tabsContainer.addEventListener('contextmenu', emptyAreaMenu);
-            // The spacer fills the rest of the column in side mode, so a
-            // right-click below the last tab lands there, not on the list.
+            // in the sidebar the empty space below the tabs is this spacer
             document.getElementById('tab-drag-spacer')?.addEventListener('contextmenu', emptyAreaMenu);
-            // …and the rail itself, so the whole background answers. Only the
-            // list and the spacer did, which left the column's own padding, the
-            // gap under the space pill and the strip beside the rows silently
-            // dead — and "New folder" lives in this menu, so it read as if the
-            // browser had no way to make one.
+            // covers the gaps around the list too, otherwise a right-click there does nothing
             tabBar?.addEventListener('contextmenu', emptyAreaMenu);
-            // The drag regions (the strip beside the tabs, the toolbar's empty
-            // space): Windows takes a right-click there as one on the window's
-            // frame. Main hands us the point; the same menu opens there. The page
-            // gets its own event for the same click a moment later.
+            // on Windows a right-click on a drag region goes to the window frame,
+            // so main sends the position
+            // the page gets its own event for the same click a moment later
             window.electronAPI.onChromeContextMenu?.((p) => {
                 frameClickAt = performance.now();
                 const x = Math.round(p?.x || 0), y = Math.round(p?.y || 0);
@@ -1607,8 +1355,7 @@
                 updateScrollShadows();
             } }, 100);
         }
-        // The toolbar and active tab continue the page (features/tabs/page-tint.js).
-        // Ink is whichever of black and white reads better on the colour.
+        // text is black or white, whichever is easier to read on the page's color
         function applyPageTint() {
             const style = document.documentElement.style;
             const color = tabTints.get(activeTabIndex);
@@ -1635,9 +1382,7 @@
             initSidebarResizer();
             try { window.tabsUI.onCloseMenus(() => { _closeCtxMenu?.(); }); }
             catch (e) { window.northstarLog?.debug('renderer', 'initTabBarSide: ' + e); }
-            // While an overlay menu is open, drop the window-drag regions so a click
-            // on the tab strip / sidebar reaches the overlay and dismisses it (on
-            // Windows a drag region otherwise eats the click as a caption press).
+            // on Windows a drag region eats the click that should close the menu
             try { window.tabsUI.onMenuCapture((on) => document.documentElement.classList.toggle('menu-capturing', on)); }
             catch (e) { window.northstarLog?.debug('renderer', 'initTabBarSide: ' + e); }
             try { window.tabsUI.onSidebarWidth((w) => applySidebarWidth(w)); }
@@ -1654,7 +1399,6 @@
                 });
             }
             catch (e) { window.northstarLog?.debug('renderer', 'initTabBarSide: ' + e); }
-            // Compact mode: collapse the sidebar (page full-bleed).
             try {
                 window.tabsUI.onCompact((on) => {
                     window.__compactOn = !!on;
@@ -1663,20 +1407,12 @@
                 });
             }
             catch (e) { window.northstarLog?.debug('renderer', 'initTabBarSide: ' + e); }
-            // ...and the pointer at the window's left edge brings it back as a
-            // floating card over the page (features/tabs/sidebar-peek.js).
             try { initSidebarPeek(); }
             catch (e) { window.northstarLog?.debug('renderer', 'initSidebarPeek: ' + e); }
         }
-        /* Compact mode's sidebar peek: the pointer at the window's left edge
-           brings the normal sidebar layout back for as long as it is used
-           (features/tabs/sidebar-peek.js). Main moves the page and watches
-           the cursor; this drops data-compact while it lasts, so the chrome
-           lays out exactly as it does with compact off, and runs the chrome's
-           half of the motion: the sidebar column opens as the page slides,
-           and the sidebar fades in (data-peek-anim, Browser/styles.css). The
-           motion tokens go to main with the request, so both halves share
-           duration and curve. */
+        // compact mode: the sidebar slides in while the pointer is at the left edge
+        // main moves the page and this animates the sidebar, main gets the duration and
+        // easing so both stay in sync
         function initSidebarPeek() {
             const root = document.documentElement;
             if (!window.tabsUI?.peekSidebar)
@@ -1685,7 +1421,7 @@
             edge.id = 'compact-edge';
             edge.setAttribute('aria-hidden', 'true');
             document.body.appendChild(edge);
-            const DWELL = 70; // the pointer passing the edge is not a request
+            const DWELL = 70; // ms, ignores a pointer that's just passing by
             let dwell = null, peeking = false, asking = false, animTimer = null;
             const token = (name) => getComputedStyle(root).getPropertyValue(name).trim();
             const tokenMs = (name) => {
@@ -1693,9 +1429,8 @@
                 return Number.isFinite(n) ? (v.endsWith('ms') ? n : n * 1000) : 0;
             };
             const motion = () => ({
-                // A 260px slide of the whole page: the standard curve over a
-                // panel's duration. The emphasized decel front-loads so much of
-                // the distance that at this size it read as a jump, then a settle.
+                // --ease-decel covers most of the distance right away, on a slide
+                // this big it looks like a jump
                 open: { ms: tokenMs('--dur-3'), ease: token('--ease') },
                 close: { ms: tokenMs('--dur-2'), ease: token('--ease-accel') },
             });
@@ -1723,7 +1458,6 @@
                 peeking = !!msg?.on;
                 clearTimeout(dwell);
                 clearTimeout(animTimer);
-                // Compact mode itself is unchanged; only the layout follows.
                 if (peeking) {
                     root.dataset.peek = 'on';
                     root.dataset.peekAnim = 'open';
@@ -1735,11 +1469,10 @@
                 if (!wasPeeking && !root.dataset.peek)
                     return;
                 delete root.dataset.peek;
-                // Compact switched off (Ctrl+\): main lays out at once, so no motion.
+                // main switches the layout right away here, so no animation
                 const ms = msg?.reason === 'compact toggled' ? 0 : tokenMs('--dur-2');
                 const settle = () => {
                     delete root.dataset.peekAnim;
-                    // Compact switched off meanwhile: the layout stays docked.
                     if (!root.dataset.peek && window.__compactOn !== false)
                         root.dataset.compact = 'on';
                     updateTabWidths(tabs.size);
@@ -1748,18 +1481,13 @@
                     settle();
                     return;
                 }
-                // The column closes and the sidebar fades while main slides the
-                // page back; then compact's own layout takes over unchanged.
+                // the normal compact layout takes over once this is done
                 root.dataset.peekAnim = 'close';
                 animTimer = setTimeout(settle, ms);
             });
         }
-        // Drag the right edge of the sidebar to resize it (side mode). Live-resizes
-        // the page view; persists (globally) on release.
-        // ONE clamp, shared with main (renderer/lib/util.js). This used to snap
-        // to a 56px rail below 132 while main refused to go under its minimum,
-        // so dragging narrow kept shrinking the sidebar on screen after the
-        // page had already stopped moving.
+        // shares its limits with main (renderer/lib/util.js), otherwise the sidebar and the
+        // page stop at different widths
         function snapSidebar(px) {
             return Northstar.util.clampSidebarWidth(px, window.innerWidth);
         }
@@ -1790,8 +1518,7 @@
                 if (!raf)
                     raf = requestAnimationFrame(() => { raf = null; window.tabsUI.resizeSidebar(pending); });
             });
-            // Drop the drag. `commit` false when the main process already ended it
-            // (release landed on the page view; its mouseUp finished + persisted).
+            // commit = false when main already ended the drag and saved the width
             const stop = (commit) => {
                 if (!dragging)
                     return;
@@ -1802,32 +1529,15 @@
                     window.tabsUI.commitSidebarWidth(pending);
             };
             handle.addEventListener('pointerup', () => stop(true));
-            // NOTE: no `pointercancel` or `blur` end here. When a tab is active the
-            // page is a native view layered over the chrome; the moment the drag
-            // crosses onto it the view SEIZES the captured pointer, which fires
-            // `pointercancel` on the handle (and `blur` on the window as focus
-            // follows). Ending on those killed the drag on frame one — before a
-            // single poll tick — which is exactly why resize "did nothing" WITH an
-            // active tab but worked without one (no page view to seize it). That
-            // seam-crossing is precisely what the main-process poll takes over, so
-            // the drag must SURVIVE it, not end. Main is authoritative for the end
-            // (page/chrome mouseUp via input-event, or the 480ms cursor-idle
-            // backstop) and always calls back on `sidebar-resize-ended` below.
-            // A genuine release over the chrome, and Escape, still end it here.
+            // don't end it on pointercancel or blur, both fire as soon as the
+            // cursor crosses onto the page
+            // main takes over from there and sends sidebar-resize-ended when it's done
             window.addEventListener('pointerup', () => stop(true));
             document.addEventListener('keydown', (e) => { if (e.key === 'Escape') stop(true); });
-            // Main fires this when the release happened over the page view.
+            // released over the page
             try { window.tabsUI.onSidebarResizeEnded((w) => { pending = clamp(w); stop(false); }); } catch (e) { window.northstarLog?.debug('renderer', 'stop: ' + e); }
-            // THE missing half of the resize. The page is a native view layered
-            // OVER this chrome, so the instant the cursor crosses onto it the
-            // handle's pointermove stops firing and the MAIN process takes over,
-            // driving the drag from the real OS cursor (ipc/tabs.js poll) and
-            // broadcasting the width back on 'sidebar-width-changed'. Nothing here
-            // was listening, so the page view moved while the sidebar DOM stayed
-            // frozen at its start width — you dragged the divider and the sidebar
-            // didn't follow, which is exactly "resize doesn't work". Reflect
-            // main's authoritative width onto the sidebar (this also keeps other
-            // windows in step, since the width is a global setting).
+            // pointermove stops once the cursor is over the page, so main sends the width from there
+            // also keeps other windows in sync
             try {
                 window.tabsUI.onSidebarWidth((w) => {
                     const cw = clamp(w);
@@ -1836,11 +1546,6 @@
                 });
             } catch (e) { window.northstarLog?.debug('renderer', 'onSidebarWidth: ' + e); }
         }
-        // ── Profiles ──────────────────────────────────────────────────────────────
-        // Spaces themselves: renderer/lib/spaces.js.
-        // Multi-select: Cmd/Ctrl-click toggles a tab, Shift-click takes the range
-        // from the last click. Bulk actions in the tab menu act on this set when
-        // it holds more than one tab.
         const selectedTabs = new Set();
         let lastClickedTab = null;
         function paintSelection() {
@@ -1858,16 +1563,15 @@
                 selectedTabs.add(parseInt(b.dataset.index));
             paintSelection();
         }
-        // The set is what a bulk action applies to; a lone tab falls back to idx.
+        // falls back to just this tab if nothing is selected
         function selectionFor(idx) {
             return selectedTabs.size > 1 && selectedTabs.has(idx) ? [...selectedTabs] : [idx];
         }
-        // Can this computer lock a space? Asked once, in the background.
         let _lockAvailable = false;
         try { window.profiles.lockAvailable?.().then((v) => { _lockAvailable = !!v; }).catch(() => { }); }
         catch (e) { window.northstarLog?.debug('renderer', 'lock available: ' + e); }
-        let _containersCache = []; // named containers, for the Set Profile menus
-        // Profiles (Default first) with the spaces on each, for the pickers.
+        let _containersCache = [];
+        // default one first
         let _loginProfiles = [{ id: 'default', name: 'Default', builtin: true, spaces: [] }];
         const refreshContainers = () => {
             window.containers?.listNamed().then((c) => { _containersCache = c || []; }).catch(() => { });
@@ -1879,8 +1583,6 @@
             window.containers?.onChanged?.(refreshContainers);
         }
         catch (e) { window.northstarLog?.debug('renderer', 'refreshContainers: ' + e); }
-        /* The one Profile picker (space menu, create-space form): every profile
-           with a check on the current one, then make one or manage them. */
         function profilePickerRows(currentId, onPick) {
             return [
                 ..._loginProfiles.map(p => [p.name, () => onPick(p.id, p.name), '', { glyph: 'profile', checked: String(p.id) === String(currentId || 'default') }]),
@@ -1895,33 +1597,23 @@
                 ['Manage profiles…', () => window.electronAPI.openSettingsTab('profiles'), '', { glyph: 'settings' }],
             ];
         }
-        // ── Tab DOM helpers ───────────────────────────────────────────────────────
-        // Isolation is invisible except a small dot on tabs running in their own
-        // isolated (per-tenant) session — see .tab-button[data-container] in CSS.
         function createTabButton(index, title, afterIndex = null, shouldActivate = true, isPrivate = false, isolated = false, space = '1', essential = false) {
             if (tabs.has(index))
                 return;
             const btn = document.createElement('div');
-            /* An Essential's row is hidden from the FIRST frame. The binding
-               that marks it arrives a message later, so applying it there meant
-               a "New tab" row appeared and vanished on every tile click. */
+            // hide an Essential's row right away, otherwise a "New tab" row flashes on every click
             btn.className = 'tab-button' + (essential ? ' is-essential' : '');
             btn.dataset.index = index;
             btn.dataset.ws = String(space);
             if (String(space) !== spacesUi.active())
                 btn.classList.add('ws-hidden');
-            btn.draggable = false; // pointer-tracked drag below, not HTML5 DnD
-            // The strip is ONE tab stop, not one per tab: Tab reaches the tab
-            // list, then the arrows move within it (the toolbar pattern every
-            // browser and every OS uses — twenty open tabs should not mean
-            // twenty presses to reach the address bar). The active tab carries
-            // the stop; setActiveTab keeps that in sync.
+            btn.draggable = false; // uses pointer events, not HTML5 drag and drop
+            // only the active tab is reachable with Tab, arrow keys do the rest
             btn.tabIndex = -1;
             btn.setAttribute('role', 'tab');
             btn.setAttribute('aria-label', title || `Tab ${index + 1}`);
             btn.setAttribute('aria-selected', 'false');
-            // A tab's children are presentational to screen readers, so its ✕
-            // can't be announced; the row says how to close it instead.
+            // screen readers don't announce the close button inside a tab
             btn.setAttribute('aria-keyshortcuts', 'Delete');
             btn.setAttribute('aria-description', 'Press Delete to close');
             btn.addEventListener('keydown', (e) => {
@@ -1948,19 +1640,15 @@
             }
             const titleSpan = document.createElement('span');
             titleSpan.className = 'tab-title';
-            // A Hebrew or Arabic title runs from its own start, so the
-            // ellipsis cuts its end rather than its first words.
+            // so Hebrew and Arabic titles get cut off at the right end
             titleSpan.dir = 'auto';
             titleSpan.textContent = title || `Tab ${index + 1}`;
             const closeBtn = document.createElement('button');
             closeBtn.className = 'tab-close';
             closeBtn.tabIndex = -1;
-            // A drawn X (Iconaut), not the × character: the glyph sat off-centre
-            // and changed weight with the font.
             closeBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.98 4.98L19.02 19.02M19.02 4.98L4.98 19.02"/></svg>';
             closeBtn.setAttribute('aria-label', 'Close tab');
-            // mousedown (not click) so the freeze is set before the removal's
-            // relayout runs; the pointer is still over the strip (P1-3).
+            // mousedown so the widths are frozen before the tab goes away
             closeBtn.addEventListener('mousedown', (e) => { if (e.button === 0) freezeTopStripClose(); });
             closeBtn.onclick = (e) => { e.stopPropagation(); closeTabPage(btn, parseInt(index)); };
             if (isPrivate) {
@@ -1970,8 +1658,7 @@
                 shield.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M12 2.17C14.27 3.79 16.97 4.82 19.99 5.09L19.99 11.89C19.99 16.97 16.86 20.32 12 21.83C7.14 20.32 4.01 16.97 4.01 11.89L4.01 5.09C7.03 4.82 9.73 3.79 12 2.17Z"/><path d="M12 2.17C14.27 3.79 16.97 4.82 19.99 5.09L19.99 11.89C19.99 16.97 16.86 20.32 12 21.83C7.14 20.32 4.01 16.97 4.01 11.89L4.01 5.09C7.03 4.82 9.73 3.79 12 2.17ZM8.65 11.89L9.84 13.08Q11.03 14.27 12.19 13.05L15.35 9.73"/></svg>';
                 btn.appendChild(shield);
             }
-            // The active tab's outline in the top strip (.tab-shape): it reaches
-            // past the row to flare into the toolbar.
+            // the active tab's outline, it reaches past the tab into the toolbar
             const shape = document.createElement('span');
             shape.className = 'tab-shape';
             shape.setAttribute('aria-hidden', 'true');
@@ -1986,10 +1673,9 @@
                     return;
                 e.preventDefault();
                 e.stopPropagation();
-                freezeTopStripClose(); // middle-click is a mouse close too (P1-3)
+                freezeTopStripClose();
                 closeTabPage(btn, parseInt(index));
             });
-            // Right-click a tab, its × included → a custom menu (pin, folder, close, …).
             btn.addEventListener('dblclick', (e) => {
                 if (e.target.closest('.tab-close')) return;
                 e.preventDefault();
@@ -1999,25 +1685,17 @@
                 e.preventDefault(); e.stopPropagation();
                 tabMenu.open(btn, parseInt(index), e);
             });
-            // standard tab drag: pointer-tracked, and NOTHING moves until the
-            // button is released.
-            //  - inside the strip → live reorder preview
-            //  - outside the strip → the tab ghosts; on RELEASE it either moves
-            //    into the window under the cursor (dropped on its tab strip, at
-            //    the drop position) or detaches into a new window there
-            //  - Escape aborts the whole gesture and restores the original order
+            // nothing moves until the button is released: inside the strip it reorders, outside it
+            // moves to another window or opens a new one
+            // Escape puts everything back
             const TEAR_MARGIN = 34;
             btn.addEventListener('pointerdown', (e) => {
                 if (e.button !== 0 || e.target.closest('.tab-close'))
                     return;
-                // A tab is selected on mousedown, not on click-release — so a
-                // drag always moves the tab you're looking at.
-                // Pinned sidebar tiles peek in a Glance on a plain click instead of
-                // switching — the switch is skipped here and the glance fires on
-                // release (below), so a drag still reorders them.
+                // switch on mousedown, so you always drag the tab you're looking at
+                // pinned tiles open a Glance instead, that happens on release
                 const idxNum = parseInt(index);
                 if (e.metaKey || e.ctrlKey) {
-                    // Toggle this tab in the selection without switching to it.
                     if (selectedTabs.has(idxNum)) selectedTabs.delete(idxNum);
                     else selectedTabs.add(idxNum);
                     lastClickedTab = idxNum;
@@ -2041,16 +1719,16 @@
                 if (idxNum !== activeTabIndex && !pinnedGlance)
                     window.tab.switch(idxNum);
                 const startX = e.clientX, startY = e.clientY;
-                let mode = 'idle'; // idle → drag
-                let outside = false; // pointer currently beyond the strip
-                let savedOrder = null; // DOM order at drag start, for cancel
-                let dropFolder = undefined; // folder id under the cursor (null = ungrouped, undefined = untracked)
-                let splitTarget = null; // tab dwelt on long enough to split with
-                let frozen = false; // reorder preview paused while the pointer rests
-                let previewOrder = null; // the reorder preview, kept while frozen
+                let mode = 'idle'; // 'idle' or 'drag'
+                let outside = false; // pointer is outside the strip
+                let savedOrder = null; // DOM order at the start, for cancelling
+                let dropFolder = undefined; // folder under the cursor, null = none, undefined = not tracked yet
+                let splitTarget = null;
+                let frozen = false; // paused while the pointer rests
+                let previewOrder = null; // the order from before the pause
                 let lastMoveAt = Date.now(), lastPX = e.clientX, lastPY = e.clientY;
                 let dwellTimer = null;
-                let springId = null, springTimer = null; // dwell over a collapsed folder → it opens
+                let springId = null, springTimer = null; // opens a collapsed folder you hold over
                 const clearSplitTarget = () => {
                     splitTarget = null;
                     tabsContainer.querySelectorAll('.tab-button.split-target')
@@ -2059,25 +1737,19 @@
                 const restoreOrder = () => {
                     if (!savedOrder)
                         return;
-                    // Skip buttons whose tab was closed mid-drag — re-appending a
-                    // detached node would resurrect a dead tab in the strip.
+                    // the tab may have been closed mid-drag, don't add it back
                     for (const el of savedOrder)
                         if (el.isConnected)
                             tabsContainer.appendChild(el);
                 };
-                // Hover-to-split. The reorder preview keeps the dragged tab under
-                // the cursor, so there is never another tab to hit-test while the
-                // pointer is moving. Holding still is the gesture: the strip
-                // settles back to its real order and whatever tab is under the
-                // cursor arms as the split partner. Any movement resumes the
-                // reorder.
+                // the dragged tab is always under the cursor, so there's nothing to hit-test while moving
+                // once it stops the real order comes back and the tab below can be split with
                 const onDwell = () => {
                     if (mode !== 'drag' || outside || Date.now() - lastMoveAt < SPLIT_DWELL_MS)
                         return;
                     if (!frozen) {
                         frozen = true;
-                        // Keep where the reorder had got to: a drop that does
-                        // NOT split must still land there, not snap back.
+                        // a drop w/o a split still has to land here
                         previewOrder = [...tabsContainer.querySelectorAll('.tab-button')];
                         restoreOrder();
                     }
@@ -2107,17 +1779,14 @@
                         mode = 'drag';
                         savedOrder = [...tabsContainer.querySelectorAll('.tab-button')];
                         btn.classList.add('dragging');
-                        document.documentElement.classList.add('tab-dragging'); // kills text selection
-                        // Main raises windows under the cursor, and puts the
-                        // split drop-zone sheet over the page card.
+                        document.documentElement.classList.add('tab-dragging'); // stops text selection
+                        // main raises the window under the cursor and shows the split drop zones
                         window.dragdrop.dragTrack?.(true, idxNum);
                         activeTabDrag = { cancel: () => finish(false, true) };
                         dwellTimer = setInterval(onDwell, 90);
                     }
                     if (mode !== 'drag')
                         return;
-                    // Leaving the strip vertically OR the window horizontally both
-                    // count as "outside" (a tear-off or a merge either way).
                     const barR = tabBar.getBoundingClientRect();
                     const out = ev.clientY < barR.top - TEAR_MARGIN || ev.clientY > barR.bottom + TEAR_MARGIN
                         || ev.clientX < -TEAR_MARGIN || ev.clientX > window.innerWidth + TEAR_MARGIN;
@@ -2132,9 +1801,7 @@
                     }
                     edgeAutoScroll(ev.clientX, ev.clientY);
                     placeDraggedTab(btn, sideTabs() ? ev.clientY : ev.clientX);
-                    // Which folder (if any) is the tab hovering over? (drop target).
-                    // Both layouts: elementFromPoint finds the chip or a member tile
-                    // under the cursor (the dragged tab is pointer-events:none).
+                    // the dragged tab has pointer-events: none, so this finds what's under it
                     if (!btn.classList.contains('pinned')) {
                         const el = document.elementFromPoint(ev.clientX, ev.clientY);
                         const folderHeader = el?.closest?.('.folder-header');
@@ -2144,8 +1811,7 @@
                             : folderAtSlot(btn);
                         tabsContainer.querySelectorAll('.folder-header.drop-target').forEach(h => h.classList.remove('drop-target'));
                         if (dropFolder) tabsContainer.querySelector(`.folder-header[data-folder="${CSS.escape(dropFolder)}"]`)?.classList.add('drop-target');
-                        // Spring-load: hold over a COLLAPSED folder and it opens, so a
-                        // tab can be dropped among its tabs (Finder-style spring-loading).
+                        // hold over a collapsed folder to open it
                         const overFolder = folderHeader?.dataset.folder || null;
                         if (overFolder !== springId) {
                             springId = overFolder;
@@ -2172,8 +1838,7 @@
                     activeTabDrag = null;
                     window.dragdrop.dragTrack?.(false);
                 };
-                // `handled` — the drop already landed somewhere else (the split
-                // drop sheet over the page), so this side only stands down.
+                // handled = dropped somewhere else already, e.g. on the page to split
                 const finish = async (drop, handled) => {
                     const wasMode = mode, wasOutside = outside, wasSplit = splitTarget;
                     cleanup();
@@ -2183,7 +1848,7 @@
                         return;
                     }
                     if (wasMode === 'drag' && wasSplit !== null && drop) {
-                        restoreOrder(); // a split is not a reorder
+                        restoreOrder(); // a split doesn't reorder
                         window.tabsUI.split(wasSplit, 'right');
                         return;
                     }
@@ -2197,22 +1862,16 @@
                     if (!drop) {
                         restoreOrder();
                         return;
-                    } // aborted
-                    if (!wasOutside) { // reorder commit
-                        // Released while resting without arming a split: the
-                        // strip was showing the real order for hit-testing, so
-                        // put the preview back and commit THAT.
+                    }
+                    if (!wasOutside) {
+                        // released while it was paused, so use the order from before
                         if (previewOrder) {
                             for (const el of previewOrder)
                                 if (el.isConnected) tabsContainer.appendChild(el);
                             previewOrder = null;
                         }
                         tabsContainer.querySelectorAll('.folder-header.drop-target').forEach(h => h.classList.remove('drop-target'));
-                        /* Membership FIRST, locally, then compose and persist the
-                           order. Composing with the old membership put a tab
-                           dragged out of a folder straight back inside it, saved
-                           that order, and then jumped it out again when main's
-                           folders-changed arrived. */
+                        // update the folder first, otherwise the tab jumps back in and out again
                         const idxN = parseInt(index);
                         const cur = folderState.assign.get(idxN) || null;
                         const next = dropFolder === undefined ? cur : (dropFolder || null);
@@ -2227,9 +1886,7 @@
                         if (cur !== next) { try { window.folders.assign(idxN, next); } catch (e) { window.northstarLog?.debug('renderer', 'finish: ' + e); } }
                         return;
                     }
-                    // Released outside the strip → main decides: split into a page
-                    // card (this window's or another's), move into the window
-                    // under the cursor, or detach into a new one.
+                    // main decides: split, move to another window or open a new one
                     const res = await window.dragdrop.drop(index);
                     if (res === 'none' || res === 'window-moved' || res === 'split')
                         restoreOrder();
@@ -2245,7 +1902,7 @@
                 document.addEventListener('pointercancel', onCancel);
                 document.addEventListener('keydown', onKey, true);
             });
-            // afterIndex: tab index to insert after, -1 for the front, null → end
+            // afterIndex: -1 = first, null = last
             const afterBtn = (afterIndex !== null && afterIndex !== -1) ? tabs.get(afterIndex) : null;
             if (afterIndex === -1) {
                 tabsContainer.insertBefore(btn, tabsContainer.firstChild);
@@ -2254,27 +1911,22 @@
                 tabsContainer.insertBefore(btn, afterBtn.nextSibling);
             }
             else {
-                // Not opened from another tab (Ctrl+T, "+", a link from another
-                // app): the END of the list — right in the strip, bottom in the
-                // sidebar.
                 tabsContainer.appendChild(btn);
             }
             tabs.set(index, btn);
-            layoutFolders(); // keep the new tab in the composed order (once — a
-            // second pass here rebuilt the whole strip again for nothing)
+            layoutFolders(); // only call it once, it rebuilds the whole strip
             applySplitMarks();
             if (shouldActivate) {
                 setActiveTab(index);
             }
-            animateTabEnter(btn); // P1-2 — grow the new row in
+            animateTabEnter(btn);
             updateScrollShadows();
         }
-        // Grow a newly-inserted row in (P1-2). Transform only, so siblings don't
-        // jump and the top strip's inline widths are untouched. Two rAFs so the
-        // start state paints before the transition runs.
+        // transform only, so the other tabs don't jump
+        // two rAFs so the start state gets painted first
         function animateTabEnter(btn) {
             if (prefersReducedMotion() || Date.now() - chromeBootAt < 1200)
-                return; // instant during boot / reduced motion
+                return;
             btn.classList.add('tab-enter');
             requestAnimationFrame(() => requestAnimationFrame(() => {
                 if (!btn.isConnected) { btn.classList.remove('tab-enter'); return; }
@@ -2291,9 +1943,6 @@
                 setTimeout(end, 400);
             }));
         }
-        // Collapse a closing row out, then drop the node (P1-2). Size is measured
-        // and animated inline (height in the sidebar, width in the top strip), so
-        // the row below slides up / the next ✕ slides under the cursor.
         function animateTabLeave(btn, remove) {
             const side = sideTabs();
             const prop = side ? 'height' : 'width';
@@ -2301,7 +1950,7 @@
             btn.style[prop] = size + 'px';
             btn.style.transition =
                 `${prop} var(--dur-2) var(--ease), opacity var(--dur-2) var(--ease)`;
-            void btn.offsetWidth; // flush the start size before animating to 0
+            void btn.offsetWidth; // forces a layout, so it animates from the current size
             requestAnimationFrame(() => {
                 btn.style[prop] = '0px';
                 btn.style.opacity = '0';
@@ -2317,14 +1966,13 @@
                 remove();
             };
             btn.addEventListener('transitionend', end);
-            setTimeout(end, 400); // fallback if transitionend never fires
+            setTimeout(end, 400); // in case transitionend never fires
         }
         function removeTabButton(index) {
             const btn = tabs.get(index);
             if (!btn)
                 return;
-            // Drop it from the map now so all logic treats the tab as gone; only
-            // the DOM node lingers for the collapse animation.
+            // only the DOM node stays for the animation
             tabs.delete(index);
             if (closingFreeze && !sideTabs() && btn.isConnected) {
                 const gap = parseFloat(getComputedStyle(tabsContainer).columnGap) || 0;
@@ -2338,7 +1986,6 @@
             btn.classList.add('leaving');
             animateTabLeave(btn, () => btn.remove());
         }
-        // Toggle .in-split on the two tabs currently sharing the screen (split view).
         function applySplitMarks() {
             for (const [idx, btn] of tabs)
                 btn.classList.toggle('in-split', !!(splitPair && splitPair.includes(idx)));
@@ -2352,15 +1999,11 @@
             const active = tabs.get(index);
             if (active) {
                 active.classList.add('active');
-                // The active tab is the strip's tab stop (roving tabindex).
                 active.tabIndex = 0;
                 active.setAttribute('aria-selected', 'true');
             }
             activeTabIndex = index;
             applySplitMarks();
-            // Top strip: the active tab's folder chip lights up (its members are
-            // otherwise tucked in the flyout). CSS already shows/hides the active
-            // member itself; this keeps the chip in sync without a full re-layout.
             if (!sideTabs()) {
                 const activeFolder = folderState.assign?.get(index);
                 tabsContainer.querySelectorAll('.folder-header').forEach(h => {
@@ -2368,11 +2011,7 @@
                 });
             }
         }
-        /**
-         * Move keyboard focus within the tab strip. `step` is +1/-1, or the
-         * literal 'Home'/'End'. Focus moves without switching tabs — Enter
-         * commits — which is how a tablist is expected to behave.
-         */
+        // step: 1, -1, 'Home' or 'End'. only moves the focus, Enter switches
         function moveTabFocus(from, step) {
             const visible = [...document.querySelectorAll('.tab-button')]
                 .filter(el => el.offsetParent !== null);
@@ -2394,19 +2033,10 @@
             next.tabIndex = 0;
             next.focus();
         }
-        // ── Folders (tab groups): render a header per folder and slot its member
-        //    tabs indented beneath it; collapsed folders hide their members. ────────
-        // Folder glyph (open / closed), matching the reference. A user-set emoji
-        // via Change Icon still wins over it.
-        // A folder with a body and a lid, lit from the top-left: the gradient
-        // and the highlight along the lid are what make a 17px glyph read as a
-        // volume rather than as an outline. `--folder-fill` / `--folder-sheen`
-        // come from the stylesheet, so it follows the theme.
         const FOLDER_DEFS =
             '<defs><linearGradient id="fg" x1="0" y1="0" x2="0" y2="1">' +
             '<stop offset="0" stop-color="var(--folder-sheen)"/>' +
             '<stop offset="1" stop-color="var(--folder-fill)"/></linearGradient></defs>';
-        // Iconaut folder and folder-open, the bookmark bar's folder.
         const FOLDER_SVG_OPEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">';
         const FOLDER_GLYPH = {
             closed: FOLDER_SVG_OPEN + FOLDER_DEFS + '<path fill="url(#fg)" stroke="none" fill-rule="evenodd" d="M2.05 5.62Q2.05 3.62 4.05 3.62L7.18 3.62Q8.86 3.62 9.9 4.93L9.9 4.93Q10.95 6.24 12.63 6.24L19.95 6.24Q21.95 6.24 21.95 8.24L21.95 18.37Q21.95 20.37 19.95 20.37L4.05 20.37Q2.05 20.37 2.05 18.37Z"/><path d="M2.05 5.62Q2.05 3.62 4.05 3.62L7.18 3.62Q8.86 3.62 9.9 4.93L9.9 4.93Q10.95 6.24 12.63 6.24L19.95 6.24Q21.95 6.24 21.95 8.24L21.95 18.37Q21.95 20.37 19.95 20.37L4.05 20.37Q2.05 20.37 2.05 18.37Z"/></svg>',
@@ -2421,7 +2051,6 @@
             const h = document.createElement('div');
             h.className = 'folder-header';
             h.dataset.folder = f.id;
-            // Keyboard-reachable, like the tab rows it groups.
             h.tabIndex = 0;
             h.setAttribute('role', 'button');
             h.setAttribute('aria-expanded', String(!f.collapsed));
@@ -2439,23 +2068,18 @@
             h.addEventListener('click', (e) => {
                 if (h.classList.contains('renaming') || e.target.closest('.folder-del')) return;
                 if (h.dataset.suppressClick) return; // a drag just ended here
-                // Both modes: left-click collapses the folder in place. Its tabs
-                // are grouped inline like pinned tabs and fold away into the chip.
                 window.folders.toggle(f.id);
             });
             h.addEventListener('dblclick', (e) => { e.preventDefault(); startFolderRename(h, f.id); });
             h.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); showFolderMenu(e.clientX, e.clientY, f.id); });
-            // Drag to reorder. Nothing moves until the pointer passes a small
-            // threshold, so a plain click still toggles the folder.
+            // a small threshold so a click still toggles the folder
             h.addEventListener('pointerdown', (e) => {
                 if (e.button !== 0 || h.classList.contains('renaming') || e.target.closest('.folder-del')) return;
                 const startY = e.clientY, startX = e.clientX;
                 const original = folderState.folders.map(x => x.id);
                 let dragging = false;
-                // Drop a folder ONTO another and hold to nest it inside; drop between
-                // folders to reorder. Reorder commits on RELEASE (no live shuffle), so a
-                // folder never slides out from under the cursor mid-dwell. The nest
-                // target is tracked by id so any re-render can't reset the dwell.
+                // hold over another folder to nest it, drop between folders to reorder
+                // kept by id, a re-render would lose the element
                 let nestId = null, nestTimer = null, nestOverId = null;
                 let lastX = e.clientX, lastY = e.clientY;
                 const vertical = sideTabs();
@@ -2467,8 +2091,7 @@
                 const onMove = (ev) => {
                     lastX = ev.clientX; lastY = ev.clientY;
                     if (!dragging) {
-                        // Distance, not just Y, so a horizontal drag in the top strip
-                        // arms the same as a vertical one in the sidebar.
+                        // works for the top strip and the sidebar
                         if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) return;
                         dragging = true;
                         h.classList.add('folder-dragging');
@@ -2496,14 +2119,12 @@
                     h.classList.remove('folder-dragging');
                     const nestTarget = (commit && dragging && nestId && nestId !== f.id) ? nestId : null;
                     clearNest();
-                    if (!dragging) return; // a plain click still toggles the folder
+                    if (!dragging) return;
                     if (commit && nestTarget) {
                         try { window.folders.reparent(f.id, nestTarget); }
                         catch (e) { window.northstarLog?.debug('renderer', 'reparent: ' + e); }
                     }
                     else if (commit) {
-                        // Reorder to where the cursor was released: order the visible
-                        // siblings by position and drop the dragged folder in.
                         const sibs = [...tabsContainer.querySelectorAll('.folder-header')]
                             .filter(el => el.dataset.folder !== f.id);
                         let beforeId = null;
@@ -2516,7 +2137,7 @@
                         ids.splice(beforeId ? ids.indexOf(beforeId) : ids.length, 0, f.id);
                         if (ids.join() !== original.join()) window.folders.reorder(ids);
                     }
-                    // Suppress the click that follows a real drag.
+                    // a click fires after the drag, ignore it
                     h.dataset.suppressClick = '1';
                     setTimeout(() => { delete h.dataset.suppressClick; }, 0);
                 };
@@ -2529,9 +2150,9 @@
             h.querySelector('.folder-del').addEventListener('click', (e) => { e.stopPropagation(); window.folders.remove(f.id); });
             return h;
         }
-        // Reusable dark context menu. rows: [label, fn, className?] | ['sep'].
+        // rows: [label, fn, className?] or ['sep']
         let _closeCtxMenu = null;
-        let _ctxPending = null; // resolves the overlay's pick for the open menu
+        let _ctxPending = null;
         try {
             window.ctxMenu?.onPicked((result) => {
                 const fn = _ctxPending;
@@ -2539,15 +2160,13 @@
                 _closeCtxMenu = null;
                 for (const el of document.querySelectorAll('#space-header, #profile-btn, #sb-workspaces, #sb-workspaces .sb-ws'))
                     if (el.getAttribute('aria-expanded') === 'true') el.setAttribute('aria-expanded', 'false');
-                // A menu opened from the space dialog (its profile picker) hands
-                // the keyboard back to the dialog, so Esc still closes it. Only
-                // when the dialog was ALREADY open: "New space…" in the space
-                // menu opens it from fn() below, and refocusing the profile row
-                // then stole the keyboard from the name field.
+                // a menu opened from the space dialog gives the focus back to it, so
+                // Esc still closes the dialog
+                // only if the dialog was already open, "New space…" opens it from fn() below
                 const dlg = document.getElementById('profile-rename-modal');
                 const fromDialog = !!dlg && !dlg.classList.contains('hidden');
                 if (fn) fn(result);
-                // Deferred: closing the menu hands focus back on its own first.
+                // closing the menu moves the focus first
                 if (fromDialog) setTimeout(() => {
                     if (dlg.classList.contains('hidden')) return;
                     try { window.tabsUI.focusChrome(); }
@@ -2557,21 +2176,14 @@
             });
         }
         catch (e) { window.northstarLog?.debug('renderer', 'onKey: ' + e); }
-        // rows: ['Label', fn, className?] | ['Label', [subRows], className?] | ['sep'].
-        // The menu itself is rendered by the CtxMenu overlay view — chrome DOM
-        // cannot paint above the page's native view. Handlers can't cross IPC, so
-        // rows go out as labels and a picked PATH of indices comes back here.
-        // tabUrls stores internal pages as tokens; map one to something loadable
-        // (null when the fresh tab already shows it, i.e. 'newtab').
+        // null when the new tab already shows it
         function northstarUrlFor(url) {
             if (!url || url === 'newtab') return null;
             if (/^(settings|history|bookmarks)(\/[a-z]+)?$/i.test(url)) return 'northstar://' + url;
             return /^[a-z]+:/i.test(url) ? url : null;
         }
-        /** Menu rows for browser commands. What a command is called, its keys, icon,
-         *  tick, whether it can be used and what it does come from the command list
-         *  (features/commands.js); a menu only names it: `cmd('reload')`.
-         *  `tab` is the tab the commands are for (none: the active one). */
+        // names, shortcuts and icons come from features/commands.js
+        // tab: defaults to the active one
         async function commandRows(ids, tab, surface) {
             const found = await window.commands.describe(ids, tab, surface);
             return (id) => {
@@ -2584,10 +2196,7 @@
             const serialize = (rows) => rows.map((r) => {
                 if (r[0] === 'sep') return { sep: true };
                 const sub = Array.isArray(r[1]) ? r[1] : null;
-                // r[3] is optional row flags: { checked } draws a trailing check,
-                // { disabled } greys it,
-                // { accelerator } a shortcut hint, { icon } an emoji in the icon column,
-                // { glyph } a named Iconaut icon (renderer/lib/menu-glyphs.js).
+                // r[3] = { checked, disabled, accelerator, icon (emoji), glyph (see menu-glyphs.js) }
                 const f = r[3] || {};
                 return {
                     label: r[0], cls: r[2] || '',
@@ -2618,8 +2227,6 @@
             try { window.ctxMenu.open({ kind: 'menu', x, y, rows: serialize(rows) }); }
             catch (e) { window.northstarLog?.debug('renderer', 'resolve: ' + e); }
         }
-        // Shared emoji set with search keywords, rendered by the overlay. A
-        // function declaration so every scope sees it regardless of init order.
         function emojiSet() {
             return [
                 ['📁', 'folder file'], ['📂', 'folder open file'], ['🗂️', 'folder tabs files'], ['🗃️', 'box files archive'],
@@ -2649,10 +2256,8 @@
                 ['✅', 'check done complete task'], ['📮', 'mail post inbox'], ['✉️', 'mail email message'], ['💬', 'chat message talk'],
             ];
         }
-        /* `icons`: a SPACE's picker. It offers the drawn Iconaut icons
-           (renderer/lib/space-glyphs.js CHOICES), not emoji — a space is shown
-           as a line icon everywhere, so it is chosen as one. The value picked is
-           still the icon's emoji key, which is what the space model stores. */
+        // icons = true shows the line icons used for spaces, but still returns the icon's emoji key
+        // since that's what gets saved
         function openEmojiPicker(x, y, onPick, allowNone, icons) {
             _ctxPending = (result) => {
                 if (result && typeof result.emoji === 'string') onPick(result.emoji);
@@ -2662,11 +2267,7 @@
             try { window.ctxMenu.open({ kind: 'emoji', x, y, emojis: choices ? choices.map(c => [...c]) : emojiSet(), icons: !!choices, allowNone: !!allowNone }); }
             catch (e) { window.northstarLog?.debug('renderer', 'openEmojiPicker: ' + e); }
         }
-        /**
-         * Everything you can do to a space. Used by BOTH the pill at the top of
-         * the rail and the avatar in the foot — they are two views of the same
-         * thing, so a right-click on either has to offer the same actions.
-         */
+        // used by the space name at the top and the icons at the bottom
         function spaceContextMenu(x, y, id) {
             const p = spacesUi.list().find(s => String(s.id) === String(id));
             if (!p)
@@ -2678,37 +2279,32 @@
                 ['Edit space…', () => spaceDialog.edit(p.id), '', { glyph: 'edit' }],
                 ['Customize look…', () => openThemePanel(p.id), '', { glyph: 'palette' }],
                 ['Unload space', () => window.tab.unloadWorkspace(p.id), '', { glyph: 'unload' }],
-                // Behind Windows Hello / Touch ID (features/space-lock.js). Not
-                // offered for space 1 (the way out) or where the OS can't verify.
+                // not for space 1, there has to be one you can always open
                 ...(_lockAvailable && String(p.id) !== '1' ? [[p.locked ? 'Stop locking space' : 'Lock space',
                     () => window.profiles.setLocked?.(p.id, !p.locked), '', { glyph: p.locked ? 'lockOpen' : 'lock' }]] : []),
-                // Who this space is signed in as. Switching moves its open tabs.
+                // its open tabs switch too
                 ['Profile', profilePickerRows(p.container, async (id) => {
                     await window.profiles.update(p.id, { container: id });
                     refreshContainers();
                 }), '', { glyph: 'profile' }],
                 ['sep'],
-                // In the space this menu is for: go there first. A locked one that
-                // stays shut gets none.
+                // go to that space first, unless it's locked and stays that way
                 ['New folder', async () => {
                     if (String(p.id) !== String(spacesUi.active())) await window.profiles.switch(p.id);
                     if (String((await window.profiles.current())?.id) === String(p.id)) newFolderInline();
                 }, '', { glyph: 'folderPlus' }],
                 ['New space…', () => spaceDialog.create(), '', { glyph: 'spaces' }],
                 ...(spacesUi.list().length > 1 && String(p.id) !== '1' ? [['sep'], ['Delete space', [
-                    // Wipes the space's logins and closes its tabs, so it asks
-                    // rather than acting on one click.
                     [`Delete “${p.name}” and its data`, () => window.profiles.remove(p.id), 'danger'],
                 ], '', { glyph: 'trash' }]] : []),
             );
             openCtxMenu(x, y, rows);
         }
         function showFolderMenu(x, y, id) {
-            // Spaces other than the current one; the folder and its tabs move together.
             const spaceRows = spacesUi.list()
                 .filter(p => String(p.id) !== String(spacesUi.active()))
                 .map(p => [p.name, () => window.folders.move(id, p.id), '', p.emoji ? { icon: p.emoji } : { glyph: 'spaces' }]);
-            // A folder's menu is about all of it, the folders inside included.
+            // includes nested folders
             const folderAndChildren = (fid) => [fid, ...folderState.folders.filter(f => f.parent === fid).flatMap(f => folderAndChildren(f.id))];
             const tree = folderAndChildren(id);
             const members = [...folderState.assign].filter(([, fid]) => tree.includes(fid)).map(([i]) => i);
@@ -2732,22 +2328,18 @@
                 ['sep'],
                 ...(spaceRows.length ? [['Change space', spaceRows], ['sep']] : []),
                 ['Ungroup (keep tabs)', () => window.folders.remove(id)],
-                // Closes every tab in it, so it asks, one level in.
+                // closes every tab in it, so ask first
                 ['Delete folder', members.length ? [
                     [`Close ${members.length} ${members.length === 1 ? 'tab' : 'tabs'} and delete`, removeAll, 'danger'],
                 ] : removeAll],
             ]);
         }
-        // Shared by the tab-list menu and the foot "+" — a function declaration so
-        // both scopes see it regardless of init order.
         async function newFolderInline() {
             let id = null;
             try { id = await window.folders.create('New Folder'); } catch (e) { window.northstarLog?.debug('renderer', 'newFolderInline: ' + e); }
             if (id) setTimeout(() => { const h = tabsContainer.querySelector(`.folder-header[data-folder="${CSS.escape(id)}"]`); if (h) startFolderRename(h, id); }, 140);
         }
-        // Inline rename for a tab row — double-click or the Change Label item.
-        // Generic inline editor on a tab row: swaps the title for an input,
-        // commits on Enter/blur, cancels on Escape.
+        // Enter or blur saves, Escape cancels
         function startInlineEdit(btn, initial, commit) {
             const label = btn.querySelector('.tab-title');
             if (!label || btn.classList.contains('renaming'))
@@ -2794,7 +2386,7 @@
                 btn.classList.remove('renaming');
                 const val = input.value;
                 input.replaceWith(label);
-                // Left as it was, it is still the page's title and goes on changing.
+                // unchanged means it keeps following the page's title
                 if (save && val !== before) window.tab.setLabel(idx, val);
             };
             input.addEventListener('keydown', (e) => {
@@ -2812,8 +2404,7 @@
             const input = document.createElement('input');
             input.className = 'folder-rename-input'; input.value = cur; input.maxLength = 40;
             name.replaceWith(input);
-            // Pull keyboard focus to the chrome first, else the caret shows but
-            // every keystroke goes to the page view that still owns focus.
+            // otherwise you see a caret but the keys go to the page
             try { window.tabsUI.focusChrome(); } catch (e) { window.northstarLog?.debug('renderer', 'startFolderRename: ' + e); }
             input.focus(); input.select();
             const done = (save) => {
@@ -2837,18 +2428,13 @@
             const pinned = [...tabsContainer.querySelectorAll('.tab-button.pinned')];
             const normal = [...tabsContainer.querySelectorAll('.tab-button:not(.pinned)')];
             const grouped = new Set();
-            // Panel order is composed here in full — pinned tiles, folders and
-            // their members, the New Tab row, then loose tabs — and appending the
-            // fragment MOVES the existing nodes, so the result is deterministic.
+            // appending moves the existing nodes, nothing gets recreated
             const frag = document.createDocumentFragment();
             for (const btn of pinned) frag.appendChild(btn);
-            // One pass each: members per folder (in strip order) and children
-            // per parent, so the walk below is linear in tabs + folders.
             const membersOf = stripOrderLib.bucketByFolder(normal, folderState.assign);
             const childrenByParent = stripOrderLib.childrenByParent(folders);
             let walkedAnyFolder = false;
-            // Folders nest: walk parents first so a child sits directly under
-            // its parent, indented, and inherits any ancestor's collapse.
+            // parents first, so each child ends up right under its parent
             const walk = (parentId, depth, hidden) => {
                 for (const f of childrenByParent.get(parentId) || []) {
                     walkedAnyFolder = true;
@@ -2870,26 +2456,17 @@
                         if (btn.classList.contains('active')) anyActive = true;
                         frag.appendChild(btn);
                         grouped.add(btn);
-                        // Count what the folder shows you: a member that is
-                        // another space's tab or now lives as an Essential tile
-                        // has no row here, and counting it made "3" over two tabs.
+                        // only counts tabs you can actually see in it
                         if (!btn.classList.contains('ws-hidden') && !btn.classList.contains('is-essential')) {
                             count++;
                             lastShown = btn;
                         }
                     }
-                    // The top strip draws an open folder as one pill: the chip
-                    // squares its right edge only when a tile follows, and the
-                    // last tile you can SEE caps it. A hidden member (another
-                    // space's tab, an Essential) can't be the end — CSS sibling
-                    // selectors counted it, leaving the pill cut off square.
+                    // CSS can't do this, :last-child also counts hidden tabs
                     lastShown?.classList.add('folder-last');
                     header.classList.toggle('has-open-members', !!lastShown && !f.collapsed && !hidden);
-                    // Top strip only: light the chip when you're inside one of its
-                    // tabs (that active tab is the one member still shown in-strip).
+                    // top strip only, for when the active tab is in this folder
                     header.classList.toggle('has-active-member', anyActive);
-                    // How many tabs are in there — the one thing a collapsed
-                    // folder cannot tell you by looking at it.
                     const countEl = header.querySelector('.folder-count');
                     if (countEl) {
                         countEl.textContent = count ? String(count) : '';
@@ -2899,18 +2476,16 @@
                 }
             };
             walk(null, 0, false);
-            // Rebuilt headers lose their speaker; repainted once after the layout.
+            // the headers are new, so their speaker icons have to be drawn again
             if (walkedAnyFolder) queueMicrotask(syncFolderSound);
             const actions = document.getElementById('tab-actions');
             if (actions) {
-                // Never inside #tabs-container, or it scrolls away with a full
-                // list: the strip keeps + right after the tabs, and the sidebar
-                // keeps it as a footer row under them.
+                // can't be inside #tabs-container, it would scroll away
                 const spacer = document.getElementById('tab-drag-spacer');
                 const before = sideTabs() ? spacer.nextElementSibling : spacer;
                 if (before !== actions && actions.nextElementSibling !== before)
                     tabBar.insertBefore(actions, before);
-                // The sidebar's one rule: what you keep above, what is open below.
+                // a line between what you keep and what's just open
                 const kept = folders.length > 0 || pinned.length > 0;
                 const rule = tabsContainer.querySelector('.run-divider');
                 if (sideTabs() && kept && normal.some(b => !grouped.has(b)))
@@ -2920,27 +2495,21 @@
             for (const btn of normal) if (!grouped.has(btn)) frag.appendChild(btn);
             tabsContainer.appendChild(frag);
             reportTabOrder();
-            // Membership/collapse just changed which tiles are compact (favicon
-            // width) and how wide the rest are, so recompute widths, then re-check
-            // the overflow indicators once that has applied.
+            // this changes which tabs are compact, so all widths have to be worked out again
             updateTabWidths(tabs.size);
             setTimeout(updateScrollShadows, 20);
         }
-        // Both layouts draw the tabs in strip order (main's tabOrder), so what is
-        // on screen IS the order to persist.
+        // the order on screen is the one that gets saved
         function stripOrder() {
             return stripOrderLib.drawnOrder(tabsContainer.querySelectorAll('.tab-button'));
         }
-        // Tell main the order the tabs are DRAWN in, top to bottom — Ctrl+1–9
-        // and Ctrl+Tab follow it (folders and the pinned block regroup rows,
-        // which main's own tabOrder doesn't know).
+        // for Ctrl+1-9 and Ctrl+Tab, main's own order doesn't know about folders and pinned tabs
         function reportTabOrder() {
             try {
                 window.tab.reportVisualOrder?.(stripOrder());
             }
             catch (e) { window.northstarLog?.debug('renderer', 'reportTabOrder: ' + e); }
         }
-        // ── Tab media indicator: audible/muted speaker, recording mic/camera ─────
         const INDICATOR_SVG = {
             audio: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M2.28 10.98Q2.28 8.98 4.28 8.98L4.6 8.98Q6.6 8.98 8.07 7.63L10.53 5.36Q12 4.01 12 6.01L12 17.99Q12 19.99 10.53 18.64L8.07 16.37Q6.6 15.02 4.6 15.02L4.28 15.02Q2.28 15.02 2.28 13.02Z"/><path d="M2.28 9.98Q2.28 8.98 3.28 8.98L5.6 8.98Q6.6 8.98 7.34 8.3L11.26 4.69Q12 4.01 12 5.01L12 18.99Q12 19.99 11.26 19.31L7.34 15.7Q6.6 15.02 5.6 15.02L3.28 15.02Q2.28 15.02 2.28 14.02ZM15.13 8.44A5.4 5.4 0 0 1 15.13 15.56M18.48 5.95A9.5 9.5 0 0 1 18.48 18.05"/></svg>',
             muted: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M2.28 10.98Q2.28 8.98 4.28 8.98L4.6 8.98Q6.6 8.98 8.07 7.63L10.53 5.36Q12 4.01 12 6.01L12 17.99Q12 19.99 10.53 18.64L8.07 16.37Q6.6 15.02 4.6 15.02L4.28 15.02Q2.28 15.02 2.28 13.02Z"/><path d="M2.28 9.98Q2.28 8.98 3.28 8.98L5.6 8.98Q6.6 8.98 7.34 8.3L11.26 4.69Q12 4.01 12 5.01L12 18.99Q12 19.99 11.26 19.31L7.34 15.7Q6.6 15.02 5.6 15.02L3.28 15.02Q2.28 15.02 2.28 14.02ZM15.78 8.98L21.72 15.02M21.72 8.98L15.78 15.02"/></svg>',
@@ -2957,17 +2526,12 @@
             const btn = tabs.get(index);
             if (!btn)
                 return;
-            // So the tab menu can say "Unmute tab" on a muted tab. Tracked here
-            // because this is the one event that carries the muted flag.
+            // the tab menu reads this, no other event has the muted flag
             btn.dataset.muted = d.muted ? '1' : '';
             let el = btn.querySelector('.tab-indicator');
-            // Recording outranks audio: you must always see that a tab has your mic.
-            // A muted tab keeps its (crossed) speaker while media plays, so there's
-            // always something to click to unmute.
-            // Keep the speaker while media is PLAYING, not only while it's audible
-            // this instant — otherwise a quiet passage (between songs, a pause in
-            // dialogue) drops the icon and it flickers back when sound returns.
-            // It has to have been heard first: a silent hero video is not sound.
+            // recording beats audio, and a muted tab keeps its icon while something
+            // plays so you can unmute it
+            // stays through quiet parts, but only after it has been heard once
             btn._heard = !!d.audible || (!!btn._heard && !!d.playing);
             const kind = d.capture === 'camera' ? 'camera'
                 : d.capture === 'mic' ? 'mic'
@@ -2977,7 +2541,7 @@
             btn.classList.toggle('has-indicator', !!kind);
             btn._indicator = kind;
             if (!kind) syncFolderSound();
-            // An Essential's row is hidden (the tile is the tab): show it there.
+            // an Essential's own row is hidden
             const tile = document.querySelector('.essential-tile[data-tab-index="' + index + '"]');
             if (tile) paintEssentialSound(tile, kind);
             if (!kind) {
@@ -2987,8 +2551,7 @@
             if (!el) {
                 el = document.createElement('span');
                 el.className = 'tab-indicator';
-                // The speaker is a button: click toggles the tab's audio without
-                // switching to it.
+                // click mutes the tab w/o switching to it
                 el.addEventListener('click', (e) => {
                     if (el.dataset.kind !== 'audio' && el.dataset.kind !== 'muted')
                         return;
@@ -2996,9 +2559,7 @@
                     window.tab.toggleMute(index);
                 });
                 el.addEventListener('mousedown', (e) => e.stopPropagation());
-                // TRAILING, just before ✕, so every title in the list starts at
-                // the same x (ui-polish U0-4). Inserting it before the title
-                // indented a playing tab's title past its neighbours'.
+                // before the close button, so all titles start at the same spot
                 btn.insertBefore(el, btn.querySelector('.tab-close'));
             }
             if (el.dataset.kind !== kind) {
@@ -3010,13 +2571,10 @@
             }
             syncFolderSound();
         }
-        /* A collapsed folder hides its tabs, and with them their speakers — so
-           the chip carries the loudest one (recording outranks audio), the way
-           it already lights up for the active tab. */
+        // a collapsed folder shows the icon for its tabs, recording beats audio
         function syncFolderSound() {
             if (!tabsContainer || !folderState.assign)
                 return;
-            // One pass over the assignments for every header, not one per header.
             const kindByFolder = stripOrderLib.folderIndicators(folderState.assign, tabs);
             tabsContainer.querySelectorAll('.folder-header').forEach(h => {
                 const kind = kindByFolder.get(h.dataset.folder) || null;
@@ -3038,11 +2596,9 @@
                 }
             });
         }
-        /* ✕, middle-click and Delete mean one thing on every kind of tab: close
-           the page. A pinned tab keeps its pin (its row goes back to its home
-           and unloads); an Essential keeps its tile; anything else closes. */
-        // Smooth scrolling only when motion is welcome (JS 'smooth' ignores the
-        // reduced-motion CSS override).
+        // a pinned tab goes back to its home page and unloads, an Essential keeps its
+        // tile, anything else closes
+        // JS 'smooth' ignores prefers-reduced-motion
         function SMOOTH() {
             return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
         }
@@ -3050,9 +2606,7 @@
             if (btn?.classList.contains('pinned')) window.tab.closePinnedPage(index);
             else window.tab.remove(index);
         }
-        /* An Essential's sound state, on its tile: the speaker REPLACES the
-           favicon while it plays (as a pinned tile does in the top strip), and
-           clicking it mutes without opening the tab. */
+        // replaces the favicon while it plays, click mutes
         function paintEssentialSound(tile, kind) {
             let el = tile.querySelector('.ess-sound');
             tile.classList.toggle('has-sound', !!kind);
@@ -3085,7 +2639,7 @@
                 span.textContent = title || `Tab ${index + 1}`;
                 btn.title = span.textContent;
             }
-            // A user-set icon owns the favicon slot; page favicons never replace it.
+            // an icon the user picked always wins
             if (btn.dataset.customIcon) {
                 if (!btn.querySelector('.tab-favicon.custom-icon'))
                     applyCustomTabIcon(index, btn.dataset.customIcon);
@@ -3102,16 +2656,13 @@
                         btn.insertBefore(img, span);
                     faviconEl = img;
                 }
-                // Only (re)load when the source actually changes — avoids re-fetch
-                // flicker on the many url-updated events a single page fires.
+                // one page can send a lot of url-updated events
                 if (faviconEl.dataset.srcKey !== faviconUrl) {
                     faviconEl.dataset.srcKey = faviconUrl;
                     delete faviconEl.dataset.faviconRetried;
                     faviconEl.alt = '';
-                    // A remote favicon <img> can HANG (e.g. Google's rate-limited s2
-                    // service) — it neither loads nor fires onerror, so the icon would
-                    // stay hidden forever. Time out and route to the reliable main-
-                    // process fetch, which also tries the site's own /favicon.ico.
+                    // an image can hang w/o ever firing onerror, so give up after a
+                    // while and let main fetch it
                     const guard = setTimeout(() => {
                         if (faviconEl.tagName === 'IMG' && !faviconEl.dataset.faviconRetried && !faviconEl.complete) {
                             onFaviconError(index, faviconEl, faviconUrl);
@@ -3122,8 +2673,7 @@
                     faviconEl.src = faviconUrl;
                 }
             }
-            // No favicon: clear a page's stale one, but keep an internal page's
-            // glyph (markHomeTab owns that, and drops it when the tab leaves).
+            // our own pages keep their icon
             else if (faviconEl && !faviconEl.classList.contains('internal')) {
                 faviconEl.remove();
                 btn.classList.remove('has-favicon');
@@ -3139,19 +2689,12 @@
             const ok = await window.essentials.add(url, title, null);
             if (!ok) showNotice({ text: translateNotice('chrome.addEssentialDone', 'This site is already in Essentials.') });
         }
-        // Reveal the favicon the instant it resolves. `has-favicon` lets the tab show
-        // its icon even while the page is still fetching slow tail-end resources —
-        // otherwise the CSS spinner keeps the icon hidden until did-stop-loading,
-        // which on some sites waits 20 s+ after the page is already usable (that was
-        // the "favicon sometimes doesn't show up" + "feels slow" bug).
+        // shows the icon while the page is still loading, slow sites can take 20 s+ to finish
         function markFaviconResolved(index) {
             tabs.get(index)?.classList.add('has-favicon');
             essentialsUi.refreshIcon(index);
         }
-        // A remote favicon <img> failed to load. Before giving up to the letter
-        // placeholder, ask the main process to fetch it over the app's network stack
-        // and hand back a data: URL — this rescues tab icons on setups where the
-        // chrome's file:// origin can't load the remote image directly (Windows).
+        // on Windows the file:// chrome sometimes can't load a remote favicon, so have main fetch it
         async function onFaviconError(index, el, url) {
             if (!el || !url || el.dataset.faviconRetried)
                 return setFaviconFallback(index, el);
@@ -3163,24 +2706,19 @@
             catch (e) { window.northstarLog?.debug('renderer', 'onFaviconError: ' + e); }
             if (dataUrl && el.isConnected) {
                 el.onload = () => markFaviconResolved(index);
-                el.onerror = () => setFaviconFallback(index, el); // data URL shouldn't fail, but be safe
+                el.onerror = () => setFaviconFallback(index, el); // shouldn't happen with a data: url
                 el.src = dataUrl;
             }
             else {
                 setFaviconFallback(index, el);
             }
         }
-        // Placeholder for a page with no usable favicon: a neutral globe, as a
-        // native browser draws. (It was the host's initial in a grey tile, which
-        // read as a missing asset rather than as "this site has no icon".)
-        // A user-set icon replaces the favicon entirely and is re-applied after
-        // any favicon update, so navigation cannot overwrite it.
         function applyCustomTabIcon(index, icon) {
             const btn = tabs.get(index);
             if (!btn) return;
             const cur = btn.querySelector('.tab-favicon');
             if (!icon) {
-                // Clearing must put an icon back, or the tab keeps the old emoji.
+                // otherwise the tab keeps the old emoji
                 btn.dataset.customIcon = '';
                 setFaviconFallback(index, cur);
                 return;
@@ -3205,14 +2743,13 @@
                 const b = tabs.get(index);
                 b?.querySelector('.tab-favicon')?.replaceWith(div);
             }
-            tabs.get(index)?.classList.add('has-favicon'); // a letter is still a resolved icon
+            tabs.get(index)?.classList.add('has-favicon');
         }
         function updateTabWidths(_total) {
             const count = tabs.size;
             if (!count)
                 return;
-            // Sidebar mode: tabs are full-width rows — clear any inline widths the
-            // top-strip layout applied and let CSS drive.
+            // the sidebar only uses CSS, so clear the widths from the top strip
             if (sideTabs()) {
                 for (const t of tabs.values()) {
                     t.style.width = t.style.minWidth = t.style.maxWidth = '';
@@ -3221,36 +2758,24 @@
                 tabsContainer.style.overflowX = '';
                 return;
             }
-            // Held after a mouse close until the pointer leaves the strip (P1-3):
-            // the removed node is gone but the survivors keep their widths, so the
-            // next ✕ lands under the cursor.
             if (closingFreeze)
                 return;
             requestAnimationFrame(() => {
-                // Bail if we've switched to side mode since this frame was
-                // scheduled: the side path above already cleared the inline
-                // widths, and applying the top-strip's compact (favicon-width)
-                // sizing now would leave folder members and pinned tabs stuck as
-                // labelless favicon tiles in the sidebar until the next resize.
+                // the layout may have changed since this was scheduled
+                // compact widths would leave tabs w/o a title in the sidebar
                 if (sideTabs())
                     return;
-                // The container is content-sized now, so its own width isn't the
-                // space available for tabs. container + spacer is the full slack
-                // (invariant to tab widths); reserve a strip of it for dragging the
-                // window so the tabs never consume every last pixel.
+                // px always kept free for dragging the window
+                // the container's own width depends on its tabs, so use container + spacer
                 const DRAG_RESERVE = 46;
                 const avail = tabsContainer.offsetWidth + (tabDragSpacer?.offsetWidth || 0);
                 const barW = Math.max(200, (avail || tabBar.offsetWidth) - DRAG_RESERVE);
                 const PINNED_W = 38;
-                const MIN_W = 44;    // a crowded strip is favicons only
-                const NARROW_W = 72; // below this there is no room for a title
-                const COMFY_W = 200; // preferred width when there's room to spare
-                // An Essential's row is never drawn in the strip (its tile is), so
-                // it claims no width — counting it shrank every visible tab. Nor
-                // does another space's tab, hidden while this space shows.
+                const MIN_W = 44;    // only fits the favicon
+                const NARROW_W = 72; // no room for a title below this
+                const COMFY_W = 200;
+                // skip tabs that aren't drawn: Essentials and other spaces
                 const allTabs = [...tabs.values()].filter(t => !t.classList.contains('is-essential') && !t.classList.contains('ws-hidden'));
-                // Pinned tabs AND a folder's member tabs render as compact favicon
-                // tiles (PINNED_W); everything else is a full-width tab.
                 const isCompact = t => t.classList.contains('pinned') || t.classList.contains('in-folder');
                 const compact = allTabs.filter(isCompact);
                 const unpinned = allTabs.filter(t => !isCompact(t));
@@ -3261,23 +2786,16 @@
                     return;
                 }
                 tabBar.classList.remove('only-pinned');
-                // Only tiles actually on screen claim width — a collapsed folder's
-                // members are display:none and reserve nothing.
+                // a collapsed folder's tabs take no room
                 const shownCompact = compact.filter(t => !t.classList.contains('folder-collapsed')).length;
-                // The gaps between rows and the container's own padding take
-                // room too; leaving them out made a full strip overflow by a
-                // few px per tab, which clipped the last tab and raised the
-                // scroll arrow when everything should have fit.
+                // w/o the gaps and padding a full strip overflows by a few px per tab
                 const cs = getComputedStyle(tabsContainer);
                 const gap = parseFloat(cs.columnGap) || 0;
                 const pad = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
                 const rows = shownCompact + unpinned.length;
                 const remaining = barW - shownCompact * PINNED_W - pad - gap * Math.max(0, rows - 1);
                 const ideal = Math.floor(Math.max(0, remaining) / unpinned.length);
-                // Tabs sit at a comfortable fixed width (COMFY_W), left-packed. With
-                // many tabs they shrink evenly to share the bar, down to MIN_W, after
-                // which the strip scrolls. This keeps a couple of tabs substantial
-                // instead of tiny chips, without stretching them across the whole bar.
+                // tabs shrink evenly down to MIN_W, after that the strip scrolls
                 const finalW = Math.max(MIN_W, Math.min(COMFY_W, ideal));
                 tabsContainer.style.overflowX = ideal < MIN_W ? 'auto' : 'hidden';
                 tabBar.classList.toggle('narrow-tabs', finalW < NARROW_W);
@@ -3298,9 +2816,8 @@
             tabBar.classList.toggle('scrollable-right', max - left > 2);
         }
         function getDragAfterElement(container, coord, pinned = false) {
-            // Only consider tabs in the dragged tab's own group — pinned tabs
-            // reorder within the pinned block, unpinned within the rest.
-            // `coord` is x in the top strip, y in the sidebar (vertical list).
+            // pinned tabs only reorder among themselves
+            // coord: x in the top strip, y in the sidebar
             const sel = pinned ? '.tab-button.pinned:not(.dragging)'
                 : '.tab-button:not(.pinned):not(.dragging)';
             const vertical = sideTabs();
@@ -3310,14 +2827,8 @@
                 return (offset < 0 && offset > closest.offset) ? { offset, element: child } : closest;
             }, { offset: Number.NEGATIVE_INFINITY }).element;
         }
-        /** Reorder preview: place the dragged tab under the cursor, keeping the
-         *  pinned block intact at the start of the strip. */
-        /* The folder a dragged tab would join where it sits now: right under an
-           open folder's header, or between two of the same folder's tabs. A tab
-           dropped after a folder's LAST tab leaves the folder unless the pointer
-           is on that folder (handled by the caller), so you can always drag a
-           tab out downwards. Hidden rows (other spaces, collapsed members,
-           Essentials) are skipped: they take no room on screen. */
+        // right under an open folder's header, or between two of its tabs
+        // after its last tab doesn't count, otherwise you couldn't drag a tab out
         function folderAtSlot(btn) {
             const isVisible = (el) => el && el.offsetParent !== null;
             const step = (el, dir) => {
@@ -3352,9 +2863,7 @@
                 tabsContainer.insertBefore(btn, after);
             }
         }
-        // Auto-scroll the strip while a tab is dragged near its edges — without
-        // this a tab can't be moved from one end of an overflowing strip to the
-        // other in a single gesture.
+        // so a tab can get from one end of a long strip to the other
         let edgeScrollDir = 0;
         let edgeScrollTimer = null;
         function edgeAutoScroll(x, y = null) {
@@ -3382,15 +2891,8 @@
             clearInterval(edgeScrollTimer);
             edgeScrollTimer = null;
         }
-        // ─────────────────────────────────────────────────────────────────────────
-        // Utility-bar customization — Settings → Appearance → Toolbar decides which
-        // buttons exist. 'user-hidden' (display:none !important) layers on top of
-        // the dynamic '.hidden' logic (reader/pip/downloads still self-hide when
-        // not applicable), so both must clear for a button to show.
-        // ─────────────────────────────────────────────────────────────────────────
         function applyUtilityBarConfig(config) {
-            // Inside the function: the init sequence at the top of the file runs
-            // before top-level consts down here would be initialized (TDZ).
+            // has to be inside the function, the init code runs before consts down here are initialized
             const UTILITY_BAR_ITEMS = {
                 extensions: 'extensions-btn',
                 downloads: 'downloads-btn',
@@ -3416,17 +2918,10 @@
                 });
             }
         }
-        // ─────────────────────────────────────────────────────────────────────────
-        // Extensions button + panel (puzzle icon → installed list + Web Store link)
-        // ─────────────────────────────────────────────────────────────────────────
         function initExtensions() {
             const btn = document.getElementById('extensions-btn');
             if (!btn || !window.extensionsUI)
                 return;
-            // ── standard pinning ────────────────────────────────────────────
-            // Unpinned actions stay rendered (so a panel activation can still click
-            // them and anchor their popup to the toolbar) but are lifted out of the
-            // strip: absolutely positioned at the list origin and invisible.
             const actionList = () => document.querySelector('browser-action-list');
             function applyPinned(map) {
                 const list = actionList();
@@ -3440,14 +2935,11 @@
                     root.appendChild(style);
                 }
                 const unpinned = Object.keys(map || {}).filter(id => map[id] === false);
-                // :host{position:relative} makes the collapsed nodes anchor at the
-                // list's own origin (right side of the toolbar) — so a popup opened
-                // from the panel appears under the toolbar, not at the viewport corner.
+                // anchors the popups under the toolbar, otherwise they open in the corner of the window
                 style.textContent = ':host{position:relative}\n' + unpinned.map(id => `#${CSS.escape(id)}{position:absolute;left:0;top:0;visibility:hidden;pointer-events:none;}`).join('\n');
             }
             let pinnedMap = (settings.extPinned || {});
-            // The custom element upgrades asynchronously — retry until its shadow
-            // root exists, then keep the style asserted across re-renders.
+            // the element upgrades late, so keep trying until it has a shadow root
             const pinInit = setInterval(() => {
                 const list = actionList();
                 if (!list || !list.shadowRoot)
@@ -3463,19 +2955,13 @@
                 pinnedMap = map || {};
                 applyPinned(pinnedMap);
             });
-            // ── chrome.sidePanel on action click ─────────────────────────────
-            // An extension that called setPanelBehavior({openPanelOnActionClick})
-            // gets its side panel instead of a popup. The decision must be
-            // synchronous to beat the library's own handler inside the custom
-            // element, so the id set is kept here and refreshed from main.
             let sidePanelIds = new Set();
             const refreshSidePanelIds = (ids) => { sidePanelIds = new Set(ids || []); };
             if (window.extensionsUI.sidePanelBehavior)
                 window.extensionsUI.sidePanelBehavior().then(refreshSidePanelIds).catch(() => { });
             if (window.extensionsUI.onSidePanelBehavior)
                 window.extensionsUI.onSidePanelBehavior(refreshSidePanelIds);
-            // Capture phase on the host element: the library listens inside the
-            // shadow root, so this runs first and can stop the event.
+            // capture, so this runs before the library's own listener
             const extIdFromEvent = (e) => {
                 const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
                 for (const n of path) {
@@ -3497,8 +2983,7 @@
                 e.stopPropagation();
                 window.extensionsUI.openSidePanel(id);
             }, true);
-            // Panel row click → click the real action button so the extension's
-            // popup opens (or its onClicked fires), anchored to the toolbar.
+            // clicks the real button so the popup is anchored to the toolbar
             window.extensionsUI.onActivate((id) => {
                 if (sidePanelIds.has(id)) {
                     window.extensionsUI.openSidePanel(id);
@@ -3516,9 +3001,7 @@
                 btn.classList.toggle('active', open);
             });
             window.extensionsUI.onPanelClosed(() => btn.classList.remove('active'));
-            // Close any open action popup on clicks outside (chrome or page).
-            // Clicks inside the action strip (or our synthetic activation clicks)
-            // are the ones OPENING a popup — those must not dismiss it.
+            // except clicks on the buttons themselves, those open one
             window.addEventListener('click', (e) => {
                 const insideActionStrip = typeof e.composedPath === 'function' &&
                     e.composedPath().some((n) => n && n.tagName === 'BROWSER-ACTION-LIST');
@@ -3531,9 +3014,6 @@
                 });
             }
         }
-        // ─────────────────────────────────────────────────────────────────────────
-        // Reader mode + Picture-in-Picture buttons
-        // ─────────────────────────────────────────────────────────────────────────
         function initReaderAndPip() {
             const readerBtn = document.getElementById('reader-btn');
             const pipBtn = document.getElementById('pip-btn');
@@ -3542,7 +3022,6 @@
                     window.reader.toggle(activeTabIndex);
                     releaseFocusToPage(e.currentTarget);
                 });
-                // Main pushes { index, active, available } as pages load / tabs switch.
                 window.reader.onState((d) => {
                     if (!d || d.index !== activeTabIndex)
                         return;
@@ -3553,7 +3032,6 @@
                 window.reader.onFailed((d) => {
                     if (!d || d.index !== activeTabIndex)
                         return;
-                    // quiet feedback that extraction failed — no motion
                     readerBtn.title = 'No article found on this page';
                     setTimeout(() => { readerBtn.title = translate('chrome.reader', 'Reader view'); }, 1600);
                 });
@@ -3566,17 +3044,13 @@
                     pipBtn.classList.toggle('hidden', !d.playing);
                 });
             }
-            // Reset both when switching tabs; the main process re-sends the correct
-            // state for the newly active tab immediately after.
+            // main sends the right state again right after
             window.tab.onTabSwitched(() => {
                 readerBtn?.classList.add('hidden');
                 readerBtn?.classList.remove('active');
                 pipBtn?.classList.add('hidden');
             });
         }
-        // ─────────────────────────────────────────────────────────────────────────
-        // Hamburger menu button
-        // ─────────────────────────────────────────────────────────────────────────
         function initMenu() {
             menuBtn.addEventListener('click', (e) => {
                 e.stopPropagation();

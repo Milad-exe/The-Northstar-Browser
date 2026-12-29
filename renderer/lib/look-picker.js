@@ -1,21 +1,11 @@
 "use strict";
-/* The look's pickers — Settings › Appearance and the space accent popup
-   (renderer/ThemePanel) draw the same three controls from this file:
-
-   - segment(): a row of words (Dark / Light / System, Off / Subtle / Full);
-   - accents(): round swatches, one per Halo accent, and a custom one;
-   - wheel():   the accent wheel behind the custom swatch;
-   - tints():   small two-tone tiles, one per base tint.
-
-   Each is a radio group: one tab stop, arrow keys move AND pick (the change
-   is instant and harmless, like any segmented control), Home/End jump. The
-   options come from the app (`appearance-get`), never from a list here.
-   Callers redraw swatches only when the mode flips (their colours change);
-   otherwise they move the selection with the returned set(). */
+// color pickers for Settings > Appearance and the space theme popup
+// the options always come from `appearance-get`
+// rebuild the swatches when the mode flips, otherwise just move the selection with set()
 (() => {
     const Northstar = (window.Northstar = window.Northstar || {});
 
-    /* One radio group over `buttons`; `pick(value)` runs on a choice. */
+    // arrow keys move and pick at the same time
     function radio(group, buttons, value, pick) {
         const set = (v) => {
             for (const b of buttons) {
@@ -66,13 +56,9 @@
 
     const isHex = (v) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
 
-    /* `items`: [{ id, name, dark, light }]; `mode`: 'dark' | 'light' picks
-       which colour each swatch shows. `opts`:
-         extra   a leading { id, name, color } choice ("follow the default");
-         custom  { color } — the wheel colour in use (as this mode shows it),
-                 or null; adds a trailing "Custom colour" swatch, which is
-                 the one chosen whenever `value` is a #hex;
-         onCustom()  that swatch was pressed (open the wheel). */
+    // opts.extra: an option in front, e.g. "follow the default"
+    // opts.custom: { color } adds a custom swatch at the end, selected when `value` is a #hex
+    // opts.onCustom: the custom swatch was clicked
     function accents(group, items, value, mode, pick, opts = {}) {
         const { extra, custom, onCustom } = opts;
         const hadFocus = group.contains(document.activeElement);
@@ -109,16 +95,11 @@
         return { set: (v) => ctl.set(selectedValue(v)) };
     }
 
-    // ── The accent wheel ────────────────────────────────────────────────────
-    /* OKLCH ⇄ sRGB, so the control works in a perceptual space: hue and
-       colourfulness are picked, lightness is the app's (ns-theme `custom`:
-       0.74 in dark, 0.53 in light). The preview uses the same numbers, so
-       what the middle shows is what the browser will wear. */
-    const WHEEL_LIGHTNESS = 0.72;        // lightness of the stored colour
-    const WHEEL_CHROMA = 0.2;         // the most colourful the control goes
+    // OKLCH, so you pick hue and intensity while the lightness stays fixed
+    const WHEEL_LIGHTNESS = 0.72;        // lightness of the saved color
+    const WHEEL_CHROMA = 0.2;         // max chroma
     const TONE_L = { dark: 0.74, light: 0.53 };
-    // The ring and track show hues, not the accent: on white the accent's
-    // deep lightness would read as browns and olives, so they sit lighter.
+    // lighter than the real accent, otherwise yellow and orange look brown on white
     const RING_L = { dark: 0.74, light: 0.66 };
     const srgbToLinear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
     const linearToSrgb = (c) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
@@ -144,7 +125,7 @@
         ];
         return rgb.every((v) => v >= -1e-4 && v <= 1 + 1e-4) ? rgb : null;
     }
-    /* OKLCH → #rrggbb, lowering chroma until it fits sRGB. */
+    // lowers the chroma until it fits in sRGB
     function lchHex(L, c, h) {
         let rgb = lchRgb(L, c, h);
         if (!rgb) {
@@ -158,9 +139,8 @@
         return '#' + rgb.map((v) => Math.round(linearToSrgb(Math.min(1, Math.max(0, v))) * 255).toString(16).padStart(2, '0')).join('');
     }
 
-    /* One drag-or-arrow slider on `el`: `fromPoint(e)` reads a pointer
-       position, `step(key, big)` a key; both change the state and return
-       true. `show()` paints. onLive on every move, onPick when it settles. */
+    // fromPoint and step change the value and return true
+    // onLive runs on every move, onPick at the end
     function slider(el, { fromPoint, step, show, onLive, onPick }) {
         el.addEventListener('pointerdown', (e) => {
             if (e.button !== 0)
@@ -197,10 +177,8 @@
         });
     }
 
-    /* The accent wheel in `host`: a hue ring around a preview of the accent
-       (with its glow, as the chrome will wear it in `mode`), and an
-       Intensity slider. `hex`: where it starts. onLive(hex) while moving,
-       onPick(hex) when it settles. */
+    // hue ring + intensity slider, hex is the starting color
+    // onLive runs while dragging, onPick at the end
     function wheel(host, hex, { mode = 'dark', onPick, onLive } = {}) {
         host.replaceChildren();
         const el = (tag, cls, attrs = {}) => {
@@ -229,7 +207,6 @@
 
         const L = TONE_L[mode] || TONE_L.dark;
         const ringLightness = RING_L[mode] || RING_L.dark;
-        // The ring: every hue at full colour, at the mode's lightness.
         const stops = [];
         for (let h = 0; h <= 360; h += 10)
             stops.push(lchHex(ringLightness, WHEEL_CHROMA, h));
@@ -289,7 +266,6 @@
         return { focus: () => ring.focus({ preventScroll: true }) };
     }
 
-    /* `items`: [{ id, name, dark, light, darkPage, lightPage }]. */
     function tints(group, items, value, mode, pick) {
         const hadFocus = group.contains(document.activeElement);
         group.replaceChildren();

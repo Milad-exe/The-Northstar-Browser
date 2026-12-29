@@ -1,30 +1,15 @@
 "use strict";
-// IIFE: compiled as a classic <script>; the wrapper keeps this page's
-// top-level names out of the shared global scope.
 (() => {
-    /**
-     * FolderDropdown — single-panel drill-down renderer
-     *
-     * Drag reliability invariant (macOS/Chromium):
-     *   Chromium fires spurious `dragend` when the drag source element is moved or
-     *   removed from the DOM mid-drag. To prevent this, springInto() NEVER touches
-     *   the drag source element — it stays hidden in-place inside the list. Only
-     *   its sibling nodes are removed/added, which does not affect the drag source's
-     *   ancestry and does not trigger spurious dragend.
-     *
-     *   List-level event handlers are attached ONCE at build time and read folderId
-     *   from list.dataset.folderId so they don't need re-attaching on spring nav.
-     */
-    // ─────────────────────────────────────────────────────────────────────────────
-    // Constants
-    // ─────────────────────────────────────────────────────────────────────────────
+    // never move or remove the element being dragged, the engine then fires dragend right away
+    // so springInto() only replaces the rows around it. list handlers read folderId from the
+    // dataset, so they keep working
     const FOLDER_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M2.05 5.62Q2.05 3.62 4.05 3.62L7.18 3.62Q8.86 3.62 9.9 4.93L9.9 4.93Q10.95 6.24 12.63 6.24L19.95 6.24Q21.95 6.24 21.95 8.24L21.95 18.37Q21.95 20.37 19.95 20.37L4.05 20.37Q2.05 20.37 2.05 18.37Z"/><path d="M2.05 5.62Q2.05 3.62 4.05 3.62L7.18 3.62Q8.86 3.62 9.9 4.93L9.9 4.93Q10.95 6.24 12.63 6.24L19.95 6.24Q21.95 6.24 21.95 8.24L21.95 18.37Q21.95 20.37 19.95 20.37L4.05 20.37Q2.05 20.37 2.05 18.37Z"/></svg>`;
     const BACK_ARROW_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.78 5.52L8.98 11.35Q8.22 12 8.98 12.65L15.78 18.48"/></svg>`;
     const CHEVRON_RIGHT_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.22 5.52L15.02 11.35Q15.78 12 15.02 12.65L8.22 18.48"/></svg>`;
-    // The bar's overflow list: not a folder, so nothing can be moved INTO it.
-    // Its rows live at the top level of the bookmark tree.
+    // the overflow list isn't a real folder, its rows sit at the top level
+    // same value in renderer/lib/bookmark-bar.js and ipc/folder-dropdown.js
     const BAR_ROOT = '__root__';
-    /** Put an item in a folder (or on the bar itself), before beforeId or last. */
+    // beforeId = null puts it last
     function moveTo(itemId, folderId, beforeId) {
         return folderId === BAR_ROOT
             ? window.folderDropdown.moveOutOfFolder(itemId, folderId, beforeId)
@@ -32,22 +17,15 @@
     }
     const DRAG_SPRING_DELAY = 500;
     const MAX_HEIGHT = 480;
-    // 244 + 16 = the shared small-panel width (features/overlay-bounds W_SM);
-    // the padding is the slack the shadow needs inside the view.
+    // 244 + 16 = W_SM in features/overlay-bounds.js, the rest is room for the shadow
     const PANEL_WIDTH = 244;
     const PANEL_PADDING = 16;
-    // ─────────────────────────────────────────────────────────────────────────────
-    // Tree state
-    // ─────────────────────────────────────────────────────────────────────────────
-    let rootData = null; // { folderId, title, children[] }
-    let currentNode = null; // null = rootData, else a folder entry reference
-    let backStack = []; // stack for click-based back navigation
+    let rootData = null;
+    let currentNode = null; // null = the top folder
+    let backStack = []; // for the back button
     function currentFolder() {
         return currentNode || rootData;
     }
-    // ─────────────────────────────────────────────────────────────────────────────
-    // Drag state
-    // ─────────────────────────────────────────────────────────────────────────────
     let dragId = null;
     let dragFolderId = null;
     let dragSpringTimer = null;
@@ -58,11 +36,7 @@
     let renamingId = null;
     let lastRaiseAt = 0;
     let backHoverTimer = null;
-    // True once we've received at least one dragover after the most recent
-    // springInto call. A real mouse release always produces dragover events
-    // before dragend (Chromium fires dragover continuously while mouse is
-    // held). A spurious dragend from a DOM mutation fires with NO preceding
-    // dragover — we use that to tell them apart.
+    // a real drop always fires dragover first, a dragend without one comes from changing the DOM
     let gotDragoverAfterSpring = true;
     function getDragIdFromEvent(e) {
         if (dragId)
@@ -111,9 +85,6 @@
                 clickBack();
         }, DRAG_SPRING_DELAY);
     }
-    // ─────────────────────────────────────────────────────────────────────────────
-    // IPC handlers
-    // ─────────────────────────────────────────────────────────────────────────────
     window.folderDropdown.onInit(({ children, folderId, title }) => {
         rootData = { folderId, title: title || 'Folder', children: children || [] };
         currentNode = null;
@@ -132,8 +103,7 @@
         renderPanel();
     });
     window.folderDropdown.onRefreshPanel(({ folderId, children, renameId }) => {
-        // Updated in place, so the folder on screen (at any depth) stays on
-        // screen and going back shows the same tree.
+        // update it in place, so whichever folder is open stays open
         const node = findFolderPathById(folderId)?.pop();
         if (node)
             node.children = children;
@@ -144,9 +114,6 @@
     window.folderDropdown.onStartRename(({ id, title }) => {
         startInlineRename(id, title || '');
     });
-    // ─────────────────────────────────────────────────────────────────────────────
-    // Click navigation
-    // ─────────────────────────────────────────────────────────────────────────────
     function clickInto(entry) {
         if (currentNode)
             backStack.push(currentNode);
@@ -259,25 +226,11 @@
         updateSize();
         ensureRaised();
     }
-    // ─────────────────────────────────────────────────────────────────────────────
-    // Spring navigation (drag)
-    // ─────────────────────────────────────────────────────────────────────────────
-    /**
-     * Navigate into a subfolder during a live drag.
-     *
-     * CRITICAL: the drag source element must NEVER be moved or removed from the DOM.
-     * If it is, Chromium fires a spurious `dragend` and the dropdown closes.
-     *
-     * Strategy:
-     *   1. Hide the drag source in-place (CSS only — no DOM move).
-     *   2. Remove every OTHER child from the list (siblings only).
-     *   3. Append the new folder's items after the hidden source.
-     *   4. Update back-btn and header text/visibility (textContent + classList only).
-     */
+    // opens a folder in the middle of a drag
+    // the dragged element has to stay in the DOM, so hide it and replace everything around it
     function springInto(entry) {
         ensureRaised();
-        // Any dragend that arrives before our next dragover is spurious (fired
-        // because the DOM mutations below disturbed Chromium's hit-test tree).
+        // any dragend before the next dragover is a fake one
         gotDragoverAfterSpring = false;
         const parentCtx = getParentContextForNode(entry);
         applyDragFolderView(entry, parentCtx.parentTitle);
@@ -290,16 +243,12 @@
         const parentCtx = getParentContextForNode(currentNode);
         applyDragFolderView(parentCtx.parentNode, parentCtx.parentTitle);
     }
-    // ─────────────────────────────────────────────────────────────────────────────
-    // Render (full rebuild — only called when not mid-drag)
-    // ─────────────────────────────────────────────────────────────────────────────
     function renderPanel() {
         const container = document.getElementById('container');
         container.innerHTML = '';
         const folder = currentFolder();
         const depth = backStack.length + (currentNode ? 1 : 0);
-        // Always create back-btn so springInto can find it.
-        // folder-header is kept in DOM (hidden) for spring-nav compatibility.
+        // always there but hidden, springInto needs them
         const backBtn = buildBackButton('');
         container.appendChild(backBtn);
         const header = document.createElement('div');
@@ -316,16 +265,11 @@
         }
         container.appendChild(buildList(folder));
         updateSize();
-        // Same keyboard as every other menu in the browser: the list is one
-        // tab stop, arrows move inside it, Escape closes.
         window.Northstar?.keys?.rows(container, {
             selector: '.item, .back-btn:not(.hidden)',
             onEscape: () => window.folderDropdown?.close?.(),
         });
     }
-    // ─────────────────────────────────────────────────────────────────────────────
-    // List
-    // ─────────────────────────────────────────────────────────────────────────────
     function buildList(folder) {
         const folderId = folder.folderId || folder.id;
         const list = document.createElement('div');
@@ -345,8 +289,7 @@
                 list.appendChild(buildItem(entry, folderId, list));
             });
         }
-        // Attach list-level handlers ONCE. They read folderId from list.dataset
-        // so they stay correct across spring navigations without re-attaching.
+        // only attached once, they read folderId from the dataset
         list.addEventListener('dragenter', (e) => {
             if (!isBookmarkDragEvent(e))
                 return;
@@ -395,9 +338,6 @@
         });
         return list;
     }
-    // ─────────────────────────────────────────────────────────────────────────────
-    // Back button
-    // ─────────────────────────────────────────────────────────────────────────────
     function buildBackButton(parentTitle) {
         const btn = document.createElement('button');
         btn.className = 'back-btn';
@@ -428,7 +368,7 @@
             gotDragoverAfterSpring = true;
             e.preventDefault();
             e.dataTransfer.dropEffect = 'move';
-            // Cross-view drags can miss dragenter on macOS.
+            // macOS can skip dragenter when the drag comes from another view
             if (backHoverTimer === null && canGoBackOneLevel()) {
                 armBackHoverTimer(true);
             }
@@ -456,9 +396,6 @@
         });
         return btn;
     }
-    // ─────────────────────────────────────────────────────────────────────────────
-    // updateSize
-    // ─────────────────────────────────────────────────────────────────────────────
     function updateSize() {
         if (dragId) {
             pendingResize = true;
@@ -471,9 +408,6 @@
         const h = Math.min(container.scrollHeight + 8, MAX_HEIGHT);
         window.folderDropdown.updateBounds(PANEL_WIDTH + PANEL_PADDING, h);
     }
-    // ─────────────────────────────────────────────────────────────────────────────
-    // Item builders
-    // ─────────────────────────────────────────────────────────────────────────────
     function buildItem(entry, folderId, list) {
         if (entry.type === 'divider') {
             const sep = document.createElement('div');
@@ -509,8 +443,7 @@
             clickInto(entry); });
     }
     function buildBookmarkItem(btn, entry) {
-        // No icon saved for the site: the globe a tab row shows, so the labels
-        // stay in one column.
+        // a globe, so the labels stay lined up
         const img = document.createElement('img');
         const showGlobe = () => {
             const g = document.createElement('span');
@@ -519,7 +452,7 @@
         };
         btn.appendChild(img);
         try {
-            // From the local favicon cache (visited sites) — no network fetch.
+            // cache only, no network
             const host = new URL(entry.url).host;
             window.folderDropdown?.cachedFavicon?.(host).then((d) => {
                 if (d) img.src = d; else showGlobe();
@@ -565,9 +498,6 @@
             });
         });
     }
-    // ─────────────────────────────────────────────────────────────────────────────
-    // Drag helpers
-    // ─────────────────────────────────────────────────────────────────────────────
     function clearDragVisuals() {
         document.querySelectorAll('.drag-into, .drop-before, .drag-over')
             .forEach(el => el.classList.remove('drag-into', 'drop-before', 'drag-over'));
@@ -586,15 +516,12 @@
         dragFolderId = null;
         insidePanel = false;
         leftDropdown = false;
-        // Remove the (hidden) drag source element now that the drag is over
+        // the drag is over, so it can go now
         if (id)
             document.querySelector(`.item[data-id="${id}"]`)?.remove();
         if (pendingResize)
             updateSize();
     }
-    // ─────────────────────────────────────────────────────────────────────────────
-    // Item drag handlers
-    // ─────────────────────────────────────────────────────────────────────────────
     function attachItemDragHandlers(btn, entry, folderId, list) {
         function armHoverTarget() {
             if (dragSpringBtn === btn)
@@ -638,9 +565,7 @@
             clearDragVisuals();
             if (!dragId)
                 return;
-            // Spurious dragend: fires immediately after springInto's DOM mutations,
-            // before Chromium has dispatched any dragover on the new elements.
-            // A real mouse release always has dragover events preceding it.
+            // no dragover since springInto, so this one is fake
             if (!gotDragoverAfterSpring)
                 return;
             const left = leftDropdown;
@@ -667,8 +592,7 @@
             e.preventDefault();
             e.stopPropagation();
             e.dataTransfer.dropEffect = 'move';
-            // Cross-view drags can occasionally miss dragenter on macOS.
-            // Arm spring-open from dragover as a fallback.
+            // macOS can skip dragenter when the drag comes from another view
             if (!btn.classList.contains('drag-into') && !btn.classList.contains('drop-before')) {
                 armHoverTarget();
             }
@@ -698,10 +622,9 @@
                 await window.folderDropdown.moveIntoFolder(srcId, entry.id, null);
             }
             else {
-                // Reorder within current folder: collect visible item ids, insert src before target
                 const ids = Array.from(document.querySelector('.items-list')?.querySelectorAll('.item[data-id]') || []).map(el => el.dataset.id).filter(id => id !== srcId);
                 const to = ids.indexOf(entry.id);
-                // The bar's list holds only its hidden tail, so place, don't reorder.
+                // the overflow list only has some of the bar's items, so place it instead of reordering
                 if (to !== -1 && curFolderId !== BAR_ROOT) {
                     ids.splice(to, 0, srcId);
                     await window.folderDropdown.reorderInFolder(curFolderId, ids);
@@ -713,9 +636,6 @@
             window.folderDropdown.close();
         });
     }
-    // ─────────────────────────────────────────────────────────────────────────────
-    // Inline rename
-    // ─────────────────────────────────────────────────────────────────────────────
     function startInlineRename(itemId, currentTitle) {
         const btn = document.querySelector(`.item[data-id="${itemId}"]`);
         if (!btn || renamingId === itemId)
@@ -772,13 +692,10 @@
         });
         input.addEventListener('blur', commit, { once: true });
     }
-    // ─────────────────────────────────────────────────────────────────────────────
-    // Global: cursor exits the WebContentsView during drag
-    // ─────────────────────────────────────────────────────────────────────────────
     document.addEventListener('dragleave', (e) => {
         if (!dragId || !insidePanel)
             return;
-        // Off the card, not the view: the view is wider by the shadow's margin.
+        // measure the card, the view is bigger because of the shadow
         const r = document.getElementById('container').getBoundingClientRect();
         const exited = e.clientX <= r.left + 2 || e.clientY <= r.top + 2
             || e.clientX >= r.right - 3

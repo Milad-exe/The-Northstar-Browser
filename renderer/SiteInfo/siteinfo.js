@@ -1,6 +1,4 @@
 "use strict";
-// IIFE: compiled as a classic <script>; the wrapper keeps this page's
-// top-level names out of the shared global scope.
 (() => {
     const translate = (key, fallback) => {
         try { const v = window.Northstar?.i18n?.t(key); return (v && v !== key) ? v : fallback; }
@@ -21,8 +19,7 @@
         const label = document.createElement('span');
         label.className = 'perm-label';
         label.textContent = p.label;
-        // Three explicit states. The default is "Ask" (block-by-default: the site
-        // must prompt before using the resource) — it must NOT read as "Allow".
+        // "Ask" is the default, so it can't look like "Allow"
         const stateButtons = document.createElement('div');
         stateButtons.className = 'seg';
         const ask = document.createElement('button');
@@ -38,7 +35,7 @@
             block.classList.toggle('on', s === 'block');
         };
         paint(p.state);
-        // 'ask' clears any stored decision (Features/site-permissions.js#set).
+        // 'ask' removes the saved decision
         ask.addEventListener('click', () => { paint('ask'); api.setPermission(p.name, 'ask'); });
         allow.addEventListener('click', () => { paint('allow'); api.setPermission(p.name, 'allow'); });
         block.addEventListener('click', () => { paint('block'); api.setPermission(p.name, 'block'); });
@@ -61,7 +58,7 @@
             `<span class="conn-icon">${info.secure ? LOCK : WARN}</span>` +
                 `<div><div class="conn-title">${info.secure ? translate('site.secure', 'Connection is secure') : translate('site.insecure', 'Connection is not secure')}</div>` +
                 `<div class="host">${escapeHtml(info.host)}</div></div>`;
-        // Protections shield — checked = protections ON for this site.
+        // checked = protection is on
         const shieldToggle = document.getElementById('shield-toggle');
         const shieldDesc = document.getElementById('shield-desc');
         shieldToggle.checked = !info.protectionOff;
@@ -69,7 +66,7 @@
             ? translate('site.protectionsOff', 'Protections are off for this site')
             : translate('site.protectionsOn', 'Blocking ads and trackers on this site');
         shieldToggle.addEventListener('change', () => {
-            // Persist + close + reload happen main-side.
+            // main saves it, closes this and reloads the page
             api.setProtection(!shieldToggle.checked);
         });
         const perms = document.getElementById('perms');
@@ -79,8 +76,7 @@
             list.forEach(p => perms.appendChild(permRow(p)));
         else
             perms.innerHTML = `<div class="perm-empty">${escapeHtml(translate('site.noPermissions', 'No permissions requested'))}</div>`;
-        // Site style: your own CSS for this host, applied live as you type
-        // (saved main-side). A private window shows it but can't change it.
+        // applied as you type, read-only in a private window
         const styleSection = document.getElementById('style-section');
         const styleField = document.getElementById('style');
         const styleNote = document.getElementById('style-note');
@@ -98,7 +94,7 @@
                     clearTimeout(t);
                     t = setTimeout(() => { api.setStyle(styleField.value).catch(() => { }); }, 250);
                 });
-                // Tab types two spaces, as in any code field.
+                // Tab inserts two spaces
                 styleField.addEventListener('keydown', (e) => {
                     if (e.key !== 'Tab' || e.shiftKey) return;
                     e.preventDefault();
@@ -122,7 +118,6 @@
             btn.textContent = translate('site.cleared', 'Cleared');
             setTimeout(() => api.close(), 700);
         });
-        // Size the overlay view to the card's actual height.
         requestAnimationFrame(() => {
             const h = document.getElementById('card').getBoundingClientRect().height;
             api.resize(h + 14);

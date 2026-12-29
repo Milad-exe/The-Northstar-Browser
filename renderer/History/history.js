@@ -1,9 +1,4 @@
 "use strict";
-// History — a visit list grouped by day, filterable, with per-row removal.
-//
-// Was a flat stack of rows with the full URL under every title and a permanent
-// × on the right; the page had no search at all, which for a list capped at
-// 50k entries is the one control it cannot do without.
 (() => {
     document.addEventListener('DOMContentLoaded', async () => {
         const listEl = document.getElementById('list');
@@ -12,15 +7,13 @@
         const i18n = window.Northstar?.i18n;
         try { i18n?.init((window.northstarSettings?.getSync() || {}).i18n || {}); i18n?.apply(document); }
         catch (e) { window.northstarLog?.debug('history', 'i18n: ' + e); }
-        // t() falls through to the key when a string is missing, so a plain
-        // `|| fallback` never fires. This one checks for that.
+        // t() returns the key when a string is missing, so `|| fallback` alone never kicks in
         const translate = (key, fallback) => {
             const v = i18n?.t(key);
             return (!v || v === key) ? fallback : v;
         };
 
-        // A click anywhere on the page dismisses the chrome's menu (it is an
-        // overlay above this view, so it cannot see the click itself).
+        // the chrome's menu can't see clicks in here, so close it
         document.addEventListener('click', async () => {
             try { await window.menu?.close(); }
             catch (e) { window.northstarLog?.debug('history', 'menu close: ' + e); }
@@ -54,16 +47,13 @@
             row.tabIndex = 0;
             row.setAttribute('role', 'link');
 
-            // Favicon with a letter fallback — a list of titles alone is much
-            // harder to scan than one with marks down its left edge.
+            // shows the first letter until the icon loads
             const host = hostOf(entry.url);
             window.Northstar.addSiteIcon(row, host, 'history');
 
             const text = document.createElement('div');
             text.className = 'text';
-            // Meaning, not data (ui-polish U2-5): the title, then host + first
-            // path segment — no https://, www. or query. The full URL is the
-            // row's tooltip. A missing title shows the host, the path below it.
+            // title, then host + first path segment. the full url is in the tooltip
             const shown = window.Northstar?.rowText
                 ? window.Northstar.rowText(entry.title, entry.url)
                 : { primary: entry.title || host || 'Untitled', secondary: entry.url };
@@ -90,7 +80,7 @@
             time.textContent = i18n ? i18n.time(at) : at.toLocaleTimeString();
             row.appendChild(time);
 
-            // Open in a new tab (background), next to Remove.
+            // opens in the background
             const openNew = () => {
                 if (!entry.url) return;
                 try { window.browserBookmarks?.openInNewTab?.(entry.url, false); }
@@ -128,7 +118,6 @@
                 else
                     window.electronAPI.navigateActiveTab(entry.url);
             };
-            // Ctrl/Cmd-click or middle-click → a background tab, like a link.
             row.addEventListener('click', (e) => { if (e.ctrlKey || e.metaKey) openNew(); else open(); });
             row.addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); openNew(); } });
             row.addEventListener('keydown', (e) => {
@@ -137,8 +126,8 @@
             return row;
         }
 
-        const BATCH = 250;       // rows built per step while scrolling
-        let moreObserver = null; // watches the end of the list for the next batch
+        const BATCH = 250;       // rows added at a time while scrolling
+        let moreObserver = null; // watches the end of the list
         function render(query = '') {
             const q = query.trim().toLowerCase();
             const shown = q
@@ -165,10 +154,7 @@
                 return;
             }
 
-            // One card per day, so the eye has something to anchor on when
-            // scrolling months of visits. Rows are built a batch at a time as
-            // you near the end: history can hold 50,000 visits, and building
-            // them all at once (again on every search keystroke) took seconds.
+            // only build rows as you scroll, all 50,000 at once took seconds
             let currentDay = null, card = null, done = 0;
             const sentinel = document.createElement('div');
             sentinel.className = 'list-more';
@@ -205,8 +191,7 @@
                 moreObserver.observe(sentinel);
         }
 
-        // Filtering 50,000 visits is quick; rebuilding the list per keystroke
-        // is not — wait for a pause in typing.
+        // filtering is quick but rebuilding the list isn't, so wait for a pause in typing
         let searchTimer = null;
         searchEl.addEventListener('input', () => {
             clearTimeout(searchTimer);

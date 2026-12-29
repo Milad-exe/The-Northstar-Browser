@@ -1,9 +1,6 @@
 "use strict";
-// IIFE: compiled as a classic <script>; the wrapper keeps this page's
-// top-level names out of the shared global scope.
 (() => {
     (function () {
-        // Glyphs live in renderer/lib/permission-icons.js (shared with the chip).
         const ICONS = window.Northstar.permissionIcons;
         const iconEl = document.getElementById('icon');
         const questionEl = document.getElementById('q');
@@ -13,8 +10,7 @@
         const allowBtn = document.getElementById('allow');
         const blockBtn = document.getElementById('block');
         let current = null;
-        // It comes by itself: a press or an Enter meant for the page, landing as it
-        // appears, must not answer it.
+        // ms. it pops up by itself, so ignore a click or Enter that was meant for the page
         const UNSEEN_MS = 500;
         let shownAt = 0;
         const allowIfSeen = () => { if (Date.now() - shownAt > UNSEEN_MS) answerRequest(true); };
@@ -28,9 +24,7 @@
         }
         function reportHeight() {
             requestAnimationFrame(() => {
-                /* Report the CARD's height only. The view is grown around it by
-                   features/overlay-bounds.js (the shadow gutter) and this page
-                   pads to match, so adding the padding here counted it twice. */
+                // only the card, main adds the room for the shadow
                 const h = document.getElementById('card').getBoundingClientRect().height;
                 try {
                     window.permissionUI.resize(h);
@@ -42,14 +36,12 @@
             current = data;
             shownAt = Date.now();
             iconEl.innerHTML = ICONS[data.iconType] || ICONS.generic;
-            // Callers may override the question + button labels (e.g. the isolate
-            // doorhanger). Default to the permission "Allow this site to X?" form.
+            // the caller can set its own question and buttons
             questionEl.textContent = data.title || `Allow this site to ${data.action}?`;
             allowBtn.textContent = data.allowLabel || 'Allow';
             blockBtn.textContent = data.blockLabel || 'Block';
             hostEl.textContent = hostOf(data.origin);
-            // The "Remember" checkbox is meaningless in private tabs (nothing persists)
-            // and for ask-every-time permissions — hide it there.
+            // hidden where nothing gets remembered: private tabs and ask-every-time permissions
             if (data.checkbox === false)
                 rememberRow.style.display = 'none';
             else {
@@ -58,8 +50,7 @@
             }
             reportHeight();
         }
-        // dismissed=true (Esc / click-away) denies this request without recording a
-        // decision — the site may ask again. Allow/Block are explicit and stick.
+        // dismissed = Esc or a click outside, denies it this once but the site can ask again
         function answerRequest(allowed, dismissed = false) {
             if (!current)
                 return;
@@ -76,7 +67,7 @@
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape')
                 answerRequest(false, true);
-            if (e.key === 'Enter' && !e.repeat && e.target.tagName !== 'BUTTON') // a button answers for itself
+            if (e.key === 'Enter' && !e.repeat && e.target.tagName !== 'BUTTON') // a focused button handles Enter itself
                 allowIfSeen();
         });
         window.permissionUI.onData(render);

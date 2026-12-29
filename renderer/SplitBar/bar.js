@@ -7,9 +7,8 @@
 
     if (role === 'divider') {
         divider.classList.remove('hidden');
-        // The pointer leaves this 14px strip on the first move, so main takes
-        // the drag over from here (it watches the page views' input streams and
-        // ends on their mouse-up). All this side does is start and stop it.
+        // the pointer leaves this 14px strip right away, so main follows the drag and
+        // this only starts and stops it
         divider.addEventListener('pointerdown', (e) => {
             if (e.button !== 0)
                 return;
@@ -33,8 +32,6 @@
         for (const btn of handle.querySelectorAll('.dir')) {
             btn.addEventListener('click', () => window.splitUI.move(pane, btn.dataset.dir));
         }
-        // Mark where this pane already sits, so the pad reads as a position
-        // picker rather than four identical arrows.
         markCurrent = (orient) => {
             const cur = orient === 'col' ? (pane === 0 ? 'top' : 'bottom') : (pane === 0 ? 'left' : 'right');
             for (const btn of handle.querySelectorAll('.dir'))
@@ -43,7 +40,6 @@
         markCurrent('row');
     }
 
-    // Cursor + grip axis follow the current split orientation.
     window.splitUI?.onOrient?.((o) => {
         const orient = o === 'col' ? 'col' : 'row';
         document.body.dataset.orient = orient;

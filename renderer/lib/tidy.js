@@ -1,15 +1,4 @@
-/**
- * Browser chrome — the heading over the sidebar's tabs: how many are open, and
- * Tidy, which appears only when there is something to clear up. Its menu says
- * exactly what each choice will do, and every one can be undone.
- * The rules are main's (features/tabs/tidy.js).
- *
- * `ctx` (from renderer.js):
- *   openCtxMenu(x, y, rows)
- *   showNotice({ text, action, onAction, forMs })
- *   setStripOrder(order)         redraw the tabs in this order
- *   onFolders(cb)                called after the folders change
- */
+// Tidy only shows up when there's something to do, the rules are in features/tabs/tidy.js
 (function (root) {
     'use strict';
     root.Northstar = root.Northstar || {};
@@ -21,7 +10,7 @@
             return (!v || v === key ? fallback : v).replace('{n}', n);
         };
         const plural = (key, n, one, many) => (n === 1 ? translate(`${key}.one`, one, n) : translate(`${key}.many`, many, n));
-        // kind → [glyph, menu row, what it says afterwards]
+        // kind -> [icon, menu label, text shown afterwards]
         const KINDS = {
             duplicates: ['duplicate',
                 (n) => plural('tidy.duplicates', n, 'Close 1 duplicate', 'Close {n} duplicates'),
@@ -47,7 +36,7 @@
                 },
             });
         }
-        /** The menu rows for what there is to do now ([] when nothing). */
+        // [] if there's nothing to do
         const rowsFor = (s) => Object.keys(KINDS).filter(k => s?.[k])
             .map(k => [KINDS[k][1](s[k]), () => run(k), '', { glyph: KINDS[k][0] }]);
         const rows = async () => rowsFor(await root.tidy.summary());
@@ -73,7 +62,7 @@
             for (const on of ['onTabCreated', 'onTabRemoved', 'onTabSwitched', 'onUrlUpdated'])
                 root.tab[on]?.(runSoon);
             ctx.onFolders(runSoon);
-            root.addEventListener('focus', runSoon); // a tab goes idle with nothing happening
+            root.addEventListener('focus', runSoon); // a tab going idle sends no event, so check on focus
             btn.addEventListener('click', async () => {
                 const r = btn.getBoundingClientRect();
                 const list = await rows();

@@ -1,19 +1,5 @@
-/**
- * Browser chrome — localisation and locale-aware formatting.
- *
- * The catalogue arrives in the settings payload (synchronously, like the search
- * engines) because the chrome paints its labels during startup and cannot wait
- * on an async round trip.
- *
- * `apply(root)` localises markup in place: any element with `data-i18n`,
- * `data-i18n-title`, `data-i18n-label` or `data-i18n-placeholder` gets its text
- * or attribute replaced. That keeps the HTML readable — it still ships English
- * as the literal text, which is what shows if a catalogue is missing.
- *
- * The formatters matter as much as the translations: a fixed 24-hour clock and
- * "1.5 MB" with a dot are wrong in most of the world whether or not the UI text
- * has been translated.
- */
+// the strings come with the settings payload since the chrome needs them during startup
+// the html has the English text, so that's what shows if a translation is missing
 (function (root, factory) {
     'use strict';
     const api = factory();
@@ -25,8 +11,7 @@
     'use strict';
 
     let strings = {};
-    // Pages that only need FORMATTING (History, Downloads) never call init(),
-    // so default to the OS locale rather than to English.
+    // pages that only format things never call init(), so use the OS locale
     let locale = (typeof navigator !== 'undefined' && navigator.language) || 'en';
 
     function init({ catalogue, locale: loc } = {}) {
@@ -35,7 +20,7 @@
         return locale;
     }
 
-    /** Translate; unknown keys fall through to the key so nothing renders blank. */
+    // returns the key if it's unknown
     function t(key, vars) {
         const value = strings[key] ?? key;
         if (!vars)
@@ -43,13 +28,7 @@
         return String(value).replace(/\{(\w+)\}/g, (m, name) => (name in vars ? String(vars[name]) : m));
     }
 
-    /** Localise a DOM subtree in place. */
-    /**
-     * Localise markup in place. A key the catalogue does not have is LEFT
-     * ALONE: the English in the file is the fallback, and overwriting it with
-     * the key painted "menu.newWindow" into the menu on any page whose
-     * catalogue had not arrived.
-     */
+    // leave the text alone if the key is unknown, the html already has the English
     function apply(scope) {
         const roots = scope || document;
         const has = (key) => key && Object.prototype.hasOwnProperty.call(strings, key);
@@ -67,7 +46,6 @@
                 el.placeholder = t(el.dataset.i18nPlaceholder);
     }
 
-    // ── Formatters ───────────────────────────────────────────────────────────
     const fmt = (kind, opts) => {
         try {
             return new Intl[kind](locale, opts);
@@ -77,7 +55,7 @@
         }
     };
 
-    /** Clock label — 12- or 24-hour according to the locale, not hardcoded. */
+    // 12 or 24 hours, depending on the locale
     function time(date = new Date()) {
         return fmt('DateTimeFormat', { hour: 'numeric', minute: '2-digit' }).format(date);
     }
@@ -92,7 +70,7 @@
         return fmt('DateTimeFormat', { dateStyle: 'medium' }).format(value);
     }
 
-    /** "3 minutes ago" / "hace 3 minutos", or an absolute date past a week. */
+    // "3 minutes ago", or a date if it's over a week
     function relative(when) {
         const then = when instanceof Date ? when : new Date(when);
         const secs = Math.round((then.getTime() - Date.now()) / 1000);
@@ -121,7 +99,6 @@
         return fmt('NumberFormat', opts).format(Number(n) || 0);
     }
 
-    /** File size with the locale's own decimal separator and grouping. */
     function bytes(n) {
         const size = Number(n) || 0;
         const units = ['B', 'KB', 'MB', 'GB', 'TB'];

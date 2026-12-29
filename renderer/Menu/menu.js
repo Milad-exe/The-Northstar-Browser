@@ -1,6 +1,4 @@
 "use strict";
-// IIFE: compiled as a classic <script>; the wrapper keeps this page's
-// top-level names out of the shared global scope.
 (() => {
     document.addEventListener('DOMContentLoaded', async () => {
         try {
@@ -10,16 +8,11 @@
         catch (e) { window.northstarLog?.debug('menu', 'i18n: ' + e); }
         const api = window.electronAPI;
         const isMac = api.platform === 'darwin';
-        // Shortcut hints in the ONE format every menu uses (U1-1):
-        // renderer/lib/keys.js formatAccelerator — Ctrl+Shift+N / ⇧⌘N.
         const formatShortcut = (accelerator) => window.Northstar.keys.formatAccelerator(accelerator, isMac ? 'darwin' : 'win32');
         const close = async () => { try {
             await api.closeMenu();
         }
         catch (e) { window.northstarLog?.debug('menu', 'close: ' + e); } };
-        // ── Commands ───────────────────────────────────────────────────────────
-        // A row names its command (data-command); its label, keys, tick and
-        // whether it can be used come from features/commands.js, as in every menu.
         const rows = [...document.querySelectorAll('.menu-row[data-command]')];
         const found = api.describe(rows.map(r => r.dataset.command)) || {};
         for (const row of rows) {
@@ -38,9 +31,7 @@
                 await close();
             });
         }
-        // Recently closed: the app menu hands over to a list menu beside this
-        // row. It has a chevron, so it opens on hover as a submenu does (a
-        // short dwell, so a pointer passing over it doesn't fire), or on click.
+        // opens after a short hover like a submenu, or on click
         const recentRow = document.getElementById('btn-recently-closed');
         let recentTimer = 0, recentOpened = false;
         const openRecent = async () => {
@@ -54,7 +45,6 @@
         recentRow?.addEventListener('click', openRecent);
         recentRow?.addEventListener('mouseenter', () => { clearTimeout(recentTimer); recentTimer = setTimeout(openRecent, 300); });
         recentRow?.addEventListener('mouseleave', () => clearTimeout(recentTimer));
-        // ── Zoom (menu stays open so you can adjust repeatedly) ──────────────────
         const zoomLevel = document.getElementById('zoom-level');
         const setZoom = async (dir) => {
             try {
@@ -67,26 +57,13 @@
         document.getElementById('zoom-out').addEventListener('click', () => setZoom('out'));
         document.getElementById('zoom-in').addEventListener('click', () => setZoom('in'));
         document.getElementById('zoom-reset').addEventListener('click', () => setZoom('reset'));
-        setZoom('get'); // reflect the active tab's current zoom
-        // A menu you can only click is half a menu: arrows move, Enter runs,
-        // Escape closes, and the first row is focused so the keyboard has
-        // somewhere to start.
+        setZoom('get'); // only asks for the current zoom
         document.querySelectorAll('.menu-row').forEach(r => r.setAttribute('role', 'menuitem'));
-        // No focusFirst: a mouse-opened menu should not pre-highlight its first row.
+        // no focusFirst, a menu opened with the mouse shouldn't have a row highlighted
         window.Northstar?.keys?.rows(document, { selector: '.menu-row, #zoom-reset', onEscape: close });
-        // Tell main the card's real height so the overlay is sized to it and the
-        // menu never scrolls. Measured after layout; re-measured if a webfont
-        // reflows the rows.
-        // Report the WHOLE document height (card + the body's own padding), not
-        // just the card — sizing the overlay to only the card left the body's 4px
-        // top/bottom padding overflowing the view, which showed as a scrollbar.
-        // The menu must never scroll: it opens at its full height.
-        // Measure the CARD, not documentElement.scrollHeight: html/body are
-        // height:100% with overflow clipped, so scrollHeight only ever reported
-        // the view's own (first-guess) height — a card taller than that stayed
-        // clipped, its last row cut off (U1-3). The card plus its inset on both
-        // sides (main adds the shadow's margin), rounded UP so fractional
-        // display scaling never shaves a pixel.
+        // main sizes the view to this, so the menu never has to scroll
+        // measure the card, scrollHeight only returns the view's current height
+        // rounded up, display scaling can cut off a pixel
         const container = document.querySelector('.container');
         const reportHeight = () => {
             try {
@@ -97,11 +74,8 @@
         };
         requestAnimationFrame(reportHeight);
         try { document.fonts?.ready?.then(reportHeight); } catch (e) { window.northstarLog?.debug('menu', 'fonts: ' + e); }
-        // Rows added or relabelled later (a language change, extension items)
-        // re-report too.
+        // rows can change later too, e.g. with the language
         try { new ResizeObserver(reportHeight).observe(container); } catch (e) { window.northstarLog?.debug('menu', 'ResizeObserver: ' + e); }
-        // Left/Right work the zoom row from its single stop, the way a slider
-        // row behaves in a native menu.
         document.getElementById('zoom-reset').addEventListener('keydown', (e) => {
             if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')
                 return;

@@ -1,18 +1,7 @@
-/**
- * A space's icon, drawn: Iconaut (two-tone, MIT) line icons in the same
- * ink and stroke as the gear and the + beside them, never a 3D colour emoji.
- *
- * The space model stores an emoji (features/spaces.js), so the emoji is the
- * KEY here: existing spaces need no migration, and an emoji with no drawn
- * equivalent (one set before icons were offered) still shows, as a monochrome
- * text glyph (.space-glyph-text).
- *
- * CHOICES is what the space icon pickers offer: only icons that are drawn, one
- * entry per icon, with search keywords.
- *
- * Generated from @iconify-json/iconaut; change the generator's map, not paths.
- * UMD like util.js.
- */
+// line icons for spaces (Iconaut, MIT)
+// spaces store an emoji, so that's the key. one without an icon is shown as plain text
+// CHOICES is what the picker offers
+// generated from @iconify-json/iconaut, so don't edit the paths by hand
 (function (root, factory) {
     'use strict';
     const api = factory();
@@ -22,7 +11,7 @@
     root.Northstar.spaceGlyphs = api;
 })(typeof window !== 'undefined' ? window : globalThis, function () {
     'use strict';
-    // The soft fill inside the line (.i-tint, ui.css): drawn under it.
+    // the soft fill, drawn under the line
     const TINT = Object.freeze({ class: 'i-tint', fill: 'currentColor', stroke: 'none', 'fill-opacity': '.22', 'fill-rule': 'evenodd' });
     const PATHS = {
         "🏠": ["M2.82 12.27Q2.82 10.27 4.37 9.01L10.45 4.08Q12 2.82 13.55 4.08L19.63 9.01Q21.18 10.27 21.18 12.27L21.18 19.18Q21.18 21.18 19.18 21.18L4.82 21.18Q2.82 21.18 2.82 19.18ZM9.3 21.18L9.3 16.7Q9.3 14.7 11.3 14.7L12.7 14.7Q14.7 14.7 14.7 16.7L14.7 21.18", "M2.82 12.27Q2.82 10.27 4.37 9.01L10.45 4.08Q12 2.82 13.55 4.08L19.63 9.01Q21.18 10.27 21.18 12.27L21.18 19.18Q21.18 21.18 19.18 21.18L4.82 21.18Q2.82 21.18 2.82 19.18ZM9.3 21.18L9.3 16.7A2 2 0 0 1 11.3 14.7L12.7 14.7A2 2 0 0 1 14.7 16.7L14.7 21.18L9.3 21.18Z"],
@@ -179,16 +168,12 @@
         ["📁","folder files"],
         ["🗂️","folders files archive"],
     ];
-    /** The [line, tint] paths for an emoji key (variation selectors ignored), or null. */
+    // [line, tint] paths, or null
     function pathFor(emoji) {
         const key = String(emoji || '').replace(/\uFE0F/g, '');
         return Object.prototype.hasOwnProperty.call(PATHS, key) ? PATHS[key] : null;
     }
-    /**
-     * Fill `el` with the space's icon: an SVG when one is drawn, otherwise the
-     * stored emoji as monochrome text. DOM calls only, so a stored value can
-     * never inject markup.
-     */
+    // only uses DOM calls, so a saved value can't inject any markup
     function render(el, emoji) {
         if (!el) return;
         el.textContent = '';
@@ -220,7 +205,6 @@
         el.appendChild(svg);
         el.classList.add('space-glyph-svg');
     }
-    /** The name a picker shows for a choice: its first keyword, capitalised. */
     function labelFor(emoji) {
         const key = String(emoji || '').replace(/\uFE0F/g, '');
         const hit = CHOICES.find(([e]) => e.replace(/\uFE0F/g, '') === key);

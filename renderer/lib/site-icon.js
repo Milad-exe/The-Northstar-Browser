@@ -1,13 +1,10 @@
-/**
- * A site's icon at the left of a list row (History, Bookmarks): the first
- * letter of its host at once, then the icon we have kept for it, if any.
- */
+// shows the first letter of the host until the saved icon loads
 (() => {
     'use strict';
 
     window.Northstar = window.Northstar || {};
 
-    /** Add the icon for `host` to `row`. `page` names the caller in the log. */
+    // `page` is only used for logging
     window.Northstar.addSiteIcon = async (row, host, page) => {
         const fallback = document.createElement('span');
         fallback.className = 'icon-fallback';

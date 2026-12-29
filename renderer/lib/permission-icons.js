@@ -1,9 +1,5 @@
-/**
- * Permission glyphs (Iconaut), shared by the permission doorhanger
- * (renderer/PermissionPrompt) and the chrome's permission chip in the address
- * field (chrome-ux P2-2), so a request looks the same in both places.
- * Keyed by the iconType features/permission-prompt.js sends. UMD like util.js.
- */
+// shared by the permission prompt and the chip in the address bar
+// keyed by the iconType from features/permission-prompt.js
 (function (root, factory) {
     'use strict';
     const api = factory();
@@ -13,10 +9,8 @@
     root.Northstar.permissionIcons = api;
 })(typeof window !== 'undefined' ? window : globalThis, function () {
     'use strict';
-    // What the chip calls each permission when it confirms a decision.
     const NOUNS = { camera: 'Camera', microphone: 'Microphone', location: 'Location', notifications: 'Notifications', screen: 'Screen sharing', clipboard: 'Clipboard', midi: 'MIDI devices', external: 'Opening apps', generic: 'Permission' };
-    /** "Camera allowed" / "Microphone blocked" — English; the chrome localises
-     *  through perm.allowed / perm.blocked with {name}. */
+    // the English fallback, the translations are perm.allowed and perm.blocked
     function chipText(iconType, allowed) {
         return `${NOUNS[iconType] || NOUNS.generic} ${allowed ? 'allowed' : 'blocked'}`;
     }

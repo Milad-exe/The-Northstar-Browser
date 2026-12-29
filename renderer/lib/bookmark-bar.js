@@ -1,24 +1,7 @@
-/**
- * Browser chrome — the bookmark bar.
- *
- * Split out of renderer/renderer.js, which had grown to 4.4k lines in one
- * closure. Classic script, no bundler: it registers a factory on `window.Northstar`
- * that renderer.js calls with the handful of things it needs from the chrome's
- * shared state. Everything else — the bar's own DOM, its overflow dropdown, the
- * folder sub-panels and all the drag-and-drop — lives here.
- *
- * `ctx` (from renderer.js):
- *   bar, items, button the bookmark bar, its item row, and the ★ toolbar button
- *   currentUrl()       the address of the tab in view (read at call time)
- *   currentTitle()     its title
- *   activeTabIndex()   for "open in this tab"
- *   paintCachedFavicon, makeFolderIcon   shared chrome helpers
- *   onVisibilityChange(visible)          so the page view can be re-measured
- */
+// the bookmark bar, its overflow list and all of its drag and drop
 (function (root) {
     'use strict';
     root.Northstar = root.Northstar || {};
-    // Iconaut chevron-double-right.
     const MORE = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.25 5.52L12.05 11.35Q12.81 12 12.05 12.65L5.25 18.48M11.19 5.52L17.99 11.35Q18.75 12 17.99 12.65L11.19 18.48"/></svg>';
     root.Northstar.createBookmarkBar = function createBookmarkBar(ctx) {
         const bookmarkBar = ctx.bar;
@@ -26,15 +9,10 @@
         const bookmarkBtn = ctx.button;
         const paintCachedFavicon = ctx.paintCachedFavicon;
         const makeFolderIcon = ctx.makeFolderIcon;
-        // State that used to sit in renderer.js's shared block — it is only ever
-        // touched from in here.
         let bookmarkBarVisible = !!ctx.initiallyVisible;
         let hasBookmarks = false;
         let renamingFolderId = null;
         let refreshSeq = 0;
-        // Bookmark bar
-        // ─────────────────────────────────────────────────────────────────────────
-        // ── Folder bar click → floating folder WebContentsView ───────────────────
         async function openFolderPanel(btn, entry) {
             const rect = btn.getBoundingClientRect();
             try {
@@ -42,13 +20,12 @@
             }
             catch (e) { window.northstarLog?.debug('bookmark-bar', 'openFolderPanel: ' + e); }
         }
-        // ── Drag and drop ─────────────────────────────────────────────────────────
         let dragSrcId = null;
         let dragSrcFolderId = null;
         let bmDragActive = false;
         let externDragId = null;
         let externLastTarget = null;
-        // Spring-load state — folder opens after a hover delay during drag
+        // a folder opens when you hold a drag over it
         let springTimer = null;
         let springFolderId = null;
         let springOpen = false;
@@ -67,7 +44,7 @@
                 springOpen = false;
             }
         }
-        // Prevent bookmark drags from bubbling to the tab bar's own dragover handler
+        // otherwise the tab bar handles bookmark drags too
         document.addEventListener('dragover', (e) => {
             if (!bmDragActive)
                 return;
@@ -155,7 +132,6 @@
                 }
             });
         }
-        // ── Extern drag (from folder dropdown to bookmark bar) ────────────────────
         window.electronAPI.onExternBookmarkDragStart((id, folderId) => {
             dragSrcId = id;
             dragSrcFolderId = folderId;
@@ -193,7 +169,6 @@
             const targetId = target.dataset.id;
             if (!targetId || targetId === srcId)
                 return;
-            // Target is a bar item
             if (target.classList.contains('bookmark-bar-folder')) {
                 await window.browserBookmarks.moveIntoFolder(srcId, targetId);
             }
@@ -211,7 +186,6 @@
                 }
             }
         });
-        // ── Bar item builder ──────────────────────────────────────────────────────
         function makeBarElement(entry, bookmarks) {
             if (entry.type === 'divider') {
                 const el = document.createElement('div');
@@ -254,10 +228,6 @@
                     label.textContent = entry.url;
                 }
                 btn.appendChild(label);
-                // NOTE: this listener used to sit behind a dangling `if
-                // (entry.profile)` (the statement it guarded was deleted years
-                // ago), so clicking an ordinary bookmark in the bar did nothing
-                // at all — only container-tagged ones worked.
                 btn.addEventListener('click', () => {
                     if (entry.profile)
                         window.tab.openInContainer(entry.profile, entry.url);
@@ -279,24 +249,17 @@
             makeDraggable(btn, entry, () => bookmarks);
             return btn;
         }
-        // ── Bar render ────────────────────────────────────────────────────────────
         function reportChromeHeight() {
             const showBar = bookmarkBarVisible && hasBookmarks;
             bookmarkBar.classList.toggle('hidden', !showBar);
-            // Measured, not hardcoded: this number offsets the page view, so a
-            // constant that drifted from .bookmark-bar's height (30 here, 34 in
-            // CSS, 28 in the docs) left the page sitting above its own card.
+            // measure it, the page is placed right below so a hardcoded height can leave a gap
             let h = showBar ? Math.round(bookmarkBar.getBoundingClientRect().height) : 0;
-            /* The notice bar shares this strip, so it shares the measurement.
-               Reported from here because there is exactly ONE number the main
-               process offsets the page by — a second reporter would race this
-               one and whichever spoke last would win. renderer.js calls
-               reportHeight() when a notice appears or goes. */
+            // the notice bar is part of the same height
+            // report both from here, two reporters would overwrite each other
             const notice = document.getElementById('notice-bar');
             if (notice && !notice.classList.contains('hidden'))
                 h += Math.round(notice.getBoundingClientRect().height);
-            // (The Alt menu bar is not counted: it lies over the top row
-            // rather than pushing the page down — styles.css .menu-bar.)
+            // the Alt menu bar isn't counted, it covers the top row instead of pushing the page down
             window.electronAPI.reportChromeHeight(h);
         }
         reportChromeHeight();
@@ -316,7 +279,7 @@
             }
             catch (e) { window.northstarLog?.debug('bookmark-bar', 'refreshBookmarkBar: ' + e); }
             if (seq !== refreshSeq)
-                return; // stale — a newer refresh started
+                return; // a newer refresh has started
             hasBookmarks = bookmarks.length > 0;
             reportChromeHeight();
             if (!hasBookmarks)
@@ -327,7 +290,7 @@
                 bookmarkBarItems.appendChild(el);
                 rendered.push({ el, entry });
             });
-            // Overflow detection: hide items that don't fit and add a "» N" button
+            // whatever doesn't fit goes behind a "» N" button
             requestAnimationFrame(() => {
                 const barRight = bookmarkBarItems.getBoundingClientRect().right;
                 const OVERFLOW_W = 40;
@@ -351,9 +314,8 @@
                     more.innerHTML = MORE;
                     more.append(String(count));
                     more.title = `${count} more`;
-                    // Opened as a folder is, in its own view: anything drawn in
-                    // this document sits beneath the page's native view. The id
-                    // is ipc/folder-dropdown.js BAR_ROOT, the bar itself.
+                    // opens in its own view, the page would cover anything drawn here
+                    // the id has to match BAR_ROOT in ipc/folder-dropdown.js
                     more.addEventListener('click', () => openFolderPanel(more, {
                         id: '__root__', title: window.Northstar?.i18n?.t('menu.bookmarks') || 'Bookmarks', children: hidden,
                     }));
@@ -361,7 +323,6 @@
                 }
             });
         }
-        // ── Bar context menu events ───────────────────────────────────────────────
         bookmarkBar.addEventListener('contextmenu', (e) => {
             if (e.target.closest('.bookmark-bar-item, .bookmark-bar-divider'))
                 return;
@@ -387,7 +348,6 @@
         new ResizeObserver(() => { if (bookmarkBarVisible && hasBookmarks)
             refreshBookmarkBar(); })
             .observe(bookmarkBarItems);
-        // ── Bookmark ★ button ─────────────────────────────────────────────────────
         async function updateBookmarkBtn(url) {
             if (!url || url === 'newtab' || url.startsWith('file://')) {
                 bookmarkBtn.classList.remove('bookmarked');
@@ -416,7 +376,6 @@
             catch (e) { window.northstarLog?.debug('bookmark-bar', 'updateBookmarkBtn: ' + e); }
             await window.electronAPI.toggleBookmarkPrompt({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }, ctx.currentUrl(), bkmkTitle, hasObj, bkmkId);
         });
-        // ── Bookmark bar event wiring ─────────────────────────────────────────────
         function initBookmarkBar() {
             window.electronAPI.onBookmarkAddPrompt(() => {
                 if (!ctx.currentUrl() || ctx.currentUrl() === 'newtab' || ctx.currentUrl().startsWith('file://'))
@@ -447,7 +406,6 @@
             window.electronAPI.onBookmarkPromptClosed(() => updateBookmarkBtn(ctx.currentUrl()));
             refreshBookmarkBar();
         }
-        /** Inline rename for a folder label directly in the bookmark bar. */
         function startInlineBarRename(folderId, defaultName) {
             const btn = bookmarkBarItems.querySelector(`[data-id="${folderId}"]`);
             if (!btn)
@@ -463,11 +421,9 @@
             input.size = Math.max((defaultName || '').length, 8);
             btn.appendChild(input);
             btn.addEventListener('click', (e) => e.stopPropagation(), { capture: true, once: true });
-            // The keyboard is with the page (the menu handed it back): without this
-            // the name was typed into the page, and the bar waited on it for good.
+            // the page still has the focus after the menu closes, so the name would be typed into it
             try { window.tabsUI.focusChrome(); } catch (e) { window.northstarLog?.debug('bookmark-bar', 'startInlineBarRename: ' + e); }
-            // Now, not next frame: chrome that gets the keyboard with no field in
-            // focus passes it straight on to the page (renderer.js).
+            // has to happen now, renderer.js gives the focus back to the page if no field has it
             input.focus(); input.select();
             let done = false;
             async function commit() {

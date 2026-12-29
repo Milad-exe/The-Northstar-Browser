@@ -1,9 +1,5 @@
-/**
- * Row glyphs shared by the address-bar dropdown (renderer/Suggestions) and the
- * new-tab page's suggestions, so a row looks the same in both (ui-polish U1-4):
- * search, globe (a page), bookmark, history, tab. Neutral grey data: URIs that
- * read on light and dark themes. UMD like util.js.
- */
+// row icons for the address bar dropdown and the new-tab page
+// plain grey, so they work on light and dark themes
 (function (root, factory) {
     'use strict';
     const api = factory();

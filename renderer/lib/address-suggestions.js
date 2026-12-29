@@ -1,14 +1,6 @@
-/**
- * What the address bar suggests for what is typed: the rows, their order, and
- * when they arrive. It knows nothing of the field or the dropdown.
- *
- * Local rows (history, bookmarks, open tabs, then your own past searches) come
- * from main on every keystroke and never wait for the network. The search
- * engine's own suggestions are asked for at most every 100 ms and go BELOW the
- * local rows, so nothing you are aiming at moves when they land.
- *
- * Same wrapper as util.js: the chrome reads window.Northstar, tests require it.
- */
+// local rows show up on every key press and never wait for the network
+// the search engine gets asked at most every 100 ms and its rows go below, so
+// nothing moves under the cursor
 (function (root, factory) {
     'use strict';
     const isNode = typeof module === 'object' && module.exports;
@@ -19,27 +11,25 @@
     root.Northstar.addressSuggestions = api;
 })(typeof window !== 'undefined' ? window : globalThis, function (util) {
     'use strict';
-    // The dropdown fits 8 rows without scrolling (MAX_HEIGHT, ipc/suggestions.js).
+    // has to match MAX_HEIGHT in ipc/suggestions.js
     const MAX_ROWS = 8;
     const MAX_LINKS = 4;
     const MAX_SEARCHES = 4;
-    // Of those, your own: fewer when the engine can suggest some too.
+    // max past searches, when the engine adds rows too
     const MAX_PAST = 3;
     const MAX_PAST_BESIDE_ENGINE = 2;
     const ASK_EVERY_MS = 100;
     const STALE_AFTER_MS = 500;
     const MAX_CACHED = 120;
-    // Only engines that publish a suggestions address for browsers (their own
-    // OpenSearch file), and only when that is YOUR engine: with any other, what
-    // you type is sent nowhere (ipc/omnibox.js allows no more, and says why).
+    // only services that publish an address for this, and only if it's the engine you picked
+    // keep in sync with ipc/omnibox.js
     const SERVICES = {
         duckduckgo: q => `https://duckduckgo.com/ac/?q=${q}&type=list`,
     };
-    /** Not a search in the making: an address, an e-mail, or pasted prose. */
+    // urls, e-mail addresses and pasted text never get sent
     const isTooPrivateToSend = text => text.length > 100 || /:\/\/|\S@\S/.test(text);
 
-    /** The rest of the site `typed` starts to spell ("you" → "tube.com"), or ''.
-     *  `sites` is most used first, so the first match is the one you mean. */
+    // "you" -> "tube.com", or '' if nothing fits. sites are sorted by most used
     function completeSite(typed, sites) {
         if (!typed || /\s/.test(typed) || /^[a-z]+:/i.test(typed))
             return '';
@@ -53,8 +43,6 @@
         return '';
     }
 
-    /** The list, in order: the completed site (if any), what was typed, places
-     *  you know, then searches: your own, then the engine's. */
     function arrangeRows({ top, links, past }, suggested) {
         const rows = [...top];
         const site = top[0].completion ? util.normalizeUrl('https://' + top[0].query) : null;
@@ -72,27 +60,19 @@
         return rows;
     }
 
-    /**
-     * @param {object} ctx
-     *   rank(text)     → promise of local rows, best first
-     *   past(text, n)  → promise of your past searches that fit, best first
-     *   fetch(url)     → promise of the engine's answer as text ('' if none)
-     *   engine()       the id of the default search engine
-     *   mayAsk()       false in private, or with search suggestions off
-     *   onRows(rows)   the list to show now; called again as rows arrive
-     *   log(message)
-     */
+    // fetch resolves to '' when there's no answer, mayAsk is false in private or
+    // with suggestions turned off
+    // onRows gets called again as more rows arrive
     function createSuggester({ rank, past, fetch, engine, mayAsk, onRows, log }) {
-        let turn = 0;       // one per keystroke; an answer to an older one is dropped
-        let current = null; // { text, top, links, past } once the local rows are in
-        let last = { text: '', rows: [] }; // the engine's latest answer
+        let turn = 0;       // goes up with every key press, so late answers can be dropped
+        let current = null; // null until the local rows are in
+        let last = { text: '', rows: [] };
         let staleTimer = null;
-        const cache = new Map(); // engine + text → its answer, newest last
+        const cache = new Map(); // engine + text -> rows
 
         const cacheKey = text => engine() + '|' + text.toLowerCase();
-        /** Search rows for `text` before its own answer is in: a cached one,
-         *  else those of the last answer that still extend what is typed, so
-         *  the list doesn't jump on every key. */
+        // reuse older results that still fit until the new ones arrive, otherwise the
+        // list jumps on every key press
         function searchesFor(text) {
             if (!mayAsk())
                 return [];
@@ -119,7 +99,7 @@
                 }
                 catch (e) {
                     log('search suggestions: ' + e);
-                    return; // keep what is shown
+                    return;
                 }
                 if (rows.length)
                     cache.set(key, rows);
@@ -133,15 +113,14 @@
         }
         const askSoon = util.throttle(() => { askEngine(); }, ASK_EVERY_MS);
 
-        /** Suggest for `text`. `rest` completes it to a site, when one is painted. */
+        // rest = the part that would complete it to a site
         async function ask(text, rest) {
             const mine = ++turn;
             const typed = { type: util.looksLikeUrl(text) ? 'navigate' : 'action', query: text };
             const top = rest ? [{ type: 'navigate', query: text + rest, completion: true }, typed] : [typed];
             current = null;
             clearTimeout(staleTimer);
-            // Typing has stopped and the engine never answered this text: rows
-            // it gave for an earlier one don't linger.
+            // the engine never answered, so drop the older rows
             staleTimer = setTimeout(() => {
                 if (!last.rows.length || last.text === text)
                     return;
@@ -163,8 +142,7 @@
             askSoon();
         }
 
-        /** Drop a page or a search from the rows still to come (it was just
-         *  forgotten). */
+        // it was just deleted, so don't show it again
         function forget(row) {
             if (!current)
                 return;
@@ -173,7 +151,7 @@
             current.past = current.past.filter(isOtherRow);
         }
 
-        /** Nothing more is wanted: no request goes out and no row comes back. */
+        // cancels the request and ignores late answers
         function stop() {
             turn++;
             askSoon.cancel();

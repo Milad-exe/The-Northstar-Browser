@@ -1,11 +1,5 @@
 "use strict";
-// IIFE: compiled as a classic <script>; the wrapper keeps this page's
-// top-level names out of the shared global scope.
-//
-// Management panel: each row pins/unpins the extension to the toolbar,
-// toggles it, opens options, or removes it. Extensions are RUN by clicking
-// their pinned toolbar icon — the row itself never activates, so aiming for a
-// control can't accidentally open a popup. The footer links to the Web Store.
+// clicking a row does nothing on purpose, so missing one of its buttons can't open a popup
 (() => {
     const translate = (key, fallback) => {
         try { const v = window.Northstar?.i18n?.t(key); return (v && v !== key) ? v : fallback; }
@@ -64,8 +58,7 @@
             name.textContent = ext.name;
             const versionEl = document.createElement('div');
             versionEl.className = 'ext-sub';
-            // Waiting for a restart says only that: after the version it was
-            // cut off in the narrow row, and it is what the user needs to know.
+            // only show that, there's no room for the version too
             versionEl.textContent = ext.pending
                 ? translate('ext.pending', 'Runs after a restart')
                 : 'v' + (ext.version || '?')
@@ -78,7 +71,6 @@
                 el.addEventListener('click', (e) => { e.stopPropagation(); handler(); });
                 return el;
             };
-            // Pin / unpin — a real 26px button so it's an easy, unambiguous target.
             const pinBtn = document.createElement('button');
             pinBtn.className = 'surface-icon-btn ext-pin' + (ext.pinned ? ' is-pinned' : '');
             pinBtn.title = ext.pinned ? translate('ext.unpin', 'Pinned to the toolbar — click to unpin') : translate('ext.pin', 'Pin to the toolbar');
@@ -93,9 +85,6 @@
                 control(opts, () => window.extPanel.openOptions(ext.id));
                 row.appendChild(opts);
             }
-            // The shared switch (ui.css), so an extension's on/off looks and
-            // behaves like every other switch in the browser — and unlike the
-            // <div> it replaces, the keyboard can reach and announce it.
             const toggle = document.createElement('label');
             toggle.className = 'toggle';
             toggle.title = ext.enabled ? translate('ext.disable', 'Disable') : translate('ext.enable', 'Enable');
@@ -120,8 +109,7 @@
             listEl.appendChild(row);
         }
     }
-    // DevTools-panel extensions have no DevTools frontend to live in, so their
-    // panels are listed here and open in the side panel instead.
+    // there's no devtools window to host these, so they open in the side panel
     function renderDevtools(panels) {
         if (!panels || !panels.length)
             return;
@@ -155,27 +143,20 @@
             listEl.appendChild(row);
         }
     }
-    // The panel's height is decided by main BEFORE this content exists, from a
-    // fixed per-row estimate — which clipped the last row as soon as rows of
-    // different heights (the DevTools section) appeared. Measure what actually
-    // rendered and let main resize to fit.
+    // main sizes the panel before the rows exist, so send the real height
     function syncHeight() {
         try {
             const panel = document.getElementById('panel');
             const list = document.getElementById('list');
             if (!panel || !list || !window.extPanel.setHeight)
                 return;
-            // #panel is h-screen + overflow-hidden, so its own scrollHeight can
-            // never exceed the current view height — measuring it just reports
-            // back the size we already have. #list is the scrolling element, so
-            // the height we want is the chrome around it plus its full content.
+            // #panel is as tall as the view, so measure the list and add everything around it
             const chromeH = panel.clientHeight - list.clientHeight;
             window.extPanel.setHeight(Math.ceil(chromeH + list.scrollHeight));
         }
         catch (e) { window.northstarLog?.debug('panel', 'syncHeight: ' + e); }
     }
-    // render() clears the list, so the devtools section is always appended after
-    // it — never on its own.
+    // always runs after render(), that one clears the list
     async function appendDevtools() {
         try {
             renderDevtools(await window.extPanel.devtoolsPanels());
@@ -197,14 +178,11 @@
         window.extPanel.openStore();
         window.extPanel.close();
     });
-    // Rows here are not activatable — the controls inside them are — so Tab
-    // walks the controls and only Escape is wired at the panel level.
+    // extension rows are left out, Tab goes through their buttons instead
     window.Northstar?.keys?.rows(document, { selector: '.dt-row, #store-link', typeahead: false });
     refresh();
 })();
-// Overlay enter/exit motion (P1-6): fade the card in on show, play the close
-// fade on hide then let main hide the view. No-ops cleanly if the bits are
-// missing (card stays visible), and collapses under reduced motion.
+// main hides the view once the exit is done
 (function () {
     try {
         var card = document.getElementById('panel');
@@ -214,5 +192,5 @@
             window.overlayAnim.onLeave(function () { surfaceAnim.exitCard(card, function () { window.overlayAnim.leaveDone(); }); });
         }
     }
-    catch (e) { /* animation is non-essential */ }
+    catch (e) { /* the animation is optional */ }
 })();

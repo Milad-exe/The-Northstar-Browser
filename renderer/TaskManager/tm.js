@@ -1,7 +1,5 @@
 'use strict';
-// Task manager page: polls the process list every two seconds, keeps the
-// selection by process (not row position) as rows re-sort, and ends the
-// selected tab's process on "End process" (or Delete).
+// the selection is kept by pid, rows move around on every refresh
 (() => {
     const translate = (k, f) => {
         try { const v = window.Northstar?.i18n?.t(k); return (v && v !== k) ? v : f; }
@@ -11,13 +9,13 @@
         window.Northstar.i18n.init(window.northstarI18n?.getSync() || {});
         window.Northstar.i18n.apply(document);
     }
-    catch { /* labels fall back to the English in the markup */ }
+    catch { /* the html has the English text */ }
 
     const body = document.getElementById('rows');
     const endBtn = document.getElementById('end');
     const total = document.getElementById('tm-total');
     let rows = [];
-    let selected = null; // a pid
+    let selected = null; // pid
 
     const KIND = {
         browser: () => translate('tm.kind.browser', 'Browser'),
@@ -75,7 +73,7 @@
         const sel = rows.find(r => r.pid === selected);
         if (!sel || !sel.canEnd) return;
         try { await window.taskManager.end(sel.pid); }
-        catch { /* the next refresh shows the truth */ }
+        catch { /* the next refresh will show if it worked */ }
         selected = null;
         refresh();
     }

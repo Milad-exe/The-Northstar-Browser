@@ -1,17 +1,11 @@
 "use strict";
-// IIFE: compiled as a classic <script>; the wrapper keeps this page's
-// top-level names out of the shared global scope.
 (() => {
     document.addEventListener('DOMContentLoaded', async () => {
-        // ── Load settings ──────────────────────────────────────────────────────
         let settings = {};
         try {
             settings = await window.northstarSettings.get();
         }
         catch (e) { window.northstarLog?.debug('settings', 'settings: ' + e); }
-        // ── Sidebar navigation (hash-driven: northstar://settings/<section>) ────
-        // The section lives in location.hash so the omnibox can show it as a
-        // northstar://settings/<section> url and typing one lands on that section.
         const navItems = document.querySelectorAll('.nav-item');
         const sections = document.querySelectorAll('.section');
         const VALID = ['general', 'appearance', 'focus', 'privacy', 'profiles', 'passwords', 'extensions', 'shortcuts', 'data', 'import', 'about'];
@@ -29,15 +23,13 @@
             const h = (location.hash || '').replace(/^#/, '').toLowerCase();
             return VALID.includes(h) ? h : null;
         }
-        // Initial: a typed hash wins, else the last-used section.
+        // the url wins, then the section you had open last
         const initial = sectionFromHash() || settings.settingsPage || 'general';
-        // 'general' is the bare northstar://settings (no hash); others reflect in
-        // the hash so the omnibox shows the section and did-navigate-in-page fires.
+        // 'general' has no hash. setting it for the others updates the address bar
         if (initial !== 'general' && (location.hash || '').replace(/^#/, '') !== initial)
             location.hash = initial;
         activateSection(initial);
-        // Keyboard: each section is a Tab stop (they were click-only <li>s),
-        // Enter/Space opens it, Up/Down move between sections.
+        // Enter or Space opens a section, up and down move between them
         const navList = [...navItems];
         const markCurrent = () => navList.forEach(i => {
             if (i.classList.contains('active')) i.setAttribute('aria-current', 'page');
@@ -75,7 +67,6 @@
             });
         });
         window.addEventListener('hashchange', () => activateSection(sectionFromHash() || 'general'));
-        // ── Toast helper ───────────────────────────────────────────────────────
         let toastTimer;
         function showToast(msg) {
             const t = document.getElementById('toast');
@@ -90,7 +81,6 @@
             }
             catch (e) { window.northstarLog?.debug('settings', 'save: ' + e); }
         }
-        // ── General: On startup ────────────────────────────────────────────────
         const startupRadios = document.querySelectorAll('input[name="startup"]');
         const startupVal = settings.persistAllTabs ? 'restore' : 'new-tab';
         startupRadios.forEach(r => { if (r.value === startupVal)
@@ -100,7 +90,6 @@
                 await save('persistAllTabs', r.value === 'restore');
             });
         });
-        // ── General: Search engines (built-ins + the user's own) ──────────────
         const searchEngineSelect = document.getElementById('search-engine');
         const engineList = document.getElementById('engine-list');
         const engineName = document.getElementById('engine-name');
@@ -174,7 +163,6 @@
             renderEngines();
         });
         renderEngines();
-        // ── General: Default browser ──────────────────────────────────────────
         const defaultState = document.getElementById('default-browser-state');
         const makeDefaultBtn = document.getElementById('make-default');
         async function refreshDefaultBrowser() {
@@ -202,7 +190,6 @@
             refreshDefaultBrowser();
         });
         refreshDefaultBrowser();
-        // ── Appearance: tab bar position ──────────────────────────────────────
         const tabbarRadios = document.querySelectorAll('input[name="tabbar"]');
         const tabbarVal = (settings.tabBarSide === 'top') ? 'top' : 'side';
         tabbarRadios.forEach(r => { if (r.value === tabbarVal) r.checked = true; });
@@ -212,18 +199,15 @@
             showToast(r.value === 'top' ? 'Tabs moved to the top' : 'Tabs moved to the sidebar');
         }));
 
-        // ── Appearance: Essentials ────────────────────────────────────────────
         const peekToggle = document.getElementById('essentials-peek-toggle');
         if (peekToggle) {
-            // Defaults to ON, so an unset value must read as checked — `!== false`
-            // rather than a truthiness test.
+            // on by default, so undefined counts as on
             peekToggle.checked = settings.essentialsPeek !== false;
             peekToggle.addEventListener('change', async () => {
                 await save('essentialsPeek', peekToggle.checked);
                 showToast(peekToggle.checked ? 'Links preview over essentials' : 'Links open in the essential');
             });
         }
-        // ── General: Performance (tab sleeping) ────────────────────────────────
         const tabSleepToggle = document.getElementById('tabsleep-toggle');
         const tabSleepMins = document.getElementById('tabsleep-mins');
         if (tabSleepToggle) {
@@ -241,7 +225,6 @@
                 await save('tabSleepMinutes', v);
             });
         }
-        // ── General: Performance (auto-archive, features/tabs/archive.js) ──────
         const archiveHours = document.getElementById('archive-hours');
         if (archiveHours) {
             archiveHours.value = String([0, 12, 24, 168].includes(Number(settings.tabArchiveHours)) ? Number(settings.tabArchiveHours) : 0);
@@ -249,9 +232,6 @@
                 await save('tabArchiveHours', Number(archiveHours.value) || 0);
             });
         }
-        // ── General: Performance (graphics acceleration) ──────────────────────
-        // Applied at launch only, so a change offers a relaunch — and takes the
-        // offer back if the switch returns to what this run started with.
         const gpuToggle = document.getElementById('gpu-toggle');
         const gpuRelaunchRow = document.getElementById('gpu-relaunch-row');
         if (gpuToggle) {
@@ -267,7 +247,6 @@
             });
             document.getElementById('gpu-relaunch')?.addEventListener('click', () => window.userData.relaunch());
         }
-        // ── General: Media (mini player) ───────────────────────────────────────
         const miniPlayerToggle = document.getElementById('miniplayer-toggle');
         if (miniPlayerToggle) {
             miniPlayerToggle.checked = settings.miniPlayerEnabled !== false;
@@ -276,7 +255,6 @@
                 showToast(miniPlayerToggle.checked ? 'Mini player enabled' : 'Mini player disabled');
             });
         }
-        // ── Appearance: Language ───────────────────────────────────────────────
         const languageSelect = document.getElementById('language-select');
         const languageNote = document.getElementById('language-note');
         if (languageSelect) {
@@ -286,8 +264,7 @@
                 for (const loc of opts) {
                     const opt = document.createElement('option');
                     opt.value = loc.id;
-                    // Say how complete a translation is rather than letting
-                    // someone switch into a half-translated interface blind.
+                    // so you know before switching
                     opt.textContent = loc.coverage === 'partial' ? `${loc.name} (partial)` : loc.name;
                     languageSelect.appendChild(opt);
                 }
@@ -306,9 +283,6 @@
                 });
             })();
         }
-        // ── Appearance: Spell check ────────────────────────────────────────────
-        // On/off, the languages words are checked against, and the custom
-        // dictionary — for every space's session (features/spellcheck.js).
         const spellApi = window.northstarSpellcheck;
         const spellCard = document.getElementById('spellcheck-card');
         if (spellApi && spellCard) {
@@ -319,7 +293,7 @@
             const wordForm = document.getElementById('spell-add-word');
             const wordInput = document.getElementById('spell-word');
             const X_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.98 4.98L19.02 19.02M19.02 4.98L4.98 19.02"/></svg>';
-            // "en-GB" → "English (United Kingdom)", in the interface's language.
+            // "en-GB" -> "English (United Kingdom)"
             let names = null;
             try { names = new Intl.DisplayNames([navigator.language || 'en'], { type: 'language' }); }
             catch (e) { window.northstarLog?.debug('settings', 'DisplayNames: ' + e); }
@@ -344,7 +318,7 @@
             const renderLangs = () => {
                 spellCard.classList.toggle('off', !state.enabled);
                 toggle.checked = !!state.enabled;
-                // macOS: the system spell checker picks the language itself.
+                // macOS picks the language itself
                 document.getElementById('spell-langs-row').hidden = state.systemLanguages;
                 langChips.hidden = state.systemLanguages;
                 langChips.innerHTML = '';
@@ -401,8 +375,7 @@
             addLang.addEventListener('change', async () => {
                 const code = addLang.value;
                 if (!code) return;
-                // Leaving automatic: start from what automatic was using, so
-                // adding one language never silently drops the others.
+                // start from the languages automatic was using, otherwise adding one drops the rest
                 const base = state.automatic ? state.languages : state.languages.slice();
                 state = await spellApi.set({ languages: [...base, code] });
                 renderLangs();
@@ -420,25 +393,18 @@
                 renderWords();
             });
         }
-        // ── Appearance: Look ───────────────────────────────────────────────────
-        // Halo's four choices for every space (a space's own accent is set from
-        // the sidebar's popup, renderer/ThemePanel). Each pick saves the whole
-        // `appearance` object; the app repaints and echoes the result back, which
-        // is also how a change made elsewhere (the popup, another window) lands.
         const lookApi = window.northstarAppearance;
         const picker = window.Northstar?.lookPicker;
         if (lookApi && picker && document.getElementById('look-card')) {
             let look = null;
             let controls = null;
-            let drawnCustom = null;   // the wheel colour the swatch shows
+            let drawnCustom = null;
             const pick = (key) => (v) => {
                 if (!look || look.appearance[key] === v)
                     return;
                 look.appearance = { ...look.appearance, [key]: v };
                 save('appearance', look.appearance);
             };
-            // The wheel opens from the Custom swatch, starting at the accent
-            // in use; a turn of it is saved as that custom accent.
             const wheelHost = document.getElementById('look-wheel');
             const openWheel = (pickNow = true) => {
                 if (!look || !wheelHost)
@@ -471,17 +437,12 @@
                     controls.mode.set(a.mode);
                     controls.glow.set(a.glow);
                 }
-                // The wheel's preview wears the glow the chrome will.
                 if (wheelHost) wheelHost.dataset.glow = a.glow;
-                // Swatches show the colours of the mode on screen, so they are
-                // redrawn only when it flips, or when the wheel colour (shown as
-                // this mode wears it; the app sets its lightness) changes.
+                // only redraw them when the mode or the custom color changes
                 const custom = picker.isHex(a.accent) ? { color: look.current?.[look.mode] } : null;
-                // (Compared with what was DRAWN: pick() updates `look` before the
-                // app's echo arrives.)
+                // compare with what was drawn, `look` is already updated by the time main answers
                 const customChanged = !was || (custom?.color || null) !== drawnCustom;
                 drawnCustom = custom?.color || null;
-                // The wheel draws its hues at the mode's lightness.
                 if (was && was.mode !== look.mode && wheelHost && !wheelHost.hidden)
                     openWheel(false);
                 if (!was || was.mode !== look.mode || customChanged) {
@@ -490,15 +451,13 @@
                     if (wheelHost && !picker.isHex(a.accent))
                         wheelHost.hidden = true;
                     else if (wheelHost?.hidden && !was)
-                        openWheel(false);   // a wheel colour is in use: show where
+                        openWheel(false);
                 } else {
                     controls.accent.set(a.accent);
                     controls.tint.set(a.tint);
                 }
             };
-            // This window's space may have its own look (accent, mode, glow or
-            // base), which wins over what is picked here: say so, with a way
-            // back to this look.
+            // the current space can have its own look, which wins over this page
             const override = document.getElementById('look-override');
             let overrideSpace = null;
             const checkOverride = async () => {
@@ -533,8 +492,6 @@
             lookApi.onChanged((next) => { if (next) { draw(next); checkOverride(); } });
             window.northstarProfiles?.onSpacesChanged?.(checkOverride);
         }
-        // ── Appearance: Bookmark bar ───────────────────────────────────────────
-        // Toolbar customization — one persisted object; every key defaults to true.
         const tbToggles = document.querySelectorAll('.tb-toggle');
         if (tbToggles.length) {
             const tbConfig = Object.assign({}, settings.utilityBar || {});
@@ -548,8 +505,7 @@
             });
         }
         const bookmarkBarToggle = document.getElementById('bookmark-bar-toggle');
-        // We track the saved state in settings; the bookmark bar actual visibility
-        // is managed by the renderer — toggling fires the same IPC the menu uses.
+        // this only shows the saved value, the chrome shows and hides the bar itself
         bookmarkBarToggle.checked = !!settings.bookmarkBarVisible;
         bookmarkBarToggle.addEventListener('change', async () => {
             await save('bookmarkBarVisible', bookmarkBarToggle.checked);
@@ -558,14 +514,12 @@
             }
             catch (e) { window.northstarLog?.debug('settings', 'refreshDefaultBrowser: ' + e); }
         });
-        // ── Focus: Distraction blocking ───────────────────────────────────────
         const shortformToggle = document.getElementById('shortform-toggle');
         shortformToggle.checked = !!settings.blockShortform;
         shortformToggle.addEventListener('change', async () => {
             await save('blockShortform', shortformToggle.checked);
             showToast(shortformToggle.checked ? 'Distraction blocking enabled' : 'Distraction blocking disabled');
         });
-        // ── Focus: Pomodoro durations ──────────────────────────────────────────
         const fields = {
             'pom-work': { key: 'pomWork', min: 1, max: 120 },
             'pom-short': { key: 'pomShortBreak', min: 1, max: 60 },
@@ -585,7 +539,6 @@
                 showToast('Timer updated');
             });
         }
-        // ── Privacy: Tracking protection ──────────────────────────────────────
         const privacyToggles = [
             { id: 'adblock-toggle', key: 'adBlockEnabled', label: 'Ad & tracker blocking' },
             { id: 'thirdparty-toggle', key: 'blockThirdPartyCookies', label: 'Third-party cookie blocking' },
@@ -599,13 +552,12 @@
             const el = document.getElementById(id);
             if (!el)
                 return;
-            el.checked = settings[key] !== false; // every layer defaults on
+            el.checked = settings[key] !== false; // on by default
             el.addEventListener('change', async () => {
                 await save(key, el.checked);
                 showToast(`${label} ${el.checked ? 'on' : 'off'}`);
             });
         });
-        // Live "blocked this session" counter.
         const privacyCount = document.getElementById('privacy-count');
         async function refreshPrivacyStats() {
             try {
@@ -618,7 +570,6 @@
         }
         refreshPrivacyStats();
         setInterval(refreshPrivacyStats, 2000);
-        // ── Privacy: Clear browsing data ───────────────────────────────────────
         document.getElementById('btn-clear-data')?.addEventListener('click', async () => {
             const types = {
                 history: document.getElementById('cbd-history').checked,
@@ -642,7 +593,6 @@
                 showToast('Failed to clear data');
             }
         });
-        // ── Passwords ──────────────────────────────────────────────────────────
         const pwList = document.getElementById('pw-list');
         const pwEmpty = document.getElementById('pw-empty');
         async function refreshPasswords() {
@@ -715,7 +665,6 @@
         }
         window.northstarPasswords?.onChanged(() => refreshPasswords());
         refreshPasswords();
-        // ── Extensions ─────────────────────────────────────────────────────────
         const extList = document.getElementById('ext-list');
         const extEmpty = document.getElementById('ext-empty');
         const extError = document.getElementById('ext-error');
@@ -807,8 +756,7 @@
                 extList.appendChild(row);
             }
         }
-        // Disable the install controls while an install is running so a slow store
-        // download can't be fired twice.
+        // so a slow install can't be started twice
         const extInstallBtns = ['btn-ext-store', 'btn-ext-unpacked', 'btn-ext-crx', 'btn-ext-install-id']
             .map(id => document.getElementById(id)).filter(Boolean);
         function setExtBusy(busy) { extInstallBtns.forEach(b => { b.disabled = busy; }); }
@@ -864,13 +812,12 @@
         idInput?.addEventListener('keydown', (e) => { if (e.key === 'Enter')
             installIdBtn.click(); });
         window.northstarExtensions?.onChanged(() => refreshExtensions());
-        // Coming back to this tab re-reads the list, so it can never sit stale.
+        // may be out of date if the tab was in the background
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible')
                 refreshExtensions();
         });
         refreshExtensions();
-        // ── Data: import / export ─────────────────────────────────────────────
         const report = (res, verb, noun) => {
             if (!res || res.canceled)
                 return;
@@ -898,12 +845,6 @@
         document.getElementById('export-history')?.addEventListener('click', async () => {
             report(await window.userData.exportHistory(), 'export', 'history entry');
         });
-        // ── Import from another browser (inline; was a popup window) ─────────
-        // A "Select browser" dropdown that opens into the browsers found on
-        // this computer; once one is picked, what to bring over as checkboxes
-        // and the result in a status line. Each browser shows its own app icon
-        // when the main process could read it, else a neutral globe (never a
-        // bundled brand logo).
         (async () => {
             const api = window.northstarImport;
             const $ = (id) => document.getElementById(id);
@@ -924,7 +865,6 @@
             const updateRun = () => {
                 $('imp-run').disabled = !selected || !types.some(([k]) => { const b = $('imp-t-' + k); return !b.disabled && b.checked; });
             };
-            // The dropdown: open/close the list under the trigger.
             const setOpen = (open) => {
                 $('imp-list').hidden = !open;
                 $('imp-trigger').setAttribute('aria-expanded', String(open));
@@ -938,7 +878,6 @@
                     const on = row.dataset.id === id;
                     row.classList.toggle('sel', on);
                     row.setAttribute('aria-selected', String(on));
-                    // The trigger shows the choice: the same icon and lines.
                     if (on)
                         $('imp-trigger-main').replaceChildren(...[...row.children].map(n => n.cloneNode(true)));
                 }
@@ -1017,7 +956,7 @@
                 });
                 list.appendChild(row);
             }
-            // Nothing is chosen for you: the dropdown starts on "Select browser".
+            // nothing is picked at first
             $('imp-picker').hidden = false;
             $('imp-trigger').addEventListener('click', () => setOpen($('imp-list').hidden));
             $('imp-picker').addEventListener('keydown', (e) => {
@@ -1038,13 +977,11 @@
                 const i = rows.indexOf(document.activeElement);
                 rows[(i + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length]?.focus();
             });
-            // A press anywhere else closes it, like any dropdown.
             document.addEventListener('pointerdown', (e) => {
                 if (!$('imp-list').hidden && !$('imp-picker').contains(e.target))
                     setOpen(false);
             });
         })();
-        // How the saved-password key is protected — stated, not assumed.
         (async () => {
             const el = document.getElementById('key-protection');
             if (!el)
@@ -1057,18 +994,17 @@
                 }
                 else if (mode === 'file') {
                     el.textContent = 'Your operating system\u2019s secure store is unavailable, so the encryption key is protected by file permissions only. Anyone with access to your user account could read saved passwords.';
-                    el.classList.add('notice', 'is-warn'); // a warning notice, not red text
+                    el.classList.add('notice', 'is-warn');
                 }
                 else {
                     el.textContent = 'The encryption key could not be read.';
-                    el.classList.add('notice', 'is-warn'); // a warning notice, not red text
+                    el.classList.add('notice', 'is-warn');
                 }
             }
             catch {
                 el.textContent = '';
             }
         })();
-        // History retention
         const historyDays = document.getElementById('history-days');
         if (historyDays) {
             historyDays.value = String(settings.historyDays ?? 90);
@@ -1077,7 +1013,6 @@
                 showToast('History retention updated');
             });
         }
-        // Session restore fidelity
         const restoreHistoryToggle = document.getElementById('restore-tab-history');
         if (restoreHistoryToggle) {
             restoreHistoryToggle.checked = settings.restoreTabHistory !== false;
@@ -1088,7 +1023,6 @@
             restoreWindowsToggle.checked = settings.restoreAllWindows !== false;
             restoreWindowsToggle.addEventListener('change', () => save('restoreAllWindows', restoreWindowsToggle.checked));
         }
-        // Per-site zoom
         const zoomList = document.getElementById('zoom-list');
         async function renderZoom() {
             if (!zoomList)
@@ -1134,7 +1068,6 @@
         });
         document.getElementById('open-log')?.addEventListener('click', () => window.userData.openLog());
         renderZoom();
-        // ── About: version + updates ──────────────────────────────────────────
         if (settings._version) {
             document.getElementById('about-version').textContent = 'Version ' + settings._version;
         }
@@ -1144,7 +1077,6 @@
                 return;
             try {
                 const v = await window.userData.versions();
-                // Front-and-centre: which build this actually is.
                 const versionEl = document.getElementById('about-version');
                 if (versionEl && (v.commit || v.mode)) {
                     const bits = ['Version ' + (v.app || settings._version || '')];
@@ -1152,8 +1084,7 @@
                     if (v.mode) bits.push(v.mode);
                     versionEl.textContent = bits.join(' · ');
                 }
-                // Meaning, not data (ui-polish rule 4): readable labels and
-                // values, and nothing said twice (a dev build has no build date).
+                // a dev build has no build date
                 const OS_NAMES = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' };
                 const LABELS = {
                     app: ['Version'], commit: ['Commit'],
@@ -1180,10 +1111,6 @@
             }
             catch (e) { window.northstarLog?.debug('settings', 'renderZoom: ' + e); }
         })();
-        // ── Profiles (who a space is signed in as) ──────────────────────────
-        // One list of profiles (Default first, built in) and one of spaces with
-        // the profile each uses. Rename is inline; delete asks in the row, since
-        // it signs you out of every site in that profile.
         const profList = document.getElementById('prof-list');
         const profSpaces = document.getElementById('prof-spaces');
         const profAdd = document.getElementById('prof-add');
@@ -1277,13 +1204,12 @@
         }
         async function renderProfiles(force) {
             if (!profList || !window.northstarLogins) return;
-            // A broadcast mid-rename or mid-confirm would pull the row out from
-            // under you; only your own actions (force) redraw then.
+            // don't redraw while someone is renaming or confirming, unless they caused it (force)
             if (!force && profList.querySelector('.prof-rename, .prof-row.confirming')) return;
             try { profData = (await window.northstarLogins.list()) || []; }
             catch (e) { window.northstarLog?.warn('settings', 'profiles: ' + e); return; }
             profList.replaceChildren(...profData.map(profileRow));
-            // In the order the spaces sit in the sidebar, not grouped by profile.
+            // same order as in the sidebar
             const spaces = profData.flatMap(p => p.spaces.map(s => ({ s, current: p.id })))
                 .sort((a, b) => (a.s.order ?? 0) - (b.s.order ?? 0));
             profSpaces.replaceChildren(...spaces.map(({ s, current }) => spaceRow(s, current)));
@@ -1302,8 +1228,6 @@
         window.northstarLogins?.onChanged(() => renderProfiles());
         renderProfiles();
 
-        // ── About: updates (features/updates.js) ───────────────────────────
-        // One renderer for every state, fed live by 'update-state'.
         const updateState = document.getElementById('update-state');
         const updateDetail = document.getElementById('update-detail');
         const checkBtn = document.getElementById('check-update');
@@ -1355,7 +1279,6 @@
         window.userData.onUpdateState?.(renderUpdate);
         window.userData.updateState?.().then(renderUpdate).catch((e) => window.northstarLog?.debug('settings', 'update state: ' + e));
 
-        // ── Shortcuts (features/commands.js shortcutSheet / customShortcuts) ──
         initShortcuts();
         function initShortcuts() {
             const list = document.getElementById('sc-list');
@@ -1391,7 +1314,7 @@
                 delete o[id];
                 return store(o);
             }
-            /** Keyboard event → accelerator ('CmdOrCtrl+Shift+K'), or null for a bare modifier. */
+            // 'CmdOrCtrl+Shift+K', or null if only modifiers are held
             function acceleratorFrom(e) {
                 const k = e.key;
                 if (['Control', 'Shift', 'Alt', 'Meta', 'OS'].includes(k))
@@ -1444,7 +1367,7 @@
                 }
                 const a = acceleratorFrom(e);
                 if (!a)
-                    return; // still holding modifiers
+                    return; // only modifiers so far
                 const plain = !(e.ctrlKey || e.metaKey || e.altKey) && !/^F\d{1,2}$/.test(e.key);
                 if (plain) {
                     recording.button.textContent = 'Add Ctrl or Alt';

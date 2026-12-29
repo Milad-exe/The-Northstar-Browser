@@ -1,6 +1,4 @@
 'use strict';
-// Tab hover card: fills in the tab's title, site and state, then tells main how
-// big the card came out so the view can be sized to it exactly.
 (() => {
     const translate = (key, fallback) => {
         try { const v = window.Northstar?.i18n?.t(key); return (v && v !== key) ? v : fallback; }
@@ -9,7 +7,7 @@
     try {
         window.Northstar.i18n.init(window.northstarI18n?.getSync() || {});
     }
-    catch (e) { /* English fallbacks below */ }
+    catch (e) { /* the English text is used instead */ }
 
     const card = document.getElementById('card');
     const title = document.getElementById('title');
@@ -17,8 +15,6 @@
     const state = document.getElementById('state');
     const preview = document.getElementById('preview');
 
-    // What a tab's state means, in words. The chrome sends the state; the
-    // sentence is decided here so it can be translated in one place.
     const STATE = {
         slept: () => [translate('hovercard.slept', 'Sleeping to save memory. It reloads when you open it.'), false],
         crashed: () => [translate('hovercard.crashed', 'This tab stopped working. Reload to try again.'), true],
@@ -37,11 +33,9 @@
         state.hidden = !s;
         state.textContent = s ? s[0] : '';
         state.classList.toggle('warn', !!(s && s[1]));
-        // Measure (reading the rect forces layout) and report — main sizes the
-        // view to it. Not in requestAnimationFrame: the view is hidden until it
-        // has a size, and a hidden view's frames can be paused, so the size
-        // never arrived and the card silently never showed. A preview is
-        // decoded first so its height is in the measurement.
+        // not in a requestAnimationFrame, those can be paused while the view is hidden and it stays
+        // hidden until it gets a size
+        // decode the preview first so its height counts
         const report = () => {
             const r = card.getBoundingClientRect();
             window.hoverCard.reportSize({ seq: d.seq, width: r.width, height: r.height });
@@ -59,7 +53,6 @@
         }
     });
 
-    // Enter/exit motion (P1-6): fade with the rest of the overlays.
     const surfaceAnim = window.Northstar && window.Northstar.surfaceAnim;
     if (card && surfaceAnim && window.overlayAnim) {
         window.overlayAnim.onEnter(() => surfaceAnim.enterCard(card));

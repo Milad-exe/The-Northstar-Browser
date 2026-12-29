@@ -1,10 +1,7 @@
 "use strict";
-// IIFE: compiled as a classic <script>; the wrapper keeps this page's
-// top-level names out of the shared global scope.
 (() => {
     (function () {
         const listEl = document.getElementById('list');
-        // Row glyphs live in renderer/lib/row-icons.js, shared with the new-tab page.
         const ICONS = window.Northstar.rowIcons;
         const SVG_SEARCH = ICONS.search;
         const SVG_GLOBE = ICONS.globe;
@@ -12,11 +9,7 @@
         const SVG_HIST = ICONS.hist;
         const SVG_TAB = ICONS.tab;
         const isSearchType = (t) => t === 'action' || t === 'duckduckgo' || t === 'past-search';
-        /**
-         * Bold what matters (renderer/lib/display-url.js emphasis): on a search
-         * row, what the suggestion adds to your text; on a page row, the
-         * characters you typed. Shared with the new-tab page's suggestions.
-         */
+        // search rows bold what the suggestion adds, page rows bold what you typed
         function highlight(text, query, cls, mode) {
             const frag = document.createDocumentFragment();
             for (const seg of window.Northstar.emphasis(text, query, mode || 'match')) {
@@ -27,9 +20,7 @@
             }
             return frag;
         }
-        // Favicons come from the local cache (sites you've visited) only — never a
-        // network fetch from the suggestions overlay. hostOf() derives the lookup
-        // key for a suggestion.
+        // used to look up the icon
         function hostOf(item) {
             try {
                 if (item.url)
@@ -52,12 +43,11 @@
                 el.setAttribute('role', 'option');
                 el.setAttribute('aria-selected', String(idx === activeIndex));
                 const search = isSearchType(item.type);
-                // ── Icon ──────────────────────────────────────────────────────────────
                 const icon = document.createElement('img');
                 icon.className = 'fav';
                 icon.alt = '';
                 let fallback = SVG_GLOBE;
-                // A clock on what you did before, be it a page or a search.
+                // a clock for anything from your own history
                 if (item.type === 'history' || item.type === 'past-search')
                     fallback = SVG_HIST;
                 else if (search)
@@ -66,8 +56,7 @@
                     fallback = SVG_BKMK;
                 else if (item.type === 'switch-tab')
                     fallback = SVG_TAB;
-                // Placeholder first, then fill from the local favicon cache (visited
-                // sites) — no network fetch here, so typing can't ping every domain.
+                // cache only, otherwise typing would ping every suggested domain
                 icon.src = fallback;
                 if (!search) {
                     if (item.favicon && /^data:/.test(item.favicon)) {
@@ -83,7 +72,6 @@
                     }
                 }
                 el.appendChild(icon);
-                // ── Label: primary (highlighted) + dim secondary ──────────────────────
                 const main = document.createElement('span');
                 main.className = 'main-label';
                 const primary = document.createElement('span');
@@ -102,8 +90,7 @@
                     main.appendChild(sec);
                 };
                 if (search) {
-                    // A leading "?" (Ctrl+E's search mode) is the mode marker, not
-                    // part of what gets searched: the row shows the words alone.
+                    // a leading "?" only means "search", so don't show it
                     const forced = item.type === 'action' && /^\?\s*/.test(item.query || '');
                     const shownQuery = forced ? item.query.replace(/^\?\s*/, '') : (item.query || '');
                     primary.appendChild(highlight(shownQuery, forced ? shownQuery : query, '', 'completion'));
@@ -117,7 +104,6 @@
                     addSecondary('Visit');
                 }
                 else {
-                    // history / bookmark / switch-tab — "Title — url"
                     const title = item.title && item.title !== item.url ? item.title : item.url;
                     primary.appendChild(highlight(title || '', query));
                     main.appendChild(primary);
@@ -128,9 +114,7 @@
                     el.title = item.url || '';
                 }
                 el.appendChild(main);
-                // Hover moves the ONE selection to this row (accent), so mouse and
-                // keyboard never show two highlights, and Enter after hovering goes
-                // where the pointer is — matching Chrome/Firefox.
+                // hovering moves the selection, so there's only ever one highlighted row
                 el.addEventListener('mouseenter', () => {
                     for (const c of listEl.children)
                         c.classList.toggle('active', c === el);

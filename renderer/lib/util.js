@@ -1,15 +1,4 @@
-/**
- * Browser chrome — pure helpers.
- *
- * Split out of renderer/renderer.js: these are the parts with no DOM and no
- * shared state, which is exactly what makes them testable (tests/unit.js
- * requires this file directly — hence the UMD-ish wrapper).
- *
- * The omnibox ranking rules live here rather than in the address-bar code
- * because they encode judgements — "is this typed text a URL or a search",
- * "is this history hit worth showing" — that are much easier to argue about
- * against a list of examples than by driving the UI.
- */
+// no DOM or shared state in here, so the tests can use it
 (function (root, factory) {
     'use strict';
     const api = factory();
@@ -20,7 +9,6 @@
 })(typeof window !== 'undefined' ? window : globalThis, function () {
     'use strict';
 
-    /** Trailing-edge debounce with a .cancel(). */
     function debounce(fn, delay = 150) {
         let timer = null;
         const wrapped = (...args) => {
@@ -31,17 +19,10 @@
         return wrapped;
     }
 
-    /**
-     * Leading-edge throttle with a coalescing trailing call and a .cancel().
-     * The first call runs immediately; further calls inside `interval` ms don't
-     * run then — the latest one runs once the window elapses. Used for the
-     * omnibox remote-suggest pass (P0-2): type fast and the network is hit on
-     * the first keystroke, then at most once per `interval`, never per key —
-     * while the local pass stays un-throttled and renders every keystroke.
-     */
+    // runs right away, then at most once per interval with the latest arguments
     function throttle(fn, interval = 100) {
-        let last = 0;      // timestamp of the last real invocation
-        let timer = null;  // pending trailing call
+        let last = 0;
+        let timer = null;
         let lastArgs = null;
         const run = (args) => { last = Date.now(); fn(...args); };
         const wrapped = (...args) => {
@@ -65,24 +46,22 @@
         return wrapped;
     }
 
-    /** Does the typed text look like a URL/domain rather than a search? */
     function looksLikeUrl(q) {
         if (/^https?:\/\//i.test(q))
             return true;
-        // Other schemes the bar opens as addresses (toNavigableUrl).
+        // other schemes toNavigableUrl opens
         if (/^(file|about|data|blob|northstar):/i.test(q))
             return true;
         if (/\s/.test(q))
             return false;
-        // An IPv4 address or host:port is a local server, not a search
-        // ("127.0.0.1:8765/app" offered "Search" yet Enter navigated).
+        // an IP or host:port is a local server, not a search
         if (/^(\d{1,3}(\.\d{1,3}){3}|[a-z0-9-]+(\.[a-z0-9-]+)*:\d{2,5})([:/?#].*)?$/i.test(q))
             return true;
-        // bare domain / host[:port][/path] — needs a dot with a TLD-ish tail
+        // example.com, with an optional port and path
         return /^[^\s/]+\.[a-z]{2,}([:/].*)?$/i.test(q) || /^localhost([:/].*)?$/i.test(q);
     }
 
-    /** Dedup key: host (without www) + path, lowercased, no trailing slash. */
+    // for comparing: host w/o www + path, lowercase, no trailing slash
     function normalizeUrl(u) {
         try {
             const n = new URL(u);
@@ -93,13 +72,7 @@
         }
     }
 
-    /**
-     * we surface clean, high-frecency pages — not OAuth/sign-in redirects
-     * or giant tracking URLs. We lack visit counts, so approximate: a weak match
-     * (title/substring only, score ≥ 2) that lands on a login redirect or a long
-     * param-heavy URL is almost never what the user wants. Strong host matches
-     * (score < 2, e.g. youtube.com/watch?v=…) are always kept.
-     */
+    // hides sign-in redirects and long tracking urls, but only for weak matches (score >= 2)
     function isLowValueMatch(url, score) {
         if (score < 2)
             return false;
@@ -113,18 +86,9 @@
         return false;
     }
 
-    /**
-     * Parse `url` into [dimmed prefix, host, dimmed rest] for the resting
-     * address-bar display; null if it isn't a plain displayable http(s) URL.
-     *
-     * Splits the RAW string, not the parsed origin — IDN hosts, uppercase
-     * schemes and credential forms would otherwise fall back to domain-only and
-     * make the rest of the URL vanish from the bar.
-     */
-    /**
-     * The colour an icon reads as: the strongest hue in its pixels (RGBA), or
-     * null for one that is black, white or grey.
-     */
+    // returns [dimmed, host, dimmed], or null if it isn't a plain http(s) url
+    // splits the raw string, new URL() would rewrite IDN hosts and credentials
+    // the strongest hue in the icon's pixels (RGBA), null if it's only black, white or grey
     function brandColor(px) {
         const hues = Array.from({ length: 12 }, () => [0, 0, 0, 0]);
         let opaque = 0, coloured = 0;
@@ -143,7 +107,7 @@
         const top = hues.reduce((a, b) => (b[3] > a[3] ? b : a));
         return `rgb(${top.slice(0, 3).map((v) => Math.round(v / top[3])).join(', ')})`;
     }
-    /** Black or white, whichever contrasts more with a '#rrggbb' ground (WCAG). */
+    // whichever has the higher contrast (WCAG)
     function inkOn(hex) {
         const [r, g, b] = [1, 3, 5].map((i) => {
             const c = parseInt(hex.slice(i, i + 2), 16) / 255;
@@ -166,11 +130,7 @@
         return m ? [m[1], m[2], m[3]] : null;
     }
 
-    /**
-     * The engine a leading keyword selects (`w electron` → the Wikipedia
-     * engine), or null. A bare keyword with no query is just a search for that
-     * word, so it does not match.
-     */
+    // "w electron" -> Wikipedia, null for a keyword w/o a query
     function keywordEngine(text, engines) {
         const raw = String(text || '');
         const i = raw.indexOf(' ');
@@ -180,7 +140,6 @@
         return (engines || []).find(e => e.keyword && e.keyword === head) || null;
     }
 
-    /** Search URL for typed text, honouring a leading engine keyword. */
     function searchUrl(text, engines, defaultId) {
         const list = (engines && engines.length) ? engines : [];
         const raw = String(text || '').trim();
@@ -192,24 +151,17 @@
         return String(engine.url).replace(/%s/g, encodeURIComponent(query));
     }
 
-    /** Search the default engine for exactly `query`: its first word is a word,
-     *  not another engine's keyword. For searches already made once. */
+    // ignores keywords, for repeating a past search
     function exactSearchUrl(query, engines, defaultId) {
         return searchUrl(query, (engines || []).map(e => ({ ...e, keyword: '' })), defaultId);
     }
 
-    /**
-     * Turn typed omnibox / new-tab-page input into a loadable URL: pass real
-     * URLs through, http-ify a bare domain, keep internal/file schemes, and send
-     * anything else to the search engine. Kept here so the new-tab page
-     * (renderer/NewTab) and the omnibox resolve identically.
-     */
+    // shared by the address bar and the new-tab page
     function toNavigableUrl(text, engines, defaultId) {
         const t = String(text || '').trim();
         if (!t)
             return '';
-        // A leading "?" means "search for this", whatever it looks like
-        // (Ctrl+E puts the bar in this mode). A bare "?" is nothing to search.
+        // a leading "?" always means search
         if (t.startsWith('?')) {
             const q = t.slice(1).trim();
             return q ? searchUrl(q, engines, defaultId) : '';
@@ -217,15 +169,13 @@
         if (/^https?:\/\//i.test(t))
             return t;
         if (/^northstar:\/\//i.test(t))
-            return t; // internal-page scheme
+            return t;
         if (/^(file|about|data|blob):/i.test(t))
-            return t; // dropped file:// etc.
-        // localhost[:port] and a bare IPv4 address are local servers, which
-        // rarely speak TLS: plain http, as other browsers do ("localhost:3000"
-        // was searched for).
+            return t;
+        // local servers rarely have TLS, so use http
         if (/^(localhost|\d{1,3}(\.\d{1,3}){3})([:/].*)?$/i.test(t))
             return 'http://' + t;
-        // host:port (an intranet or dev box) is a server too, dot or not.
+        // host:port, with or w/o a dot
         if (/^[a-z0-9-]+(\.[a-z0-9-]+)*:\d{2,5}([/?#].*)?$/i.test(t))
             return 'http://' + t;
         if (t.includes('.') && !/\s/.test(t))
@@ -233,21 +183,13 @@
         return searchUrl(t, engines, defaultId);
     }
 
-    /**
-     * How wide the sidebar is allowed to be, for a window of `winW`.
-     *
-     * The limits scale with the window (measured off the reference: ~10.5% at
-     * its narrowest, ~29.6% at its widest) with absolute floors so it stays
-     * usable on a small screen.
-     */
+    // scales with the window, but has a fixed minimum
     function sidebarLimits(winW) {
         const w = Number(winW) || 0;
         if (!w)
             return { min: 180, max: 460 };
         const min = Math.max(178, Math.round(w * 0.105));
-        // A narrow window (snapped to half a laptop screen) gives the page the
-        // room: the sidebar tops out at a quarter of it, not a fixed 320.
-        // From 800 to 1100 it widens smoothly to the full band (no jump).
+        // at most a quarter of a narrow window, going up to the full range between 800 and 1100 px
         if (w < 1100) {
             const cap = w <= 800 ? w * 0.25 : 200 + (w - 800) * (126 / 300);
             return { min, max: Math.max(min, Math.round(cap)) };
@@ -255,39 +197,22 @@
         return { min, max: Math.max(320, Math.round(w * 0.296)) };
     }
 
-    /**
-     * The width the sidebar should actually take for a pointer at `px`.
-     *
-     * ONE rule, used by the drag in the chrome AND by the main process when the
-     * pointer crosses over the page view mid-drag. They used to disagree — the
-     * chrome collapsed to a 56px rail below 132 while main refused to go under
-     * its minimum — so dragging narrow kept shrinking the sidebar visually past
-     * the point where the page stopped moving.
-     */
+    // main uses this too when the pointer is over the page, so both stop at the same width
     function clampSidebarWidth(px, winW) {
         const { min, max } = sidebarLimits(winW);
         const w = Math.round(Number(px) || min);
         return Math.max(min, Math.min(max, w));
     }
 
-    /**
-     * The stable identity of a suggestion row — its URL, or for a query row (a
-     * search action or an engine suggestion) its type + query. Used to keep the
-     * highlighted row fixed across a re-render by identity rather than by
-     * position, which jumps when async rows merge into the list.
-     */
+    // the url, or type + query for a search row
+    // lets the selection stay on the same row when more rows arrive
     function suggestionKey(item) {
         if (!item)
             return '';
         return item.url || `${item.type || ''}:${item.query || ''}`;
     }
 
-    /**
-     * After the suggestion list is rebuilt, where did the active row go? Returns
-     * the index in `nextList` of the row that was active in `prevList` (matched
-     * by suggestionKey). Falls back to 0 — the base row is always first — when
-     * the active row is gone or nothing was active, and -1 for an empty list.
-     */
+    // 0 if the row is gone, -1 for an empty list
     function reindexActive(prevList, prevIndex, nextList) {
         if (!Array.isArray(nextList) || !nextList.length)
             return -1;
@@ -299,14 +224,8 @@
         return i >= 0 ? i : 0;
     }
 
-    /**
-     * The origin to pre-connect for a highlighted suggestion row, or null when
-     * there is nothing safe to warm. A `url` row → its http(s) origin; a
-     * `navigate` row → the origin its typed query resolves to (https); an
-     * search row (`action`, `past-search`) → the engine's origin, passed in. A tab switch, a
-     * container-scoped row, or a non-web scheme warms nothing — only the ORIGIN
-     * ever leaves the machine, never a path or query.
-     */
+    // returns null if there's nothing safe to connect to
+    // only the origin, never a path or query
     function preconnectOrigin(item, engineOrigin) {
         if (!item || item.type === 'switch-tab' || item.profile)
             return null;
@@ -327,13 +246,8 @@
         return null;
     }
 
-    /**
-     * Rows under the new-tab page's field: open tabs (switch to them — this is
-     * where tab search lives), then bookmarks, then history, each matched on
-     * title or url and deduped by url so a page shows once, in its best kind.
-     * Local only; the NTP never waits on the network.
-     * sources = { tabs:[{index,url,title}], bookmarks:[{url,title}], history:[{url,title}] }
-     */
+    // open tabs, then bookmarks, then history, one row per url
+    // sources = { tabs: [{ index, url, title }], bookmarks: [{ url, title }], history: [{ url, title }] }
     function ntpSuggestions(query, sources, limit = 6) {
         const q = String(query || '').trim().toLowerCase();
         if (!q)
@@ -356,11 +270,7 @@
         return out;
     }
 
-    /**
-     * Rows for the NTP's tab-search mode (Ctrl+Shift+A): every open tab before
-     * anything is typed, then those whose title or url contains the query. Not
-     * deduped by url — two tabs on one page are two places to jump to.
-     */
+    // not deduped, two tabs on the same page are two places to go
     function tabSearchRows(query, tabs, limit = 12) {
         const q = String(query || '').trim().toLowerCase();
         const out = [];
@@ -377,13 +287,8 @@
     }
 
 
-    /**
-     * The command bar's rows in tab search: commands whose label or keywords
-     * hold every typed word (each word may match anywhere, so "split" and
-     * "view spl" both find Split view). Nothing until you type — a blank field
-     * lists tabs only. Label matches that start a word rank first.
-     * actions = [{ id, label, keywords, accelerator }]
-     */
+    // every typed word has to match somewhere in the label or keywords, in any order
+    // returns nothing for an empty query
     function commandRows(query, actions, limit = 5) {
         const words = String(query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
         if (!words.length)
@@ -406,12 +311,8 @@
     }
 
 
-    /**
-     * Tab search's shelf rows (features/tab-shelf.js): archived tabs whose
-     * title or url holds every typed word, and saved sessions whose name or
-     * any tab does — "session" alone lists them all. Nothing until you type.
-     * shelf = { archive:[{id,url,title,at}], sessions:[{id,name,at,tabs}] }
-     */
+    // "session" lists all of them, nothing for an empty query
+    // shelf = { archive: [{ id, url, title, at }], sessions: [{ id, name, at, tabs }] }
     function shelfRows(query, shelf, limit = 6) {
         const words = String(query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
         if (!words.length || !shelf)
@@ -435,8 +336,6 @@
         return out.slice(0, limit);
     }
 
-    /** "5 minutes ago" / "3 days ago" in `locale` — rough, for a row's
-     *  secondary text. */
     function timeAgo(at, now = Date.now(), locale = 'en') {
         const s = Math.max(0, Math.round((now - (at || now)) / 1000));
         let rtf;
@@ -448,13 +347,8 @@
         return rtf.format(-Math.floor(s / 86400), 'day');
     }
 
-    /**
-     * The new-tab page's shortcut tiles: the user's own tiles first (always
-     * shown — you added them), then the space's Essentials, then most-visited
-     * to fill up to `max`. `hidden` urls (tiles you removed with ×) are left out
-     * of the last two. Deduped by url; each tile says where it came from.
-     * cfg = { tiles:[{url,title}], hidden:[url] }; sources = { essentials, frequent }
-     */
+    // your own tiles, then Essentials, then most visited
+    // `hidden` only applies to the last two
     function ntpTiles(config, sources, max = 10) {
         const hidden = new Set((config && config.hidden) || []);
         const seen = new Set();
@@ -473,11 +367,7 @@
         return out;
     }
 
-    /**
-     * Normalise what was typed into the "Add shortcut" form into a tile url:
-     * an http(s) address (a bare domain gets https), or '' when it is a search,
-     * not an address, or any other scheme.
-     */
+    // '' if it's a search or not http(s)
     function tileUrl(text) {
         const t = String(text || '').trim();
         if (!t)
@@ -495,11 +385,8 @@
         catch { return ''; }
     }
 
-    /**
-     * The error page's copy for a Chromium net error code (did-fail-load):
-     * a plain-language title, then what to do. `key` names the i18n strings
-     * (error.<key>.title / .detail); title/detail are the English fallbacks.
-     */
+    // did-fail-load error code -> text, `key` is used for the translations
+    // (error.<key>.title and .detail)
     const ERROR_COPY = {
         notFound: ['This site can’t be found', 'Check the address for typos, or try again in a moment.'],
         offline: ['You’re offline', 'Check your Wi-Fi or network cable, then try again.'],
@@ -521,12 +408,8 @@
         return { key, title, detail };
     }
 
-    /**
-     * Apply a reorder of SOME tabs to the full order: the slots `partial`'s
-     * members occupy in `full` are refilled in `partial`'s order, and every
-     * other tab (another space's, an Essential's) stays exactly where it was.
-     * Indices not in `full`, and repeats, are ignored.
-     */
+    // reorders just these tabs, everything else keeps its place
+    // unknown indexes and duplicates are ignored
     function mergeOrder(full, partial) {
         const inFull = new Set(full);
         const seen = new Set();
@@ -541,15 +424,7 @@
         return full.map(i => (seen.has(i) ? wanted[k++] : i));
     }
 
-    /**
-     * The new-tab page's most-visited tiles from newest-first history (one entry
-     * per visit): one tile per site (host, without www.), showing its most
-     * visited page, sites ranked by all their visits, ties broken by recency;
-     * search-result pages skipped (they are queries, not places), `exclude`
-     * urls left out. (One tile per page showed a site twice — "science.org"
-     * and its /content page — under the same name.)
-     */
-    /** A site's front page: no path beyond "/" and no query. */
+    // no path and no query
     function isRootPage(url) {
         try {
             const u = new URL(url);
@@ -559,12 +434,9 @@
             return false;
         }
     }
-    /**
-     * A site's name from its host, for a tile with no page title to borrow:
-     * "en.wikipedia.org" → "Wikipedia", "bbc.co.uk" → "Bbc".
-     */
+    // "en.wikipedia.org" -> "Wikipedia", "bbc.co.uk" -> "Bbc"
     function siteName(host) {
-        // An address is its own name: 127.0.0.1 is not a site called "0".
+        // an IP has no name
         if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host || '') || String(host || '').includes(':'))
             return host;
         const labels = String(host || '').toLowerCase().replace(/^www\./, '').split('.').filter(Boolean);
@@ -583,8 +455,7 @@
                 return;
             if (exclude && exclude.has(e.url))
                 return;
-            // Sign-in screens and redirect hops are places you pass through,
-            // not places you go: never a tile.
+            // sign-in pages and redirects aren't worth a tile
             if (isLowValueMatch(e.url, 2))
                 return;
             let host;
@@ -595,10 +466,7 @@
                 host = u.hostname.toLowerCase().replace(/^www\./, '');
             }
             catch { return; }
-            // History keeps one entry per page with its visit counts; visits
-            // made by typing the address weigh more, and old ones fade (an
-            // entry without counts is one visit). Counting entries instead
-            // ranked a site by how many different pages it had.
+            // typed visits count more and old ones less, no count = one visit
             const visits = Math.max(1, Number(e.visitCount) || 0);
             const typed = Math.max(0, Number(e.typedCount) || 0);
             const age = e.timestamp ? (Date.now() - Date.parse(e.timestamp)) / 86400000 : 0;
@@ -616,7 +484,7 @@
             const site = sites.get(p.host);
             const isRoot = isRootPage(p.url);
             if (site) {
-                site.count += p.count; // the site's visits rank it
+                site.count += p.count;
                 site.first = Math.min(site.first, p.first);
                 if (isRoot && !site.root)
                     site.root = p;
@@ -624,10 +492,8 @@
             else
                 sites.set(p.host, { ...p, best: p, root: isRoot ? p : null });
         }
-        // A tile is a SITE: it opens the site's front page under the site's
-        // name, unless your visits there are mostly to one page (a mail inbox,
-        // a dashboard), which then is the tile. It used to be whichever page
-        // ranked first — "Cherry - Wikipedia" standing for all of Wikipedia.
+        // one tile per site, opens the front page
+        // unless you mostly go to one page there, e.g. an inbox
         return [...sites.values()]
             .sort(byCount)
             .slice(0, n)
@@ -643,9 +509,7 @@
             });
     }
 
-    /** The host of an http(s) URL if it is a local dev server (localhost,
-     *  127.x, [::1], *.localhost, *.test, *.local), else ''. Shared by the
-     *  chrome's Dev chip and features/dev-mode.js. */
+    // '' if it isn't local. localhost, 127.x, [::1], *.localhost, *.test and *.local count
     function devHost(url) {
         let u;
         try { u = new URL(String(url || '')); }

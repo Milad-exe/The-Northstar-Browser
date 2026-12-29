@@ -1,6 +1,4 @@
 "use strict";
-// IIFE: compiled as a classic <script>; the wrapper keeps this page's
-// top-level names out of the shared global scope.
 (() => {
     const api = window.miniPlayerApi;
     const formatTime = (s) => {
@@ -8,7 +6,6 @@
         const m = Math.floor(s / 60), sec = s % 60;
         return `${m}:${String(sec).padStart(2, '0')}`;
     };
-    // Clone shared icon templates into every slot of a kind.
     const setIcon = (cls, tplId) => {
         const tpl = document.getElementById(tplId);
         document.querySelectorAll('.' + cls).forEach(el => {
@@ -34,7 +31,7 @@
         }
         else
             art.style.display = 'none';
-        // The site's own next / previous track, where it offers them.
+        // only if the site supports it
         document.getElementById('x-prev').style.display = s.canPrev ? '' : 'none';
         document.getElementById('x-next').style.display = s.canNext ? '' : 'none';
         document.getElementById('x-track').classList.toggle('noseek', s.canSeek === false);
@@ -44,10 +41,9 @@
         if (document.activeElement !== vol)
             vol.value = Math.round((s.vol ?? 1) * 100);
     });
-    // ── Actions ────────────────────────────────────────────────────────────────
     const on = (id, fn) => document.getElementById(id).addEventListener('click', fn);
     on('x-toggle', () => {
-        // Answer the press at once; the next state read confirms it.
+        // don't wait for the next state update
         last.paused = !last.paused;
         setIcon('ic-toggle', last.paused ? 'tpl-play' : 'tpl-pause');
         api.action('toggle');
@@ -57,13 +53,12 @@
     on('x-mute', () => api.action('mute'));
     on('x-goto', () => api.action('goto'));
     on('x-close', () => api.action('close'));
-    // Seek: click position on the track = fraction of duration.
     document.getElementById('x-track').addEventListener('click', (e) => {
         const r = e.currentTarget.getBoundingClientRect();
         if (r.width > 0 && !e.currentTarget.classList.contains('noseek'))
             api.action('seek', (e.clientX - r.left) / r.width);
     });
-    // Volume: throttle drags to ~6 updates/sec.
+    // max ~6 updates per second
     let volTimer = null;
     document.getElementById('x-vol').addEventListener('input', (e) => {
         const v = Number(e.target.value) / 100;

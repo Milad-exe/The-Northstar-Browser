@@ -1,23 +1,7 @@
-/**
- * The chrome's hover label (ui-polish U1-7) — replaces OS tooltips.
- *
- * Native `title` tooltips are OS windows: wrong font, wrong colours, no delay
- * control. This draws one label in the chrome document instead. The catch is
- * that the page is a native WebContentsView stacked OVER the chrome, so a label
- * that overlaps the page card would be hidden behind it. placeHoverLabel tries
- * below → above → left → right and takes the first spot that fits the window
- * and stays off the page card (null when none does). When the page is what
- * keeps it from sitting under its control, `over` draws it in an overlay view
- * instead: pushed sideways it covered the buttons next to it.
- *
- * Every `title` the chrome sets — in markup or later from script — is moved to
- * `data-tip` by a MutationObserver (and becomes the aria-label of an icon-only
- * control), so an OS tooltip cannot come back. Timing: --tooltip-delay before
- * showing; within a 300ms grace after one hides, the next shows at once
- * (moving along the toolbar or tab strip keeps it up, as in Chrome).
- *
- * UMD like util.js: pure placement is required by tests/unit.js.
- */
+// our own tooltips, native ones can't be styled
+// the page is drawn above the chrome and would cover them, so look for a spot next to it, or draw
+// the label in its own view if there's none
+// a MutationObserver turns every `title` into data-tip, so native ones never show up
 (function (root, factory) {
     'use strict';
     const api = factory();
@@ -27,18 +11,12 @@
     root.Northstar.hoverLabel = api;
 })(typeof window !== 'undefined' ? window : globalThis, function () {
     'use strict';
-    const EDGE = 4; // keep this far from the window edge
+    const EDGE = 4; // px from the window edge
 
     const intersects = (a, b) => !!b && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 
-    /**
-     * @param anchor  {left, top, right, bottom} of the hovered control
-     * @param size    {width, height} of the label
-     * @param vp      {width, height} of the viewport
-     * @param avoid   rect the label must not overlap (the page card), or null
-     * @param gap     space between control and label
-     * @returns {x, y, side} or null
-     */
+    // avoid: a rect it can't overlap (the page), or null
+    // returns { x, y, side }, or null if it doesn't fit anywhere
     function placeHoverLabel(anchor, size, viewport, avoid, gap = 6) {
         const centerX = (anchor.left + anchor.right) / 2;
         const centerY = (anchor.top + anchor.bottom) / 2;
@@ -63,10 +41,10 @@
 
     let label = null;
     let opts = null;
-    let current = null;     // the element the label is (or is about to be) for
+    let current = null;     // element the label belongs to
     let timer = null;
     let lastHidden = 0;
-    let overPage = false;   // the label is up in the overlay view
+    let overPage = false;   // the label is in its own view right now
     const GRACE_MS = 300;
 
     function delayMs() {
@@ -79,8 +57,7 @@
         catch { return 1000; }
     }
 
-    // title → data-tip (+ aria-label for an icon-only control). Opt out with
-    // data-native-title on an ancestor.
+    // also sets aria-label on icon-only buttons, data-native-title on a parent turns this off
     function replaceTitle(el) {
         if (!el || el.nodeType !== 1 || !el.hasAttribute('title') || el.closest('[data-native-title]'))
             return;
@@ -90,7 +67,8 @@
         el.dataset.tip = t;
         if (!el.getAttribute('aria-label') && !(el.textContent || '').trim())
             el.setAttribute('aria-label', t);
-        if (current === el && label && (!label.hidden || overPage)) render(el); // label text follows a live title change
+        // the title changed while the label was showing
+        if (current === el && label && (!label.hidden || overPage)) render(el);
     }
     function replaceTitlesIn(node) {
         if (!node || node.nodeType !== 1) return;
@@ -98,8 +76,7 @@
         node.querySelectorAll?.('[title]').forEach(replaceTitle);
     }
 
-    // What to show for `el`: opts.content wins (null = nothing; undefined =
-    // fall back to the element's data-tip). Returns an array of lines.
+    // opts.content wins: null = show nothing, undefined = use data-tip
     function linesFor(el) {
         if (opts && typeof opts.content === 'function') {
             const c = opts.content(el);
@@ -120,7 +97,7 @@
             d.textContent = text;
             label.appendChild(d);
         });
-        // Measure off-screen, then place.
+        // measure it off screen first
         label.style.left = '-9999px';
         label.style.top = '0px';
         label.hidden = false;
@@ -153,9 +130,7 @@
         opts.overEnd?.();
     }
 
-    // The label goes once its control is no longer hovered. The pointer can
-    // leave without a pointerout reaching this document (onto the page, which
-    // is a window of its own, or into a native drag), which left a label up.
+    // pointerout doesn't always fire, e.g. when the pointer moves onto the page, so check
     let hoverCheck = null;
     function watchHover(el) {
         clearInterval(hoverCheck);
@@ -170,11 +145,10 @@
     function show(el) {
         clearTimeout(timer);
         current = el;
-        // Already showing one (moving straight along the toolbar or tab strip),
-        // or one hid moments ago: follow at once. Otherwise wait the delay.
+        // no delay if one is showing or was a moment ago
         const showing = label && (!label.hidden || overPage);
         const wait = (showing || Date.now() - lastHidden < GRACE_MS) ? 0 : delayMs();
-        // Following along the toolbar: no delay AND no fade-in.
+        // no fade-in either
         if (label) label.classList.toggle('instant', wait === 0);
         timer = setTimeout(() => { if (current === el && el.isConnected) render(el); }, wait);
     }
@@ -207,8 +181,7 @@
                 else m.addedNodes.forEach(replaceTitlesIn);
             }
         }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['title'] });
-        // A label put away by a press, key or wheel stays away until the
-        // pointer goes to another control.
+        // after a click, key press or scroll it stays hidden until you hover something else
         let dismissed = null;
         const targetOf = (e) => (e.target && e.target.closest) ? e.target.closest(TARGET) : null;
         document.addEventListener('pointerover', (e) => {
@@ -217,9 +190,7 @@
             if (!el) { if (current) hide(); return; }
             if (el !== current && !dismissed) show(el);
         }, true);
-        // Back on a control after the label was put away from outside (the
-        // pointer went onto the page, which this document never hears of):
-        // no pointerover comes, as the document still thinks it is there.
+        // coming back from the page to the same button fires no pointerover
         document.addEventListener('pointermove', (e) => {
             if (current || dismissed) return;
             const el = targetOf(e);
@@ -236,7 +207,6 @@
         for (const ev of ['pointerdown', 'keydown', 'wheel'])
             document.addEventListener(ev, (e) => { dismissed = current || (ev === 'keydown' ? null : targetOf(e)); hide(); }, true);
         window.addEventListener('blur', hide);
-        // The pointer left the chrome's document altogether.
         document.documentElement.addEventListener('pointerleave', hide);
     }
 

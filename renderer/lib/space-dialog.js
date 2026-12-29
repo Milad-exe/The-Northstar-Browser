@@ -1,18 +1,4 @@
-/**
- * Browser chrome — the space dialog: one for a new space and an existing one
- * (icon, name, profile). Esc, Cancel or a click outside leaves it with no
- * change; a new space is made only on Create.
- *
- * Classic script, no bundler: it registers a factory on `window.Northstar` that
- * renderer.js calls before its init sequence (invariant 2); `init()` runs in it.
- *
- * `ctx` (from renderer.js):
- *   openCtxMenu(x, y, rows)
- *   profilePickerRows(id, onPick)   the Profile menu's rows
- *   loginProfiles()                 the profiles as last heard
- *   setLoginProfiles(list)
- *   refreshContainers()                ask main for them again
- */
+// used for new and existing spaces, nothing is saved until Create or Save
 (function (root) {
     'use strict';
     root.Northstar = root.Northstar || {};
@@ -30,8 +16,7 @@
             const profileVal = document.getElementById('prf-profile-val');
             if (!modal || !input)
                 return;
-            // The space's icon is drawn (renderer/lib/space-glyphs.js), on the
-            // field and in the grid alike; the stored value is the icon's key.
+            // the saved value is the icon's key (an emoji), not the drawing
             const glyphs = window.Northstar?.spaceGlyphs;
             const setEmojiField = (val) => {
                 emojiBtn.dataset.emoji = val || '';
@@ -39,8 +24,7 @@
                 else emojiBtn.textContent = val || '';
                 emojiBtn.classList.toggle('is-dot', !val);
             };
-            // Build the picker grid once: a "dot" (no icon) option, then every
-            // drawn Iconaut icon.
+            // only built once
             if (picker && !picker.dataset.built) {
                 picker.dataset.built = '1';
                 const none = document.createElement('button');
@@ -56,7 +40,7 @@
                     b.addEventListener('click', () => { setEmojiField(e); picker.classList.add('hidden'); });
                     picker.appendChild(b);
                 }
-                // One tab stop for the whole grid; arrows move within it.
+                // one tab stop for the whole grid, arrow keys move inside it
                 window.Northstar?.keys?.rows(picker, {
                     selector: '.emoji-opt',
                     typeahead: false,
@@ -64,8 +48,7 @@
                 });
             }
             emojiBtn?.addEventListener('click', (e) => { e.stopPropagation(); picker?.classList.toggle('hidden'); });
-            // The profile (who the space is signed in as): the shared Default
-            // unless another is picked. Applied on Save, like the rest.
+            // only applied on Save
             let profileId = 'default';
             const setProfile = (id, name) => {
                 profileId = id || 'default';
@@ -74,13 +57,13 @@
             };
             profileBtn?.addEventListener('click', async (e) => {
                 e.stopPropagation();
-                // currentTarget is cleared once dispatch ends: read the rect first.
+                // currentTarget is gone after the event, so read it now
                 const r = e.currentTarget.getBoundingClientRect();
                 try { const p = await window.containers.profiles(); if (Array.isArray(p) && p.length) setLoginProfiles(p); }
                 catch (err) { window.northstarLog?.debug('renderer', 'space profile picker: ' + err); }
                 openCtxMenu(r.right - 8, r.bottom + 4, profilePickerRows(profileId, setProfile));
             });
-            let editing = null;   // the space being edited; null while creating
+            let editing = null;   // null = creating a new one
             let startProfile = 'default';
             const isOpen = () => !modal.classList.contains('hidden');
             const close = () => {
@@ -90,7 +73,6 @@
                 picker?.classList.add('hidden');
                 modal.dataset.editId = '';
                 editing = null;
-                // Bring the page (native view) back up from behind the chrome.
                 try { window.focusMode.overlayClose(); }
                 catch (e) { window.northstarLog?.debug('renderer', 'space dialog close: ' + e); }
             };
@@ -101,7 +83,7 @@
                 close();
                 try {
                     if (id) {
-                        const patch = { name, emoji };   // empty emoji: a coloured dot
+                        const patch = { name, emoji };   // no emoji = a colored dot
                         if (String(profileId) !== String(startProfile)) patch.container = profileId;
                         await window.profiles.update(id, patch);
                         if (patch.container) refreshContainers();
@@ -117,7 +99,7 @@
                 }
                 catch (e) { window.northstarLog?.warn?.('renderer', 'space dialog save: ' + e); }
             };
-            // id: the space to edit; null opens it for a new space.
+            // id: null = new space
             openSpaceDialog = async (id) => {
                 editing = id == null ? null : String(id);
                 modal.dataset.editId = editing || '';
@@ -134,9 +116,7 @@
                 setProfile(startProfile);
                 picker?.classList.add('hidden');
                 modal.classList.remove('hidden');
-                // The page is a native view that paints OVER the chrome DOM, so
-                // collapse it while the dialog is up or it hides behind it; and
-                // take the keyboard, so Esc reaches the dialog.
+                // the page would cover the dialog, so hide it. take the focus too so Esc works
                 try { window.focusMode.overlayOpen(); }
                 catch (e) { window.northstarLog?.debug('renderer', 'space dialog: ' + e); }
                 try { window.tabsUI.focusChrome(); }
@@ -148,8 +128,7 @@
             saveBtn?.addEventListener('click', save);
             document.getElementById('prf-cancel')?.addEventListener('click', close);
             input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
-            // Esc from anywhere in the dialog: closes the icon grid first if
-            // it is open, else leaves the dialog without a change.
+            // closes the icon grid first if it's open
             document.addEventListener('keydown', (e) => {
                 if (e.key !== 'Escape' || !isOpen())
                     return;
@@ -159,7 +138,7 @@
                 else close();
             }, true);
             modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
-            // A click in the card away from the icon field or grid closes the grid.
+            // clicking elsewhere in the dialog closes the grid
             modal.querySelector('.ri-card')?.addEventListener('click', (e) => {
                 if (e.target !== emojiBtn && !e.target.closest('#prf-emoji-picker'))
                     picker?.classList.add('hidden');

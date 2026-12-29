@@ -1,13 +1,12 @@
 'use strict';
-// The page dialog card (features/page-dialogs.js): alert / confirm / prompt,
-// "Leave site?" / "Reload site?", and a site's or proxy's sign-in request.
+// used for alert/confirm/prompt, "Leave site?" and sign-in requests
 (() => {
     const translate = (key, fallback) => {
         try { const v = window.Northstar?.i18n?.t(key); return (v && v !== key) ? v : fallback; }
         catch (e) { return fallback; }
     };
     try { window.Northstar.i18n.init(window.northstarI18n?.getSync() || {}); }
-    catch (e) { console.error(e); /* English fallbacks */ }
+    catch (e) { console.error(e); /* the html has the English text */ }
 
     const $ = (id) => document.getElementById(id);
     const card = $('panel'), title = $('title'), msg = $('msg'), input = $('input'), ok = $('ok'), cancel = $('cancel');
@@ -22,7 +21,7 @@
         else window.jsDialog.answer(yes, kind === 'prompt' && yes ? input.value : null);
     };
 
-    // The view is sized to the card, so the page under it stays clickable.
+    // the view is sized to the card, so the page around it stays clickable
     const report = () => {
         try { window.jsDialog.size(Math.ceil(card.getBoundingClientRect().height)); }
         catch (e) { console.error(e); }
@@ -45,7 +44,7 @@
             title.textContent = translate('dialog.signinTitle', 'Sign in');
             msg.textContent = (d.proxy ? translate('dialog.signinProxy', 'The proxy {host} requires a username and password.')
                 : translate('dialog.signinSite', '{host} requires a username and password.')).replace('{host}', d.host || '');
-            // The realm is the server's own words: shown as text, quoted.
+            // comes from the server, so only ever show it as quoted text
             realm.textContent = d.realm ? translate('dialog.signinRealm', 'It says: “{realm}”').replace('{realm}', d.realm) : '';
             ok.textContent = translate('dialog.signin', 'Sign in');
         }

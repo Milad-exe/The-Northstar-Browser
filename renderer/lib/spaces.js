@@ -1,31 +1,13 @@
-/**
- * Browser chrome — spaces: the toolbar's space button, the sidebar's name
- * header and row of avatars, and the list each of them opens. It knows which
- * space this window shows and which there are; the rest of the chrome asks here.
- *
- * Classic script, no bundler: it registers a factory on `window.Northstar` that
- * renderer.js calls before its init sequence (invariant 2); `init()` runs in it.
- *
- * `ctx` (from renderer.js):
- *   showSpaceTabs()              show the active space's tabs, hide the rest
- *   openCtxMenu(x, y, rows)
- *   commandHint(id)              a command's shortcut, for a menu row
- *   commandRows(ids)             a command's own menu rows
- *   spaceContextMenu(x, y, id)   a space's own menu
- *   newFolderInline()
- *   dialog                       { edit(id), create() }: renderer/lib/space-dialog.js
- */
+// the space button, the space name and icons in the sidebar, and their menus
 (function (root) {
     'use strict';
     root.Northstar = root.Northstar || {};
     root.Northstar.createSpaces = function createSpaces(ctx) {
         const { showSpaceTabs, openCtxMenu, commandHint, commandRows, spaceContextMenu, newFolderInline, dialog } = ctx;
         let active = '1';
-        let spaces = []; // menus need the list without awaiting
+        let spaces = []; // cached, menus need it right away
 
-        // The foot row holds every space, so it runs out of width. Long-press
-        // expands it into a wrapping reorder grid (drag to set the order) and
-        // scrolling over the row switches spaces — both as upstream does.
+        // long press opens a grid you can reorder, scrolling over the row switches spaces
         function initSpaceRowGestures() {
             const row = document.getElementById('sb-workspaces');
             if (!row) return;
@@ -43,7 +25,6 @@
             });
             for (const ev of ['pointerup', 'pointerleave', 'pointercancel'])
                 row.addEventListener(ev, () => clearTimeout(pressTimer));
-            // Click-away leaves the reorder grid.
             document.addEventListener('pointerdown', (e) => {
                 if (row.classList.contains('reordering') && !row.contains(e.target)) {
                     row.classList.remove('reordering');
@@ -62,7 +43,6 @@
                 const next = ids[(at + (e.deltaY > 0 ? 1 : -1) + ids.length) % ids.length];
                 window.profiles.switch(next);
             }, { passive: false });
-            // Drag to reorder while the grid is open.
             let dragId = null;
             row.addEventListener('dragstart', (e) => {
                 const b = e.target.closest('.sb-ws');
@@ -87,17 +67,8 @@
             });
         }
 
-        /* The foot's space row shows AS MANY AS FIT, then how many it could
-           not. It used to be a horizontal scroller with its scrollbar hidden,
-           which meant that with nine spaces you saw four and reached the rest
-           by dragging a 162px strip sideways with no scrollbar to grab — the
-           worst way to do the thing the row exists for.
-
-           The overflow chip opens the same list the space pill in the head
-           opens, so every space is one click away instead of an unknown amount
-           of scrolling. The ACTIVE space is always in the visible set, even if
-           it would not have fitted, because the row's first job is showing
-           where you are. */
+        // shows as many as fit plus a "+N" button for the rest
+        // the active space is always shown
         function fitSpaceRow(row, openList) {
             if (!row)
                 return;
@@ -105,14 +76,12 @@
             const avatars = [...row.querySelectorAll('.sb-ws')];
             if (!avatars.length)
                 return;
-            // Measure with everything shown, or a previous run's hiding sticks.
+            // show all of them first, some may still be hidden from last time
             for (const a of avatars) a.style.display = '';
             if (chip) chip.style.display = 'none';
             const room = row.clientWidth;
             const GAP = 4;
-            // Each avatar's own width: the active one is a wide pill with its
-            // name, the rest are icons. Sizing every slot like the first (the
-            // pill) hid a space that had room and showed a "+1" in its place.
+            // measure each one, the active one is wider since it shows the name
             const widths = avatars.map(a => a.getBoundingClientRect().width);
             if (!room || !widths.some(Boolean))
                 return;
@@ -121,8 +90,6 @@
                 row.classList.remove('has-more');
                 return;
             }
-            // The active space always shows; the others fill what is left in
-            // their order, leaving a slot for the chip.
             const icon = Math.min(...widths.filter(Boolean));
             const activeIdx = Math.max(0, avatars.findIndex(a => a.classList.contains('active')));
             const isVisible = new Set([activeIdx]);
@@ -143,12 +110,7 @@
             row.classList.add('has-more');
         }
 
-        /* Re-fit when the row's width changes. Without this the row kept
-           whatever count it computed on the last render, so dragging the
-           sidebar narrower left three avatars in an 84px row — overflowing a
-           container with overflow:hidden, which clips them away and reads as
-           the foot losing its contents. The scroller this replaced had a
-           ResizeObserver; dropping it was the regression. */
+        // fit again when the sidebar is resized
         function watchSpaceRow(row, openList) {
             if (!row || row.dataset.fitBound)
                 return;
@@ -173,7 +135,7 @@
             }
             if (btn) {
                 btn.title = `Space: ${current.name}`;
-                btn.style.setProperty('--pf-color', current.color || ''); // the chip's tint
+                btn.style.setProperty('--pf-color', current.color || '');
                 const name = document.getElementById('profile-name');
                 if (name) name.textContent = current.name || '';
             }
@@ -197,36 +159,23 @@
                 header.title = current.name || 'Space';
             }
         }
-        /** Avatar row: one per workspace, active one labelled. */
         function paintRow() {
             const wsRow = document.getElementById('sb-workspaces');
             if (!wsRow)
                 return;
-            /* Keep the "+N" chip: innerHTML = '' would delete it and
-               fitSpaceRow would then have nothing to show the overflow
-               with. It is re-appended after the avatars below. */
+            // innerHTML = '' would remove the "+N" button, so keep it and add it back below
             const moreChip = wsRow.querySelector('.sb-ws-more');
             wsRow.innerHTML = '';
             for (const p of spaces) {
                 const b = document.createElement('button');
                 b.className = 'sb-ws' + (p.id === active ? ' active' : '');
                 b.dataset.space = p.id;
-                /* NOT draggable by default. It was unconditionally
-                   draggable, so any click that moved a pixel started an
-                   HTML5 drag — ghost image and all — on a control whose
-                   job is to switch spaces. Dragging is armed only while
-                   the long-press reorder grid is open (see
-                   initSpaceRowGestures), which is the only time it means
-                   anything. */
+                // only while the reorder grid is open, otherwise a sloppy click starts a drag
                 b.draggable = false;
-                b.title = p.name; // native hover label (survives foot overflow-scroll)
-                // Every space keeps its emoji; inactive ones are greyed
-                // out (CSS) rather than reduced to a dot.
+                b.title = p.name;
                 const avatar = document.createElement('span');
                 avatar.className = 'profile-badge' + (p.emoji ? ' has-emoji' : ' is-dot');
                 avatar.style.setProperty('--pf-color', p.color || '');
-                // The emoji is drawn as its line icon (space-glyphs.js),
-                // so the switcher wears the same ink as the gear beside it.
                 if (p.emoji) {
                     if (window.Northstar?.spaceGlyphs) window.Northstar.spaceGlyphs.render(avatar, p.emoji);
                     else avatar.textContent = p.emoji;
@@ -248,7 +197,7 @@
             }
             if (moreChip)
                 wsRow.appendChild(moreChip);
-            // Fit after layout — clientWidth is 0 until the row is laid out.
+            // has no width until it has been laid out
             const openList = (chip) => openSpaceList(chip, false);
             requestAnimationFrame(() => fitSpaceRow(wsRow, openList));
             watchSpaceRow(wsRow, openList);
@@ -261,9 +210,7 @@
             catch (e) { window.northstarLog?.debug('renderer', 'refresh: ' + e); }
             spaces = all;
             if (current) {
-                // Restored tabs are tagged and filtered before this resolves, so
-                // they get measured against the default workspace and all end up
-                // hidden. Re-filter once the real one is known.
+                // restored tabs were filtered before we knew the real space, so filter again
                 const wsChanged = active !== current.id;
                 active = current.id;
                 if (wsChanged) showSpaceTabs();
@@ -272,20 +219,12 @@
             }
             paintRow();
         }
-        // The space pill at the top of the rail: switch spaces, or make one.
-        // The same list the foot avatars offer, but named — which is what
-        // you want when you have more spaces than you can recognise by icon.
-        /* Every space, as a list. The head pill opens it downwards; the
-           foot's "+N" overflow chip opens the same list upwards, so the two
-           places that switch spaces answer identically. */
+        // below = false opens it upwards, for the "+N" button at the bottom
         function openSpaceList(btn, below = true) {
             const r = btn.getBoundingClientRect();
             const rows = [];
             for (const p of spaces) {
-                // The active space carries a trailing check ICON (the
-                // overlay draws it), not a "  ✓" glued onto the name.
-                // Emoji in the icon column, the space's number as its
-                // Ctrl+Alt+N switch shortcut (P2-6) for the first nine.
+                // the first nine have a Ctrl+Alt+N shortcut
                 const n = spaces.indexOf(p) + 1;
                 rows.push([p.name,
                     () => { if (p.id !== active) window.profiles.switch(p.id); },
@@ -311,16 +250,10 @@
                     active = String(id);
                     showSpaceTabs();
                     refresh();
-                    // Essentials + bookmark bar reload via their own change events,
-                    // which main re-emits on switch (they're per-workspace now).
+                    // main sends their change events after a switch
                 });
             }
             catch (e) { window.northstarLog?.debug('renderer', 'refresh: ' + e); }
-            // The toolbar's space button (top strip) is THE space switcher now
-            // that the name header is hidden: it opens the same list the header
-            // did — names, icons, Ctrl+Alt+N hints, rename, new space — and
-            // right-click gives the space's own menu, as the foot avatar does.
-            // (It used to open an older native-style "Workspace" menu.)
             if (btn) {
                 btn.addEventListener('click', (e) => {
                     e.stopPropagation();
@@ -338,13 +271,10 @@
                 btn.setAttribute('aria-expanded', 'true');
                 openSpaceList(btn, true);
             });
-            // Ctrl+Shift+M (P2-7): main routes the space-switcher shortcut here.
+            // Ctrl+Shift+M
             try {
                 window.profiles.onOpenSwitcher?.(() => {
-                    // The space header is hidden, so anchor to the space icon
-                    // that IS on screen: the toolbar's space button (top strip)
-                    // or the active avatar in the sidebar's foot, which opens
-                    // its menu upward.
+                    // open it at whichever space icon is visible
                     const isVisible = (el) => !!el && el.getClientRects().length > 0;
                     const top = document.getElementById('profile-btn');
                     const foot = document.querySelector('#sb-workspaces .sb-ws.active') || document.getElementById('sb-workspaces');
@@ -356,16 +286,11 @@
                 });
             }
             catch (e) { window.northstarLog?.debug('renderer', 'onOpenSwitcher: ' + e); }
-            // Right-click it and you get what you get on the space's avatar in
-            // the foot — the pill is the space, so both surfaces of it answer
-            // the same way.
             document.getElementById('space-header')?.addEventListener('contextmenu', (e) => {
                 e.preventDefault();
                 e.stopPropagation();
                 spaceContextMenu(e.clientX, e.clientY, active);
             });
-            // The foot "+" opens a menu rather than creating a space outright —
-            // it's the create-anything affordance in the reference.
             document.getElementById('sb-add-ws')?.addEventListener('click', async (e) => {
                 const r = e.currentTarget.getBoundingClientRect();
                 const cmd = await commandRows(['newTab']);
@@ -379,10 +304,6 @@
             document.getElementById('sb-settings')?.addEventListener('click', () => {
                 window.electronAPI.openSettingsTab();
             });
-            // The sidebar-foot downloads button (#sb-downloads) is wired by
-            // renderer/lib/downloads-button.js alongside the toolbar one. Keeping both in
-            // one owner is what lets the auto-open / 5 s auto-close / progress ring
-            // behave identically whichever button the layout is showing (P1-4).
         }
 
         return { init, active: () => active, list: () => spaces };

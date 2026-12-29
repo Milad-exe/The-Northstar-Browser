@@ -1,6 +1,5 @@
 'use strict';
-// The hang prompt (P2-3): a tab-scoped overlay replacing the native message box.
-// "Wait" (default) just dismisses; "Stop page" tells main to kill the renderer.
+// "Wait" only closes this, "Stop page" has main kill the page's process
 (() => {
     const translate = (key, fallback) => {
         try { const v = window.Northstar?.i18n?.t(key); return (v && v !== key) ? v : fallback; }
@@ -10,7 +9,7 @@
         window.Northstar.i18n.init(window.northstarI18n?.getSync() || {});
         window.Northstar.i18n.apply(document);
     }
-    catch (e) { /* labels fall back to the English in the markup */ }
+    catch (e) { /* the html has the English text */ }
 
     const card = document.getElementById('panel');
     const msg = document.getElementById('hang-msg');
@@ -24,7 +23,6 @@
     stop.addEventListener('click', () => window.hangPrompt.stop());
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.hangPrompt.wait(); });
 
-    // Enter/exit motion (P1-6): fade the card in/out with the rest of the overlays.
     const surfaceAnim = window.Northstar && window.Northstar.surfaceAnim;
     if (card && surfaceAnim && window.overlayAnim) {
         window.overlayAnim.onEnter(() => { surfaceAnim.enterCard(card); try { wait.focus(); } catch (e) { } });

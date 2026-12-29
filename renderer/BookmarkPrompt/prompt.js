@@ -1,6 +1,4 @@
 "use strict";
-// IIFE: compiled as a classic <script>; the wrapper keeps this page's
-// top-level names out of the shared global scope.
 (() => {
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.electronAPI.closePrompt(); });
     window.electronAPI.onInitPrompt((event, { url, title, hasObj, id, mode }) => {
@@ -8,7 +6,6 @@
         const titleInput = document.getElementById('bookmark-title');
         const actions = document.getElementById('prompt-actions');
         const fieldLabel = document.querySelector('.field label');
-        // ── New folder mode ──────────────────────────────────────────────────────
         if (mode === 'new-folder') {
             heading.textContent = 'New folder';
             if (fieldLabel)
@@ -33,7 +30,6 @@
             });
             return;
         }
-        // ── Folder rename mode ───────────────────────────────────────────────────
         if (mode === 'folder-rename') {
             heading.textContent = 'Rename folder';
             if (fieldLabel)
@@ -58,7 +54,6 @@
             });
             return;
         }
-        // ── Bookmark add / edit mode ─────────────────────────────────────────────
         titleInput.value = title || '';
         heading.textContent = hasObj ? 'Edit bookmark' : 'Add bookmark';
         if (fieldLabel)

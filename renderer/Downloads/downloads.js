@@ -1,6 +1,4 @@
 "use strict";
-// IIFE: compiled as a classic <script>; the wrapper keeps this page's
-// top-level names out of the shared global scope.
 (() => {
     (function () {
         'use strict';
@@ -15,11 +13,9 @@
         catch (e) { window.northstarLog?.debug('downloads', 'i18n: ' + e); }
         const listEl = document.getElementById('list');
         const clearBtn = document.getElementById('clear-btn');
-        // A file-type icon: one Iconaut path (constant data, never user input).
+        // the paths are constants, never user input
         const fileIcon = (line, tint) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
             + '<path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="' + tint + '"/><path d="' + line + '"/></svg>';
-        // the set's own file icons, the set and stroke every
-        // other icon in the browser is drawn with.
         const ICONS = {
             image: fileIcon('M4.45 4.3Q4.45 2.3 6.45 2.3L11.51 2.3Q13.51 2.3 14.93 3.71L18.13 6.92Q19.55 8.33 19.55 10.33L19.55 19.7Q19.55 21.7 17.55 21.7L6.45 21.7Q4.45 21.7 4.45 19.7ZM13.51 2.7L13.51 6.33Q13.51 8.33 15.51 8.33L18.9 8.33M8.39 12.43A0.92 0.92 0 1 0 10.22 12.43A0.92 0.92 0 1 0 8.39 12.43ZM19.55 16.31L18.2 14.97Q16.85 13.62 15.5 14.97L8.77 21.7', 'M4.45 4.3Q4.45 2.3 6.45 2.3L11.51 2.3Q13.51 2.3 14.93 3.71L18.13 6.92Q19.55 8.33 19.55 10.33L19.55 19.7Q19.55 21.7 17.55 21.7L6.45 21.7Q4.45 21.7 4.45 19.7ZM15.43 4.22L19.55 8.33L13.51 8.33L13.51 5.01A1.13 1.13 0 0 1 15.43 4.22ZM8.39 12.43A0.92 0.92 0 1 0 10.22 12.43A0.92 0.92 0 1 0 8.39 12.43Z'),
             video: fileIcon('M4.45 4.3Q4.45 2.3 6.45 2.3L11.51 2.3Q13.51 2.3 14.93 3.71L18.13 6.92Q19.55 8.33 19.55 10.33L19.55 19.7Q19.55 21.7 17.55 21.7L6.45 21.7Q4.45 21.7 4.45 19.7ZM13.51 2.7L13.51 6.33Q13.51 8.33 15.51 8.33L18.9 8.33M10.29 14.22Q10.29 12.22 12.04 13.19L13.58 14.05Q15.33 15.02 13.58 15.99L12.04 16.85Q10.29 17.82 10.29 15.82Z', 'M4.45 4.3Q4.45 2.3 6.45 2.3L11.51 2.3Q13.51 2.3 14.93 3.71L18.13 6.92Q19.55 8.33 19.55 10.33L19.55 19.7Q19.55 21.7 17.55 21.7L6.45 21.7Q4.45 21.7 4.45 19.7ZM15.43 4.22L19.55 8.33L13.51 8.33L13.51 5.01A1.13 1.13 0 0 1 15.43 4.22ZM12.49 13.44L13.06 13.76A1.44 1.44 0 0 1 13.06 16.28L10.29 17.82L10.29 14.74A1.48 1.48 0 0 1 12.49 13.44Z'),
@@ -32,21 +28,14 @@
             file: fileIcon('M4.45 4.3Q4.45 2.3 6.45 2.3L11.51 2.3Q13.51 2.3 14.93 3.71L18.13 6.92Q19.55 8.33 19.55 10.33L19.55 19.7Q19.55 21.7 17.55 21.7L6.45 21.7Q4.45 21.7 4.45 19.7ZM13.51 2.7L13.51 6.33Q13.51 8.33 15.51 8.33L18.9 8.33', 'M4.45 4.3Q4.45 2.3 6.45 2.3L11.51 2.3Q13.51 2.3 14.93 3.71L18.13 6.92Q19.55 8.33 19.55 10.33L19.55 19.7Q19.55 21.7 17.55 21.7L6.45 21.7Q4.45 21.7 4.45 19.7ZM15.43 4.22L19.55 8.33L13.51 8.33L13.51 5.01A1.13 1.13 0 0 1 15.43 4.22Z'),
         };
         const EXT_MAP = {
-            // images
             png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image', svg: 'image', bmp: 'image', ico: 'image', heic: 'image', avif: 'image', tiff: 'image',
-            // video
             mp4: 'video', mkv: 'video', mov: 'video', avi: 'video', webm: 'video', flv: 'video', wmv: 'video', m4v: 'video',
-            // audio
             mp3: 'audio', wav: 'audio', flac: 'audio', aac: 'audio', ogg: 'audio', m4a: 'audio', wma: 'audio',
-            // archives
             zip: 'archive', rar: 'archive', '7z': 'archive', tar: 'archive', gz: 'archive', bz2: 'archive', xz: 'archive', tgz: 'archive',
-            // documents
             pdf: 'pdf',
             doc: 'doc', docx: 'doc', txt: 'doc', rtf: 'doc', odt: 'doc', md: 'doc', pages: 'doc',
             xls: 'doc', xlsx: 'doc', csv: 'doc', ppt: 'doc', pptx: 'doc',
-            // code
             js: 'code', ts: 'code', jsx: 'code', tsx: 'code', json: 'code', html: 'code', css: 'code', py: 'code', java: 'code', c: 'code', cpp: 'code', h: 'code', rs: 'code', go: 'code', rb: 'code', php: 'code', sh: 'code', xml: 'code', yml: 'code', yaml: 'code',
-            // executables / installers
             dmg: 'app', pkg: 'app', exe: 'app', msi: 'app', apk: 'app', deb: 'app', rpm: 'app', appimage: 'app',
         };
         function iconForFilename(name) {
@@ -59,9 +48,7 @@
         const SVG_PAUSE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M4.98 5.36Q4.98 3.36 6.98 3.36L7.57 3.36Q9.57 3.36 9.57 5.36L9.57 18.64Q9.57 20.64 7.57 20.64L6.98 20.64Q4.98 20.64 4.98 18.64ZM14.43 5.36Q14.43 3.36 16.43 3.36L17.02 3.36Q19.02 3.36 19.02 5.36L19.02 18.64Q19.02 20.64 17.02 20.64L16.43 20.64Q14.43 20.64 14.43 18.64Z"/><path d="M4.98 5.36Q4.98 3.36 6.98 3.36L7.57 3.36Q9.57 3.36 9.57 5.36L9.57 18.64Q9.57 20.64 7.57 20.64L6.98 20.64Q4.98 20.64 4.98 18.64ZM14.43 5.36Q14.43 3.36 16.43 3.36L17.02 3.36Q19.02 3.36 19.02 5.36L19.02 18.64Q19.02 20.64 17.02 20.64L16.43 20.64Q14.43 20.64 14.43 18.64Z"/></svg>';
         const SVG_RESUME = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M6.6 5.36Q6.6 3.36 8.26 4.47L17.9 10.89Q19.56 12 17.9 13.11L8.26 19.53Q6.6 20.64 6.6 18.64Z"/><path d="M6.6 5.36Q6.6 3.36 8.26 4.47L17.9 10.89Q19.56 12 17.9 13.11L8.26 19.53Q6.6 20.64 6.6 18.64Z"/></svg>';
         const SVG_RETRY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.18 12A9.18 9.18 0 1 1 18.91 5.95L20.93 7.65M21.18 2.93L21.18 6.9Q21.18 7.9 20.18 7.9L16.21 7.9"/></svg>';
-        // Sizes follow the user's locale (1,5 MB vs 1.5 MB) — see
-        // renderer/lib/i18n.js. Falls back to the plain format if the shared
-        // module is not loaded on this page.
+        // plain format if i18n.js isn't loaded
         function fmtBytes(n) {
             if (!n || n < 0)
                 return '0 B';
@@ -99,8 +86,7 @@
         }
         function render(items) {
             listEl.innerHTML = '';
-            // Clear removes finished rows only: with none, it does nothing,
-            // so it says so (and leaves the Tab order).
+            // only removes finished ones
             clearBtn.disabled = !items.some(i => i.state !== 'progressing');
             if (!items.length) {
                 const empty = document.createElement('div');
@@ -119,9 +105,7 @@
                 const row = document.createElement('div');
                 row.className = 'surface-row dl-item' + (item.state === 'completed' ? ' completed' : '');
                 row.setAttribute('role', 'listitem');
-                // (No OS tooltip with the source URL — UI rule 5.) A finished
-                // file can be dragged out, into a folder or another app, as in
-                // Chrome; main starts the OS drag with the file itself.
+                // can be dragged out to a folder or another app, main starts the drag
                 if (item.state === 'completed' && !item.dangerous) {
                     row.draggable = true;
                     row.addEventListener('dragstart', (e) => {
@@ -168,10 +152,7 @@
                 row.appendChild(actions);
                 if (item.state === 'completed') {
                     if (item.dangerous) {
-                        // Executable/script (P1-5): a warning row that takes two
-                        // deliberate clicks. The first arms "Keep and open?"; only
-                        // the second sends the confirmed open. Opening is refused
-                        // in main without that flag, so this is belt-and-braces.
+                        // needs two clicks, main also refuses to open it w/o the confirmed flag
                         row.classList.add('dangerous');
                         row.title = translate('downloads.dangerousHint', 'This type of file can harm your device. Only open it if you trust the source.');
                         row.addEventListener('click', () => {
@@ -204,9 +185,7 @@
         window.overlayDownloads.getAll().then(render).catch(() => { });
     })();
 })();
-// Overlay enter/exit motion (P1-6): fade the card in on show, play the close
-// fade on hide then let main hide the view. No-ops cleanly if the bits are
-// missing (card stays visible), and collapses under reduced motion.
+// main hides the view once the exit is done
 (function () {
     try {
         var card = document.getElementById('panel');
@@ -216,5 +195,5 @@
             window.overlayAnim.onLeave(function () { surfaceAnim.exitCard(card, function () { window.overlayAnim.leaveDone(); }); });
         }
     }
-    catch (e) { /* animation is non-essential */ }
+    catch (e) { /* the animation is optional */ }
 })();

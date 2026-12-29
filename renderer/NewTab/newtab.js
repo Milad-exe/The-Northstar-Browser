@@ -1,14 +1,6 @@
 'use strict';
-// The new-tab page (P2 pivot: replaces the Palette). An internal file:// page,
-// so it has the internal bridges (northstarSettings, tab, essentials, bookmarks,
-// history) and ../lib/util for the shared resolver. It behaves like Chrome's:
-// typing shows local suggestions under the field — open tabs ("Switch to tab",
-// which is where tab search lives), bookmarks, history — and Enter navigates
-// THIS tab. The toggles under the field narrow it to open tabs, bookmarks,
-// history or the browser's own actions. Tiles are your own (add/edit/remove), then Essentials, topped up
-// with most-visited sites; Customise toggles sections or the minimal page.
-// Ctrl/middle-click opens in a background tab, Shift-click in a new active one.
-// A private tab loads it with #private: no history is shown.
+// local suggestions only, Enter opens in this tab
+// Ctrl or middle-click opens in the background, Shift+click in a new tab
 (() => {
     const util = window.Northstar.util;
     const translate = (k, f) => {
@@ -20,14 +12,13 @@
             || (window.northstarSettings?.getSync() || {}).i18n || {});
         window.Northstar.i18n.apply(document);
     }
-    catch (e) { /* labels fall back to the English in the markup */ }
+    catch (e) { /* the html has the English text */ }
 
-    // Hash flags set by main (Tabs._loadNewTabPage): `private` shows no
-    // history; `tabs` is Ctrl+Shift+A's tab-search mode — the field lists this
-    // space's open tabs, Enter jumps, Esc returns, and the page closes itself.
+    // set by main: `private` hides the history, `tabs` is the tab search (Ctrl+Shift+A)
+    // and closes itself when done
     const FLAGS = location.hash.replace(/^#/, '').split(',');
     const PRIVATE = FLAGS.includes('private');
-    // Say so: a private new-tab page looked exactly like a normal one.
+    // otherwise it looks just like a normal one
     if (PRIVATE) {
         const note = document.getElementById('private-note');
         if (note) note.hidden = false;
@@ -38,8 +29,6 @@
     const defEngine = settings.searchEngine || 'google';
     const log = (msg) => { try { window.northstarLog?.debug('newtab', msg); } catch (e) { /* no logger */ } };
 
-    // ── Opening things ────────────────────────────────────────────────────────
-    // Plain → this tab. Ctrl/Cmd or middle → background tab. Shift → new tab, shown.
     function open(url, ev) {
         if (!url)
             return;
@@ -49,14 +38,13 @@
             window.browserBookmarks.openInNewTab(url, !!fg && !bg, true);
             return;
         }
-        // northstar:// is not a scheme the page can load itself; main resolves it.
+        // a page can't open northstar:// itself, so main does it
         if (/^northstar:/i.test(url) && window.electronAPI?.navigateActiveTab) {
             window.electronAPI.navigateActiveTab(url);
             return;
         }
         window.location.assign(url);
     }
-    // Make a row/tile open on click, middle-click and Enter.
     function makeOpenable(el, url) {
         el.addEventListener('click', (e) => open(url, e));
         el.addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); open(url, e); } });
@@ -67,7 +55,6 @@
     function favicon(url) {
         const host = hostOf(url);
         const faviconEl = document.createElement('span');
-        // No cached favicon (yet): a neutral globe, not the host's initial.
         faviconEl.className = 'ntp-fav ntp-fav-globe';
         faviconEl.setAttribute('aria-hidden', 'true');
         if (host && window.faviconCache?.get) {
@@ -83,8 +70,6 @@
         return faviconEl;
     }
 
-    // A suggestion row's icon: the address bar's glyph for the row type
-    // (renderer/lib/row-icons.js), swapped for the site's cached favicon.
     function rowIcon(r) {
         const img = document.createElement('img');
         img.className = 'ntp-glyph';
@@ -99,7 +84,6 @@
         return img;
     }
 
-    // ── Data ──────────────────────────────────────────────────────────────────
     const flatBookmarks = (items, out = []) => {
         for (const it of items || []) {
             if (!it) continue;
@@ -110,8 +94,8 @@
     };
     let bookmarks = [];
     let openTabs = [];
-    let commands = [];      // the command bar's actions
-    let shelf = { archive: [], sessions: [] }; // archived tabs + saved sessions
+    let commands = [];
+    let shelf = { archive: [], sessions: [] };
     async function loadBookmarks() {
         try { bookmarks = flatBookmarks(await window.browserBookmarks?.getAll?.()); }
         catch (e) { log('bookmarks: ' + e); bookmarks = []; }
@@ -129,19 +113,17 @@
         catch (e) { log('open tabs: ' + e); openTabs = []; }
     }
 
-    // ── The field + suggestions ───────────────────────────────────────────────
     const input = document.getElementById('q');
     const form = document.getElementById('omni');
     const box = document.getElementById('suggest');
-    let rows = [];          // current suggestion rows
-    let activeKey = null;   // selection held by identity (rowKey), not index
-    // A tab row is its tab (two tabs can share a url); anything else, its url.
+    let rows = [];
+    let activeKey = null;   // a rowKey and not an index, so it stays put when rows arrive
+    // two tabs can have the same url, so use the tab's index
     const rowKey = (r) => (r.kind === 'tab' ? 'tab:' + r.index : r.kind === 'cmd' ? 'cmd:' + r.id
         : (r.kind === 'archived' || r.kind === 'session') ? 'shelf:' + r.id : r.url);
-    let mode = null;        // the toggle that is on (a MODES key), or null
-    let seq = 0;            // guards the async history merge against stale replies
+    let mode = null;        // a MODES key, or null
+    let seq = 0;            // so late answers can be dropped
 
-    // A command row's trailing hint: its shortcut in this platform's words.
     const IS_MAC = /Mac/i.test(navigator.platform || '');
     function keyHint(acc) {
         if (!acc) return '';
@@ -178,16 +160,13 @@
             const on = rowKey(r) === activeKey;
             el.classList.toggle('active', on);
             el.setAttribute('aria-selected', on ? 'true' : 'false');
-            // Same anatomy as the address-bar dropdown (ui-polish U1-4):
-            // icon · title — secondary. A tab row's secondary says what Enter
-            // does; any other row's is its displayUrl (no scheme, www. or query).
+            // a tab's second line says what Enter does, the others show their url
             const text = r.kind === 'session' || r.kind === 'search' ? { primary: r.title, secondary: '' } : window.Northstar.rowText(r.title, r.url);
             const main = document.createElement('span');
             main.className = 'ntp-sug-main';
             const title = document.createElement('span');
             title.className = 'ntp-sug-title';
-            // The characters you typed are bold, as in the address-bar
-            // dropdown (shared rule: display-url.js emphasis).
+            // bold the part you typed
             for (const seg of window.Northstar.emphasis(text.primary, input.value, 'match')) {
                 const s = document.createElement('span');
                 s.textContent = seg.text;
@@ -200,8 +179,7 @@
                 : r.kind === 'session' ? (r.count === 1 ? translate('ntp.sessionRowOne', 'Saved session · 1 tab')
                     : translate('ntp.sessionRow', 'Saved session · {n} tabs').replace('{n}', r.count))
                 : r.kind === 'archived' ? translate('ntp.archivedRow', 'Archived · {ago}').replace('{ago}', util.timeAgo(r.at, Date.now(), document.documentElement.lang || 'en'))
-                // In tab search every row is a tab, so "Switch to tab" told
-                // nothing and same-titled tabs looked identical: show where it is.
+                // every row is a tab here, so show the url instead of "Switch to tab"
                 : r.kind === 'tab' ? (TABS || mode ? (text.secondary || KIND_LABEL.tab()) : KIND_LABEL.tab()) : text.secondary;
             if (secondary) {
                 const sep = document.createElement('span');
@@ -214,7 +192,7 @@
             }
             if (r.url && r.kind !== 'search') el.title = r.url;
             el.append(rowIcon(r), main);
-            el.addEventListener('mousedown', (e) => e.preventDefault()); // keep focus in the field
+            el.addEventListener('mousedown', (e) => e.preventDefault()); // keep the focus in the field
             el.addEventListener('click', (e) => choose(r, e));
             el.addEventListener('auxclick', (e) => { if (e.button === 1) choose(r, e); });
             el.addEventListener('mousemove', () => { if (activeKey !== rowKey(r)) { activeKey = rowKey(r); render(); } });
@@ -248,8 +226,7 @@
         }
         open(r.url, ev);
     }
-    // "Save tabs as session" stays on the page and shows what it saved: the
-    // field fills with the session's name and its row is selected.
+    // fills in the session's name and selects its row, so you can see what got saved
     async function saveSessionHere() {
         let saved = null;
         try { saved = await window.tab?.saveSession?.(); }
@@ -261,7 +238,7 @@
             rows = []; activeKey = null; render();
             return;
         }
-        if (!TABS) setMode('tabs', saved.name); // where sessions are found
+        if (!TABS) setMode('tabs', saved.name);
         else { input.value = saved.name; update(); }
         activeKey = 'shelf:' + saved.id;
         render();
@@ -272,12 +249,10 @@
         activeKey = null;
         render();
     }
-    // ── The toggles ───────────────────────────────────────────────────────────
-    // Actions that need a page to act on: this one isn't one.
     const NEEDS_PAGE = new Set(['duplicateTab', 'togglePin', 'toggleReader', 'bookmarkPage', 'installApp', 'find',
         'print', 'savePage', 'viewSource', 'pictureInPicture', 'zoomIn', 'zoomOut', 'zoomReset', 'devTools']);
     const MAX_MODE_ROWS = 8;
-    // rows(q) may be a promise; `empty` is said when nothing is there at all.
+    // rows(q) can return a promise, `empty` is shown when there's nothing at all
     const MODES = {
         tabs: {
             hint: () => translate('ntp.hintTabs', 'Search your tabs'),
@@ -292,7 +267,7 @@
             rows: (q) => (q ? util.ntpSuggestions(q, { bookmarks }, MAX_MODE_ROWS)
                 : bookmarks.slice(0, MAX_MODE_ROWS).map(b => ({ kind: 'bookmark', url: b.url, title: b.title }))),
         },
-        history: { // lists nothing until you type
+        history: { // shows nothing until you type
             hint: () => translate('ntp.hintHistory', 'Search pages you’ve visited'),
             empty: () => '',
             load: () => Promise.resolve(),
@@ -310,7 +285,7 @@
             },
         },
     };
-    let searched = false; // the current mode has answered: nothing found means nothing there
+    let searched = false; // the current mode has answered, so an empty list really means empty
     function emptyText() {
         if (!mode || !searched)
             return '';
@@ -318,7 +293,7 @@
         return q ? translate('ntp.noMatch', 'Nothing matches “{q}”.').replace('{q}', q) : MODES[mode].empty();
     }
     const pills = [...document.querySelectorAll('.ntp-omni-pill')];
-    /** Turn a toggle on (null = none), keeping what is typed unless `text` is given. */
+    // text: undefined keeps what's typed
     function setMode(next, text) {
         mode = next;
         searched = false;
@@ -337,10 +312,10 @@
     }
     function updateMode(mine) {
         const show = (list) => {
-            if (mine !== seq) return; // a newer keystroke owns the list
+            if (mine !== seq) return; // a newer key press took over
             rows = list;
             searched = true;
-            // The top row is ready for Enter: there is no address to go to here.
+            // there's no address to open here, so select the first row
             if (!rows.some(r => rowKey(r) === activeKey)) activeKey = rows[0] ? rowKey(rows[0]) : null;
             render();
         };
@@ -350,26 +325,23 @@
     }
     for (const p of pills) {
         p.hidden = PRIVATE && p.dataset.mode === 'history';
-        p.addEventListener('mousedown', (e) => e.preventDefault()); // keep focus in the field
+        p.addEventListener('mousedown', (e) => e.preventDefault()); // keep the focus in the field
         p.addEventListener('click', () => {
             input.focus();
             setMode(mode === p.dataset.mode ? null : p.dataset.mode);
         });
     }
-    // Tabs open and close while this page sits in the background.
+    // tabs may have changed while this was in the background
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden && mode) MODES[mode].load().then(() => { if (mode && document.activeElement === input) update(); });
     });
 
-    // Local rows render on the keystroke; history (an IPC round trip) merges in
-    // when it lands, sequence-guarded, without moving the selection.
+    // local rows show right away, history gets added once it arrives
     function update() {
         const q = input.value;
         const mine = ++seq;
         if (TABS) {
-            // Every tab before you type; the top row is always ready for Enter.
-            // Typed words also find commands (the command bar), listed after
-            // the tabs that match — or first when no tab does.
+            // all tabs until you type, then matching tabs and commands
             rows = [...util.tabSearchRows(q, openTabs, 12), ...util.commandRows(q, commands, 5),
                 ...util.shelfRows(q, shelf, 6)];
             if (!rows.some(r => rowKey(r) === activeKey)) activeKey = rows[0] ? rowKey(rows[0]) : null;
@@ -386,8 +358,7 @@
         render();
         if (!q.trim() || PRIVATE || !window.browserHistory?.search)
             return;
-        // The address bar's engine: every word matched, ranked by how you use
-        // each place, open tabs first for their address.
+        // same ranking as the address bar
         if (window.browserHistory.rank) {
             const tabsIn = openTabs.filter(t => t && /^https?:/i.test(t.url || '')).map(t => ({ index: t.index, url: t.url, title: t.title || '' }));
             Promise.all([
@@ -395,8 +366,6 @@
                 window.browserHistory.searches(q.trim(), 3),
             ]).then(([ranked, searches]) => {
                 if (mine !== seq || !Array.isArray(ranked)) return;
-                // Places you know, then your own past searches, which open
-                // the results for them.
                 rows = [...ranked.slice(0, MAX_MODE_ROWS - searches.length).map(r => r.type === 'switch-tab'
                     ? { kind: 'tab', url: r.url, title: r.title || '', index: r.tabIndex }
                     : { kind: r.type === 'bookmark' ? 'bookmark' : 'history', url: r.url, title: r.title || '' }),
@@ -407,7 +376,7 @@
             return;
         }
         window.browserHistory.search(q.trim(), 12).then((hist) => {
-            if (mine !== seq) return; // a newer keystroke owns the list
+            if (mine !== seq) return; // a newer key press took over
             rows = util.ntpSuggestions(q, { tabs: openTabs, bookmarks, history: hist || [] }, 6);
             if (!rows.some(r => rowKey(r) === activeKey)) activeKey = null;
             render();
@@ -420,14 +389,14 @@
             e.preventDefault();
             const i = activeIndex();
             const n = rows.length;
-            if (TABS || mode) { // no typed-text slot: the selection just wraps
+            if (TABS || mode) { // no "typed text" position, so it just wraps around
                 const next = ((i < 0 ? 0 : i) + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
                 activeKey = rowKey(rows[next]);
                 render();
                 return;
             }
             const next = e.key === 'ArrowDown' ? (i + 1) % (n + 1) : (i < 0 ? n - 1 : i - 1);
-            activeKey = (next >= 0 && next < n) ? rowKey(rows[next]) : null; // n / -1 = back to the typed text
+            activeKey = (next >= 0 && next < n) ? rowKey(rows[next]) : null; // n or -1 goes back to the typed text
             render();
         }
         else if (e.key === 'Delete' && e.shiftKey && rows[activeIndex()]?.kind === 'search') {
@@ -436,7 +405,6 @@
                 .catch((err) => log('forget search: ' + err));
         }
         else if (e.key === 'Delete' && e.shiftKey && (TABS || mode === 'tabs')) {
-            // Shift+Delete forgets the selected archived tab or saved session.
             const sel = rows[activeIndex()];
             if (!sel || (sel.kind !== 'archived' && sel.kind !== 'session')) return;
             e.preventDefault();
@@ -444,7 +412,7 @@
                 .catch((err) => log('shelf remove: ' + err));
         }
         else if (e.key === 'Escape') {
-            if (TABS) { // dismiss: back to the tab the search was opened from
+            if (TABS) { // back to the tab you came from
                 e.preventDefault();
                 window.tab?.searchDone?.(null);
                 return;
@@ -464,7 +432,7 @@
             setMode(null);
         }
     });
-    // The whole box is the field.
+    // a click anywhere in the box focuses the field
     form.addEventListener('mousedown', (e) => {
         if (e.target.closest('button, input')) return;
         e.preventDefault();
@@ -478,11 +446,11 @@
             return;
         }
         if (TABS || mode)
-            return; // these never navigate to what was typed
+            return; // these never open what was typed
         const v = input.value.trim();
         if (v) open(util.toNavigableUrl(v, engines, defEngine), null);
     });
-    if (!TABS) // the tab list IS the tab-search page; it stays up
+    if (!TABS) // in tab search the list always stays
         input.addEventListener('blur', () => { setTimeout(() => { if (document.activeElement !== input) { rows = []; searched = false; render(); } }, 0); });
     input.addEventListener('focus', () => { if (TABS || mode || input.value.trim()) update(); });
     if (TABS) {
@@ -494,9 +462,6 @@
         Promise.all([loadCommands(), loadShelf()]).then(() => { if (input.value.trim()) update(); });
     }
 
-    // ── Settings: sections + the user's own tiles ────────────────────────────
-    // Persisted as `newTabPage` (features/persistence.js DEFAULTS). With
-    // shortcuts off the page is only the field.
     const NTP_DEFAULTS = { shortcuts: true, tiles: [], hidden: [] };
     function readCfg() {
         let v = {};
@@ -518,11 +483,10 @@
         syncPanel();
     }
 
-    // ── Tiles: your own, then Essentials, then most-visited ──────────────────
     const grid = document.getElementById('links-grid');
     const linksSection = document.getElementById('links');
     const MAX_TILES = 10;
-    let lastFrequent = []; // most-visited sites, worked out in main (history-top-sites)
+    let lastFrequent = [];
     let lastEssentials = [];
     function iconButton(cls, label, glyph, onClick) {
         const b = document.createElement('button');
@@ -552,7 +516,7 @@
                 saveCfg({ ...config, tiles: config.tiles.filter(x => x.url !== t.url) })));
         }
         else {
-            // Not yours to delete (an Essential, a frequent site) — just stop showing it.
+            // it's not your own tile, so hide it instead of deleting
             wrap.appendChild(iconButton('is-remove', translate('ntp.hide', 'Don\u2019t show'), '\u00D7', () =>
                 saveCfg({ ...config, hidden: [...config.hidden.filter(u => u !== t.url), t.url].slice(-200) })));
         }
@@ -563,7 +527,6 @@
         b.className = 'ntp-tile ntp-tile-add';
         const plus = document.createElement('span');
         plus.className = 'ntp-fav ntp-fav-add';
-        // Iconaut plus, not a "+" character (ui-polish rule 5).
         plus.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.9L12 20.1M3.9 12L20.1 12"/></svg>';
         const label = document.createElement('span');
         label.className = 'ntp-tile-label';
@@ -589,14 +552,13 @@
         renderTiles();
     }
 
-    // Add / edit a tile of your own.
     const dlg = document.getElementById('tile-dialog');
     const dlgForm = document.getElementById('tile-form');
     const dlgName = document.getElementById('tile-name');
     const dlgUrl = document.getElementById('tile-url');
     const dlgErr = document.getElementById('tile-err');
     const dlgTitle = document.getElementById('tile-title');
-    let editing = null; // the tile being edited, or null when adding
+    let editing = null; // null = adding a new one
     function openTileDialog(t) {
         editing = t;
         dlgTitle.textContent = t ? translate('ntp.editShortcut', 'Edit shortcut') : translate('ntp.addShortcut', 'Add shortcut');
@@ -620,7 +582,7 @@
         const others = config.tiles.filter(x => x.url !== url && (!editing || x.url !== editing.url));
         let tiles;
         if (editing) {
-            // Keep an edited tile where it was.
+            // keeps its position
             const at = config.tiles.findIndex(x => x.url === editing.url);
             tiles = [...others];
             tiles.splice(at < 0 ? tiles.length : Math.min(at, tiles.length), 0, tileObj);
@@ -632,7 +594,6 @@
         saveCfg({ ...config, tiles: tiles.slice(0, MAX_TILES), hidden: config.hidden.filter(u => u !== url) });
     });
 
-    // ── Customise ─────────────────────────────────────────────────────────────
     const custBtn = document.getElementById('customise');
     const panel = document.getElementById('custom-panel');
     const optShortcuts = document.getElementById('opt-shortcuts');
@@ -660,12 +621,12 @@
     }
 
     async function loadAll() {
-        if (TABS) { // tab search shows only the tab list — no tiles
+        if (TABS) {
             await loadOpenTabs();
             update();
             return;
         }
-        config = readCfg(); // another NTP may have changed it
+        config = readCfg(); // another new-tab page may have changed it
         let frequent = [];
         if (!PRIVATE) {
             try {
@@ -678,7 +639,7 @@
         applySections();
     }
     loadAll();
-    // Coming back to a kept-open NTP: its tiles and tab list may be stale.
+    // may be out of date if the tab was in the background
     document.addEventListener('visibilitychange', () => { if (!document.hidden) loadAll(); });
     window.addEventListener('focus', () => { loadOpenTabs(); });
     try { window.browserBookmarks?.onChanged?.(() => loadAll()); } catch (e) { log('bookmarks onChanged: ' + e); }

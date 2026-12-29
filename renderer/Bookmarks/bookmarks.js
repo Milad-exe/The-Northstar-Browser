@@ -1,8 +1,4 @@
 "use strict";
-// Bookmarks — folders as sections, bookmarks as rows, filterable.
-//
-// The old page rendered folders and bookmarks as identical rows, so a folder
-// read as a bookmark with a missing URL, and there was no way to search.
 (() => {
     document.addEventListener('DOMContentLoaded', async () => {
         const listEl = document.getElementById('list');
@@ -11,8 +7,7 @@
         const i18n = window.Northstar?.i18n;
         try { i18n?.init((window.northstarSettings?.getSync() || {}).i18n || {}); i18n?.apply(document); }
         catch (e) { window.northstarLog?.debug('bookmarks', 'i18n: ' + e); }
-        // t() falls through to the key when a string is missing, so a plain
-        // `|| fallback` never fires. This one checks for that.
+        // t() returns the key when a string is missing, so `|| fallback` alone never kicks in
         const translate = (key, fallback) => {
             const v = i18n?.t(key);
             return (!v || v === key) ? fallback : v;

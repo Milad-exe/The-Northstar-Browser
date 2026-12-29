@@ -1,52 +1,35 @@
-/**
- * Browser chrome — the downloads buttons and their panel.
- *
- * One owner for BOTH download buttons: the toolbar one (top mode) and the
- * sidebar-foot one (side mode, the default). Whichever the layout shows is
- * where the panel anchors (P1-4).
- *
- * Split out of renderer/renderer.js. Classic script, no bundler: it registers
- * a factory on `window.Northstar` that renderer.js calls before its init
- * sequence (CLAUDE.md invariant 2); `init()` runs in that sequence. It needs
- * nothing from the chrome's shared state, so `ctx` is empty.
- */
+// there are two buttons, one in the toolbar and one at the bottom of the sidebar, and the
+// panel opens at the visible one
 (function (root) {
     'use strict';
     root.Northstar = root.Northstar || {};
     root.Northstar.createDownloadsButton = function createDownloadsButton(ctx) {
         function init() {
-            // One owner for BOTH download buttons — the toolbar one (top mode) and
-            // the sidebar-foot one (side mode, the default). Whichever the layout
-            // shows is where the panel anchors (P1-4).
             const btns = ['downloads-btn', 'sb-downloads']
                 .map(id => document.getElementById(id)).filter(Boolean);
             if (!btns.length || !window.downloads)
                 return;
             let panelOpen = false;
-            // A partial panel (auto-opened by a new download) closes itself after
-            // 5 s; a full panel (opened by a click / Ctrl+J) never does.
+            // only a panel that opened by itself closes again (after 5 s), one you opened stays
             let autoCloseArmed = false;
             let autoCloseTimer = null;
             let pointerOverButton = false;
             let panelHovered = false;
-            const seen = new Set(); // download ids seen → a new id means "auto-open"
-            // A screen reader must never have the panel yanked out from under it
-            // (Chrome's rule for any accessibility mode). Read once at startup.
+            const seen = new Set(); // ids we know, a new one opens the panel
+            // never auto-close with a screen reader on
             let a11yOn = false;
             try { a11yOn = !!window.downloads.a11y?.(); }
             catch (e) { a11yOn = false; }
             const AUTO_CLOSE_MS = 5000;
             const visibleBtn = () => btns.find(b => b.offsetParent !== null) || btns[0];
-            // Before the first download the button is hidden (zero rect), so
-            // Ctrl+J anchors the panel to the menu button instead.
+            // the button is hidden until the first download, so use the menu button
             const panelAnchor = () => {
                 const btn = visibleBtn();
                 const el = btn && btn.offsetParent !== null ? btn : (document.getElementById('menu-btn') || btn);
                 const r = el.getBoundingClientRect();
                 return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
             };
-            // Progress ring: determinate from aggregate bytes, indeterminate (a
-            // spinning arc) when any in-flight item has no content-length.
+            // spins when one of the downloads has no content-length
             function ringFor(b, prog) {
                 if (!prog.length) {
                     b.classList.remove('dl-active', 'dl-indeterminate');
@@ -73,8 +56,7 @@
             }
             function armAutoClose() {
                 clearTimeout(autoCloseTimer);
-                // Never while a screen reader is on, or while the pointer is over a
-                // button or the panel — the partial panel waits for you to leave.
+                // wait until the pointer has left the button and the panel
                 if (!autoCloseArmed || a11yOn || pointerOverButton || panelHovered)
                     return;
                 autoCloseTimer = setTimeout(() => {
@@ -96,14 +78,10 @@
                 else
                     clearTimeout(autoCloseTimer);
             }
-            // A click / Ctrl+J opens full mode (all session downloads), which never
-            // auto-closes. The button is hidden until the first download.
-            // Ctrl+J opens it even before the first download — the panel says
-            // "No downloads yet" — rather than the key silently doing nothing.
+            // stays open until you close it. with no downloads yet the panel says so
             async function openManual() {
                 await togglePanel({ stay: true });
             }
-            // A new download pops the partial panel and starts the 5 s countdown.
             async function openPartial() {
                 if (btns.every(b => b.classList.contains('hidden')))
                     return;
@@ -120,8 +98,7 @@
                 b.addEventListener('mouseleave', () => { pointerOverButton = false; armAutoClose(); });
             }
             window.downloads.onShortcut?.(() => openManual());
-            // The panel view reports its own hover (it is a separate WebContentsView,
-            // so the chrome can't see the pointer enter it) — pauses the countdown.
+            // the panel is its own view, so it has to report hovering itself
             window.downloads.onPanelHover?.((hovered) => {
                 panelHovered = !!hovered;
                 if (panelHovered)
@@ -139,20 +116,17 @@
             window.downloads.onChanged(async (item) => {
                 const items = await window.downloads.getAll();
                 syncButton(items);
-                // Pulse ends → mark completion so the user notices the finished file
                 if (item && item.state === 'completed' && !panelOpen)
                     for (const b of btns)
                         b.classList.add('has-new');
-                // A newly-started download opens the partial panel within this tick,
-                // right after syncButton reveals the button (P1-4, box 28).
                 if (item && item.state === 'progressing' && !seen.has(item.id)) {
                     seen.add(item.id);
                     openPartial();
                 }
             });
-            // Restore button state for downloads started earlier in the session.
+            // downloads from before this window opened
             window.downloads.getAll().then((items) => {
-                for (const it of items) seen.add(it.id); // don't auto-open on restore
+                for (const it of items) seen.add(it.id); // don't open the panel for these
                 syncButton(items);
             }).catch(() => { });
         }

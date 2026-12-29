@@ -1,6 +1,4 @@
 "use strict";
-// IIFE: compiled as a classic <script>; the wrapper keeps this page's
-// top-level names out of the shared global scope.
 (() => {
     (function () {
         'use strict';
@@ -37,7 +35,6 @@
                 b.classList.toggle('active', b.dataset[attr] === value);
             });
         }
-        // ── Controls ──────────────────────────────────────────────────────────────
         document.getElementById('rd-font-dec').addEventListener('click', () => {
             prefs.fontIndex = Math.max(0, prefs.fontIndex - 1);
             applyPrefs();
@@ -54,7 +51,6 @@
         document.getElementById('rd-close').addEventListener('click', () => window.northstarReader.exit());
         document.addEventListener('keydown', (e) => { if (e.key === 'Escape')
             window.northstarReader.exit(); });
-        // ── Load the article ──────────────────────────────────────────────────────
         applyPrefs();
         window.northstarReader.getArticle().then((article) => {
             if (!article || !article.ok) {
@@ -68,8 +64,8 @@
             document.getElementById('rd-byline').textContent = article.byline || '';
             if (!article.byline)
                 document.getElementById('rd-byline').remove();
-            // Fail closed: page-derived HTML never reaches this privileged page
-            // unsanitised — without DOMPurify, show the article as plain text.
+            // this page has access to internal APIs, so never insert html from a site unsanitized
+            // w/o DOMPurify it's shown as plain text
             const clean = (typeof DOMPurify !== 'undefined')
                 ? DOMPurify.sanitize(article.html, { ADD_ATTR: ['target'], FORBID_TAGS: ['style'] })
                 : Object.assign(document.createElement('div'), { textContent: article.html }).innerHTML;

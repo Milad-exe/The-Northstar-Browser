@@ -1,14 +1,5 @@
-/**
- * Browser chrome — tab strip order and folder grouping, as pure functions.
- *
- * Split out of renderer/renderer.js so the ordering rules can be required by
- * the unit tests (hence the UMD-ish wrapper, as in util.js). Nothing here
- * reads shared chrome state: callers pass the rows and the folder data in.
- *
- * A "row" is a tab button: anything with `classList.contains(name)` and
- * `dataset.index` (a stringified tab index). Folder assignment is the chrome's
- * `folderState.assign` (Map: tab index → folder id).
- */
+// tab order and folder grouping as plain functions, so the tests can use them
+// a "row" is a tab button, `assign` maps a tab index to a folder id
 (function (root, factory) {
     'use strict';
     const api = factory();
@@ -21,23 +12,12 @@
 
     const tabIndexOf = (btn) => +btn.dataset.index;
 
-    /**
-     * The order the tabs are DRAWN in, top to bottom — what Ctrl+1–9 and
-     * Ctrl+Tab follow.
-     * @param {Iterable<object>} rows  tab buttons in DOM order
-     * @returns {number[]}
-     */
+    // what Ctrl+1-9 and Ctrl+Tab follow
     function drawnOrder(rows) {
         return [...rows].map((btn) => parseInt(btn.dataset.index, 10));
     }
 
-    /**
-     * Rows grouped by the folder they are assigned to, each bucket in row
-     * order. Rows in no folder are left out.
-     * @param {Iterable<object>} rows
-     * @param {Map<number, string>} assign  tab index → folder id
-     * @returns {Map<string, object[]>}
-     */
+    // folder id -> rows, tabs w/o a folder are left out
     function bucketByFolder(rows, assign) {
         const buckets = new Map();
         for (const btn of rows) {
@@ -50,13 +30,8 @@
         return buckets;
     }
 
-    /**
-     * Folders keyed by their parent id (null for top level), each list in the
-     * folders' own order. One whose parent isn't in the list is top level, or
-     * it and its tabs would not be drawn at all.
-     * @param {{ id: string, parent?: string | null }[]} folders
-     * @returns {Map<string | null, object[]>}
-     */
+    // parent id -> folders, null = top level
+    // one with a missing parent counts as top level, otherwise it'd never be drawn
     function childrenByParent(folders) {
         const children = new Map();
         const ids = new Set(folders.map((folder) => folder.id));
@@ -71,16 +46,8 @@
 
     const isRecording = (kind) => kind === 'mic' || kind === 'camera';
 
-    /**
-     * The media indicator each folder's chip carries: the loudest of its shown
-     * members. Recording (mic, camera) outranks audio, and the first recording
-     * member found wins; otherwise a later audible member replaces a muted one.
-     * Members that are another space's tab or an Essential have no row here
-     * and do not count.
-     * @param {Map<number, string>} assign  tab index → folder id
-     * @param {Map<number, object>} rowsByIndex  tab index → tab button
-     * @returns {Map<string, string>} folder id → 'mic' | 'camera' | 'audio' | 'muted'
-     */
+    // folder id -> 'mic', 'camera', 'audio' or 'muted'
+    // recording beats audio, audio beats muted, hidden tabs don't count
     function folderIndicators(assign, rowsByIndex) {
         const kinds = new Map();
         for (const [index, folderId] of assign) {

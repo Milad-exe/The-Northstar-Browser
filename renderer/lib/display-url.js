@@ -1,15 +1,5 @@
-/**
- * displayUrl — how a URL is SHOWN in lists (ui-polish U1-5, principles §4):
- * host + the first path segment, e.g. `youtube.com/watch`. No scheme, no
- * `www.`, no query or fragment; the full URL belongs in a tooltip. Used by the
- * new-tab page, History and the address-bar dropdown so they agree.
- *
- * Non-web URLs (northstar://, file:, data:) and anything unparseable come back
- * unchanged — there is no "host" to show for them.
- *
- * Same UMD-ish wrapper as util.js: pages read window.Northstar.displayUrl,
- * tests/unit.js requires this file directly.
- */
+// short url for lists: host + first path segment, e.g. youtube.com/watch
+// anything that isn't http(s) is returned as is
 (function (root, factory) {
     'use strict';
     const api = factory();
@@ -23,7 +13,7 @@
 })(typeof window !== 'undefined' ? window : globalThis, function () {
     'use strict';
 
-    // RFC 3492 decoder, for showing an xn-- label as the name it spells.
+    // punycode decoder, RFC 3492
     function punyDecode(input) {
         const base = 36, tMin = 1, tMax = 26, skew = 38, damp = 700;
         const out = [];
@@ -61,16 +51,15 @@
         return String.fromCodePoint(...out);
     }
 
-    // A label is shown decoded only when it is ONE script that can't pass for
-    // Latin: Cyrillic "аррӏе" would read as apple, so Cyrillic, Greek and the
-    // other lookalike scripts, and any mix of scripts, stay as xn--.
+    // only decode a label if it can't be mistaken for Latin, a Cyrillic "аррӏе" looks just like apple
+    // everything else stays xn--
     const SAFE_SCRIPTS = [/^[\p{Script=Latin}\d-]+$/u, /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u30fc\d-]+$/u,
         /^[\p{Script=Hangul}\d-]+$/u, /^[\p{Script=Arabic}\d-]+$/u, /^[\p{Script=Hebrew}\d-]+$/u,
         /^[\p{Script=Thai}\d-]+$/u, /^[\p{Script=Devanagari}\d-]+$/u, /^[\p{Script=Bengali}\d-]+$/u,
         /^[\p{Script=Tamil}\d-]+$/u, /^[\p{Script=Georgian}\d-]+$/u, /^[\p{Script=Ethiopic}\d-]+$/u];
     const lookalikeFree = name => SAFE_SCRIPTS.some(re => re.test(name));
 
-    /** A host as people write it: xn--bcher-kva.example → bücher.example. */
+    // xn--bcher-kva.example -> bücher.example
     function unicodeHost(host) {
         return String(host || '').split('.').map((label) => {
             if (!/^xn--/i.test(label))
@@ -83,12 +72,8 @@
         }).join('.');
     }
 
-    /**
-     * The full URL as the address bar shows it: the host in its own script and
-     * escaped non-ASCII text in the path, query and fragment decoded
-     * (?q=%E6%97%A5 → ?q=日). Escaped ASCII (%20, %2F, %3F…) stays escaped, so
-     * the text still means the same address when you press Enter on it.
-     */
+    // decodes the host and any non-ASCII in the rest (?q=%E6%97%A5 -> ?q=日)
+    // escaped ASCII like %20 stays, otherwise it could turn into a different address
     function humanUrl(raw) {
         const s = String(raw == null ? '' : raw);
         const m = s.match(/^(https?:\/\/(?:[^/?#@]*@)?)([^/?#:]+)([\s\S]*)$/i);
@@ -97,7 +82,7 @@
         const rest = m[3].replace(/(?:%[89a-f][0-9a-f])+/gi, (seq) => {
             try {
                 const text = decodeURIComponent(seq);
-                // Never reveal invisible or direction-changing characters.
+                // never decode invisible or direction-changing characters
                 return /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/.test(text) ? seq : text;
             }
             catch { return seq; }
@@ -118,15 +103,11 @@
         const first = u.pathname.split('/').find(Boolean) || '';
         let seg = first;
         try { seg = decodeURIComponent(first); }
-        catch { /* malformed escape: show it as written */ }
+        catch { /* malformed escape, show it as is */ }
         return seg ? `${host}/${seg}` : host;
     }
 
-    /**
-     * A list row's two lines from a page's title and URL: the title, then
-     * displayUrl. With no real title (missing, or just the URL again) the host
-     * is the title and the path the secondary line — a URL is never a title.
-     */
+    // falls back to the host when there's no real title, a url never counts as one
     function rowText(title, url) {
         const d = displayUrl(url);
         const t = String(title || '').trim();
@@ -134,22 +115,14 @@
             return { primary: t, secondary: d };
         let host = '';
         try { const u = new URL(url); if (/^https?:$/.test(u.protocol)) host = u.host.toLowerCase().replace(/^www\./, ''); }
-        catch { /* not a web URL */ }
+        catch { /* not a web url */ }
         if (!host)
             return { primary: d || String(url || ''), secondary: '' };
         return { primary: host, secondary: d.startsWith(host) ? d.slice(host.length) : d };
     }
 
-    /**
-     * Which parts of a suggestion's text to set in bold, as segments
-     * [{ text, strong }]. Two rules, as a native address bar uses them:
-     *   'match'      — a page row (title / URL): the characters you typed are
-     *                  bold, so you can see WHY the row matched.
-     *   'completion' — a search row: what the suggestion ADDS to your text is
-     *                  bold; the part you already typed stays regular.
-     * Case-insensitive, first occurrence only. No match → nothing bold for a
-     * page row, everything bold for a search row (all of it is new).
-     */
+    // 'match': bold the part you typed (page rows)
+    // 'completion': bold the part you didn't type (search rows)
     function emphasis(text, query, mode) {
         const t = String(text == null ? '' : text);
         const q = String(query == null ? '' : query).trim().toLowerCase();
