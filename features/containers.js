@@ -13,6 +13,7 @@ const downloadManager = require('./download-manager');
 const sessions = new Map(); // container id -> Electron Session
 
 const COLORS = ['#e0894a', '#4a9eff', '#3fbf7f', '#c86fe0', '#e05a7a', '#e0c341', '#5ad0d0', '#9a7bff'];
+const MAX_NAME = 32;
 
 let _registry = null; // { nextId, list: [{ id, name, color, site, space?, named?, partition? }] }
 const store = createJsonStore({
@@ -65,12 +66,17 @@ function labelForUrl(url) {
     return 'Instance';
 }
 
-// "Site", then "Site · 2". counts what's left, so deleting one can repeat a name
+// "Site", then "Site · 2"
 function _uniqueName(base, space = '1') {
     const registry = load();
-    const family = registry.list.filter(c => ((c.space || '1') === String(space)) &&
-        (c.name === base || c.name.startsWith(base + ' · ')));
-    return family.length === 0 ? base : `${base} · ${family.length + 1}`;
+    const taken = new Set(registry.list.filter(c => (c.space || '1') === String(space)).map(c => c.name));
+    let name = base;
+    for (let n = 2; taken.has(name); n++) {
+        const suffix = ` · ${n}`;
+        // cut the name, not the number
+        name = base.slice(0, MAX_NAME - suffix.length) + suffix;
+    }
+    return name;
 }
 
 // always a new one, so you can keep two logins for the same site
@@ -83,7 +89,7 @@ function _create(name, site, space = '1') {
     const id = String(registry.nextId++);
     const c = {
         id,
-        name: (name || 'Instance').slice(0, 32),
+        name: (name || 'Instance').slice(0, MAX_NAME),
         color: COLORS[registry.list.length % COLORS.length],
         site: (typeof site === 'string' && /^https?:/i.test(site)) ? (() => { try { return new URL(site).hostname; } catch { return null; } })() : null,
         // missing = space 1
@@ -96,7 +102,7 @@ function _create(name, site, space = '1') {
 
 function createNamed(name) {
     // not tied to a space, two spaces can share one Profile
-    const c = _create(_uniqueName((name || 'Container').trim().slice(0, 32), '1'), null, '1');
+    const c = _create(_uniqueName((name || 'Container').trim().slice(0, MAX_NAME), '1'), null, '1');
     const record = load().list.find(x => x.id === c.id);
     if (record) { record.named = true; save(); }
     return { ...c, named: true };
@@ -106,7 +112,7 @@ function listNamed() {
 }
 // keeps the old partition so nobody gets signed out
 function adoptNamed(name, partition) {
-    const c = _create(_uniqueName((name || 'Profile').trim().slice(0, 32), '1'), null, '1');
+    const c = _create(_uniqueName((name || 'Profile').trim().slice(0, MAX_NAME), '1'), null, '1');
     const record = load().list.find(x => x.id === c.id);
     if (record) { record.named = true; record.partition = String(partition); save(); }
     return { ...record };
@@ -120,7 +126,7 @@ function update(id, patch = {}) {
     if (!c)
         return null;
     if (typeof patch.name === 'string' && patch.name.trim())
-        c.name = patch.name.trim().slice(0, 32);
+        c.name = patch.name.trim().slice(0, MAX_NAME);
     const col = _sanitizeColor(patch.color);
     if (col)
         c.color = col;
@@ -199,4 +205,4 @@ function colorFor(id) {
     return COLORS[n % COLORS.length];
 }
 
-module.exports = { getSession, colorFor, list, getContainer, createForUrl, createNamed, adoptNamed, partitionOf, listNamed, labelForUrl, update, remove, removeUnused, COLORS };
+module.exports = { getSession, colorFor, list, getContainer, createForUrl, createNamed, adoptNamed, partitionOf, listNamed, update, remove, removeUnused, COLORS };

@@ -287,7 +287,6 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
                 'features/i18n': { currentLocale: () => 'en', catalogue: () => ({}), locales: () => [], setLanguage: (id) => id },
                 'features/history': { setRetention: (r) => record(`history.setRetention ${r.maxDays}/${r.maxEntries}`) },
                 'features/zoom': { all: () => ({}) },
-                'features/app-icon': {},
                 'features/theme-runtime': { onAppearanceSet: (v) => record(`theme.onAppearanceSet ${JSON.stringify(v)}`) },
                 'features/ipc-guard': { isTrustedInternalSender: (s) => !!s?.trusted },
                 'features/spaces': { allSessions: () => ['default', 'work'].map((name) => ({
@@ -472,6 +471,31 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
     test('containers: no file starts an empty registry', () => withUserData(() => {
         const containers = loadStore('features/containers', containerStubs);
         assert.deepStrictEqual(containers.list(), []);
+    }));
+
+    test('containers: a name never repeats, even after one was deleted', () => withUserData(() => {
+        const containers = loadStore('features/containers', containerStubs);
+        const add = () => containers.createForUrl('https://site.test/').id;
+        const names = () => containers.list().map((c) => c.name);
+        const [first] = [add(), add(), add()];
+        assert.deepStrictEqual(names(), ['Site', 'Site · 2', 'Site · 3']);
+        containers.remove(first);
+        add();
+        assert.deepStrictEqual(names().sort(), ['Site', 'Site · 2', 'Site · 3']);
+    }));
+
+    test('containers: a long name keeps its number', () => withUserData(() => {
+        const containers = loadStore('features/containers', containerStubs);
+        const long = 'x'.repeat(40);
+        containers.createNamed(long);
+        containers.createNamed(long);
+        assert.deepStrictEqual(containers.list().map((c) => c.name), ['x'.repeat(32), 'x'.repeat(28) + ' · 2']);
+    }));
+
+    test('spaces: a new one without a name is called Space', () => withUserData(() => {
+        const spaces = loadStore('features/spaces', containerStubs);
+        assert.strictEqual(spaces.create().name, 'Space 2');
+        assert.strictEqual(spaces.create(' Work ').name, 'Work');
     }));
 
     test('profiles: current plain JSON file round-trips, legacy essential `container` becomes `profile`', () => withUserData(({ dir, fire }) => {

@@ -83,7 +83,7 @@ function create(name) {
     const id = String(registry.nextId++);
     const p = {
         id,
-        name: (typeof name === 'string' && name.trim()) ? name.trim().slice(0, 24) : `Profile ${id}`,
+        name: (typeof name === 'string' && name.trim()) ? name.trim().slice(0, 24) : `Space ${id}`,
         color: COLORS[registry.list.length % COLORS.length],
         emoji: EMOJIS[registry.list.length % EMOJIS.length],
         essentials: [],
