@@ -26,7 +26,7 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
             isDestroyed() { return false; }
             isLoading() { return false; }
             focus() { did.push('focus chrome'); }
-            setWindowOpenHandler() { did.push('windowOpenHandler'); }
+            setWindowOpenHandler(fn) { did.push('windowOpenHandler'); this.open = fn; }
         }
         class BrowserWindow extends EventEmitter {
             static getFocusedWindow() { return BrowserWindow.focused || null; }
@@ -90,7 +90,7 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
         };
         swap(electronStub, 'BrowserWindow', BrowserWindow);
         swap(electronStub, 'webContents', { getFocusedWebContents: () => null });
-        swap(electronStub, 'screen', { getDisplayMatching: () => ({ workArea: AREA }), getAllDisplays: () => [{ workArea: AREA }], getPrimaryDisplay: () => ({ workArea: AREA }) });
+        swap(electronStub, 'screen', { getDisplayMatching: () => ({ workArea: AREA }), getAllDisplays: () => [{ workArea: AREA }], getPrimaryDisplay: () => ({ workArea: AREA }), getCursorScreenPoint: () => ({ x: 480, y: 70 }) });
         swap(global, 'setTimeout', (fn, ms) => { did.push(`timer ${ms}`); timers.push(fn); return timers.length; });
         for (const [file, exports] of Object.entries(stubs))
             swap(require.cache, at(file), { id: at(file), filename: at(file), loaded: true, exports });
@@ -129,6 +129,35 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
             open([], false);
             assert.deepStrictEqual(did.filter((d) => LISTENS.includes(d)), LISTENS);
             assert.deepStrictEqual(did.filter((d) => /^(window|page|hook|timer|new) /.test(d) && !LISTENS.includes(d)), []);
+        });
+    });
+
+    test('a right-click on the title area is handed to the chrome where the pointer is', () => {
+        withManager(({ open, did }) => {
+            const { window } = open([800, 600]);
+            window.bounds = { x: 400, y: 50, width: 800, height: 600 };
+            const sent = [];
+            window.webContents.send = (...args) => sent.push(args);
+            let stopped = false;
+            window.emit('system-context-menu', { preventDefault() { stopped = true; } }, { x: 120, y: 30 });
+            assert.strictEqual(stopped, true, 'not the system\'s menu');
+            assert.deepStrictEqual(sent, [['chrome-context-menu', { x: 80, y: 20 }]]);
+        });
+    });
+
+    test('an address the chrome opens gets a window on that address', () => {
+        withManager(({ wm, open }) => {
+            const asked = [];
+            const ask = (options, url) => {
+                const { window } = open([800, 600, options]);
+                wm.createWindow = (w, h, o) => asked.push(o);
+                assert.deepStrictEqual(window.webContents.open({ url }), { action: 'deny' });
+                delete wm.createWindow;
+            };
+            ask({}, 'https://a.example/');
+            ask({ private: true }, 'https://a.example/');
+            ask({}, 'about:blank');
+            assert.deepStrictEqual(asked, [{ url: 'https://a.example/', private: false }, { url: 'https://a.example/', private: true }, {}]);
         });
     });
 

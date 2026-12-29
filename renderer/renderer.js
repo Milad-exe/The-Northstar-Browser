@@ -1529,6 +1529,7 @@
             }, { passive: false });
             tabsContainer.addEventListener('scroll', updateScrollShadows);
             // Right-click the empty part of the tab list → a custom menu.
+            let frameClickAt = -1000;
             const emptyAreaMenu = async (e) => {
                 // Anything with its own menu handles itself.
                 if (e.target.closest('.tab-button') || e.target.closest('.folder-header')
@@ -1536,6 +1537,9 @@
                     || e.target.closest('.essential-tile'))
                     return;
                 e.preventDefault(); e.stopPropagation();
+                // The title area's click, once more (see onChromeContextMenu).
+                if (!e.fromFrame && performance.now() - frameClickAt < 150)
+                    return;
                 // Grouped as in the reference design doc. Only actions with a real
                 // implementation are listed — no placeholder rows.
                 const { clientX, clientY, fromFrame } = e;
@@ -1566,11 +1570,10 @@
                        sets THAT space's accent — same as the space menu. */
                     ['Customize look…', () => openThemePanel(spacesUi.active()), '', { glyph: 'palette' }],
                 );
-                // A right-click on the title area (a drag region — Windows hands
-                // it to us instead of showing its system menu) also offers what
+                // A right-click on the title area (a drag region) also offers what
                 // that system menu would: Minimize, Maximize/Restore, Close.
                 if (fromFrame && window.windowControls && window.windowControls.platform !== 'darwin') {
-                    const maxed = document.documentElement.dataset.maximized === '1';
+                    const maxed = await window.windowControls.isMaximized();
                     rows.push(['sep'],
                         cmd('minimize'),
                         [maxed ? 'Restore' : 'Maximize', () => window.windowControls.maximize()],
@@ -1589,9 +1592,11 @@
             // browser had no way to make one.
             tabBar?.addEventListener('contextmenu', emptyAreaMenu);
             // The drag regions (the strip beside the tabs, the toolbar's empty
-            // space) never see a right-click: Windows takes it as a click on the
-            // window frame. Main hands us the point; the same menu opens there.
+            // space): Windows takes a right-click there as one on the window's
+            // frame. Main hands us the point; the same menu opens there. The page
+            // gets its own event for the same click a moment later.
             window.electronAPI.onChromeContextMenu?.((p) => {
+                frameClickAt = performance.now();
                 const x = Math.round(p?.x || 0), y = Math.round(p?.y || 0);
                 const target = document.elementFromPoint(x, y) || document.body;
                 emptyAreaMenu({ clientX: x, clientY: y, target, fromFrame: true, preventDefault() { }, stopPropagation() { } });

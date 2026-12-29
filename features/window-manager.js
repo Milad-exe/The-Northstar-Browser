@@ -347,7 +347,7 @@ class WindowManager {
         this._openFirstPages(windowData, options, requestedProfile);
         this._forgetWhenClosed(windowData);
         window.webContents.setWindowOpenHandler(({ url }) => {
-            this.createWindow();
+            this.createWindow(1000, 700, isSafeExternal(url) ? { url, private: !!options?.private } : {});
             return { action: 'deny' };
         });
         return windowData;
@@ -482,11 +482,13 @@ class WindowManager {
         // …and offer ours instead: the same menu the tab bar's background gives,
         // at the point you clicked (the renderer picks it; it never sees the
         // click itself, the OS takes it).
-        window.on('system-context-menu', (event, point) => {
+        window.on('system-context-menu', (event) => {
             event.preventDefault();
             try {
-                const cb = window.getContentBounds();
-                window.webContents.send('chrome-context-menu', { x: point.x - cb.x, y: point.y - cb.y });
+                // The event's own point is in physical pixels of the window, not
+                // the screen's; the pointer is where the click was.
+                const cb = window.getContentBounds(), at = screen.getCursorScreenPoint();
+                window.webContents.send('chrome-context-menu', { x: at.x - cb.x, y: at.y - cb.y });
             }
             catch (e) { log.debug('window-manager', 'system-context-menu', e); }
         });
