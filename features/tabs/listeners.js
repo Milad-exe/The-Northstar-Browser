@@ -748,7 +748,7 @@ module.exports = {
                         this.sendLoadingState(tabIndex, false);
                     }
                 }
-                catch(e){}
+                catch (e) { log.debug('tabs', 'loading indicator cap', e); }
             }, 3000);
         });
         page.on('did-finish-load', () => {
@@ -765,7 +765,7 @@ module.exports = {
                     try {
                         tab.webContents.executeJavaScript(`window.scrollTo(0, ${Number(y) || 0})`, true).catch((e) => log.warn('tabs', 'restore scroll position', e));
                     }
-                    catch(e){}
+                    catch (e) { log.debug('tabs', 'restore scroll position', e); }
                 }, 220);
             }
         });
@@ -788,7 +788,7 @@ module.exports = {
                 try {
                     tab.webContents.executeJavaScript("(()=>{try{document.querySelectorAll('video,audio').forEach(m=>{try{m.pause();}catch(e){}});}catch(e){}})()", true).catch((e) => log.warn('tabs', 'pause background media', e));
                 }
-                catch(e){}
+                catch (e) { log.debug('tabs', 'pause background media', e); }
                 return;
             }
             tab.hasPlayingMedia = true;
@@ -796,7 +796,7 @@ module.exports = {
                 try {
                     this.mainWindow.webContents.send('media-state', { index: tabIndex, playing: true });
                 }
-                catch(e){}
+                catch (e) { log.debug('tabs', 'tell the chrome: media playing', e); }
             }
             // Mini player: media playing in a background tab shows the overlay.
             lifecycle.emit('media-state', { tabs: this, index: tabIndex, playing: true });
@@ -808,7 +808,7 @@ module.exports = {
                 try {
                     this.mainWindow.webContents.send('media-state', { index: tabIndex, playing: false });
                 }
-                catch(e){}
+                catch (e) { log.debug('tabs', 'tell the chrome: media paused', e); }
             }
             lifecycle.emit('media-state', { tabs: this, index: tabIndex, playing: false });
             this.sendMediaIndicators(tabIndex, tab);
