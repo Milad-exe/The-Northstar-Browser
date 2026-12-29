@@ -57,22 +57,7 @@
             // Favicon with a letter fallback — a list of titles alone is much
             // harder to scan than one with marks down its left edge.
             const host = hostOf(entry.url);
-            const fallback = document.createElement('span');
-            fallback.className = 'icon-fallback';
-            fallback.textContent = (host || '·').charAt(0).toUpperCase();
-            row.appendChild(fallback);
-            (async () => {
-                try {
-                    const data = await window.faviconCache?.get(host);
-                    if (!data) return;
-                    const img = document.createElement('img');
-                    img.className = 'icon';
-                    img.src = data;
-                    img.alt = '';
-                    fallback.replaceWith(img);
-                }
-                catch (e) { window.northstarLog?.debug('history', 'favicon: ' + e); }
-            })();
+            window.Northstar.addSiteIcon(row, host, 'history');
 
             const text = document.createElement('div');
             text.className = 'text';

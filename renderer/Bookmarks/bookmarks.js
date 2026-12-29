@@ -35,22 +35,7 @@
             row.setAttribute('role', 'link');
 
             const host = hostOf(entry.url);
-            const fallback = document.createElement('span');
-            fallback.className = 'icon-fallback';
-            fallback.textContent = (host || '·').charAt(0).toUpperCase();
-            row.appendChild(fallback);
-            (async () => {
-                try {
-                    const data = await window.faviconCache?.get(host);
-                    if (!data) return;
-                    const img = document.createElement('img');
-                    img.className = 'icon';
-                    img.src = data;
-                    img.alt = '';
-                    fallback.replaceWith(img);
-                }
-                catch (e) { window.northstarLog?.debug('bookmarks', 'favicon: ' + e); }
-            })();
+            window.Northstar.addSiteIcon(row, host, 'bookmarks');
 
             const text = document.createElement('div');
             text.className = 'text';
