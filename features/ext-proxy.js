@@ -1,31 +1,15 @@
-/**
- * chrome.proxy — maps the extension proxy API onto Electron's session.setProxy.
- *
- * Scope is per SESSION, which lines up with Chrome's per-profile proxy: setting
- * it from an extension in one space does not reroute the others.
- *
- * Chrome's ProxyConfig has four modes. Three map cleanly onto Electron:
- *   direct        → proxyRules 'direct://'
- *   auto_detect   → mode 'pac_script' with WPAD
- *   pac_script    → pacScript url/data
- *   fixed_servers → proxyRules built from the singleProxy/per-scheme rules
- * `system` hands control back to Electron's default (system settings).
- */
+// chrome.proxy on top of session.setProxy
+// per session, so an extension in one space doesn't reroute the others
+// `system` gives control back to the system settings
 'use strict';
 const log = require('./log');
 
-// session → [{ extensionId, config }], oldest first. The newest entry is the
-// one in force, like Chrome's "most recently installed extension wins"; when
-// it goes, the next one down takes over, and with none left the session gets
-// back the proxy it had before any extension touched it.
+// session -> [{ extensionId, config }], the last one wins
+// when they're all gone the session gets its original proxy back
 const stacks = new Map();
 
-/**
- * The proxy the session runs with when no extension is setting one: whatever
- * the user launched the browser with (--proxy-server / --proxy-bypass-list),
- * else the system settings. Electron cannot read a session's current proxy
- * back, so this is rebuilt from the same inputs the session started from.
- */
+// --proxy-server if it was set, else the system settings
+// Electron can't read a session's current proxy, so work it out again
 function baselineConfig() {
     try {
         const { app } = require('electron');
@@ -39,7 +23,6 @@ function baselineConfig() {
     return { mode: 'system' };
 }
 
-/** Build Electron proxyRules from Chrome's fixed_servers shape. */
 function rulesFromFixedServers(rules = {}) {
     const proxySpec = (s) => {
         if (!s)
@@ -69,7 +52,7 @@ function electronConfigFor(config = {}) {
             return { mode: 'pac_script' };
         case 'pac_script': {
             const pac = config.pacScript || {};
-            // Electron takes a URL; an inline PAC body is passed as a data: URL.
+            // Electron wants a url, so an inline PAC goes in as data:
             if (pac.url)
                 return { pacScript: pac.url };
             if (pac.data)
@@ -117,11 +100,8 @@ function get(extensionId, session) {
     return { value: (top || mine)?.config || { mode: 'system' }, levelOfControl };
 }
 
-/**
- * Drop an extension's proxy — on chrome.proxy.settings.clear(), and when the
- * extension is disabled or removed (an uninstalled extension must not keep
- * routing the user's traffic). Without a session, clears it everywhere.
- */
+// also when the extension is disabled or removed, so it can't keep routing traffic
+// no session = everywhere
 async function clear(extensionId, session) {
     for (const [sess, stack] of [...stacks]) {
         if (session && sess !== session)

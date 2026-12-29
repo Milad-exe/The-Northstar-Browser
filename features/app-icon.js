@@ -1,35 +1,19 @@
-/**
- * The dock/taskbar icon.
- *
- * ONE mark, ONE palette, everywhere. An app icon is how the app is recognised
- * in a dock, a switcher and a search result, so it never follows the theme.
- *
- * The mark is "the tilted globe": a paper globe sticker drawn in heavy ink,
- * tipped 23.5 degrees like the Earth so its north pole points at the north
- * star on its rim (the Earth's axis points at Polaris). No tile. Its source is
- * renderer/assets/logo.svg; the binaries (logo.png, logo-win.png,
- * icons/icon.{png,ico,icns}, renderer/assets/icon.png) are rendered from that
- * design, the 16-32 px .ico sizes with thicker ink and a bigger star. This
- * module only hands the right file to the right platform API.
- */
+// same icon in every theme, it's how you spot the app in the taskbar
+// drawn in renderer/assets/logo.svg, the png/ico/icns files are rendered from it
 const { app, nativeImage } = require('electron');
 const { resolveAppFile } = require('../app-paths');
 const log = require('./log');
 
-/* The mark's two colours (ink, paper), kept for anything that wants to match
-   the icon. Nothing reads them to draw the icon itself. */
+// the logo's two colours, nothing draws the icon from these
 const FIELD = '#0e0e10';
 const MARK = '#f4f3ef';
 
 let cached = null;
 
-// Windows ships its own mark (logo-win.png — padded for the taskbar's square
-// slot); macOS/Linux use logo.png. window-manager creates the window with the
-// same per-platform file, so both entry points agree and editing the Windows
-// logo actually changes the Windows icon.
+// logo-win.png is padded for the taskbar's square slot
+// window-manager uses the same file per platform, change both
 const ICON_FILE = process.platform === 'win32' ? 'logo-win.png' : 'logo.png';
 
-/** The one icon, loaded once. */
 function icon() {
     if (cached === null) {
         const img = nativeImage.createFromPath(resolveAppFile(ICON_FILE));
@@ -56,12 +40,7 @@ function setEverywhere(img, windowManager) {
     }
 }
 
-/**
- * Point the dock (macOS) or every window (Windows/Linux) at the icon.
- * `theme` is accepted and ignored — callers still pass it, and keeping the
- * signature means the theme plumbing did not have to learn that the icon
- * stopped caring.
- */
+// `_theme` is ignored, callers still pass it
 function apply(_theme, windowManager) {
     const img = icon();
     if (!img) {
@@ -72,7 +51,7 @@ function apply(_theme, windowManager) {
     return true;
 }
 
-/** A window created later starts on the bundle icon; give it ours. */
+// new windows start with the bundle icon
 function applyToWindow(win) {
     if (process.platform === 'darwin')
         return;

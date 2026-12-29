@@ -1,18 +1,11 @@
 'use strict';
-/**
- * Encryption off the main thread, for the big stores (history can reach ~9 MB).
- * AES-256-GCM plus base64 of a store that size held the main process for
- * ~15 ms per write — every tab's input waits on that thread. A worker thread
- * does it instead and hands the result back; the format is exactly
- * features/encryption.js's, so either side can read what the other wrote.
- *
- * Fails safe: no worker, a worker error or a small payload → the synchronous
- * path in encryption.js, so a write is never lost to this optimisation.
- */
+// encrypts big stores in a worker, history can hit ~9 MB and that blocked the main process ~15 ms
+// per write
+// same format as encryption.js, and it falls back to that if the worker fails
 const log = require('./log');
 const encryption = require('./encryption');
 
-const MIN_ASYNC_BYTES = 256 * 1024; // below this a round trip costs more than it saves
+const MIN_ASYNC_BYTES = 256 * 1024; // below this the round trip costs more than it saves
 
 const WORKER_SRC = `
 const { parentPort, workerData } = require('worker_threads');
@@ -54,7 +47,7 @@ function getWorker() {
             if (!p)
                 return;
             pending.delete(id);
-            if (!pending.size) worker?.unref(); // idle: don't hold the process
+            if (!pending.size) worker?.unref(); // idle, don't keep the process alive
             if (ok) p.resolve(out);
             else p.reject(new Error(err));
         });
@@ -67,8 +60,7 @@ function getWorker() {
         };
         worker.on('error', fail);
         worker.on('exit', (code) => { if (code !== 0) fail(new Error('exit ' + code)); else worker = null; });
-        // After the listeners: adding a 'message' listener refs the port again,
-        // and an idle worker must never keep the process (or a test run) alive.
+        // has to come after the listeners, adding a 'message' listener refs the port again
         worker.unref();
     }
     catch (e) {
@@ -88,7 +80,7 @@ function run(op, text, sync) {
     return new Promise((resolve, reject) => {
         const id = nextId++;
         const fallback = () => { try { resolve(sync(text)); } catch (e) { reject(e); } };
-        if (!pending.size) w.ref(); // a request in flight keeps the process up
+        if (!pending.size) w.ref(); // stay alive while something is in flight
         pending.set(id, { resolve, reject, fallback });
         try { w.postMessage({ id, op, text }); }
         catch (e) {
@@ -99,9 +91,7 @@ function run(op, text, sync) {
     });
 }
 
-/** encryption.encrypt, off the main thread for big payloads. */
 const encryptAsync = (plaintext) => run('enc', plaintext, encryption.encrypt);
-/** encryption.decrypt, off the main thread for big payloads. */
 const decryptAsync = (ciphertext) => run('dec', ciphertext, encryption.decrypt);
 
 module.exports = { encryptAsync, decryptAsync, MIN_ASYNC_BYTES };

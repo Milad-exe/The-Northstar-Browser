@@ -1,30 +1,15 @@
 'use strict';
-/**
- * Persistent host → favicon (data-URL) cache.
- *
- * Favicons are fetched ONLY when you actually visit a site (remember(), driven by
- * page-favicon-updated in tabs.js) — a request to a site you're already connected
- * to. Everything else (omnibox suggestions, bookmark bar, bookmarks/history lists)
- * reads from this cache via getForHost() and makes NO network request, to the site
- * or to an icon service (Google's and DuckDuckGo's are for their own use): a host we
- * haven't visited simply shows a letter placeholder. This keeps typing in the
- * omnibox from firing a favicon request to every suggested (and possibly never-
- * visited) domain — which, besides the privacy win, avoids hammering sites like
- * github.com on each keystroke.
- *
- * Bounded (MAX_HOSTS, rough LRU by insertion order) and mirrored to disk
- * (debounced) so it survives restarts.
- */
+// host -> favicon as a data url, saved to disk
+// only fetched when you visit a site. suggestions, bookmarks etc. just read from here,
+// so typing never sends a request to a site or an icon service
 const log = require('./log');
 const path = require('path');
 const { app, net } = require('electron');
 const { createJsonStore } = require('./json-store');
 const { getDomain } = require('tldts');
 
-// Key by registrable domain (eTLD+1), not the full host, so youtube.com,
-// www.youtube.com and m.youtube.com share one favicon — a site typed/bookmarked
-// as the bare domain still finds the icon cached when you visited "www". Falls
-// back to the host for things without a registrable domain (IPs, localhost).
+// by registrable domain, so youtube.com, www and m. share one
+// IPs and localhost use the host
 function keyFor(host) {
     if (!host)
         return '';
@@ -36,12 +21,12 @@ function keyFor(host) {
     }
 }
 
-const MAX_HOSTS = 1000;      // ~1000 data-URLs ≈ a few MB on disk/in memory
-const FETCH_CAP = 256 * 1024; // ignore anything larger than a real favicon
-const store = new Map();     // host → data-URL
-const inflight = new Set();  // hosts currently being fetched (dedupe)
+const MAX_HOSTS = 1000;      // a few MB
+const FETCH_CAP = 256 * 1024; // anything bigger isn't a favicon
+const store = new Map();     // host -> data url
+const inflight = new Set();  // hosts being fetched
 let loaded = false;
-const SAVE_DELAY_MS = 3000; // trailing: a run of visits is one write
+const SAVE_DELAY_MS = 3000; // several visits, one write
 const diskCache = createJsonStore({
     name: 'favicon-store',
     file: () => path.join(app.getPath('userData'), 'northstar', 'favicons.json'),
@@ -57,15 +42,14 @@ function load() {
         store.set(h, d);
 }
 function save() { diskCache.save(); }
-/** Cached favicon for a host (matched by registrable domain), or '' — never
- *  triggers a fetch. */
+// '' if we don't have it, never fetches
 function getForHost(host) {
     load();
     const key = keyFor(host);
     return (key && store.get(key)) || '';
 }
 
-/** Fetch one URL over Electron's net stack → data: URL (or '' on any failure). */
+// '' on any failure
 function fetchDataUrl(url) {
     return new Promise((resolve) => {
         if (!/^https?:\/\//i.test(url))
@@ -104,11 +88,7 @@ function fetchDataUrl(url) {
         catch { finish(''); }
     });
 }
-/**
- * Remember the favicon for a page you actually visited. faviconUrl is the site's
- * declared icon (page-favicon-updated); falls back to <origin>/favicon.ico.
- * No-op if the host is already cached (favicons rarely change).
- */
+// falls back to /favicon.ico, does nothing if we already have it
 async function remember(pageUrl, faviconUrl) {
     let host, ico;
     try {
@@ -124,7 +104,7 @@ async function remember(pageUrl, faviconUrl) {
         return;
     load();
     if (store.has(key)) {
-        // Touch for rough LRU (move to newest) — no refetch.
+        // move to newest
         const v = store.get(key);
         store.delete(key);
         store.set(key, v);

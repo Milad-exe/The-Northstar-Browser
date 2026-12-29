@@ -1,32 +1,19 @@
-/**
- * .crx signature checking for "Add extension from file".
- *
- * An extension's id is derived from its public key, and an unpacked manifest
- * may carry that key itself (`manifest.key`). Without checking, a .crx could
- * claim any id it liked — a store extension's, or one already installed —
- * just by pasting that extension's key into its manifest. So:
- *
- *   - CRX3 / CRX2: the header's signature must verify against the archive,
- *     and the id is the signing key's. A manifest.key naming a different id
- *     is refused; a missing one is filled in so the installed id IS the
- *     signed id.
- *   - A bare .zip has no signature at all, so its manifest.key proves nothing
- *     and is dropped (the extension gets a path-derived id instead).
- *
- * Pure node (crypto only), so the unit tests can build and check archives.
- */
+// signature check for "Add extension from file"
+// a manifest can carry any key it likes, so without this a .crx could claim another extension's id
+// crx: the signature has to verify, and the id is the signing key's
+// zip: no signature, so manifest.key gets dropped and the id comes from the path
+// only needs node's crypto, so tests can build archives
 'use strict';
 const crypto = require('crypto');
 
 const CRX3_SIGNED_DATA_PREFIX = Buffer.from('CRX3 SignedData\x00', 'latin1');
 
-/** Chrome's extension id: sha256 of the DER key, first 16 bytes, hex mapped to a–p. */
+// sha256 of the DER key, first 16 bytes, hex mapped to a-p
 function idFromPublicKey(der) {
     const hex = crypto.createHash('sha256').update(der).digest('hex').slice(0, 32);
     return hex.replace(/[0-9a-f]/g, c => String.fromCharCode(97 + parseInt(c, 16)));
 }
 
-// ── Minimal protobuf reader (the CRX3 header is a protobuf) ──────────────────
 function readVarint(buf, pos) {
     let value = 0;
     let shift = 0;
@@ -42,7 +29,7 @@ function readVarint(buf, pos) {
             throw new Error('varint too long');
     }
 }
-/** Each field as { field, bytes } (length-delimited) — the only kind CRX3 uses. */
+// length-delimited fields, the only kind CRX3 uses
 function readFields(buf) {
     const out = [];
     let pos = 0;
@@ -84,12 +71,8 @@ function verifyWith(algorithm, data, der, signature) {
     }
 }
 
-/**
- * Inspect a .crx/.zip buffer.
- * → { signed: false, zipOffset: 0 } for a bare zip,
- *   { signed: true, id, publicKey (base64), zipOffset } for a verified crx;
- * throws for a crx whose signature does not verify.
- */
+// { signed: false, zipOffset: 0 } for a zip, { signed: true, id, publicKey, zipOffset } for a crx
+// throws if the signature is bad
 function verifyCrx(buf) {
     if (buf.length < 12 || buf.toString('latin1', 0, 4) !== 'Cr24')
         return { signed: false, zipOffset: 0 };
@@ -141,8 +124,7 @@ function verifyCrx(buf) {
     const len = Buffer.alloc(4);
     len.writeUInt32LE(signedHeaderData.length, 0);
     const signed = Buffer.concat([CRX3_SIGNED_DATA_PREFIX, len, signedHeaderData, buf.subarray(zipOffset)]);
-    // Every proof must hold (as in Chrome), and one of them must be by the key
-    // the declared id comes from.
+    // all of them have to verify, and one has to be by the key the id comes from
     let idKey = null;
     for (const p of proofs) {
         if (!verifyWith(p.algorithm, signed, p.der, p.sig))
@@ -155,11 +137,7 @@ function verifyCrx(buf) {
     return { signed: true, id: crxId, publicKey: idKey.toString('base64'), zipOffset };
 }
 
-/**
- * Reconcile manifest.key with what the archive proved. Mutates and returns the
- * manifest; throws when the key would impersonate a different id.
- * → { manifest, changed, warning }
- */
+// changes the manifest in place, throws if its key claims someone else's id
 function reconcileManifestKey(manifest, verdict) {
     const m = manifest && typeof manifest === 'object' ? manifest : {};
     if (!verdict?.signed) {

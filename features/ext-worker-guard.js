@@ -1,44 +1,10 @@
 'use strict';
-/**
- * Guard around how extension events wake an extension's service worker.
- *
- * electron-chrome-extensions delivers EVERY chrome.* event (tabs.onUpdated,
- * tabs.onRemoved, cookies.onChanged, …) to a worker by calling
- * session.serviceWorkers.startWorkerForScope() — once per event, per listener.
- * Crash dumps of the browser process (Nov 2026) show two failures on that path,
- * both inside Electron's C++ while a worker process is being allocated:
- *
- *  - at QUIT: closing the windows fires tabs.onRemoved, which starts a worker
- *    after shutdown has begun. Chromium's CHECK in
- *    RenderProcessHostImpl::GetProcessHostForSiteInstance then kills the app
- *    with a breakpoint (0x80000003) — the "exception Breakpoint" box Windows
- *    shows when the PC shuts down with Northstar open. (The same CHECK also
- *    fired in normal use; that one was the spare process a prefetch starts,
- *    turned off in main.js.)
- *  - in normal use: an access violation in
- *    ElectronBrowserClient::AppendExtraCommandLineSwitches during
- *    ServiceWorkerProcessManager::AllocateWorkerProcess — the browser closes
- *    "for no reason".
- *
- * Neither is fixable from JS, so this cuts how often that path runs
- * (features/ext-library.js hands it every event for a worker):
- *  1. Once the app is quitting (or Windows is ending the session) no worker is
- *     started or messaged. Nothing an extension could do with the event would
- *     survive the quit anyway.
- *  2. A worker that is already RUNNING is messaged directly instead of going
- *     through startWorkerForScope again.
- *  3. Starts are coalesced per scope: events that arrive while a worker is
- *     starting wait for that one start rather than each requesting their own.
- *
- * Two more, reproduced Dec 2026, both access violations at quit:
- *  - an extension is still being LOADED (the first seconds after launch).
- *    Electron reads it on another thread and finishes after the session is gone.
- *  - an extension has a message in flight, most often with several Spaces (each
- *    has its own copy). Electron ends the worker while it is taking the session
- *    down, and closing the message's channel reaches into what is already gone.
- * So the last step of a quit, windows already closed, lets loads finish and then
- * unloads every extension while its session is still whole (holdQuit).
- */
+// starting extension workers can crash Electron, in C++ so we can't catch it
+// - at quit, closing windows fires tabs.onRemoved, which starts a worker during shutdown
+// - in normal use, an access violation while the worker process is being allocated
+// - quitting while an extension is loading, or has a message in flight
+// so: message a running worker directly, share one start per scope, start nothing once
+// we're quitting, and unload every extension before the session goes away (holdQuit)
 const log = require('./log');
 
 let quitting = false;
@@ -52,8 +18,7 @@ function watchQuit() {
     const stop = () => { quitting = true; };
     app.on('before-quit', stop);
     app.on('will-quit', stop);
-    // Windows shutdown/log-off: WM_ENDSESSION reaches each window, and the
-    // app's own 'before-quit' can come too late (the windows close first).
+    // on Windows shutdown the windows close first and before-quit can come too late
     app.on('browser-window-created', (_e, win) => {
         try { win.on('session-end', stop); }
         catch (e) { log.debug('ext-worker-guard', 'session-end', e); }
@@ -65,13 +30,12 @@ function watchQuit() {
     catch (e) { log.debug('ext-worker-guard', 'existing windows', e); }
 }
 
-const LOAD_WAIT_MS = 5000; // a load takes well under a second
-const STOP_WAIT_MS = 2000; // and a worker stops in a few milliseconds
-const loading = new Set(); // loads Electron has not finished
-const guarded = new Set(); // every session extensions are loaded into
+const LOAD_WAIT_MS = 5000; // loading normally takes well under a second
+const STOP_WAIT_MS = 2000; // stopping takes a few ms
+const loading = new Set();
+const guarded = new Set();
 let leaving = false;
 
-/** Count `session`'s extension loads, and shut its extensions down before the app goes. */
 function guardLoads(session) {
     const api = session?.extensions || session;
     if (typeof api?.loadExtension !== 'function' || guarded.has(session))
@@ -79,8 +43,8 @@ function guardLoads(session) {
     if (!guarded.size)
         require('electron').app.on('will-quit', holdQuit);
     guarded.add(session);
-    // Once leaving, a caller hears nothing more: the store loader would go on
-    // to start the worker, or the next extension.
+    // once we're quitting the caller hears nothing, or the store loader would carry on
+    // and start the worker or the next extension
     const neverResolve = () => new Promise(() => {});
     const load = api.loadExtension.bind(api);
     api.loadExtension = (...args) => {
@@ -94,7 +58,7 @@ function guardLoads(session) {
     };
 }
 
-/** Resolves true when `promise` settles within `ms`. */
+// true if it settles in time
 function withTimeout(promise, ms) {
     let timer;
     const late = new Promise(r => { timer = setTimeout(() => r(false), ms); });
@@ -103,11 +67,10 @@ function withTimeout(promise, ms) {
 
 const extensionsIn = (session) => (session.extensions || session).getAllExtensions?.() || [];
 
-/** Unload `session`'s extensions. What they have stored stays, as when one is turned off. */
+// their saved data stays
 function unloadAll(session) {
     const api = session.extensions || session;
-    // Our own listeners would take this for the user turning them off (the
-    // proxy handed back, toolbar buttons dropped).
+    // our own listeners would think the user turned them off
     api.removeAllListeners?.('extension-unloaded');
     for (const ext of extensionsIn(session)) {
         try { api.removeExtension(ext.id); }
@@ -133,7 +96,7 @@ function holdQuit(event) {
     event.preventDefault();
     shutDown()
         .catch((e) => log.warn('ext-worker-guard', 'shutting extensions down', e))
-        // exit(), not quit(): every quit handler has already run once.
+        // exit(), not quit(), the quit handlers already ran
         .finally(() => require('electron').app.exit(0));
 }
 
@@ -147,7 +110,6 @@ async function shutDown() {
         await new Promise(r => setTimeout(r, 20));
 }
 
-/** The running worker for `scope` in `session`, or null. */
 function runningWorker(session, scope) {
     try {
         const running = session.serviceWorkers.getAllRunning();
@@ -160,9 +122,8 @@ function runningWorker(session, scope) {
     return null;
 }
 
-const starting = new WeakMap(); // session → Map(scope → Promise<ServiceWorkerMain>)
+const starting = new WeakMap(); // session -> Map(scope -> Promise<ServiceWorkerMain>)
 
-/** Send one event to an extension's worker, by the rules above. */
 function deliver(session, extensionId, channel, args) {
     if (quitting)
         return;

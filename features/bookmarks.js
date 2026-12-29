@@ -5,9 +5,9 @@ const fs = require('fs').promises;
 const { encrypt, decrypt, isEncrypted } = require('./encryption');
 const { atomicWriteFile, rescueUnreadable } = require('./atomic-write');
 class Bookmarks {
-    file; // encrypted JSON store path (userData)
-    cache; // decrypted bookmark tree once loaded
-    // fileSuffix scopes the store per profile ('' = profile 1's legacy file).
+    file;
+    cache;
+    // '' = space 1, which keeps the original file name
     constructor(fileSuffix = '') {
         this.file = path.join(app.getPath('userData'), `bookmarks${fileSuffix}.json`);
         this.cache = null;
@@ -20,7 +20,6 @@ class Bookmarks {
             item = { ...item, type: 'bookmark' };
         return item;
     }
-    // ── Low-level read/write ─────────────────────────────────────────────────
     async load() {
         if (this.cache)
             return this.cache;
@@ -30,9 +29,9 @@ class Bookmarks {
             if (isEncrypted(raw))
                 plaintext = decrypt(raw);
             else
-                plaintext = raw; // legacy plaintext — encrypted on next save()
+                plaintext = raw; // not encrypted yet, the next save() does it
             this.cache = JSON.parse(plaintext);
-            // Entries written before the rename tag their container as `persona`.
+            // older entries call the profile `persona`
             for (const b of (Array.isArray(this.cache) ? this.cache : (this.cache?.items || [])))
                 if (b && b.persona !== undefined && b.profile === undefined) { b.profile = b.persona; delete b.persona; }
             if (!Array.isArray(this.cache))
@@ -46,7 +45,6 @@ class Bookmarks {
                 this.cache = Array.isArray(backup) ? backup : [];
             }
         }
-        // Migrate: ensure every top-level item has an id and type
         this.cache = this.cache.map(item => this.normalize(item));
         return this.cache;
     }
@@ -56,15 +54,13 @@ class Bookmarks {
         }
         catch (e) { log.error('bookmarks', 'bookmarks could not be saved', e); }
     }
-    // ── Public API ───────────────────────────────────────────────────────────
     async getAll() {
         return this.load();
     }
     async add(url, title, profile = null) {
         const p = profile || null;
         const bookmarks = await this.load();
-        // Keyed by URL *and profile* — a page bookmarked under a profile is a
-        // distinct favourite that reopens in that profile.
+        // same page under another profile is a separate bookmark
         const exists = bookmarks.some(b => b.type === 'bookmark' && b.url === url && (b.profile || null) === p);
         if (!exists) {
             bookmarks.push({ type: 'bookmark', id: this.genId(), url, title: title || url, addedAt: Date.now(), ...(p ? { profile: p } : {}) });
@@ -116,12 +112,8 @@ class Bookmarks {
         }
         return false;
     }
-    /**
-     * Bulk-insert an imported bookmark tree under one new top-level folder.
-     * `tree` is [{ type:'bookmark'|'folder', title, url?, children? }]. Fresh ids
-     * are assigned; urls already bookmarked anywhere are skipped. Returns the
-     * number of bookmarks actually added.
-     */
+    // tree is [{ type: 'bookmark'|'folder', title, url?, children? }]
+    // skips urls that are already bookmarked anywhere, returns how many were added
     async importTree(folderTitle, tree) {
         const bookmarks = await this.load();
         const existing = new Set();
@@ -163,8 +155,7 @@ class Bookmarks {
         await this.save();
         return id;
     }
-    /** A new top-level folder holding `items` ([{ url, title }]) — "Bookmark
-     *  all tabs". Returns the folder id. */
+    // for "Bookmark all tabs"
     async addFolderOfLinks(title, items) {
         const bookmarks = await this.load();
         const id = this.genId();
@@ -182,7 +173,6 @@ class Bookmarks {
         await this.save();
         return id;
     }
-    // Add a sub-folder directly inside an existing folder
     async addFolderInto(title, parentFolderId) {
         await this.load();
         const result = this.findNodeAndParentArray(parentFolderId);
@@ -195,7 +185,6 @@ class Bookmarks {
         await this.save();
         return id;
     }
-    // Add a divider directly inside an existing folder
     async addDividerInto(parentFolderId) {
         await this.load();
         const result = this.findNodeAndParentArray(parentFolderId);
@@ -226,7 +215,6 @@ class Bookmarks {
         const src = this.findNodeAndParentArray(itemId);
         if (!src)
             return false;
-        // Remove from its current location
         const [item] = src.parentArray.splice(src.index, 1);
         if (insertBeforeId) {
             const target = this.findNodeAndParentArray(insertBeforeId);
@@ -255,10 +243,9 @@ class Bookmarks {
             return false;
         if (src.node.type === 'folder') {
             if (this.findNodeAndParentArray(folderId, src.node.children || [])) {
-                return false; // prevent cycles
+                return false; // can't go inside itself
             }
         }
-        // Extract
         const [item] = src.parentArray.splice(src.index, 1);
         if (!Array.isArray(folderTarget.node.children))
             folderTarget.node.children = [];

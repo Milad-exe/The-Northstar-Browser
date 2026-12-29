@@ -1,42 +1,19 @@
-/**
- * Ad Blocker — network + cosmetic filtering.
- *
- * Network blocking:  session.webRequest.onBeforeRequest cancels requests
- *                    whose hostname appears in the downloaded blocklist or
- *                    the hardcoded fallback set.
- *
- * Cosmetic hiding:   a preload script (preload/ad-block-cosmetic.js) is
- *                    registered on the session and injects CSS to hide
- *                    residual ad containers.
- *
- * Filter list:  Steven Black's unified hosts file (ads + tracking).
- *               Downloaded once, cached for CACHE_TTL_MS, refreshed
- *               silently in the background on the next launch after expiry.
- *               On first launch the hardcoded fallback covers the gap.
- */
+// network blocking from hosts/ABP lists, plus preload/ad-block-cosmetic.js to hide leftover ad
+// boxes
+// lists are cached on disk and refreshed in the background once they expire
+// the hardcoded domains cover the first launch, before anything is downloaded
 'use strict';
 const log = require('./log');
 const fs = require('fs');
 const path = require('path');
 const { app, net } = require('electron');
 const { parse: parseTld } = require('tldts');
-// ── Filter list sources ───────────────────────────────────────────────────────
-// Steven Black's unified hosts (~90 k domains). Served via the jsDelivr CDN
-// mirror rather than raw.githubusercontent.com on purpose: GitHub rate-limits
-// raw fetches per-IP across ALL of GitHub, so a browser that re-downloads this
-// list (e.g. every fresh profile) can trip GitHub's secondary rate limit and
-// then get "too many requests" when the user simply visits github.com. jsDelivr
-// serves the identical file from a CDN with no such limit.
 const HOSTS_URL = 'https://cdn.jsdelivr.net/gh/StevenBlack/hosts@master/hosts';
-// EasyList — primary ABP-format filter list (~80 k rules).
+// ~80k rules
 const EASYLIST_URL = 'https://easylist.to/easylist/easylist.txt';
-// EasyPrivacy — dedicated tracker / analytics / beacon blocklist. This is the
-// list that turns the ad-blocker into real tracking protection.
+// trackers, analytics and beacons
 const EASYPRIVACY_URL = 'https://easylist.to/easylist/easyprivacy.txt';
-// Cache lifetime before a silent background refresh is triggered.
 const CACHE_TTL_MS = 3 * 24 * 60 * 60 * 1000; // 3 days
-// ── Hardcoded fallback — critical ad / tracker networks ──────────────────────
-// Active from the first launch before any list is downloaded.
 const HARDCODED = [
     // Google ad infrastructure
     'doubleclick.net', 'ad.doubleclick.net', 'cm.g.doubleclick.net',
@@ -44,14 +21,14 @@ const HARDCODED = [
     'adtrafficquality.google', 'googleadservices.com',
     'googlesyndication.com', 'pagead2.googlesyndication.com',
     'tpc.googlesyndication.com', 'googletagservices.com',
-    // Analytics / tracking
+    // analytics / tracking
     'google-analytics.com', 'analytics.google.com',
     'googletagmanager.com',
     'scorecardresearch.com', 'comscore.com', 'quantserve.com',
     'chartbeat.com', 'chartbeat.net',
     'hotjar.com', 'static.hotjar.com',
     'demdex.net', 'omtrdc.net',
-    // Programmatic ad exchanges
+    // programmatic ad exchanges
     'adnxs.com', 'adnxs.net',
     'pubmatic.com', 'rubiconproject.com', 'openx.net', 'openx.com',
     'casalemedia.com', 'appnexus.com', 'advertising.com',
@@ -59,25 +36,21 @@ const HARDCODED = [
     'amazon-adsystem.com',
     'moatads.com', 'ias.com', 'integral-ds.com',
     'adsafeprotected.com',
-    // Content recommendation / native ads
+    // content recommendation / native ads
     'taboola.com', 'trc.taboola.com',
     'outbrain.com', 'widgets.outbrain.com',
     'revcontent.com',
-    // Social trackers
-    'connect.facebook.net', // Facebook pixel JS
+    // social trackers
+    'connect.facebook.net', // facebook pixel JS
     'tr.snapchat.com',
     'ct.pinterest.com',
-    // Misc tracking
+    // misc tracking
     'bluekai.com', 'krxd.net',
     'rlcdn.com', 'crwdcntrl.net',
     'addthis.com', 'sharethis.com',
     'bat.bing.com', // Microsoft Ads tracking
     'mc.yandex.ru',
 ];
-// ── Never-block allowlist ─────────────────────────────────────────────────────
-// Domains that must never be blocked regardless of what the filter lists say.
-// These are video / media delivery or core authentication infrastructure whose
-// absence breaks entire sites rather than just removing ads.
 const NEVER_BLOCK = new Set([
     // YouTube core
     'youtube.com', 'youtu.be', 'youtube-nocookie.com',
@@ -89,18 +62,13 @@ const NEVER_BLOCK = new Set([
     'accounts.google.com',
     'accounts.youtube.com',
     'googleusercontent.com', // account avatars, Drive/Photos content
-    // Cloudflare bot-check infrastructure — blocking these makes every
-    // Cloudflare-protected site loop forever on the challenge page.
+    // blocking this makes every Cloudflare-protected site loop on the challenge page
     'challenges.cloudflare.com',
     'hcaptcha.com',
     'recaptcha.net',
-    // Video-player licensing — filter lists block the whole host, but this one
-    // also serves the Bitmovin player's license endpoint (/licensing). Blocking
-    // it stops playback on Crunchyroll and other Bitmovin-based players.
+    // also serves the Bitmovin license endpoint, blocking it stops playback on Crunchyroll etc.
     'licensing.bitmovin.com',
 ]);
-// ── URL substring patterns ────────────────────────────────────────────────────
-// For paths that slip through domain-level blocking (same domain, ad sub-path).
 const URL_SUBSTRINGS = [
     '/pagead/js/',
     '/pagead/viewthroughconversion/',
@@ -112,31 +80,26 @@ const URL_SUBSTRINGS = [
     '/beacon.gif',
     '/collect?v=', // Google Analytics collect endpoint
     '/gtag/js',
-    '/fbevents.js', // Facebook pixel
+    '/fbevents.js', // facebook pixel
     '/clarity.js', // Microsoft Clarity
     '/hotjar.com/c/hotjar-',
 ];
-// Host → eTLD+1 memo. Bounded; cleared wholesale when full (simple + cheap).
+// host -> eTLD+1, cleared when full
 const ETLD_CACHE = new Map();
-// ── AdBlocker class ───────────────────────────────────────────────────────────
 class AdBlocker {
     enabled;
     initialized;
-    blockedCount; // running tally of blocked requests this session
+    blockedCount;
     blockedDomains;
     _cacheDir;
     constructor() {
         this.blockedDomains = new Set(HARDCODED);
         this.initialized = false;
         this.enabled = true;
-        this.blockedCount = 0; // running tally of blocked requests this session
+        this.blockedCount = 0; // blocked requests this session
         this._cacheDir = null;
     }
-    // ── Public API ────────────────────────────────────────────────────────────
-    /**
-     * Load cached filter lists (sync, instant) then kick off a background
-     * refresh if the cache is stale.  Call once after app.whenReady().
-     */
+    // call once after app.whenReady()
     async init() {
         this._cacheDir = path.join(app.getPath('userData'), 'northstar', 'adblock');
         try {
@@ -146,10 +109,8 @@ class AdBlocker {
         const hostsFile = path.join(this._cacheDir, 'hosts.txt');
         const easylistFile = path.join(this._cacheDir, 'easylist.txt');
         const easyprivacyFile = path.join(this._cacheDir, 'easyprivacy.txt');
-        // Load caches asynchronously and yield between files so the ~250k-rule
-        // parse never blocks the event loop during startup. init() is no longer
-        // awaited before window creation — until it finishes, shouldBlock()
-        // simply returns false (a few hundred ms of unfiltered requests).
+        // yields between files so parsing ~250k rules doesn't block startup
+        // not awaited before the first window, so a few hundred ms of requests go unfiltered
         const readIfExists = async (f) => { try {
             return await fs.promises.readFile(f, 'utf-8');
         }
@@ -184,34 +145,24 @@ class AdBlocker {
             catch (e) { log.debug('ad-blocker', 'yieldToEventLoop', e); }
         }
         this.initialized = true;
-        // Refresh stale or missing lists in the background (non-blocking).
         this._maybeRefresh([
             { url: HOSTS_URL, file: hostsFile, loaded: hostsCached, parse: t => this._parseHosts(t), minSize: 50_000 },
             { url: EASYLIST_URL, file: easylistFile, loaded: easylistCached, parse: t => this._parseEasyList(t), minSize: 100_000 },
             { url: EASYPRIVACY_URL, file: easyprivacyFile, loaded: easyprivacyCached, parse: t => this._parseEasyList(t), minSize: 50_000 },
         ]).catch(() => { });
     }
-    /**
-     * Register onBeforeRequest handler on the given Electron session.
-     * Call once, after init().
-     *
-     * `extensions: false` keeps extension declarativeNetRequest rules out of
-     * this session. Private tabs pass it: extensions do not run there, so their
-     * rules must not act there either — nor log the private URLs they match
-     * for getMatchedRules to hand back.
-     */
+    // `extensions: false` for private tabs: no extension rules there, and their urls
+    // must not end up in what getMatchedRules returns
     enableBlockingInSession(sess, { extensions = true } = {}) {
-        // Lazy require to avoid a load-order cycle (site-permissions ⇄ features).
+        // lazy require, site-permissions requires us back
         const sitePermissions = require('./site-permissions');
         const dnr = require('./dnr');
         sess.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (details, cb) => {
-            // Extension content blockers first — this session's only
-            // onBeforeRequest slot, so DNR has to be composed in here too.
+            // a session only gets one onBeforeRequest handler, so extension rules run in here too
             const ruled = extensions ? dnr.onBeforeRequest(details) : null;
             if (ruled)
                 return cb(ruled);
-            // Per-site protections shield (lock-icon panel). Fast path: skip the
-            // URL/eTLD parsing entirely while no site has protections disabled.
+            // skip parsing the url while no site has protections off
             if (sitePermissions.hasAnyProtectionOff()) {
                 const src = details.resourceType === 'mainFrame' ? details.url : (details.referrer || details.url);
                 if (sitePermissions.isProtectionOff(sitePermissions.siteOf(src)))
@@ -226,8 +177,7 @@ class AdBlocker {
             }
         });
     }
-    // Public block check — used by the privacy orchestrator, which owns the
-    // default session's single onBeforeRequest handler.
+    // for privacy.js, which owns the default session's onBeforeRequest
     shouldBlock(url, resourceType) { return this._shouldBlock(url, resourceType); }
     recordBlock() { this.blockedCount++; }
     setEnabled(v) { this.enabled = !!v; }
@@ -239,30 +189,25 @@ class AdBlocker {
             blocked: this.blockedCount,
         };
     }
-    // ── Internal ──────────────────────────────────────────────────────────────
     _shouldBlock(url, resourceType) {
         if (!this.initialized)
             return false;
-        // Never block top-level navigation — only sub-resources.
+        // only sub-resources, never the page itself
         if (resourceType === 'mainFrame')
             return false;
         try {
             const parsed = new URL(url);
-            // Skip local / extension URLs.
             if (parsed.protocol === 'file:' ||
                 parsed.protocol === 'chrome-extension:' ||
                 parsed.protocol === 'devtools:')
                 return false;
             const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
-            // Always allow core infrastructure regardless of filter lists.
             if (NEVER_BLOCK.has(host))
                 return false;
-            // Exact hostname check.
             if (this.blockedDomains.has(host))
                 return true;
-            // eTLD+1 check via tldts — correctly handles compound public suffixes
-            // (.co.uk, .com.au, etc.) that naive dot-splitting gets wrong.
-            // Memoized: pages fire dozens of requests to the same few hosts.
+            // tldts handles .co.uk, .com.au etc.
+            // cached because pages hit the same few hosts over and over
             let etld1 = ETLD_CACHE.get(host);
             if (etld1 === undefined) {
                 etld1 = parseTld(host, { allowPrivateDomains: true }).domain || null;
@@ -272,7 +217,6 @@ class AdBlocker {
             }
             if (etld1 && etld1 !== host && this.blockedDomains.has(etld1))
                 return true;
-            // URL substring patterns.
             for (const sub of URL_SUBSTRINGS) {
                 if (url.includes(sub))
                     return true;
@@ -281,10 +225,8 @@ class AdBlocker {
         catch (e) { log.debug('ad-blocker', '_shouldBlock', e); }
         return false;
     }
-    /** Parse a list a few thousand lines at a time, yielding in between, so
-     *  the startup load never holds the main process for more than a few ms
-     *  (one ~2 MB list in one go held it ~30 ms, three times over). Every
-     *  line is parsed on its own, so slicing changes nothing in the result. */
+    // a ~2 MB list in one go blocks the main process for ~30 ms
+    // each line is parsed on its own, so slicing is safe
     async _parseInSlices(text, parse, lines = 4000) {
         let start = 0;
         while (start < text.length) {
@@ -304,7 +246,7 @@ class AdBlocker {
             const trimmed = line.trim();
             if (!trimmed || trimmed.startsWith('#'))
                 continue;
-            // EasyList "||domain^" format (for future list flexibility).
+            // "||domain^"
             if (trimmed.startsWith('||') && trimmed.endsWith('^')) {
                 const domain = trimmed.slice(2, -1).toLowerCase();
                 if (this._isValidDomain(domain)) {
@@ -312,7 +254,7 @@ class AdBlocker {
                 }
                 continue;
             }
-            // Hosts file format: "0.0.0.0 domain.com"
+            // "0.0.0.0 domain.com"
             const parts = trimmed.split(/\s+/);
             if (parts.length >= 2 && (parts[0] === '0.0.0.0' || parts[0] === '127.0.0.1')) {
                 const domain = parts[1].toLowerCase();
@@ -353,14 +295,9 @@ class AdBlocker {
             return true;
         }
     }
-    // Parse ABP/EasyList network rules. Only extracts PURE whole-host blocks:
-    //   ||domain^            →  block the whole host
-    //   ||domain^$third-party →  block the whole host (generic options kept)
-    //
-    // Rules with a path/wildcard after the host (||host^*/x.js) or a site scope
-    // (||host^...$domain=other.com) are NOT whole-host blocks and are skipped —
-    // otherwise a rule that only targets one script on one site would blanket-
-    // block a shared CDN everywhere (this is what was hiding Shopify images).
+    // only takes rules that block a whole host: ||domain^ and ||domain^$third-party
+    // anything with a path or $domain= targets one script on one site, blocking the
+    // whole host for it breaks shared CDNs (it hid Shopify images)
     _parseEasyList(text) {
         for (const line of text.split('\n')) {
             const trimmed = line.trim();
@@ -372,15 +309,13 @@ class AdBlocker {
             if (!trimmed.startsWith('||'))
                 continue;
             const afterPipes = trimmed.slice(2);
-            // Split off ABP options ($...). A site-scoped rule ($domain=...) is
-            // not a global block, so skip it entirely.
+            // $domain= rules only apply on some sites, so skip them
             const dollarIdx = afterPipes.indexOf('$');
             const pattern = dollarIdx === -1 ? afterPipes : afterPipes.slice(0, dollarIdx);
             const options = dollarIdx === -1 ? '' : afterPipes.slice(dollarIdx + 1);
             if (/(^|,)domain=/.test(options))
                 continue;
-            // Accept only "domain" or "domain^" with nothing after it. Any path
-            // or wildcard means the rule targets a specific URL, not the host.
+            // a path or wildcard means it targets a url, not the host
             const m = pattern.match(/^([a-z0-9][a-z0-9.-]*\.[a-z0-9.-]+)\^?$/i);
             if (!m)
                 continue;

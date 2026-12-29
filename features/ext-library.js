@@ -1,37 +1,8 @@
 'use strict';
-/**
- * electron-chrome-extensions, and everything this browser knows about its
- * insides. No other file reaches past the library's public calls.
- *
- *   attach(session, browser, make)   the library for one session
- *   of(session)                      the one attached to it, or null
- *   serveIcons(session)              crx://extension-icon/… for the toolbar
- *
- *   library.addTab(page, window)     a page extensions may see
- *   library.show(window, page)       what `window` shows now; null when that is
- *                                    not an extensions' business (Settings, a
- *                                    private tab, a tab of another session)
- *   library.moveTab(page, window)
- *   library.menuItems(page, params)  extensions' rows for a page's menu
- *
- * `browser` is what the library may ask of us:
- *   openTab(details, session) → [page, window]   selectTab(page)   closeTab(page)
- *   openWindow({ urls, private }) → window       closeWindow(window)
- *   clicked(extensionId, page)                   popupOpened(popup)
- *   target(chromePage) → { library, page, window } for that window's toolbar
- *
- * WHY IT REACHES INSIDE. The library decides for itself which tab is active: it
- * takes every tab it is told about for the one you look at. A link opened
- * behind the page became "the active tab", and a password manager's button then
- * worked on a page you were not looking at. So here the browser says what is
- * shown and the library's own guesses are switched off. The other reasons are
- * by each function.
- *
- * NEEDS lists every private part used. When an update changes one, the feature
- * built on it is left as the library ships it, and that is logged as an error;
- * tests/unit/ext-library.test.js checks the installed version, so it is found
- * before it ships.
- */
+// the only file that touches electron-chrome-extensions' internals
+// it treats every tab it hears about as the active one, so a password manager could act on
+// a page you weren't looking at. here the browser says what's shown
+// NEEDS lists the internals we use, ext-library.test.js checks them against the installed version
 const log = require('./log');
 const nativeHosts = require('./native-hosts');
 const workerGuard = require('./ext-worker-guard');
@@ -67,7 +38,7 @@ function read(host, path) {
     return key ? at?.get?.(key) : at;
 }
 
-/** Private parts `host` no longer has, by the feature that needs them. */
+// internals the installed version no longer has, by feature
 function missingParts(host) {
     const out = {};
     for (const [feature, parts] of Object.entries(NEEDS)) {
@@ -78,8 +49,8 @@ function missingParts(host) {
     return out;
 }
 
-const bySession = new Map(); // Electron session → Library
-const buttonsSeenBy = new Set(); // the chrome pages showing a toolbar, for every session
+const bySession = new Map(); // Electron session -> Library
+const buttonsSeenBy = new Set(); // chrome pages that show a toolbar
 
 const libraryFor = (session) => bySession.get(session) || null;
 
@@ -117,11 +88,9 @@ class Library {
             this._rememberMissingApps();
     }
 
-    // ── Tabs ─────────────────────────────────────────────────────────────────
     addTab(page, window) { this.host.addTab(page, window); }
 
-    /** Taking it out and adding it again would close it (removeTab) and watch
-     *  it twice, so its window is changed where the library keeps it. */
+    // removeTab would close it and adding it again would watch it twice, so just change its window
     moveTab(page, window) {
         const { store } = this.host.ctx;
         if (!this.has('which tab is active') || !store.tabs.has(page)) {
@@ -133,7 +102,7 @@ class Library {
             store.windowToActiveTab.delete(from);
         this._registerWindow(window);
         store.tabToWindow.set(page, window);
-        page.emit('tab-updated'); // the library reads the tab again
+        page.emit('tab-updated'); // makes the library read the tab again
     }
 
     show(window, page) {
@@ -158,7 +127,7 @@ class Library {
             if (info.windowId === window.id)
                 info.active = id === known?.id;
         }
-        store.emit('active-tab-changed', known, window); // the toolbar draws again
+        store.emit('active-tab-changed', known, window); // redraws the toolbar
         if (known)
             router.broadcastEvent('tabs.onActivated', { tabId: known.id, windowId: window.id });
     }
@@ -168,7 +137,7 @@ class Library {
         const { store } = host.ctx;
         const add = store.addTab.bind(store);
         store.addTab = (page, window) => {
-            // Extensions of one session never see a tab signed in as another.
+            // one session's extensions never see another session's tabs
             if (page.session !== this.session || store.tabs.has(page))
                 return;
             this._registerWindow(window);
@@ -176,8 +145,7 @@ class Library {
             try { add(page, window); }
             finally { this.adding = false; }
         };
-        // Both are the library taking a tab for the active one, or an extension
-        // asking for it to be: the browser shows it, then says so (show()).
+        // the library guessing the active tab, or an extension asking. show() confirms it
         const ask = (page) => {
             if (page && !this.adding)
                 this.browser.selectTab(page);
@@ -186,8 +154,7 @@ class Library {
         host.api.tabs.onActivated = (id) => ask([...store.tabs].find(p => !p.isDestroyed() && p.id === id));
     }
 
-    /** A window the library should know. It forgets one whose last tab closes,
-     *  and would then listen to it a second time. */
+    // it forgets a window whose last tab closed, then would listen to it twice
     _registerWindow(window) {
         const { store } = this.host.ctx;
         if (this.windowsSeen.has(window)) {
@@ -198,10 +165,8 @@ class Library {
         store.addWindow(window);
     }
 
-    // ── Toolbar buttons ──────────────────────────────────────────────────────
-    /* The toolbar asks the default session's library, whatever tab it is drawn
-       over. A tab signed in to a profile of its own belongs to another, so what
-       the buttons show and do goes to the library of the page in that window. */
+    // the toolbar always asks the default session's library, so send it to the one the page belongs
+    // to
     _routeButtons() {
         const { router } = this.host.ctx;
         const browserAction = this.host.api.browserAction;
@@ -216,7 +181,7 @@ class Library {
             const theirs = new Map(to.library.ownState().actions.map(a => [a.id, a]));
             return {
                 activeTabId: to.page?.id,
-                // This list even where theirs is still loading, so no button blinks.
+                // use our list even if theirs is still loading, so buttons don't blink
                 actions: this.ownState().actions.map((own) => {
                     const { tabs, ...action } = theirs.get(own.id) || { ...own, tabs: {} };
                     return { ...action, ...tabs[to.page?.id], tabs: {} };
@@ -242,9 +207,9 @@ class Library {
             browserAction.activateClick({ ...details, tabId: page.id });
             return;
         }
-        // Over Settings or a private tab the popup still opens, but there is no
-        // tab for it to work on. The library cannot open one without a tab, so
-        // it gets a stand-in that carries the window and nothing else.
+        // the popup still opens over Settings or a private tab, but the library can't open one w/o
+        // a tab,
+        // so it gets a stand-in that only carries the window
         if (!browserAction.getPopupUrl(details.extensionId, -1))
             return;
         const standIn = { id: -1 };
@@ -254,15 +219,13 @@ class Library {
         finally { delete store.getActiveTabOfCurrentWindow; }
     }
 
-    // ── Page menus ───────────────────────────────────────────────────────────
     menuItems(page, params) {
         if (this.has('which tab is active') && !this.host.ctx.store.tabs.has(page))
             return [];
         return this.host.getContextMenuItems(page, params).map(menuRowFrom);
     }
 
-    /** chrome.contextMenus.update, which the library leaves out: an item kept
-     *  the title and the greyed state it was made with. */
+    // chrome.contextMenus.update, the library doesn't have it
     updateMenuItem(extensionId, itemId, changes) {
         const item = this.has('changing right-click items') && this.host.api.contextMenus.menus.get(extensionId)?.get(itemId);
         if (!item)
@@ -271,9 +234,7 @@ class Library {
         Object.assign(item, rest);
     }
 
-    // ── Windows ──────────────────────────────────────────────────────────────
-    /* chrome.windows.create: the library passes its addresses on as they were
-       written, and 'popup.html' means one of the extension's own files. */
+    // the library passes urls on as written, but "popup.html" means the extension's own page
     _openWindowsOnTheirPages() {
         const create = this.host.ctx.router.handlers.get('windows.create');
         const open = create.callback;
@@ -286,16 +247,14 @@ class Library {
             });
             if (!details?.incognito)
                 return open(event, { ...details, url: urls });
-            // Extensions do not see private windows: opened, and not described.
+            // extensions don't see private windows, so open it but don't describe it
             this.browser.openWindow({ urls, private: true });
             return null;
         };
     }
 
-    // ── Workers and desktop apps ─────────────────────────────────────────────
-    /* The library starts an extension's worker for every event it is sent, which
-       is where Electron crashed (features/ext-worker-guard.js). Extension pages
-       keep the library's own delivery, which never starts one. */
+    // starting a worker per event is where Electron crashed (ext-worker-guard.js)
+    // extension pages keep the library's own delivery, it never starts a worker
     _deliverThroughGuard() {
         const { router } = this.host.ctx;
         const send = router.sendEvent.bind(router);
@@ -333,7 +292,6 @@ class Library {
     }
 }
 
-/** One of Electron's MenuItems as a row of this browser's own menus. */
 function menuRowFrom(item) {
     if (item.type === 'separator')
         return { type: 'separator' };
@@ -351,13 +309,8 @@ function attach(session, browser, make) {
     return library;
 }
 
-/**
- * The library's own icon handler, with two differences: a tab's icon comes from
- * the library that tab belongs to, and a tab whose own icon cannot be drawn gets
- * the extension's. The library drops an MV3 action.setIcon({ imageData }) yet
- * keeps the empty icon, so the button showed a grey letter (AdBlock does this on
- * every tab).
- */
+// the library's icon handler, except it picks the library the tab belongs to and falls back
+// to the extension's icon. an MV3 setIcon({ imageData }) gets dropped, which left a grey letter
 function serveIcons(session) {
     const { session: sessions, webContents } = require('electron');
     if (session.protocol.isProtocolHandled('crx'))

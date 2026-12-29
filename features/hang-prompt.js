@@ -1,14 +1,6 @@
 'use strict';
-/**
- * Hang prompt (P2-3) — the "page isn't responding" choice, as a tab-scoped
- * overlay instead of a native message box.
- *
- * One WebContentsView per window, created lazily and reused (registered in
- * overlay-registry.js, so it is raised above the page and resolves to its
- * window). Only the active tab ever shows it (the caller enforces that). The
- * two buttons post back here: "Wait" just dismisses; "Stop page" crashes the
- * hung renderer (the crash handler then shows the recovery page).
- */
+// the "page isn't responding" prompt, one per window, only ever on the active tab
+// "Stop page" crashes the renderer on purpose, the crash handler shows the recovery page
 const log = require('./log');
 const { createOverlayView } = require('./overlay-view');
 const { cardTop, SHELL_PAD } = require('./overlay-bounds');
@@ -18,9 +10,7 @@ const WIDTH = 360;
 const HEIGHT = 140;
 
 function boundsFor(windowRecord) {
-    // Centre over the active page card's top edge. The page view's own bounds
-    // are exactly the card region (after the sidebar), so measure from it and
-    // fall back to the window content box if it isn't available.
+    // the page view's bounds are the card, so centre on those, else on the window
     let area = windowRecord.window.getContentBounds();
     try {
         const pv = windowRecord.tabs?.tab(windowRecord.tabs.activeTabIndex)?.view;
@@ -48,7 +38,6 @@ async function ensureView(windowRecord) {
         logTag: 'hang-prompt',
     });
     windowRecord.hangPrompt = view;
-    // Buttons post back on this view's own IPC channel (scoped to this view).
     view.webContents.ipc.on('hang:wait', () => hide(windowRecord));
     view.webContents.ipc.on('hang:stop', () => {
         const ctx = windowRecord.hangPromptCtx;
@@ -72,7 +61,7 @@ async function show(windowRecord, tabs, tabIndex, host) {
     try {
         const view = await ensureView(windowRecord);
         view.setBounds(boundsFor(windowRecord));
-        // Raise above the active tab's view (CLAUDE.md invariant 4).
+        // above the page, otherwise you don't see it
         try {
             windowRecord.window.contentView.removeChildView(view);
             windowRecord.window.contentView.addChildView(view);
@@ -81,7 +70,7 @@ async function show(windowRecord, tabs, tabIndex, host) {
         view.webContents.send('hang:data', { host });
         view.setVisible(true);
         windowRecord.hangPromptOpen = true;
-        signalEnter(view); // P1-6 fade-in
+        signalEnter(view); // fade in
         try { view.webContents.focus(); }
         catch (e) { log.debug('hang-prompt', 'focus', e); }
     }

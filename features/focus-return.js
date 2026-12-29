@@ -1,39 +1,20 @@
 'use strict';
-/**
- * Where the keyboard goes when a panel closes (the native build's
- * ops.rs refocus_page / hand_back_keyboard).
- *
- * Every surface is its own webContents, and Chromium does not pass focus on
- * when the focused view is hidden: the keyboard stayed in the hidden panel
- * (every key went nowhere), or callers handed it to the CHROME, which left the
- * address field focused after a bookmark was saved, so Space and Page Down
- * went nowhere either.
- *
- *   - refocusPage(windowRecord): the active page gets the keyboard (the chrome when the
- *     space has no tab). For a panel that finished its job on the page — a
- *     saved bookmark, an address entered, a page dialog answered.
- *   - handBack(windowRecord, view): `view` was hidden. If it still had the keyboard, it
- *     goes back to whichever surface had it before — the chrome (a menu
- *     opened from the address field), another panel still showing, or the
- *     page. Not when something has taken it since (a click on the page that
- *     closed the panel already moved it there).
- *
- * Who-had-it-when comes from each webContents' own 'focus' event, stamped in
- * order (track(), installed for every webContents by bind()).
- */
+// gives the keyboard back when a panel closes
+// when a focused view gets hidden Chromium leaves the focus in it and every key goes nowhere
+// refocusPage: to the page, for panels that are done (bookmark saved, dialog answered)
+// handBack: to whatever had it before the panel, unless something took it since
 const log = require('./log');
 const { overlayViewsOf } = require('./overlay-registry');
 
 let seq = 0;
-const stamps = new Map(); // webContents id → focus order (higher = later)
+const stamps = new Map(); // webContents id -> focus order, higher = later
 
 function track(wc) {
     if (!wc || typeof wc.on !== 'function')
         return;
     const id = wc.id;
     wc.on('focus', () => { stamps.set(id, ++seq); });
-    // Kept a moment past 'destroyed': a panel closed by destroying its view
-    // still has to be found as the one that had the keyboard (handBack).
+    // wait a bit, handBack still needs to look up a panel that was just destroyed
     wc.once('destroyed', () => { setTimeout(() => stamps.delete(id), 5000).unref?.(); });
 }
 
@@ -44,26 +25,21 @@ function bind(app) {
     bound = true;
     try {
         app.on('web-contents-created', (_e, wc) => track(wc));
-        // Any already alive (the module can be bound after the first window).
+        // bind() can run after the first window
         for (const wc of require('electron').webContents.getAllWebContents())
             track(wc);
     }
     catch (e) { log.warn('focus-return', 'bind', e); }
 }
 
-/**
- * Pure: whom to hand the keyboard to after `hiddenId` was hidden.
- * `candidates` are { kind: 'chrome' | 'panel' | 'page', id } — the chrome,
- * the panels STILL showing, and the pages. Returns the candidate that had the
- * keyboard last, or null when the hidden view no longer had it (someone took
- * it since) or nothing ever had it.
- */
+// candidates are { kind: 'chrome' | 'panel' | 'page', id }
+// null if something else took the keyboard already, or nothing ever had it
 function pickReturn(stampOf, hiddenId, candidates) {
     const s = (id) => stampOf(id) || 0;
     const hidden = s(hiddenId);
     if (!hidden)
         return null;
-    // Someone took the keyboard after the panel did: leave it there.
+    // something took it after the panel, leave it there
     if (candidates.some(c => c.id !== hiddenId && s(c.id) > hidden))
         return null;
     let best = null;
@@ -73,7 +49,7 @@ function pickReturn(stampOf, hiddenId, candidates) {
         if (!best || s(c.id) > s(best.id))
             best = c;
     }
-    // Nothing had it before the panel: the page (as the native build).
+    // nothing had it before, so the page
     if (best && !s(best.id))
         return candidates.find(c => c.kind === 'page') || best;
     return best;
@@ -91,12 +67,12 @@ function isShown(view) {
 
 function activePageWc(windowRecord) {
     if (windowRecord?.appView)
-        return webContentsOf(windowRecord.appView); // a site app's window: its one page
+        return webContentsOf(windowRecord.appView); // a site app window only has one page
     const t = windowRecord?.tabs;
     return webContentsOf(t?.tab(t.activeTabIndex)?.view);
 }
 
-/** The keyboard goes to the active page, or the chrome when there is none. */
+// or the chrome if there's no tab
 function refocusPage(windowRecord) {
     if (!windowRecord?.window || windowRecord.window.isDestroyed())
         return;
@@ -110,14 +86,13 @@ function refocusPage(windowRecord) {
     catch (e) { log.debug('focus-return', 'refocus page', e); }
 }
 
-/** A view's webContents id — take it BEFORE destroying a view, for handBack. */
+// call it before destroying the view, handBack needs the id
 function webContentsIdOf(view) {
     try { return view?.webContents?.id ?? null; }
     catch { return null; }
 }
 
-/** `view` (or the webContents id it had) was just hidden or destroyed: hand
- *  the keyboard back if it still had it. */
+// takes a view, or the id it had
 function handBack(windowRecord, view) {
     if (!windowRecord?.window || windowRecord.window.isDestroyed())
         return;

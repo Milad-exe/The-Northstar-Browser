@@ -1,16 +1,7 @@
 'use strict';
-/**
- * "Use graphics acceleration when available" — the same switch Chrome, Edge
- * and Firefox carry. Off hands page drawing to the CPU, which frees the GPU for
- * a game running alongside (at the cost of CPU time and heavier video/WebGL).
- *
- * The setting lives in features/persistence.js like any other (invariant 1),
- * but it has to be applied BEFORE app 'ready' — app.disableHardwareAcceleration()
- * is refused after that — and the settings file is encrypted with a key that
- * may not be readable yet. So the one bit is mirrored to a small plain file
- * next to it, which main.js reads synchronously at startup. A change takes
- * effect on the next launch, as it does in every browser.
- */
+// "Use graphics acceleration when available"
+// has to be applied before app ready, and the settings file may not be readable by then,
+// so this one setting is also kept in a small plain file. needs a restart
 const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
@@ -26,11 +17,11 @@ function read() {
     catch (e) {
         if (e.code !== 'ENOENT')
             log.warn('gpu', 'could not read the graphics setting; keeping acceleration on', e);
-        return true; // fail safe: the default
+        return true; // the default
     }
 }
 
-/** main.js, before 'ready': turn acceleration off if the user asked. */
+// call before 'ready'
 function applyAtStartup() {
     launchedWith = read();
     if (!launchedWith) {
@@ -39,7 +30,7 @@ function applyAtStartup() {
     }
 }
 
-/** Mirror the persisted value for the next launch. */
+// for the next launch
 function save(on) {
     try {
         fs.mkdirSync(path.dirname(prefFile()), { recursive: true });
@@ -48,7 +39,7 @@ function save(on) {
     catch (e) { log.warn('gpu', 'could not save the graphics setting', e); }
 }
 
-/** Repair the mirror from the persisted setting (e.g. the file was deleted). */
+// in case the file was deleted
 function sync(on) {
     if (read() !== !!on)
         save(on);

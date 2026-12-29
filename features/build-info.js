@@ -1,15 +1,7 @@
 'use strict';
-/**
- * Build identity — so it is always obvious WHICH build is running.
- *
- * The recurring "I can't see my changes" trap is running one build while a newer
- * one was produced elsewhere (a stale `npm start`, or the packaged app vs the
- * source). This surfaces a stamp everywhere it helps: logged once at startup (so
- * the `npm start` / `npm run dev` terminal shows it), and in Settings → About.
- *
- *   - packaged: reads build-stamp.json, written by scripts/dist.js at pack time.
- *   - dev:      derives the short commit (+ "+" if the tree is dirty) from git.
- */
+// which build is this? logged at startup and shown in Settings > About
+// packaged builds read build-stamp.json (written by scripts/dist.js), dev asks git, "+" =
+// uncommitted changes
 const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
@@ -27,7 +19,6 @@ function get() {
     };
     try { info.version = app.getVersion(); }
     catch (e) { /* not ready */ }
-    // Packaged builds carry a stamp written at pack time.
     try {
         const stampPath = path.join(app.getAppPath(), 'build-stamp.json');
         if (fs.existsSync(stampPath)) {
@@ -37,7 +28,7 @@ function get() {
         }
     }
     catch (e) { /* no stamp */ }
-    // Dev: ask git directly (the packed build has no .git).
+    // the packed build has no .git
     if (info.commit === 'unknown' && !app.isPackaged) {
         try {
             const { execSync } = require('child_process');
@@ -45,7 +36,7 @@ function get() {
             const rev = execSync('git rev-parse --short HEAD', { cwd, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
             let dirty = '';
             try { if (execSync('git status --porcelain', { cwd, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()) dirty = '+'; }
-            catch (e) { /* ignore */ }
+            catch (e) {  }
             info.commit = rev + dirty;
             if (!info.builtAt) info.builtAt = 'dev';
         }
@@ -55,17 +46,14 @@ function get() {
     return info;
 }
 
-// One-line human label, e.g. "Northstar 1.0.0 (e3fa1cb+) dev [dev]".
+// e.g. "Northstar 1.0.0 (e3fa1cb+) dev [dev]"
 function label() {
     const i = get();
     return `Northstar ${i.version} (${i.commit})${i.builtAt ? ' ' + i.builtAt : ''} [${i.mode}]`;
 }
 
-/**
- * The same label without blocking: in a source checkout the commit comes from
- * `git` run asynchronously (get() runs it synchronously, which cost ~100 ms at
- * startup). Fills the cache, so a later get()/label() is instant.
- */
+// same, but runs git async. the sync one costs ~100 ms at startup
+// fills the cache, so get() and label() are instant after this
 function labelAsync() {
     if (_cache || app.isPackaged)
         return Promise.resolve(label());

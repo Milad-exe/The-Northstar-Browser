@@ -1,29 +1,9 @@
 'use strict';
-/**
- * The classic menu bar — File / Edit / View / History / Bookmarks / Spaces /
- * Tools / Help — as a Firefox-style bar: hidden on Windows/Linux until Alt is
- * pressed (window-manager.js sets autoHideMenuBar), and the system menu bar on
- * macOS.
- *
- * KEY RULE — the accelerators are DISPLAY ONLY on Windows/Linux
- * (`registerAccelerator: false`). Every keyboard shortcut in this browser is
- * handled by Shortcuts.handleInput on `before-input-event`, which acts on the
- * ACTIVE TAB rather than whichever webContents holds focus. If the menu also
- * bound these keys they would fire twice — the exact reason the app shipped with
- * no menu bar on those platforms. The menu still shows the shortcut next to each
- * item (so it is discoverable) and still runs the action when CLICKED; it just
- * does not own the key.
- *
- * macOS is the exception: the OS delivers standard shortcuts THROUGH the menu's
- * key-equivalents, so the appMenu/editMenu roles and the Cmd+1-9 tab items
- * register normally there — but the browser actions (Cmd+T/W/R/zoom) still stay
- * on before-input-event, so they carry `registerAccelerator: false` too and are
- * not double-bound.
- *
- * Every action runs against the MOST-RECENTLY-FOCUSED window, resolved fresh on
- * each click, so the menu drives whatever window you are looking at. What a row
- * is called, shows and does comes from the command list (features/commands.js).
- */
+// the classic menu bar, hidden until Alt on Windows/Linux
+// accelerators are display only (registerAccelerator: false), shortcuts.js handles the keys
+// on before-input-event. binding them here too would fire everything twice
+// macOS sends clipboard keys and Cmd+1-9 through the menu, so those do register
+// rows come from commands.js and run on the last focused window
 const { Menu, app, webContents } = require('electron');
 const log = require('./log');
 const commands = require('./commands');
@@ -43,9 +23,7 @@ const activeTabWc = () => {
     const tab = t && t.tab(t.activeTabIndex)?.view;
     return (tab && tab.webContents && !tab.webContents.isDestroyed()) ? tab.webContents : null;
 };
-/** What Edit → Undo/Cut/Copy/Paste act on: the page or chrome you were editing.
- *  Not simply the focused webContents — clicking an item in the in-chrome menu
- *  bar's dropdown (an overlay) gives THE MENU focus, so Copy copied nothing. */
+// clicking the in-page menu bar gives the menu itself focus, so Copy copied nothing
 const focusedWc = () => {
     const windowRecord = focusedRecord();
     let f = null;
@@ -60,10 +38,8 @@ const focusedWc = () => {
     return activeTabWc();
 };
 
-/** A command's row, run in the focused window. `live`: built as the menu opens,
- *  so it shows whether the command can be used now. The native bar is built
- *  once and would go on showing that moment's answer, so it shows none. No
- *  icons either way: a menu bar's rows carry an access key instead. */
+// `live` = built as the menu opens, so rows can be greyed out
+// the native bar is built once and can't know
 const commandRow = (id, live) => ({
     ...commands.menuItem(id, { tabs: live ? focusedRecord()?.tabs : null }),
     glyph: undefined,
@@ -71,11 +47,10 @@ const commandRow = (id, live) => ({
         const windowRecord = focusedRecord();
         if (windowRecord)
             commands.run(id, { tabs: windowRecord.tabs });
-        else if (id === 'newWindow' || id === 'newPrivateWindow') // macOS, every window closed
+        else if (id === 'newWindow' || id === 'newPrivateWindow') // macOS with every window closed
             windowManager?.createWindow(...(id === 'newPrivateWindow' ? [800, 600, { private: true }] : []));
     },
 });
-/** An editing row, run on what you were editing (focusedWc). */
 const editRow = (id) => ({ ...commands.menuItem(id), click: () => focusedWc()?.[id]() });
 const SEPARATOR = { type: 'separator' };
 
@@ -118,10 +93,7 @@ function template({ live = false } = {}) {
             ...(isMac ? [] : [SEPARATOR, { label: 'Exit', click: () => app.quit() }]),
         ],
     };
-    // Edit: on macOS the editMenu role gives the clipboard its key-equivalents
-    // (needed there). On Windows/Linux Chromium already handles clipboard keys in
-    // fields, so these are click-only (display-only accelerators) and act on the
-    // focused webContents.
+    // macOS needs the role for clipboard keys, elsewhere fields handle them already
     const editMenu = isMac
         ? { role: 'editMenu' }
         : {
@@ -173,9 +145,7 @@ function template({ live = false } = {}) {
 
     const browser = [fileMenu, editMenu, viewMenu, historyMenu, bookmarksMenu, spacesMenu, toolsMenu, helpMenu];
     if (isMac) {
-        // The tab-switching Cmd+1-9 items DO register here — before-input-event
-        // does not reliably receive them on macOS (the same reason the old menu
-        // existed). Everything else in `browser` is display-only.
+        // before-input-event doesn't reliably get Cmd+1-9 on macOS
         const keyed = (id) => ({ ...commandRowFor(id), registerAccelerator: true });
         const tabsMenu = {
             label: 'Tabs',
@@ -189,14 +159,8 @@ function template({ live = false } = {}) {
     return browser;
 }
 
-/**
- * The eight menus — File … Help — for the in-chrome Alt menu bar
- * (features/menu-bar.js), used on the frameless Windows window where the OS
- * cannot draw a native bar. Same menus, same click handlers as the native bar;
- * only the presentation differs. Built fresh each call so the Spaces list, the
- * checkmarks and the greyed rows are current. Returns [{ label, submenu }] with every label
- * resolved — the Help menu is a role with no label of its own.
- */
+// the same menus for the in-page Alt bar (menu-bar.js), since a frameless window has no native one
+// built on every call so checkmarks and greyed rows are current
 function barMenus() {
     return template({ live: true })
         .map(m => ({
@@ -206,11 +170,8 @@ function barMenus() {
         .filter(m => m.label && m.submenu.length);
 }
 
-/** Build and install the menu. On macOS this is the system menu bar; on Linux
- *  window-manager hides the (framed) bar until Alt (autoHideMenuBar). Windows is
- *  frameless — the OS cannot draw a menu bar there, and a set-but-invisible menu
- *  only lets Alt steal focus to nothing, so no native menu is installed; the Alt
- *  menu is the in-chrome bar (features/menu-bar.js), which reuses barMenus(). */
+// no native menu on Windows: the window is frameless so it can't be drawn,
+// and an invisible one still lets Alt steal focus
 function install(manager) {
     windowManager = manager || windowManager;
     if (process.platform === 'win32') {
@@ -222,8 +183,7 @@ function install(manager) {
     catch (e) { log.warn('app-menu', 'install', e); }
 }
 
-/** Rebuild — the Spaces list and its checkmark are a snapshot at build time,
- *  so call this after spaces change or the focused window switches space. */
+// the Spaces list is a snapshot, call this when spaces or the focused window change
 function refresh() {
     if (windowManager)
         install(windowManager);

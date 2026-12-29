@@ -1,39 +1,20 @@
-/**
- * Extension-facing event fan-out, plus the shared "browser data as Chrome sees
- * it" mappings.
- *
- * WHY THIS EXISTS SEPARATELY: chrome.history.onVisited and the chrome.bookmarks
- * events have to fire for REAL browsing and REAL user edits, not just for
- * changes an extension made itself. The code that performs those mutations
- * lives in features/ (Tabs.addToHistory) and ipc/ (the bookmark handlers), so
- * the fan-out cannot live inside the extension IPC module without features/
- * reaching up into ipc/.
- *
- * Bookmarks are diffed rather than instrumented: every mutation in the app
- * already funnels through broadcastBookmarksChanged(), and hooking a dozen
- * call sites individually would drift. Snapshot + diff produces correct
- * onCreated/onRemoved/onChanged/onMoved from one place.
- */
+// sends history and bookmark events to extensions, for the user's changes too
+// lives here because features/ can't require ipc/
+// bookmarks are diffed against a snapshot instead of hooking every place that edits them
 'use strict';
 const log = require('./log');
 const { hasPermission } = require('./ext-permissions');
 
-// sw → profile id. A worker only hears about its own space's data.
+// worker -> space id, it only hears about its own space
 const workers = new Map();
-// Held here so the mutation sites (which have no windowManager in scope) can just say
-// "bookmarks changed" without threading a reference through.
+// kept here because the callers don't have it
 let windowManager = null;
 function setWindowManager(manager) { windowManager = manager; }
 
 function addWorker(sw, spaceId) {
     workers.set(sw, String(spaceId || '1'));
 }
-/**
- * Spaces worth computing events for: those with a live service worker, plus
- * those with an extension page open. Pages alone are enough — a popup can hold
- * bookmark listeners while the extension's worker is suspended, which is the
- * normal MV3 state rather than an edge case.
- */
+// also spaces with just an extension page open, a popup can listen while its worker is asleep
 function activeSpaceIds() {
     const out = new Set(workers.values());
     try {
@@ -51,16 +32,8 @@ function activeSpaceIds() {
     return out;
 }
 
-/**
- * Push to every live worker AND every open extension page, optionally scoped to
- * one space. Pages matter: a popup that registered chrome.bookmarks.onCreated
- * listens on the same channel, and sending only to workers would leave those
- * listeners permanently silent.
- *
- * `perm`, when given, limits delivery to extensions whose manifest declares
- * it: a visited URL or a bookmark is the user's data, and an extension that
- * never asked for history/bookmarks must not hear about it.
- */
+// workers and open extension pages, a popup listens on the same channel
+// `perm` skips extensions that didn't ask for that permission
 function broadcast(channel, data, spaceId, perm) {
     const isAllowed = (extId, session) => !perm || hasPermission(extId, perm, session);
     for (const [sw, workerSpace] of [...workers]) {
@@ -97,7 +70,6 @@ function broadcast(channel, data, spaceId, perm) {
     catch (e) { log.debug('ext-events', 'broadcast', e); }
 }
 
-// ── chrome.history ───────────────────────────────────────────────────────────
 function toHistoryItem(entry) {
     return {
         id: entry.url,
@@ -113,12 +85,11 @@ function historyVisited(url, title, spaceId) {
         return;
     broadcast('ext:history.visited', toHistoryItem({ url, title, timestamp: new Date().toISOString() }), spaceId, 'history');
 }
-/** `info`: { allHistory, urls }, as chrome.history.onVisitRemoved has it. */
+// { allHistory, urls }, same shape as chrome.history.onVisitRemoved
 function historyRemoved(info, spaceId) {
     broadcast('ext:history.visitRemoved', info, spaceId, 'history');
 }
 
-// ── chrome.bookmarks ─────────────────────────────────────────────────────────
 const ROOT_ID = '0';
 const BAR_ID = '1';
 
@@ -142,7 +113,7 @@ function toNode(item, parentId, index) {
     return node;
 }
 
-/** The bar node — Chrome's tree is rooted at '0'; ours is a flat top level. */
+// extensions expect a tree rooted at '0', ours is a flat list
 async function barNode(store) {
     const items = await store.getAll();
     return {
@@ -161,7 +132,7 @@ function flatten(node, out = []) {
     return out;
 }
 
-// profile id → Map(id → snapshot) from the previous broadcast.
+// space id -> Map(id -> snapshot)
 const snapshots = new Map();
 
 function snapshotOf(bar) {
@@ -174,10 +145,7 @@ function snapshotOf(bar) {
     return m;
 }
 
-/**
- * Re-read each active space's bookmarks and emit the precise Chrome events for
- * whatever changed since last time. Called after every mutation in the app.
- */
+// diffs against the last call and sends the events. call after any bookmark change
 async function bookmarksChanged() {
     if (!windowManager)
         return;
@@ -189,7 +157,7 @@ async function bookmarksChanged() {
         const prev = snapshots.get(spaceId);
         snapshots.set(spaceId, next);
         if (!prev)
-            continue; // first run establishes the baseline, it is not a change
+            continue; // first run, nothing to compare with
         for (const [id, cur] of next) {
             const old = prev.get(id);
             if (!old) {
@@ -212,7 +180,7 @@ async function bookmarksChanged() {
     }
 }
 
-/** Seed the baseline so the first real edit does not look like a mass create. */
+// otherwise the first edit looks like everything was just created
 async function primeBookmarks(spaceId) {
     if (!windowManager || snapshots.has(String(spaceId)))
         return;

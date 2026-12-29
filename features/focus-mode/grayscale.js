@@ -1,8 +1,5 @@
-// Focus-mode grayscale. We set the filter directly on the CSSOM
-// (documentElement.style) via executeJavaScript rather than webContents
-// insertCSS/removeInsertedCSS: the latter's removeInsertedCSS resolves without
-// error yet leaves USER-origin CSS applied (Electron quirk), so cancelling
-// focus mode left tabs stuck in black & white. CSSOM writes reverse cleanly.
+// sets the filter on documentElement, removeInsertedCSS resolves but leaves the CSS on
+// so tabs stayed black and white after focus mode
 const log = require('../log');
 const APPLY_JS  = "document.documentElement.style.setProperty('filter','grayscale(100%)','important')";
 const REMOVE_JS = "document.documentElement.style.removeProperty('filter')";

@@ -1,37 +1,18 @@
-/**
- * Northstar — TLS certificate errors
- *
- * Electron's default for `certificate-error` is to cancel the load, which used
- * to leave the generic "can't reach this page" screen: the user couldn't tell a
- * mistyped hostname from an expired certificate from an actual interception,
- * and had no way through even when they knew the cause (a lab box with a
- * self-signed cert).
- *
- * This shows a real interstitial instead — what the fault is, which host, the
- * certificate's fingerprint and dates — and lets the user accept the risk for
- * that host if they choose to.
- *
- * Exceptions are keyed by host + the certificate's fingerprint, so accepting a
- * lab box's certificate does NOT keep you quiet when that host later presents a
- * DIFFERENT bad certificate — which is exactly the case where something is
- * wrong. They are held in memory only: an accepted risk lasts for the session,
- * never silently across restarts. Private windows never contribute exceptions.
- */
+// a warning page for bad certificates, by default Electron just cancels the load
+// accepting is per host + fingerprint, so a different bad cert on the same host warns again
+// memory only, gone after a restart
 'use strict';
 const path = require('path');
 const log = require('./log');
 const i18n = require('./i18n');
 const { resolveAppFile } = require('../app-paths');
 
-// key: `${host}|${fingerprint}` → true
+// `${host}|${fingerprint}` -> true
 const accepted = new Map();
 
 const keyFor = (host, fingerprint) => `${host || ''}|${fingerprint || ''}`;
 
-/**
- * Chromium's error string → the pair of catalogue keys that explain it. Keys,
- * not text, so a translated locale covers the interstitial's headline too.
- */
+// i18n keys, not text, so the warning gets translated too
 const EXPLANATIONS = {
     'net::ERR_CERT_DATE_INVALID': 'date',
     'net::ERR_CERT_AUTHORITY_INVALID': 'authority',
@@ -46,7 +27,6 @@ function explain(error) {
     return [i18n.t(`cert.err.${kind}.title`), i18n.t(`cert.err.${kind}.detail`)];
 }
 
-/** Has the user already accepted this exact certificate for this host? */
 function isAccepted(host, fingerprint) {
     return accepted.get(keyFor(host, fingerprint)) === true;
 }
@@ -62,7 +42,6 @@ function clear() {
     accepted.clear();
 }
 
-/** Show the interstitial in the webContents that hit the error. */
 function showWarning(wc, { url, error, certificate }) {
     if (!wc || wc.isDestroyed())
         return;
@@ -90,10 +69,7 @@ function showWarning(wc, { url, error, certificate }) {
     }
 }
 
-/**
- * Wire the app-wide handler. Electron fires this for every webContents, so it
- * covers tabs, glances and split panes alike.
- */
+// fires for every webContents, so tabs, glances and split panes are covered
 function register(app) {
     app.on('certificate-error', (event, wc, url, error, certificate, callback) => {
         let host = '';
@@ -106,8 +82,7 @@ function register(app) {
         }
         log.warn('cert', `${error} for ${host}`);
         callback(false);
-        // Subresource failures must not replace the page the user is reading;
-        // only a main-frame failure gets the interstitial.
+        // only for the page itself, a failed image shouldn't replace what you're reading
         let current = '';
         try { current = wc.getURL(); }
         catch (e) { log.debug('cert-errors', 'register', e); }

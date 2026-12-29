@@ -1,20 +1,11 @@
 'use strict';
-/**
- * Crash-safe file replacement for every file whose loss costs the user
- * something (settings, session, bookmarks, history, the encryption key).
- * Depends on nothing but fs and the logger, so any module may use it.
- */
+// crash-safe writes for files the user would miss: settings, session, bookmarks, history, the key
+// only needs fs and the logger, so anything can require it
 const fs = require('fs');
 const log = require('./log');
 
-/**
- * Replace a file so that a crash mid-write can never leave it empty or cut
- * short: write a sibling temp file, flush it to disk, then rename it over the
- * target (atomic on the same volume). The copy being replaced is kept as
- * `<file>.bak`, the fallback when the live file turns out unreadable.
- * A plain writeFileSync truncates first, and a crash in that window left
- * settings.json at 0 bytes — every later launch then ran on defaults.
- */
+// temp file, flush, rename. the old copy stays as <file>.bak
+// plain writeFileSync truncates first, a crash there left settings.json at 0 bytes
 function atomicWriteFileSync(target, data, options) {
     const tmp = `${target}.${process.pid}.tmp`;
     const fd = fs.openSync(tmp, 'w', options?.mode);
@@ -24,7 +15,7 @@ function atomicWriteFileSync(target, data, options) {
     }
     finally { fs.closeSync(fd); }
     try {
-        // `backup: false` for secrets: a stray copy of a key is a leak.
+        // no .bak for secrets, a stray copy of a key is a leak
         if (options?.backup !== false && fs.statSync(target).size > 0)
             fs.copyFileSync(target, `${target}.bak`);
     }
@@ -36,10 +27,8 @@ function atomicWriteFileSync(target, data, options) {
 }
 
 const BUSY = new Set(['EPERM', 'EACCES', 'EBUSY']);
-/* Windows refuses a rename onto a file another process holds open (antivirus,
-   the search indexer) for a moment. Retry, then copy over it in place: less
-   safe than a rename, but the temp file is complete, so the window for damage
-   is a single copy, and the temp file is cleaned up either way. */
+// Windows won't rename onto a file antivirus or the indexer has open
+// retry, then copy over it. not atomic, but the temp file is complete
 function replaceSync(tmp, target) {
     for (let i = 0; i < 3; i++) {
         try { fs.renameSync(tmp, target); return; }
@@ -67,12 +56,9 @@ async function replaceAsync(tmp, target) {
     finally { await fs.promises.unlink(tmp).catch((e) => log.debug('atomic-write', 'temp cleanup', e)); }
 }
 
-let asyncWrites = 0; // names each temp file: two writes at once must not share one
+let asyncWrites = 0; // in the temp name, so two writes at once don't share a file
 
-/** Async form of atomicWriteFileSync, for writes off the hot path.
- *  `stillWanted()` is asked just before the rename: a newer synchronous write
- *  (a quit flush) may have landed meanwhile, and this older copy must not
- *  replace it. */
+// stillWanted() is asked right before the rename, a newer sync write (on quit) may have landed
 async function atomicWriteFile(target, data, { stillWanted } = {}) {
     const tmp = `${target}.${process.pid}.${++asyncWrites}.tmp`;
     const file = await fs.promises.open(tmp, 'w');
@@ -96,18 +82,13 @@ async function atomicWriteFile(target, data, { stillWanted } = {}) {
     await replaceAsync(tmp, target);
 }
 
-/**
- * A store file that exists but could not be read or parsed is about to be
- * replaced by whatever the store saves next — usually an empty list. Keep a
- * copy beside it first (`<file>.unreadable-<time>`), so the data is never
- * destroyed by the fallback, and return the parsed backup (`<file>.bak`) when
- * `parse` accepts it, else null.
- */
+// the store is about to save over a file it couldn't read, so keep a copy first
+// returns the parsed .bak if `parse` accepts it, else null
 function rescueUnreadable(file, parse, scope, err) {
     try { fs.copyFileSync(file, `${file}.unreadable-${Date.now()}`); }
     catch (e) {
         if (e.code === 'ENOENT')
-            return null; // nothing there: a fresh profile, not a failure
+            return null; // new user profile, not an error
         log.warn(scope, 'could not keep a copy of the unreadable file', e);
     }
     try {
@@ -121,10 +102,8 @@ function rescueUnreadable(file, parse, scope, err) {
     }
 }
 
-/**
- * Something was deleted for good from `file`: its older copies must not keep
- * it. The backup goes; with `all`, so does every rescued unreadable copy.
- */
+// when something is deleted for good, its older copies have to go too
+// `all` also drops the .unreadable- ones
 function dropCopies(file, { all = false } = {}) {
     const path = require('path');
     const base = path.basename(file);
@@ -139,8 +118,7 @@ function dropCopies(file, { all = false } = {}) {
     }
 }
 
-/** Remove temp files a killed process left behind in `dir` (another pid's
- *  `<name>.<pid>[.<time>].tmp`). Called once at startup. */
+// left by a process that got killed: <name>.<pid>[.<time>].tmp
 function cleanStaleTemps(dir) {
     let names;
     try { names = fs.readdirSync(dir); }

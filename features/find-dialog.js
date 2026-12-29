@@ -1,11 +1,11 @@
 const { ipcMain } = require('electron');
 const { cardTop, SHELL_PAD, W_MD } = require('./overlay-bounds');
 const FIND_W = W_MD;
-const FIND_H = 64; // one row: renderer/FindDialog/styles.css .find-bar + its padding
+const FIND_H = 64; // one row, keep in sync with .find-bar in FindDialog/styles.css
 const log = require('./log');
 const { createOverlayView } = require('./overlay-view');
 class FindDialogManager {
-    dialogs; // parentWindow webContents id → dialog
+    dialogs; // window's webContents id -> dialog
     static instance;
     constructor() {
         this.dialogs = new Map();
@@ -70,10 +70,10 @@ class FindDialogManager {
 }
 class FindDialog {
     manager;
-    parentWindow; // BrowserWindow the bar sits in
-    parentWindowId; // that window's webContents id
-    view; // the bar's WebContentsView, inside parentWindow (overlay-registry.js)
-    activeTab; // TabView the search runs in
+    parentWindow;
+    parentWindowId;
+    view;
+    activeTab; // tab being searched
     currentSearchTerm;
     isDestroyed;
     constructor(parentWindow, manager) {
@@ -95,11 +95,7 @@ class FindDialog {
         this.activeTab = null;
         this.parentWindow = null;
     }
-    /* Where the bar goes: the top-right corner of the page it searches. It is
-       a view INSIDE the window, not a window of its own — it used to be a
-       frameless always-on-top BrowserWindow, which floated over every other
-       app, stayed put when the browser moved or minimised, and outlived the
-       tab it was opened for. */
+    // top right of the page. it's a view and not a window, a window floated over other apps
     bounds() {
         let area = null;
         try {
@@ -124,7 +120,7 @@ class FindDialog {
     show(activeTab) {
         if (this.isDestroyed || !this.parentWindow || this.parentWindow.isDestroyed())
             return;
-        // Opened for a different tab: that tab's search is over.
+        // opened for another tab, so end that search
         if (this.view && this.activeTab !== activeTab)
             this.close();
         this.activeTab = activeTab;
@@ -144,8 +140,7 @@ class FindDialog {
             if (this.view !== view)
                 return;
             view.webContents.focus();
-            // Reopens with the last search (this window only, memory only —
-            // nothing about it is kept once the window closes).
+            // start with the last search, memory only
             if (this.lastTerm)
                 view.webContents.send('find-prefill', this.lastTerm);
         });
@@ -156,8 +151,8 @@ class FindDialog {
             }
         });
     }
-    /** `refocus`: hand typing back to the searched page (not when the page is
-        going away or another tab is taking over). */
+    // `refocus` = give the keyboard back to the page
+    // false if the page is going away or another tab takes over
     close(refocus = true) {
         const view = this.view;
         if (!view)
@@ -170,7 +165,6 @@ class FindDialog {
         try {
             if (win && !win.isDestroyed()) {
                 win.contentView.removeChildView(view);
-                // Typing goes back to the page that was being searched.
                 if (refocus && this.activeTab && !this.activeTab.webContents.isDestroyed())
                     this.activeTab.webContents.focus();
             }
@@ -186,10 +180,7 @@ class FindDialog {
         if (searchTerm)
             this.lastTerm = searchTerm;
         if (this.activeTab && searchTerm && !this.activeTab.webContents.isDestroyed()) {
-            // Electron's findNext means 'begin a NEW find session' — true for the first
-            // request of a term, false for the follow-ups. It was the other way
-            // round, so typing never started a session and the match count only
-            // appeared after Enter.
+            // findNext: true starts a NEW search, false continues it. yes, really
             this.activeTab.webContents.findInPage(searchTerm, { findNext: true });
         }
     }

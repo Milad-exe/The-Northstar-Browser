@@ -3,10 +3,10 @@ const { applyGrayscale, removeGrayscale } = require('./grayscale');
 const { pauseMedia } = require('./media');
 const { getFocusInjectionForUrl, getShortformInjectionForUrl } = require('./injections');
 class FocusMode {
-    state; // keyed by window id
+    state;
     shortformEnabled;
     constructor() {
-        // keyed by window id -> { active: bool }
+        // window id -> { active }
         this.state = new Map();
         this.shortformEnabled = false;
     }
@@ -50,7 +50,7 @@ class FocusMode {
             this.enable(windowRecord);
         }
     }
-    // Called from Tabs when a new tab finishes loading
+    // when a new tab finishes loading
     applyToTab(windowRecord, tabWebContents, url) {
         if (this.isActive(windowRecord)) {
             this.applyGrayscale(tabWebContents);

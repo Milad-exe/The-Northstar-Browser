@@ -1,38 +1,14 @@
-/**
- * chrome.devtools.* — DevTools-panel extensions (React DevTools, Vue DevTools…).
- *
- * WHAT CHROME DOES: when you open DevTools, Chrome loads the extension's
- * `devtools_page` INSIDE the DevTools frontend. That page calls
- * chrome.devtools.panels.create() and its panel appears as a tab next to
- * Elements/Console.
- *
- * WHAT ELECTRON DOES: nothing. `devtools_page` is ignored entirely and
- * chrome.devtools does not exist, so these extensions install and are simply
- * inert — there is no hook to load a page into Electron's DevTools frontend.
- *
- * WHAT THIS DOES INSTEAD: loads the devtools_page ourselves in a hidden view
- * (tagged with ?__inkDevtools=1 so the preload knows to install the API), lets
- * it register panels, and renders those panels in OUR side panel rather than
- * inside DevTools. inspectedWindow.eval runs against the active tab.
- *
- * WHAT STILL CANNOT WORK, and why it is not faked:
- *   - panels.elements / panels.sources sidebars: they attach to the DevTools
- *     Elements tree, which we have no access to. createSidebarPane() resolves
- *     with an object whose setters are no-ops.
- *   - inspectedWindow.getResources / the Network HAR: these come from the
- *     DevTools backend's resource tracking. getHAR returns an empty log rather
- *     than a fabricated one.
- * A panel that depends on those degrades; one that only needs eval + messaging
- * (which is how React and Vue DevTools mainly work) has what it needs.
- */
+// Electron ignores devtools_page, so React/Vue DevTools etc. install but do nothing
+// we load that page in a hidden view (?__inkDevtools=1 tells the preload to add the API)
+// and show its panels in our side panel. inspectedWindow.eval runs on the active tab
+// elements/sources sidebars, getResources and network HAR can't work, there's no access
+// to the real DevTools. the sidebar setters do nothing and getHAR is empty
 'use strict';
 const log = require('./log');
 const { WebContentsView } = require('electron');
 
-// extension id → { view, panels: [{ id, title, iconPath, pagePath }] }
 const hosts = new Map();
 
-/** Extensions in this session that declare a devtools_page. */
 function candidates(session) {
     const api = session.extensions || session;
     const out = [];
@@ -47,10 +23,7 @@ function candidates(session) {
     return out;
 }
 
-/**
- * Boot an extension's devtools page so it can register its panels. The view is
- * never shown — it is the equivalent of Chrome's hidden devtools_page context.
- */
+// the view is never shown
 async function ensureHost(windowRecord, ext, session) {
     const existing = hosts.get(ext.id);
     if (existing?.view && !existing.view.webContents.isDestroyed())
@@ -64,8 +37,7 @@ async function ensureHost(windowRecord, ext, session) {
     });
     const record = { view, panels: [], extensionId: ext.id, name: ext.name };
     hosts.set(ext.id, record);
-    // Parented but kept at zero size: it must exist in a window to get a
-    // renderer, and must never be visible.
+    // it needs to be in a window to get a renderer, so park it off screen
     view.setBounds({ x: -10000, y: -10000, width: 1, height: 1 });
     try { windowRecord.window.contentView.addChildView(view); }
     catch (e) { log.debug('devtools-ext', 'ensureHost', e); }
@@ -75,7 +47,6 @@ async function ensureHost(windowRecord, ext, session) {
     return record;
 }
 
-/** Called from IPC when a devtools page registers a panel. */
 function registerPanel(extensionId, panel) {
     const record = hosts.get(extensionId);
     if (!record)
@@ -93,7 +64,7 @@ function registerPanel(extensionId, panel) {
     return entry;
 }
 
-/** Every panel currently registered, across extensions. */
+// across all extensions
 function listPanels() {
     const out = [];
     for (const record of hosts.values())
@@ -101,10 +72,7 @@ function listPanels() {
     return out;
 }
 
-/**
- * Load every devtools_page in this window's session, so their panels register.
- * Cheap enough to do on demand (usually zero or one extension).
- */
+// usually zero or one extension, so cheap enough to do on demand
 async function discover(windowRecord) {
     let session = null;
     try {
@@ -118,7 +86,6 @@ async function discover(windowRecord) {
     return listPanels();
 }
 
-/** Show a registered panel in the side panel column. */
 async function openPanel(windowRecord, panelId, windowManager) {
     const panel = listPanels().find(p => p.id === panelId);
     if (!panel)
@@ -128,11 +95,8 @@ async function openPanel(windowRecord, panelId, windowManager) {
     return sidePanel.open(panel.extensionId, {}, windowManager);
 }
 
-/**
- * True only for a devtools_page view this module loaded. chrome.devtools.* IPC
- * must come from one of these: every extension page and worker can reach the
- * raw bridge, and inspectedWindow.eval runs arbitrary code in a tab.
- */
+// every extension page can reach the bridge and eval runs code in a tab,
+// so only take calls from a view we loaded
 function isHostSender(sender) {
     if (!sender) return false;
     for (const record of hosts.values())
@@ -140,11 +104,7 @@ function isHostSender(sender) {
     return false;
 }
 
-/**
- * The tab a devtools page is inspecting — always the active one, and only a
- * web page: never an internal page (Settings, the NTP…), whose preloads carry
- * privileged bridges such as password reveal.
- */
+// always the active tab, and only web pages: internal ones have preloads that can reveal passwords
 function inspectedTab(windowRecord) {
     try {
         const wc = windowRecord?.tabs?.tab(windowRecord.tabs.activeTabIndex)?.view?.webContents || null;

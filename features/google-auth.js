@@ -16,7 +16,7 @@ function loginWithGoogle(clientId, clientSecret, scope = 'email profile') {
         const codeVerifier = createCodeVerifier();
         const codeChallenge = createCodeChallenge(codeVerifier);
         const server = http.createServer();
-        // Track connections so we can forcefully close them on cleanup
+        // so we can close them all when we're done
         const connections = {};
         server.on('connection', (conn) => {
             const key = conn.remoteAddress + ':' + conn.remotePort;

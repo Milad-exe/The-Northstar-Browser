@@ -1,34 +1,23 @@
 'use strict';
-/**
- * Crash notes: what a native crash leaves in the log.
- *
- * log.js only sees errors our own JavaScript throws. When the engine itself dies
- * the process is simply gone: nothing in the log, and Windows records nothing
- * either. So Electron's crash reporter runs with uploading OFF, and its crash
- * files are read here for WHERE the crash was (exception code, address, the
- * return addresses under it), which goes in the log. The addresses are the same
- * in every run of a build, so two crashes can be told apart or matched up.
- *
- * The crash file itself is then deleted. It is a copy of the process's memory
- * and can hold pieces of any page that was open, private windows included; the
- * addresses hold nothing about what you were doing.
- */
+// when the engine itself crashes nothing gets logged, so read the crash dump for where it was
+// addresses are the same in every run of a build, so crashes can be matched up
+// the dump gets deleted after, it's process memory and can hold bits of any open page
+// uploading is off
 const fs = require('fs');
 const path = require('path');
 const log = require('./log');
 
-const FRAMES = 24;               // return addresses worth keeping
+const FRAMES = 24;               // return addresses to keep
 const MAX_FILE = 64 * 1024 * 1024;
-const REREAD_MS = 3000;          // a page's crash file is complete by then
+const REREAD_MS = 3000;          // a page's dump is written by then
 
-/* Not a crash: the engine also writes a file when it is told to end a page's
-   process (forcefullyCrashRenderer: tab sleep, the task manager, a hung page). */
+// not a crash, forcefullyCrashRenderer (tab sleep, task manager, hung page) writes a dump too
 const ON_PURPOSE = '0x0517a7ed';
-const ENDED = 2; // the exit code such a page's process reports
+const ENDED = 2; // exit code of a page ended that way
 
-const X64_REGS = 0x78;           // CONTEXT.Rax; Rsp is 4 on, Rip 16 on
+const X64_REGS = 0x78;           // CONTEXT.Rax, Rsp is 4 on and Rip 16 on
 
-/** Pure: the labels the engine leaves in a minidump (stream `info`), by name. They can hold a page's address: log only what a reader below makes of one. */
+// labels from the minidump by name. they can hold a url, so never log one as is
 function labelsOf(b, info) {
     const text = (at) => b.toString('utf8', at + 4, at + 4 + b.readUInt32LE(at));
     const out = {};
@@ -43,7 +32,7 @@ function labelsOf(b, info) {
     return out;
 }
 
-/** Pure: the engine's site description cut to what says nothing about where you were: an extension by its id, a website only as 'website', and the traits a process is chosen by. */
+// the site description, minus anything that says where you were
 const TRAITS = ['empty site', 'empty lock', 'origin-keyed', 'sandboxed', 'cross-origin-isolated', 'guest', 'pdf', 'jitless'];
 function siteKind(text) {
     const ext = /chrome-extension:\/\/([a-p]{32})/.exec(text);
@@ -52,7 +41,7 @@ function siteKind(text) {
     return [kind, ...TRAITS.filter(t => text.includes(t))].join(', ');
 }
 
-/** Pure: whose process it was, or was being chosen, as far as the labels say. */
+// whose process it was, going by the labels
 function aboutOf(labels) {
     const out = [];
     for (const [key, name] of [['requested_site_info', 'wanted'], ['Bug40889283-site_info', 'site'], ['Bug40889283-process_lock', 'process']]) {
@@ -65,7 +54,7 @@ function aboutOf(labels) {
     return out.join('; ');
 }
 
-/** Pure: a minidump's crash site, or null when the buffer is not one. */
+// null if the buffer isn't a minidump
 function parse(b) {
     if (b.length < 32 || b.toString('latin1', 0, 4) !== 'MDMP')
         return null;
@@ -81,7 +70,7 @@ function parse(b) {
         modules.push({
             base: b.readBigUInt64LE(at),
             size: BigInt(b.readUInt32LE(at + 8)),
-            // The file name only: the folder can hold the user's name.
+            // file name only, the folder can hold the user's name
             name: b.toString('utf16le', name + 4, name + 4 + b.readUInt32LE(name)).split(/[\\/]/).pop(),
         });
     }
@@ -108,11 +97,11 @@ function parse(b) {
         out.about = aboutOf(labels);
     }
     catch (e) { log.debug('crash', 'labels', e); }
-    // How long that process had been running, when the file says.
+    // how long the process had been running, if the file says
     const miscInfo = streams.get(15);
     if (miscInfo && b.readUInt32LE(miscInfo + 4) & 2)
         out.age = Math.max(0, b.readUInt32LE(4 + 16) - b.readUInt32LE(miscInfo + 12));
-    // Values on the crashing thread's stack that point into the same module.
+    // stack values that point into the same module
     const threads = streams.get(3);
     const context = b.readUInt32LE(exception + 164);
     if (process.arch !== 'x64' || !site || !threads || !context)
@@ -155,7 +144,7 @@ async function dumpFiles(folder) {
 }
 
 let running = null;
-/** Write every waiting crash file's site to the log, and delete the file. One pass at a time: two would log each file twice. */
+// one pass at a time, two would log each file twice
 function collect() {
     running = (running || Promise.resolve()).then(collectOnce, collectOnce);
     return running;
@@ -175,13 +164,13 @@ async function collectOnce() {
                     : `crashed at ${state.mtime.toISOString()}: crash file unreadable (${state.size} bytes)`);
         }
         catch (e) { log.warn('crash', 'could not read a crash file', e); }
-        // Even one that could not be read: it is never kept.
+        // even if we couldn't read it
         await fs.promises.unlink(file).catch((e) => log.warn('crash', 'could not delete a crash file', e));
     }
     return files.length;
 }
 
-/** What a renderer was drawing: one of our own pages by name, else its kind. Never an address. */
+// which of our own pages, else just its kind. never a url
 function surfaceOf(wc) {
     let url = '';
     try { url = wc.getURL(); }
@@ -190,7 +179,7 @@ function surfaceOf(wc) {
     return own ? own[1] : url.startsWith('chrome-extension:') ? 'extension page' : 'page';
 }
 
-/** Before app 'ready'. Nothing is ever uploaded. */
+// has to run before app 'ready'
 function start({ app, crashReporter }) {
     try {
         dir = app.getPath('crashDumps');
@@ -202,8 +191,8 @@ function start({ app, crashReporter }) {
     }
     const collectSoon = () => { setTimeout(() => collect().catch((e) => log.warn('crash', 'collect', e)), REREAD_MS).unref?.(); };
     app.whenReady().then(collectSoon);
-    // Every renderer with something to show. A renderer crash with no line here
-    // was an extension's background worker, which has no webContents.
+    // a renderer crash w/o a line here was an extension's background worker, those have no
+    // webContents
     app.on('render-process-gone', (_e, wc, d) => {
         if (d?.reason === 'clean-exit')
             return;

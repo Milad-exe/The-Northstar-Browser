@@ -1,11 +1,6 @@
-// Focus mode injections (grayscale + recommendations + shortform blocking)
-//
-// The six short-form scripts share one core (saveStyles / restoreStyles /
-// lockScroll / refreshActive, the scroll and key blocking, autoplay blocking
-// and the next/previous button guard). shortformScript() builds each one from
-// that core plus a per-site config, so a fix to the core lands on every site.
-// Each script keeps its own guard globals, so two of them on one page (focus
-// mode and shortform blocking) never install twice.
+// scripts for focus mode and short-form blocking
+// the short-form ones share a core and get a small config per site
+// each has its own guard globals, so having both on a page doesn't install twice
 const YT_BLOCK_JS = `
 (function northstarFocus() {
   if (window.__northstarFocusYT) return;
@@ -37,13 +32,10 @@ const YT_BLOCK_JS = `
 })();
 `;
 
-// ── Per-site pieces ──────────────────────────────────────────────────────────
-// Bodies of isActivePath() and shouldBlockNav(target), as page-script source.
 const YOUTUBE_SHORTS = {
     isActivePath: `
     return location.pathname.startsWith('/shorts');`,
-    // YouTube's own up/down buttons, or a next/previous control inside the
-    // Shorts player.
+    // YouTube's own up/down buttons, or next/prev inside the Shorts player
     shouldBlockNav: `
     if (!target) return false;
     const id = target.id || '';
@@ -58,7 +50,7 @@ const LABELLED_NAV = `
     const label = (target.getAttribute('aria-label') || '').toLowerCase();
     return label.includes('next') || label.includes('previous') || label.includes('up') || label.includes('down');`;
 const TIKTOK = {
-    // TikTok's feed is most of the site: any page that plays a video.
+    // most of TikTok is the feed, so any page that plays a video
     isActivePath: `
     const path = location.pathname || '';
     if (path === '/' || path.startsWith('/@')) return true;
@@ -77,14 +69,8 @@ const INSTAGRAM = {
     navTargets: 'button,a,[role="button"]',
 };
 
-/**
- * A short-form blocking script: while the page is on a short-form feed
- * (isActivePath), scrolling is locked and the keys, wheel, middle-button
- * autoscroll and next/previous buttons that advance the feed are swallowed.
- * Videos never autoplay without a user gesture.
- * @param {{ name: string, guard: string, scrollLockGuard: string, navBlockGuard: string,
- *           isActivePath: string, shouldBlockNav: string, navTargets: string }} site
- */
+// on a feed page it locks scrolling and swallows the keys, wheel, autoscroll and buttons
+// that go to the next video. nothing autoplays w/o a click
 function shortformScript(site) {
     return `
 (function ${site.name}() {
@@ -238,7 +224,7 @@ function shortformScript(site) {
 `;
 }
 
-// Focus mode (recommendations hidden too) on a short-form page.
+// also hides recommendations
 const YT_SHORTS_BLOCK_JS = shortformScript({
     ...YOUTUBE_SHORTS,
     name: 'northstarFocusShorts',
@@ -260,7 +246,6 @@ const INSTAGRAM_BLOCK_JS = shortformScript({
     scrollLockGuard: '__northstarFocusIGScrollLock',
     navBlockGuard: '__northstarFocusIGNavBlock',
 });
-// Shortform-only injections (no recommendations removal)
 const YT_SHORTS_ONLY_JS = shortformScript({
     ...YOUTUBE_SHORTS,
     name: 'northstarShortformYT',

@@ -1,20 +1,7 @@
-/**
- * chrome.declarativeNetRequest — the API every MV3 content blocker is built on.
- *
- * WHY THIS EXISTS: MV3 removed blocking webRequest, so uBlock Origin Lite,
- * AdGuard, Ghostery and friends express every filter as a DNR rule. Neither
- * Electron nor electron-chrome-extensions implements DNR, so those extensions
- * install, run, report no errors — and block nothing at all.
- *
- * WHERE IT PLUGS IN: Electron allows exactly ONE listener per webRequest event
- * per session, and those slots are already owned (privacy.js for the default
- * session, ad-blocker.js + private-session.js for space/container sessions).
- * So this module exposes pure match functions that the existing owners call
- * from inside their handlers, rather than registering listeners of its own.
- *
- * SCOPE: rules are keyed by extension id and apply across every session, which
- * matches how extensions themselves are loaded (one install, every space).
- */
+// declarativeNetRequest, which Electron doesn't have, so MV3 blockers install and block nothing
+// each session only gets one listener per webRequest event and those are taken, so this is
+// just match functions that privacy.js, ad-blocker.js and private-session.js call
+// rules are per extension and apply in every session
 'use strict';
 const log = require('./log');
 const fs = require('fs');
@@ -22,15 +9,13 @@ const path = require('path');
 const { app } = require('electron');
 const { manifestHasPermission } = require('./ext-permissions');
 
-// Chrome's own ceilings, so an extension that respects the documented limits
-// never trips ours.
+// the documented limits, so a well-behaved extension never hits ours
 const MAX_DYNAMIC_RULES = 30000;
 const MAX_SESSION_RULES = 5000;
 const MAX_STATIC_RULES = 330000;
-const MATCHED_LOG_MAX = 500; // ring buffer for getMatchedRules()
+const MATCHED_LOG_MAX = 500; // for getMatchedRules()
 
-// Electron's resourceType vocabulary is not Chrome's. A rule asking for
-// "xmlhttprequest" must match what Electron calls "xhr".
+// rules say "xmlhttprequest", Electron says "xhr"
 const RESOURCE_TYPE = {
     mainFrame: 'main_frame',
     subFrame: 'sub_frame',
@@ -47,7 +32,7 @@ const RESOURCE_TYPE = {
     other: 'other',
 };
 
-// At equal priority Chrome breaks ties by action type, in this order.
+// tie-break at equal priority
 const ACTION_RANK = {
     allow: 0,
     allowAllRequests: 1,
@@ -56,12 +41,8 @@ const ACTION_RANK = {
     redirect: 4,
 };
 
-/**
- * May a redirect rule send a request to `url`? Only to the web (http/https)
- * or to the rule's OWN extension. A javascript:, file:, data: or other-
- * extension target would let a rule run script in, or read local files into,
- * the page that made the request — Chrome rejects those too.
- */
+// only http(s) or the rule's own extension
+// javascript:, file: or data: would let a rule run script in the page or read local files into it
 function isSafeRedirect(url, extensionId) {
     let u;
     try { u = new URL(String(url)); }
@@ -73,14 +54,10 @@ function isSafeRedirect(url, extensionId) {
 
 function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 
-/* Keyword index (the trick every real blocker uses). A urlFilter can only
-   match a URL that contains each of its BOUNDED literal words as a whole
-   word — bounded meaning the characters either side in the filter are
-   separators, ^ or an anchor, never * or the open start/end of the filter.
-   So "/adserver/" only needs testing against URLs with the word "adserver".
-   Words are runs of [a-z0-9%], as in ABP and uBlock. */
+// a urlFilter can only match a url that has all its whole words, so index rules by one of them
+// whole = next to a separator, ^ or an anchor, not a * or the open end of the filter
 const WORD = /[a-z0-9%]/;
-// Words so common they would put a rule in a huge bucket; skipped as keys.
+// words so common the bucket would be huge
 const COMMON = new Set(['http', 'https', 'www', 'com', 'net', 'org', 'js', 'css', 'html', 'php', 'png', 'jpg', 'gif', 'static', 'cdn', 'api', 'assets', 'img', 'images']);
 function filterKeyword(filter) {
     if (typeof filter !== 'string' || !filter)
@@ -108,26 +85,21 @@ function filterKeyword(filter) {
     }
     return best;
 }
-/** The whole words of a URL, for the keyword index. */
 function urlWords(url) {
     return new Set(url.toLowerCase().split(/[^a-z0-9%]+/).filter(w => w.length >= 3));
 }
 
-/**
- * Compile an ABP-style urlFilter into a RegExp.
- *   ||host   anchor to the start of a domain (subdomains included)
- *   |        anchor to the start / end of the URL
- *   ^        separator: anything but a letter, digit, _ - . % — or end of URL
- *   *        wildcard
- */
+// ||host = start of a domain, incl. subdomains
+// | = start or end of the url
+// ^ = separator: not a letter, digit, _ - . %, or the end
+// * = anything
 function compileUrlFilter(filter, caseSensitive) {
     let src = '';
     let i = 0;
     let end = filter.length;
     let anchorEnd = false;
     if (filter.startsWith('||')) {
-        // Optional subdomain chain, so ||example.com matches sub.example.com
-        // but never notexample.com.
+        // so ||example.com matches sub.example.com but not notexample.com
         src += '^[a-z][a-z0-9+.-]*://(?:[^/?#]*@)?(?:[^/?#]*\\.)?';
         i = 2;
     }
@@ -153,7 +125,7 @@ function compileUrlFilter(filter, caseSensitive) {
     return new RegExp(src, caseSensitive ? '' : 'i');
 }
 
-// Host matching for the *Domains conditions: exact host or a subdomain of it.
+// the host itself or a subdomain
 function hostMatches(host, domain) {
     if (!host || !domain)
         return false;
@@ -172,34 +144,23 @@ function hostOf(url) {
     catch { return ''; }
 }
 
-/**
- * Reject regexes that could blow up on us.
- *
- * A regexFilter is extension-supplied and gets tested against EVERY url on the
- * main process, so a pattern with nested unbounded quantifiers — the classic
- * (a+)+ shape — turns one page load into an unresponsive browser. Chrome caps
- * regex complexity centrally; since we cannot, patterns that look catastrophic
- * are refused at compile time and the rule is dropped with a log line.
- */
+// regexFilter comes from the extension and runs on every url in the main process
+// (a+)+ would hang the browser, so refuse the risky ones and log it
 const REGEX_MAX_LENGTH = 1000;
-// A quantified group that itself ends in a quantifier: (x+)+, (x*)*, (x+){2,}…
+// (x+)+, (x*)*, (x+){2,} etc.
 const NESTED_QUANTIFIER = /\([^)]*[+*]\s*\)\s*[+*{]/;
 function regexIsSafe(source) {
     if (typeof source !== 'string' || !source || source.length > REGEX_MAX_LENGTH)
         return false;
     if (NESTED_QUANTIFIER.test(source))
         return false;
-    // Backreferences plus quantifiers are the other common blow-up.
+    // backreferences + quantifiers blow up too
     if (/\\[1-9]/.test(source) && /[+*]/.test(source))
         return false;
     return true;
 }
-/**
- * Run a compiled regex under a wall-clock budget. Node cannot interrupt a
- * running regex, so this cannot stop a hang mid-flight — it detects one that
- * already happened and disables the rule so it costs us once, not once per
- * request for the rest of the session.
- */
+// a running regex can't be interrupted, so if one takes this long, disable the rule
+// costs us once instead of on every request
 const REGEX_TIME_BUDGET_MS = 20;
 function testWithBudget(rule, url) {
     const t0 = Date.now();
@@ -212,20 +173,10 @@ function testWithBudget(rule, url) {
     return hit;
 }
 
-/**
- * Chrome match patterns, for host-permission gating.
- *
- * Which actions need host access is not uniform, and getting it wrong is a
- * privilege bug either way:
- *   - `declarativeNetRequest`: block/allow/allowAllRequests/upgradeScheme apply
- *     everywhere, but redirect and modifyHeaders need access to BOTH the
- *     request URL and its initiator — otherwise an extension with no host
- *     permissions could silently reroute traffic or strip security headers.
- *   - `declarativeNetRequestWithHostAccess`: every action needs that access.
- *
- * Runtime-granted optional_host_permissions are not modelled: Electron has no
- * host-permission grant flow, so what the manifest declares is what is held.
- */
+// redirect and modifyHeaders need host access to both the request url and its initiator,
+// otherwise an extension w/o permissions could reroute traffic or strip security headers
+// with declarativeNetRequestWithHostAccess every action needs it
+// optional_host_permissions aren't supported, Electron can't grant them
 const ALL_URLS_SCHEMES = new Set(['http', 'https', 'file', 'ftp', 'ws', 'wss']);
 function compilePattern(pattern) {
     if (!pattern || typeof pattern !== 'string')
@@ -256,7 +207,7 @@ function patternMatches(c, url) {
         const proto = u.protocol.replace(/:$/, '');
         if (c.all)
             return ALL_URLS_SCHEMES.has(proto);
-        // '*' as a scheme means http or https only — never file: or ws:.
+        // * means http or https only, not file: or ws:
         if (c.scheme === '*') {
             if (proto !== 'http' && proto !== 'https')
                 return false;
@@ -271,7 +222,6 @@ function patternMatches(c, url) {
     catch { return false; }
 }
 
-// eTLD+1 comparison for domainType firstParty/thirdParty.
 let _parseTld = null;
 function etld1(host) {
     if (!host)
@@ -284,7 +234,6 @@ function etld1(host) {
     catch { return host; }
 }
 
-/** One compiled rule, ready to test against a request. */
 class CompiledRule {
     constructor(rule, extensionId, source) {
         this.id = rule.id;
@@ -315,20 +264,16 @@ class CompiledRule {
             this._regex = null;
             this.invalid = true;
         }
-        // Index key for the domain-bucketed lookup (see Dnr._candidates).
-        // A ||domain^ rule can only ever match requests to that domain or a
-        // subdomain of it, so it never needs testing against anything else —
-        // and blocklists are overwhelmingly made of those.
+        // ||domain^ rules only match that domain, and most of a blocklist is those
         this.hostKey = null;
         if (!this.isRegex && typeof c.urlFilter === 'string') {
             const m = /^\|\|([a-z0-9][a-z0-9.-]*[a-z0-9])(?=[/^:?|]|$)/i.exec(c.urlFilter);
             if (m && !m[1].includes('*'))
                 this.hostKey = m[1].toLowerCase();
         }
-        // A rule that can't be bucketed by host can often be by a word.
         this.keyword = (!this.hostKey && !this.isRegex && typeof c.urlFilter === 'string')
             ? filterKeyword(c.urlFilter) : null;
-        // Normalise the two generations of domain conditions into one shape.
+        // `domains` is the old name for initiatorDomains
         this.initiatorDomains = c.initiatorDomains || c.domains || null;
         this.excludedInitiatorDomains = c.excludedInitiatorDomains || c.excludedDomains || null;
         this.resourceTypes = c.resourceTypes ? new Set(c.resourceTypes) : null;
@@ -337,9 +282,7 @@ class CompiledRule {
         this.excludedRequestMethods = c.excludedRequestMethods ? new Set(c.excludedRequestMethods.map(m => m.toLowerCase())) : null;
     }
 
-    /** The pattern, or null when any URL will do. A urlFilter's is compiled the
-     *  first time a request gets as far as this rule: most of a blocklist's
-     *  tens of thousands never do, and compiling them all froze the launch. */
+    // null = any url. compiled on first use, compiling a whole blocklist froze the launch
     get regex() {
         if (!this._regex && !this.isRegex && !this.invalid && this.condition.urlFilter) {
             try { this._regex = compileUrlFilter(this.condition.urlFilter, !!this.condition.isUrlFilterCaseSensitive); }
@@ -357,8 +300,7 @@ class CompiledRule {
         const regex = this.regex;
         if (this.invalid)
             return false;
-        // Only user-supplied regexFilter needs the budget; compiled urlFilter
-        // patterns are ours and linear by construction.
+        // only regexFilter needs the time budget, ours are linear
         if (regex) {
             const hit = this.isRegex ? testWithBudget(this, req.url) : regex.test(req.url);
             if (!hit)
@@ -368,9 +310,8 @@ class CompiledRule {
             return false;
         if (this.excludedResourceTypes && this.excludedResourceTypes.has(req.type))
             return false;
-        // Chrome's documented default: an unspecified resourceTypes matches
-        // everything EXCEPT main_frame, so a bare ||ads.example^ block rule
-        // cannot take out the top-level navigation.
+        // no resourceTypes means everything except main_frame, so ||ads.example^ can't block a page
+        // you open
         if (!this.resourceTypes && req.type === 'main_frame')
             return false;
         if (this.requestMethods && !this.requestMethods.has(req.method))
@@ -403,16 +344,15 @@ class CompiledRule {
 
 class Dnr {
     constructor() {
-        // extension id → { staticSets: Map(rulesetId → {enabled, rules:[CompiledRule]}),
-        //                  dynamic: [CompiledRule], session: [CompiledRule], manifest }
+        // extension id -> { staticSets: Map(rulesetId -> { enabled, rules }), dynamic, session,
+        // manifest }
         this.exts = new Map();
-        this._flat = null; // flattened active rule list, rebuilt lazily
+        this._flat = null; // rebuilt when needed
         this._hasHeaderRules = false;
         this.blockedCount = 0;
-        this.matched = []; // ring buffer for getMatchedRules()
+        this.matched = []; // for getMatchedRules()
         this._dir = null;
-        // allowAllRequests on a document allowlists everything inside it. Keyed
-        // by "tabId:frameUrl" since Electron gives us no frame tree here.
+        // "tabId:frameUrl", there's no frame tree here
         this._frameAllow = new Set();
     }
 
@@ -438,7 +378,6 @@ class Dnr {
         return record;
     }
 
-    /** Does this extension hold host access to `url`? */
     _canAccess(extensionId, url) {
         const record = this.exts.get(extensionId);
         if (!record || !url)
@@ -449,11 +388,7 @@ class Dnr {
         return false;
     }
 
-    /**
-     * Whether a matching rule is actually permitted to act on this request.
-     * A refused rule is SKIPPED, not treated as a miss — the next matching rule
-     * still gets its turn, which is what Chrome does.
-     */
+    // if this says no, the next matching rule still gets a try
     _isRuleAllowed(rule, req) {
         const record = this.exts.get(rule.extensionId);
         if (!record)
@@ -464,8 +399,7 @@ class Dnr {
             return true;
         if (!this._canAccess(rule.extensionId, req.url))
             return false;
-        // Access to the initiating document is required too, or an extension
-        // permitted on one site could rewrite its requests to another.
+        // or an extension allowed on one site could rewrite its requests to another
         if (req.initiatorUrl && req.initiatorUrl !== req.url &&
             !this._canAccess(rule.extensionId, req.initiatorUrl))
             return false;
@@ -474,7 +408,7 @@ class Dnr {
 
     _clearRuleCache() { this._flat = null; }
 
-    /** Active rules across every extension, highest priority first. */
+    // highest priority first
     _activeRules() {
         if (this._flat)
             return this._flat;
@@ -482,20 +416,15 @@ class Dnr {
         for (const record of this.exts.values()) {
             for (const set of record.staticSets.values())
                 if (set.enabled)
-                    // A loop, not push(...set): spreading a 100k-rule list overflows
-                    // the argument limit and throws inside onBeforeRequest.
+                    // push(...set) with 100k rules is too many arguments and throws in
+                    // onBeforeRequest
                     for (const r of this._loadSet(set)) out.push(r);
             for (const r of record.dynamic) out.push(r);
             for (const r of record.session) out.push(r);
         }
-        // Sort once here so matching never has to.
         out.sort((a, b) => (b.priority - a.priority) || (a.rank - b.rank));
         this._hasHeaderRules = out.some(r => r.action.type === 'modifyHeaders');
-        // Bucket by domain. Without this every request scanned every rule, and
-        // a real blocklist is large — uBlock Origin Lite alone loads ~18k rules,
-        // so a page of 50 requests meant ~900k regex tests on the main process,
-        // which is exactly the sort of thing that makes a browser feel sluggish.
-        // Requests that match nothing (the common case) paid the full scan.
+        // bucket by domain: ~18k rules x 50 requests was ~900k regex tests per page
         const byHost = new Map();
         const byWord = new Map();
         const generic = [];
@@ -506,7 +435,7 @@ class Dnr {
             bucket.push(rule);
         };
         out.forEach((rule, i) => {
-            rule.seq = i; // global priority order: the earliest match wins
+            rule.seq = i; // overall priority order, lowest wins
             if (rule.hostKey)
                 push(byHost, rule.hostKey, rule);
             else if (rule.keyword)
@@ -521,22 +450,16 @@ class Dnr {
         return out;
     }
 
-    /**
-     * Rules that could possibly match this request, in global priority order.
-     * Everything bucketed under an unrelated domain is skipped outright.
-     */
     _candidateLists(req) {
-        this._activeRules(); // ensures the index is built
+        this._activeRules(); // builds the index
         const lists = [this._generic];
-        // Words of the URL: rules keyed on a word it doesn't contain can't match.
         if (this._byWord.size)
             for (const w of urlWords(req.url)) {
                 const bucket = this._byWord.get(w);
                 if (bucket)
                     lists.push(bucket);
             }
-        // Walk the domain and its parents: a rule keyed on example.com must be
-        // considered for a.b.example.com.
+        // a.b.example.com also needs the rules for example.com
         const host = req.host;
         if (host) {
             let from = 0;
@@ -552,15 +475,13 @@ class Dnr {
         }
         return lists;
     }
-    /* The highest-priority rule passing `ok` across the candidate lists. Each
-       list is already in priority order, so its first passing rule is its
-       best; the winner is the earliest of those. No list is copied or sorted. */
+    // each list is sorted, so its first match is its best and the earliest of those wins
     _firstMatch(lists, ok) {
         let winner = null;
         for (const list of lists) {
             for (const rule of list) {
                 if (winner && rule.seq >= winner.seq)
-                    break; // nothing later in this list can beat it
+                    break;
                 if (ok(rule)) {
                     winner = rule;
                     break;
@@ -569,27 +490,21 @@ class Dnr {
         }
         return winner;
     }
-    /** Every candidate, in priority order (for the rare callers that need all). */
+    // for the few callers that need all of them
     _candidates(req) {
         const out = [].concat(...this._candidateLists(req));
         out.sort((a, b) => a.seq - b.seq);
         return out;
     }
 
-    // INK_DNR_DISABLE short-circuits the engine, so its behaviour can be
-    // compared against Chromium's own DNR without rebuilding.
+    // set INK_DNR_DISABLE to compare against Chromium's own DNR w/o rebuilding
     get active() { return !process.env.INK_DNR_DISABLE && this._activeRules().length > 0; }
 
-    // ── Registration ─────────────────────────────────────────────────────────
-    /**
-     * Read an extension's manifest rulesets off disk. Called when an extension
-     * loads; safe to call again for the same id (it replaces the static sets).
-     */
+    // safe to call again for the same id, replaces the static sets
     registerExtension(ext) {
         try {
             const manifest = ext.manifest || {};
-            // No declarativeNetRequest permission, no rules — static or
-            // dynamic. Chrome ignores the rulesets of such an extension.
+            // no permission, no rules
             if (!manifestHasPermission(manifest, 'declarativeNetRequest')) {
                 if (this.exts.delete(ext.id))
                     this._clearRuleCache();
@@ -600,7 +515,6 @@ class Dnr {
             record.manifest = manifest;
             const before = new Map(record.staticSets);
             record.staticSets.clear();
-            // Host access, for gating redirect/modifyHeaders below.
             const perms = manifest.permissions || [];
             record.hostPatterns = [];
             for (const p of manifest.host_permissions || []) {
@@ -608,7 +522,7 @@ class Dnr {
                 if (c)
                     record.hostPatterns.push(c);
             }
-            // MV2 declares host permissions in `permissions` alongside API names.
+            // MV2 mixes host permissions in with the API names
             for (const p of perms) {
                 if (typeof p === 'string' && (p === '<all_urls>' || p.includes('://'))) {
                     const c = compilePattern(p);
@@ -616,13 +530,11 @@ class Dnr {
                         record.hostPatterns.push(c);
                 }
             }
-            // The WithHostAccess variant gates EVERY action, not just the two.
+            // with this one every action needs host access
             record.strictHostAccess = perms.includes('declarativeNetRequestWithHostAccess') &&
                 !perms.includes('declarativeNetRequest');
-            /* A ruleset is read and compiled only while it is ENABLED. Blockers
-               ship dozens of regional lists and switch on two or three: AdBlock
-               carries 37 (1.7 million rules) and enables 3 — compiling all of
-               them froze the main process for ~5 s and kept every RegExp alive. */
+            // only read enabled sets. AdBlock ships 37 (1.7M rules) and enables 3,
+            // compiling them all froze the main process ~5 s
             for (const res of decl?.rule_resources || []) {
                 const file = path.join(ext.path, String(res.path || '').replace(/^\/+/, ''));
                 const set = { enabled: res.enabled !== false, file, rules: null, id: String(res.id), ext: ext.id };
@@ -630,7 +542,7 @@ class Dnr {
                 if (set.enabled)
                     this._loadSet(set, before.get(set.id));
             }
-            // Dynamic rules survive restarts; session rules deliberately do not.
+            // dynamic rules survive a restart, session rules don't
             record.dynamic = this._readDynamic(ext.id).map(r => new CompiledRule(r, ext.id, 'dynamic'));
             record.session = [];
             this._clearRuleCache();
@@ -643,9 +555,8 @@ class Dnr {
         }
     }
 
-    /** Read one static ruleset (once, while it is enabled). `before` is the same
-     *  set from this extension's last registration: every space loads its own
-     *  copy of an extension, and an unchanged file needs reading only once. */
+    // `before` is this set from the last time it was registered, every space loads its own copy
+    // of the extension so an unchanged file only gets read once
     _loadSet(set, before = null) {
         if (set.rules)
             return set.rules;
@@ -673,7 +584,6 @@ class Dnr {
         this._clearRuleCache();
     }
 
-    // ── Rule storage ─────────────────────────────────────────────────────────
     _dynamicFile(id) { return path.join(this._dataDir(), `${id}.json`); }
     _readDynamic(id) {
         try {
@@ -687,25 +597,19 @@ class Dnr {
         catch (e) { console.error('[dnr] persist:', e.message); }
     }
 
-    /** updateDynamicRules / updateSessionRules share one implementation. */
     updateRules(extensionId, { removeRuleIds, addRules }, kind) {
         const record = this._getOrCreateExtension(extensionId);
         const raw = kind === 'dynamic' ? this._readDynamic(extensionId) : (record._sessionRaw || []);
         const drop = new Set((removeRuleIds || []).map(Number));
-        // Chrome removes FIRST, then adds — so passing the same id in both is
-        // the documented upsert idiom, not a conflict. Skipping those adds
-        // silently dropped every rule an extension tried to update in place.
+        // remove first, then add: the same id in both means update, not a conflict
         const next = raw.filter(r => !drop.has(Number(r.id)));
-        // A Set, not next.some() per rule: a blocker adding its 30,000 dynamic
-        // rules in one call made that ~900 million comparisons on the main
-        // process — a multi-second freeze.
+        // next.some() per rule was ~900M comparisons for 30k rules, froze for seconds
         const ids = new Set(next.map(e => Number(e.id)));
         for (const r of addRules || []) {
             if (ids.has(Number(r.id)))
                 throw new Error(`Rule with id ${r.id} already exists`);
             ids.add(Number(r.id));
-            // Reject at update time the way Chrome does, rather than storing a
-            // rule that would be silently dropped at compile time.
+            // reject now, otherwise it gets dropped silently at compile time
             const rf = r?.condition?.regexFilter;
             if (rf && !regexIsSafe(rf))
                 throw new Error(`Rule with id ${r.id} specified a more complex regex than allowed`);
@@ -738,7 +642,7 @@ class Dnr {
             const set = record.staticSets.get(String(id));
             if (set) {
                 set.enabled = false;
-                set.rules = null; // its compiled rules go with it
+                set.rules = null;
             }
         }
         for (const id of enableRulesetIds || []) {
@@ -749,8 +653,7 @@ class Dnr {
             }
         }
         this._clearRuleCache();
-        // Which lists a blocker runs is the first thing to know when browsing
-        // gets slow or the browser falls over — say it in the log.
+        // the first thing you want to know when browsing gets slow, so log it
         if ((enableRulesetIds || []).length || (disableRulesetIds || []).length) {
             const on = [...record.staticSets.values()].filter(x => x.enabled);
             log.info('dnr', `${extensionId}: +${(enableRulesetIds || []).length} -${(disableRulesetIds || []).length} rulesets; ${on.length} on, ${on.reduce((n, x) => n + (x.rules ? x.rules.length : 0), 0)} static rules`);
@@ -763,13 +666,8 @@ class Dnr {
         return [...record.staticSets.entries()].filter(([, s]) => s.enabled).map(([id]) => id);
     }
 
-    /* Counted against EVERY declared ruleset, enabled or not — not just the
-       enabled ones, as Chrome does. Blockers size what they switch on by this
-       number: reporting Chrome's large free budget made AdBlock enable list
-       after list until the main process (this engine is JavaScript, Chrome's
-       is not) froze and was killed. With every list counted it keeps the
-       handful it starts with, as it always did here. The disabled lists are
-       counted from their files' text — not parsed, not compiled — once. */
+    // counts every declared set, enabled or not. blockers use this number to decide how many to
+    // turn on, with a big one AdBlock kept enabling lists until the main process froze
     getAvailableStaticRuleCount(extensionId) {
         const record = this._getOrCreateExtension(extensionId);
         let used = 0;
@@ -780,7 +678,7 @@ class Dnr {
     _countSet(set) {
         if (set.count == null) {
             try {
-                // Count without building a match array (a ruleset can hold 100k+ ids).
+                // a match array could be 100k+ long
                 const text = fs.readFileSync(set.file, 'utf-8');
                 const re = /"id"\s*:/g;
                 let n = 0;
@@ -792,8 +690,6 @@ class Dnr {
         return set.count;
     }
 
-    // ── Matching ─────────────────────────────────────────────────────────────
-    /** Normalise an Electron webRequest details object into a match subject. */
     _toRequest(details) {
         const url = details.url;
         const type = RESOURCE_TYPE[details.resourceType] || 'other';
@@ -823,19 +719,14 @@ class Dnr {
             this.matched.shift();
     }
 
-    /**
-     * onBeforeRequest decision. Returns an Electron response object to apply,
-     * or null to let the rest of the pipeline run.
-     */
+    // a response for Electron, or null to carry on
     onBeforeRequest(details) {
         if (!this.active)
             return null;
         const req = this._toRequest(details);
-        // Inside a document an allowAllRequests rule matched, nothing is blocked.
         if (req.type !== 'main_frame' && this._frameAllow.has(`${req.tabId}:${req.initiatorHost}`))
             return null;
-        // The first (highest-priority) rule that matches and may apply; one
-        // without host access is skipped so the next matching rule still can.
+        // one w/o host access is skipped, so the next match can still win
         const winner = this._firstMatch(this._candidateLists(req), (rule) =>
             rule.action.type !== 'modifyHeaders' && rule.matches(req) && this._isRuleAllowed(rule, req));
         if (!winner)
@@ -918,21 +809,16 @@ class Dnr {
         return null;
     }
 
-    /**
-     * Header rewriting. `which` is 'request' or 'response'; headers is the
-     * mutable object from the corresponding Electron handler. Returns true if
-     * anything changed.
-     */
+    // `which` is 'request' or 'response'. edits `headers` in place, true if anything changed
     modifyHeaders(details, headers, which) {
         if (!this.active || !this._hasHeaderRules)
             return false;
         const req = this._toRequest(details);
         const lists = this._candidateLists(req);
-        // A matching allow rule outranks header rules of lower priority.
+        // an allow rule beats header rules with lower priority
         const allow = this._firstMatch(lists, (rule) =>
             (rule.action.type === 'allow' || rule.action.type === 'allowAllRequests') && rule.matches(req) && this._isRuleAllowed(rule, req));
         const allowPriority = allow ? allow.priority : -Infinity;
-        // Header rules only, in priority order — a handful, not the whole list.
         const candidates = [].concat(...lists.map(l => l.filter(r => r.action.type === 'modifyHeaders')))
             .sort((a, b) => a.seq - b.seq);
         const key = which === 'request' ? 'requestHeaders' : 'responseHeaders';
@@ -997,7 +883,7 @@ class Dnr {
         return { rulesMatchedInfo: rows };
     }
 
-    /** testMatchOutcome — lets an extension self-check without a live request. */
+    // lets an extension test a rule w/o a real request
     testMatchOutcome(extensionId, request) {
         const req = {
             url: request.url,
@@ -1012,7 +898,7 @@ class Dnr {
         for (const rule of this._activeRules()) {
             if (rule.extensionId !== extensionId)
                 continue;
-            // Report what would really happen, host permissions included.
+            // what would really happen, so check host permissions too
             if (rule.matches(req) && this._isRuleAllowed(rule, req))
                 hits.push({ ruleId: rule.id, rulesetId: rule.source, extensionId });
         }
@@ -1021,7 +907,6 @@ class Dnr {
 
     isSafeRedirect(url, extensionId) { return isSafeRedirect(url, extensionId); }
 
-    /** chrome.declarativeNetRequest.isRegexSupported — same rules the compiler applies. */
     isRegexSupported(regex, caseSensitive) {
         if (!regexIsSafe(regex))
             return { isSupported: false, reason: 'patternTooComplex' };
