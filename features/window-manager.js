@@ -306,10 +306,42 @@ class WindowManager {
     createWindow(width = 800, height = 600, options = {}) {
         setTabsOnTop(this.persistence?.get('tabBarSide') === 'top');
         const windowId = this.nextWindowId++;
-        // Restore saved size/position when there are no open windows
         const savedState = this.windows.size === 0
             ? this.persistence.get('windowState')
             : null;
+        const window = this._buildWindow(width, height, this._boundsForNewWindow(savedState));
+        const windowData = { id: windowId, window, tabs: null, shortcuts: null, profileId: null, menu: null };
+        this._listenForWindowInput(window);
+        this._listenForWindowState(window);
+        this._showWhenPainted(window, savedState, options);
+        this._saveBoundsWhenMoved(window);
+        // Before Tabs, which listens for 'close' as well.
+        this._saveWhenClosing(windowData);
+        this._listenForWindowFocus(windowData);
+        // Each window belongs to one profile: its tabs browse on that profile's
+        // session and record into that profile's history/bookmarks.
+        // A window never opens INTO a locked space (restore, a new window):
+        // it starts in space 1 and the space asks when you go to it.
+        const requestedProfile = String(options?.profile || '1');
+        const profileId = require('./space-lock').safeSpace(requestedProfile);
+        const tabs = new Tabs(window, this.historyFor(profileId), this.persistence, { private: !!options?.private, profile: profileId, windowKey: windowId });
+        const shortcuts = new Shortcuts(window, tabs, this);
+        tabs.setShortcuts(shortcuts);
+        tabs.setWindowManager(this);
+        Object.assign(windowData, { tabs, shortcuts, profileId });
+        this._showContextMenus(window);
+        this.windows.set(windowId, windowData);
+        this._openFirstPages(windowData, options, requestedProfile);
+        this._forgetWhenClosed(windowData);
+        window.webContents.setWindowOpenHandler(({ url }) => {
+            this.createWindow();
+            return { action: 'deny' };
+        });
+        return windowData;
+    }
+    /** Where a new window goes: as saved, or beside the last one. Null: nothing to go by. */
+    _boundsForNewWindow(savedState) {
+        // Restore saved size/position when there are no open windows
         const savedBounds = this.windows.size === 0
             ? (savedState?.normalBounds || savedState?.bounds || this.persistence.get('windowBounds'))
             : null;
@@ -317,7 +349,7 @@ class WindowManager {
             ? this._clampBoundsToDisplays(savedBounds)
             : null;
         // Another window is open: the new one takes ITS size, cascaded down and
-        // right (Chrome). The fixed sizes callers pass (800x600, 1000x700) are
+        // right. The fixed sizes callers pass (800x600, 1000x700) are
         // only for when there is nothing to copy.
         if (!restoredBounds && this.windows.size > 0) {
             try {
@@ -340,7 +372,12 @@ class WindowManager {
             }
             catch (e) { log.debug('window-manager', 'size from current window', e); }
         }
-        const window = new BrowserWindow({
+        return restoredBounds;
+    }
+    _buildWindow(width, height, restoredBounds) {
+        // (No appIcon.applyToWindow: there is one icon now, and `icon:` sets
+        // it — setting it again decoded it twice per window.)
+        return new BrowserWindow({
             width: restoredBounds ? restoredBounds.width : width,
             height: restoredBounds ? restoredBounds.height : height,
             ...(restoredBounds ? { x: restoredBounds.x, y: restoredBounds.y } : {}),
@@ -392,9 +429,9 @@ class WindowManager {
                 contextIsolation: true,
             }
         });
-        // (No appIcon.applyToWindow here: there is one icon now, and `icon:`
-        // above already set it — setting it again decoded it twice per window.)
-        // ── Gesture / hardware navigation ────────────────────────────────────
+    }
+    /** Input the window gets rather than its pages: gestures, mouse buttons, caption clicks. */
+    _listenForWindowInput(window) {
         // Neither of these existed, so two habits that work in every other
         // browser silently did nothing here: the macOS swipe gesture, and the
         // back/forward buttons on a mouse (Windows/Linux).
@@ -458,6 +495,8 @@ class WindowManager {
             }
             catch (e) { log.warn('window-manager', 'could not watch caption clicks', e); }
         }
+    }
+    _listenForWindowState(window) {
         window.on('maximize', () => {
             try {
                 window.webContents.send('window-maximize-changed', true);
@@ -478,9 +517,11 @@ class WindowManager {
         window.on('leave-full-screen', () => {
             this._persistWindowBounds(window);
         });
-        // First reveal happens only after the chrome has painted, at its final
-        // state (restored bounds + maximize/fullscreen), so the drag regions in
-        // the tab strip / toolbar are grabbable from the very first frame.
+    }
+    // First reveal happens only after the chrome has painted, at its final
+    // state (restored bounds + maximize/fullscreen), so the drag regions in
+    // the tab strip / toolbar are grabbable from the very first frame.
+    _showWhenPainted(window, savedState, options) {
         const shouldFullScreen = !!savedState?.isFullScreen;
         const shouldMaximize = !!savedState?.isMaximized && !shouldFullScreen;
         window.once('ready-to-show', () => {
@@ -515,7 +556,9 @@ class WindowManager {
             }
             catch (e) { log.debug('window-manager', 'late show', e); }
         }, 3000);
-        // Save window bounds whenever it moves or resizes (debounced)
+    }
+    /** Debounced. */
+    _saveBoundsWhenMoved(window) {
         let _saveBoundsTimer = null;
         const _saveBounds = () => {
             clearTimeout(_saveBoundsTimer);
@@ -537,11 +580,15 @@ class WindowManager {
         };
         window.on('resize', _saveBounds);
         window.on('move', _saveBounds);
-        // If this is the last window, persist its bounds and tab state before it
-        // closes. On Windows/Linux 'before-quit' fires after this window has
-        // already been removed from the map, so savePrimaryState() finds no
-        // primary window — this is the last reliable moment to save.
+    }
+    // If this is the last window, persist its bounds and tab state before it
+    // closes. On Windows/Linux 'before-quit' fires after this window has
+    // already been removed from the map, so savePrimaryState() finds no
+    // primary window — this is the last reliable moment to save.
+    _saveWhenClosing(windowData) {
+        const { id: windowId, window } = windowData;
         window.on('close', () => {
+            const { tabs } = windowData;
             this._persistWindowBounds(window);
             // Quitting already took the whole-session snapshot (savePrimaryState)
             // and froze it, so there is nothing to do here.
@@ -572,8 +619,12 @@ class WindowManager {
                 log.warn('window-manager', 'could not save the window session', e);
             }
         });
-        // Track focus order: most recently focused is considered primary for persistence
+    }
+    // Track focus order: most recently focused is considered primary for persistence
+    _listenForWindowFocus(windowData) {
+        const { id: windowId, window } = windowData;
         window.on('focus', () => {
+            const { tabs } = windowData;
             this.lastFocusedWindowId = windowId;
             // Native widgets + the page's default colour scheme follow the focused
             // window's space theme mode.
@@ -599,16 +650,8 @@ class WindowManager {
             }
             catch (e) { log.debug('window-manager', 'focus ensure', e); }
         });
-        // Each window belongs to one profile: its tabs browse on that profile's
-        // session and record into that profile's history/bookmarks.
-        // A window never opens INTO a locked space (restore, a new window):
-        // it starts in space 1 and the space asks when you go to it.
-        const requestedProfile = String(options?.profile || '1');
-        const profileId = require('./space-lock').safeSpace(requestedProfile);
-        const tabs = new Tabs(window, this.historyFor(profileId), this.persistence, { private: !!options?.private, profile: profileId, windowKey: windowId });
-        const shortcuts = new Shortcuts(window, tabs, this);
-        tabs.setShortcuts(shortcuts);
-        tabs.setWindowManager(this);
+    }
+    _showContextMenus(window) {
         window.webContents.on("context-menu", async (_event, params) => {
             // Determine the element under the cursor to enrich params for context decisions
             try {
@@ -640,15 +683,10 @@ class WindowManager {
             const menu = Menu.buildFromTemplate(template);
             menu.popup({ window });
         });
-        const windowData = {
-            id: windowId,
-            window: window,
-            tabs: tabs,
-            shortcuts: shortcuts,
-            profileId: profileId,
-            menu: null
-        };
-        this.windows.set(windowId, windowData);
+    }
+    /** What the window starts on, once its chrome can show it. */
+    _openFirstPages(windowData, options, requestedProfile) {
+        const { window, tabs, shortcuts, profileId } = windowData;
         window.webContents.once('did-finish-load', () => {
             // Notify renderer if this is a private window
             if (options?.private) {
@@ -668,60 +706,7 @@ class WindowManager {
             if (state && Array.isArray(state.tabs))
                 state.tabs = state.tabs.filter(t => t && t.url && t.url !== 'newtab');
             if (state && state.tabs && state.tabs.length > 0 && String(state.profile || '1') === requestedProfile) {
-                try {
-                    // Rebuild every workspace's tabs (each tagged with its own
-                    // workspace + container); only the active workspace's show.
-                    // Folders first: a tab only joins one that exists.
-                    if (Array.isArray(state.folders) && state.folders.length) {
-                        tabs.folders = state.folders.map(f => ({ ...f }));
-                        let maxSeq = 0;
-                        for (const f of tabs.folders) { const n = parseInt(String(f.id).replace(/^f/, '')); if (n > maxSeq) maxSeq = n; }
-                        tabs._folderSeq = maxSeq + 1;
-                    }
-                    const tabKeys = this._addSavedTabs(tabs, state.tabs);
-                    // The chrome may not be listening yet; say the user's own
-                    // names and icons again once it is.
-                    const customised = tabKeys.filter(k => tabs.tab(k)?.label || tabs.tab(k)?.icon);
-                    const resendCustomised = () => {
-                        for (const k of customised) {
-                            const tab = tabs.tab(k)?.view;
-                            if (tab) tabs.sendTabUpdate(k, tab, tabs.tab(k)?.url || '', tab.lazyTitle);
-                        }
-                    };
-                    try {
-                        const wc = windowData.window.webContents;
-                        if (wc.isLoading())
-                            wc.once('did-finish-load', () => { try { resendCustomised(); } catch (e) { log.debug('window-manager', 'resendCustomised', e); } });
-                    }
-                    catch (e) { log.debug('window-manager', 'resendCustomised', e); }
-                    let activeWs = String(state.activeWorkspace || state.profile || '1');
-                    if (!require('./space-lock').isOpen(activeWs))
-                        activeWs = profileId; // last session ended in a locked space
-                    if (activeWs !== profileId) {
-                        tabs.profileId = activeWs;
-                        windowData.profileId = activeWs;
-                        tabs.history = this.historyFor(activeWs);
-                    }
-                    // Restore assigns folders straight onto the Tabs instance, so
-                    // nothing tells the chrome about them: its own init fetch runs
-                    // against the pre-restore workspace and comes back empty, and
-                    // restored folders never appear. Push them once it can listen.
-                    try {
-                        const wc = windowData.window.webContents;
-                        if (wc.isLoading())
-                            wc.once('did-finish-load', () => { try { tabs.broadcastFolders(); } catch (e) { log.debug('window-manager', 'restored folders', e); } });
-                        else
-                            tabs.broadcastFolders();
-                    }
-                    catch (e) { log.debug('window-manager', 'restored folders', e); }
-                    // Focus the saved active tab if it's in the active workspace,
-                    // else the active workspace's first tab.
-                    const inWs = tabs.tabsInWorkspace(tabs.profileId);
-                    const savedActive = (typeof state.activeIndex === 'number') ? tabKeys[state.activeIndex] : undefined;
-                    const focusIdx = (savedActive != null && inWs.includes(savedActive)) ? savedActive : inWs[0];
-                    if (typeof focusIdx === 'number')
-                        tabs.showTab(focusIdx);
-                }
+                try { this._restoreSession(windowData, state, profileId); }
                 catch (e) {
                     // A failed restore used to be silent, so a session that came
                     // back empty looked like the state file was simply missing.
@@ -773,6 +758,65 @@ class WindowManager {
             try { require('./theme-runtime').repaintAll(this); }
             catch (e) { log.debug('window-manager', 'startup theme', e); }
         });
+    }
+    /** Rebuild a saved window's folders and tabs. `profileId`: the space the window was opened in. */
+    _restoreSession(windowData, state, profileId) {
+        const { tabs } = windowData;
+        // Rebuild every workspace's tabs (each tagged with its own
+        // workspace + container); only the active workspace's show.
+        // Folders first: a tab only joins one that exists.
+        if (Array.isArray(state.folders) && state.folders.length) {
+            tabs.folders = state.folders.map(f => ({ ...f }));
+            let maxSeq = 0;
+            for (const f of tabs.folders) { const n = parseInt(String(f.id).replace(/^f/, '')); if (n > maxSeq) maxSeq = n; }
+            tabs._folderSeq = maxSeq + 1;
+        }
+        const tabKeys = this._addSavedTabs(tabs, state.tabs);
+        // The chrome may not be listening yet; say the user's own
+        // names and icons again once it is.
+        const customised = tabKeys.filter(k => tabs.tab(k)?.label || tabs.tab(k)?.icon);
+        const resendCustomised = () => {
+            for (const k of customised) {
+                const tab = tabs.tab(k)?.view;
+                if (tab) tabs.sendTabUpdate(k, tab, tabs.tab(k)?.url || '', tab.lazyTitle);
+            }
+        };
+        try {
+            const wc = windowData.window.webContents;
+            if (wc.isLoading())
+                wc.once('did-finish-load', () => { try { resendCustomised(); } catch (e) { log.debug('window-manager', 'resendCustomised', e); } });
+        }
+        catch (e) { log.debug('window-manager', 'resendCustomised', e); }
+        let activeWs = String(state.activeWorkspace || state.profile || '1');
+        if (!require('./space-lock').isOpen(activeWs))
+            activeWs = profileId; // last session ended in a locked space
+        if (activeWs !== profileId) {
+            tabs.profileId = activeWs;
+            windowData.profileId = activeWs;
+            tabs.history = this.historyFor(activeWs);
+        }
+        // Restore assigns folders straight onto the Tabs instance, so
+        // nothing tells the chrome about them: its own init fetch runs
+        // against the pre-restore workspace and comes back empty, and
+        // restored folders never appear. Push them once it can listen.
+        try {
+            const wc = windowData.window.webContents;
+            if (wc.isLoading())
+                wc.once('did-finish-load', () => { try { tabs.broadcastFolders(); } catch (e) { log.debug('window-manager', 'restored folders', e); } });
+            else
+                tabs.broadcastFolders();
+        }
+        catch (e) { log.debug('window-manager', 'restored folders', e); }
+        // Focus the saved active tab if it's in the active workspace,
+        // else the active workspace's first tab.
+        const inWs = tabs.tabsInWorkspace(tabs.profileId);
+        const savedActive = (typeof state.activeIndex === 'number') ? tabKeys[state.activeIndex] : undefined;
+        const focusIdx = (savedActive != null && inWs.includes(savedActive)) ? savedActive : inWs[0];
+        if (typeof focusIdx === 'number')
+            tabs.showTab(focusIdx);
+    }
+    _forgetWhenClosed(windowData) {
+        const { id: windowId, window, tabs, shortcuts } = windowData;
         window.on('closed', () => {
             if (shortcuts) {
                 shortcuts.unregisterAllShortcuts();
@@ -820,11 +864,6 @@ class WindowManager {
                 this._persistPrimaryWindowBounds();
             }
         });
-        window.webContents.setWindowOpenHandler(({ url }) => {
-            this.createWindow();
-            return { action: 'deny' };
-        });
-        return windowData;
     }
     /* Show a window created with `deferShow` — the first-launch splash builds
        the browser behind its animation and reveals it when the animation ends.
