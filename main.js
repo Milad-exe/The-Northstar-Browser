@@ -374,7 +374,7 @@ class Northstar {
         try {
             app.configureHostResolver({ secureDnsMode: 'automatic' });
         }
-        catch (e) { log.debug('main', 'cycle', e); }
+        catch (e) { log.debug('main', 'secure DNS', e); }
         // Private sessions are created PER TAB (Features/private-session.js
         // createTabSession) — each private tab gets its own in-memory
         // partition with the full hardening stack, so no cookies/cache/
@@ -410,7 +410,7 @@ class Northstar {
         // restore lands in the right profile.
         let startProfile = '1';
         try { startProfile = String(this.windowManager.persistence.loadState()?.profile || '1'); }
-        catch (e) { log.debug('main', 'cycle', e); }
+        catch (e) { log.debug('main', 'start space', e); }
         // Print which build this is, right up front — so a stale `npm start`
         // or the packaged-vs-source mix-up is obvious in the terminal.
         // Off the startup path: in a source checkout the label runs `git
@@ -465,7 +465,7 @@ class Northstar {
                         wd.tabs.openCaptivePortalSignIn(loginUrl);
                 });
             }
-            catch (e) { log.debug('main', 'cycle', e); }
+            catch (e) { log.debug('main', 'captive portal check', e); }
         }, 2500);
         // Housekeeping: once tabs have restored, drop dormant isolated sessions
         // (no open tab + no stored login) so they don't accumulate on disk.
@@ -479,7 +479,7 @@ class Northstar {
                             active.add(container);
                 containers.gc(active);
             }
-            catch (e) { log.debug('main', 'cycle', e); }
+            catch (e) { log.debug('main', 'container cleanup', e); }
         }, 6000);
     }
     /* Dev live reload (--dev only). */
@@ -534,7 +534,7 @@ class Northstar {
                 }, 300);
             });
         }
-        catch (e) { log.debug('main', 'cycle', e); }
+        catch (e) { log.debug('main', 'dev live reload', e); }
     }
     /* Extensions, after the first window so they never delay startup. */
     _setupExtensions() {
@@ -594,7 +594,7 @@ class Northstar {
                 try {
                     this.windowManager.createWindow();
                 }
-                catch (e) { log.debug('main', 'cycle', e); }
+                catch (e) { log.debug('main', 'open a window on activate', e); }
             }
         });
     }
@@ -606,20 +606,20 @@ class Northstar {
             try {
                 this.windowManager.savePrimaryState();
             }
-            catch (e) { log.debug('main', 'cycle', e); }
+            catch (e) { log.debug('main', 'save the session on quit', e); }
             try {
                 this.windowManager.getAllWindows().forEach(w => {
                     if (w?.tabs)
                         w.tabs.allowClose = true;
                 });
             }
-            catch (e) { log.debug('main', 'cycle', e); }
+            catch (e) { log.debug('main', 'let windows close on quit', e); }
             // Wipe every per-tab private session unconditionally on quit —
             // covers private tabs/windows still open when the user quits.
             try {
                 privateSessions.wipeAll();
             }
-            catch (e) { log.debug('main', 'cycle', e); }
+            catch (e) { log.debug('main', 'wipe private sessions on quit', e); }
         });
         app.on('window-all-closed', () => {
             if (process.platform !== 'darwin')

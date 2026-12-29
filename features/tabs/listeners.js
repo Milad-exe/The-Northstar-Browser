@@ -187,7 +187,7 @@ module.exports = {
                 try {
                     this.mainWindow.webContents.send('reader-state', { index: tabIndex, active: true, available: true });
                 }
-                catch (e) { log.debug('tabs', 'blockDangerousNav', e); }
+                catch (e) { log.debug('tabs', 'reader state on', e); }
                 nav.programmatic = false;
                 snapNative();
                 return;
@@ -219,7 +219,7 @@ module.exports = {
                 try {
                     this.mainWindow.webContents.send('reader-state', { index: tabIndex, active: false });
                 }
-                catch (e) { log.debug('tabs', 'blockDangerousNav', e); }
+                catch (e) { log.debug('tabs', 'reader state off', e); }
             }
             if (url === 'about:blank') {
                 // The blank tab. It carries the 'newtab' token so the omnibox
@@ -465,7 +465,7 @@ module.exports = {
                             this.mainWindow.setFullScreen(false);
                         }
                     }
-                    catch (e) { log.debug('tabs', 'blockDangerousNav', e); }
+                    catch (e) { log.debug('tabs', 'leave full screen', e); }
                 }, 0);
             }
             else {

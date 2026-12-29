@@ -90,10 +90,10 @@ function broadcast(channel, data, profileId, perm) {
             if (perm && !allowed(new URL(url).hostname, wc.session))
                 continue;
             try { wc.send(channel, data); }
-            catch (e) { log.debug('ext-events', 'for', e); }
+            catch (e) { log.debug('ext-events', 'send to an extension page', e); }
         }
     }
-    catch (e) { log.debug('ext-events', 'for', e); }
+    catch (e) { log.debug('ext-events', 'broadcast', e); }
 }
 
 // ── chrome.history ───────────────────────────────────────────────────────────

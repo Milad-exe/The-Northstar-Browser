@@ -75,7 +75,7 @@ function internalTokenFor(fileUrl) {
         try {
             section = new URL(fileUrl).hash.replace(/^#/, '').toLowerCase();
         }
-        catch (e) { log.debug('tabs', 'if', e); }
+        catch (e) { log.debug('tabs', 'settings section', e); }
         // 'general' is the default section — it stays the bare northstar://settings.
         if (!SETTINGS_SECTIONS.includes(section) || section === 'general')
             section = '';

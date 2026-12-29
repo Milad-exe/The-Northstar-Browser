@@ -208,7 +208,7 @@ function get(id) {
         try {
             sess.registerPreloadScript({ type: 'frame', id: pid, filePath: path.join(__dirname, '../preload', f) });
         }
-        catch (e) { log.debug('containers', 'for', e); }
+        catch (e) { log.debug('containers', 'register a preload', e); }
     }
     sessions.set(key, sess);
     return sess;

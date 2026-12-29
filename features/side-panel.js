@@ -40,7 +40,7 @@ function _emit() {
     const ids = openOnActionClickIds();
     for (const fn of listeners) {
         try { fn(ids); }
-        catch (e) { log.debug('side-panel', 'for', e); }
+        catch (e) { log.debug('side-panel', 'tell a listener', e); }
     }
 }
 /** Extensions whose action click should open the side panel instead of a popup. */
@@ -150,9 +150,9 @@ async function open(extensionId, o = {}, wm) {
     // fixed at construction, and the user may have switched spaces.
     if (wd.sidePanel && wd.sidePanelSession !== session) {
         try { wd.window.contentView.removeChildView(wd.sidePanel); }
-        catch (e) { log.debug('side-panel', 'if', e); }
+        catch (e) { log.debug('side-panel', 'remove the old panel', e); }
         try { wd.sidePanel.webContents.close(); }
-        catch (e) { log.debug('side-panel', 'if', e); }
+        catch (e) { log.debug('side-panel', 'close the old panel', e); }
         wd.sidePanel = null;
     }
     if (!wd.sidePanel) {
@@ -164,7 +164,7 @@ async function open(extensionId, o = {}, wm) {
             },
         });
         try { view.setBorderRadius(10); }
-        catch (e) { log.debug('side-panel', 'if', e); }
+        catch (e) { log.debug('side-panel', 'panel corners', e); }
         wd.sidePanel = view;
         wd.sidePanelSession = session;
         wd.window.contentView.addChildView(view);
@@ -180,23 +180,23 @@ async function open(extensionId, o = {}, wm) {
         wd.tabs.sidePanelWidth = widthFor(wd);
     layout(wd);
     try { wd.sidePanel.setVisible(true); }
-    catch (e) { log.debug('side-panel', 'if', e); }
+    catch (e) { log.debug('side-panel', 'show the panel', e); }
     try { wd.sidePanelHeader.setVisible(true); }
-    catch (e) { log.debug('side-panel', 'if', e); }
+    catch (e) { log.debug('side-panel', 'show the header', e); }
     // Title for the header strip.
     let name = extensionId;
     try {
         const extensions = require('./extensions');
         name = extensions.list().find(r => r.id === extensionId)?.name || extensionId;
     }
-    catch (e) { log.debug('side-panel', 'if', e); }
+    catch (e) { log.debug('side-panel', 'extension name', e); }
     try {
         await wd.sidePanelHeaderReady;
         wd.sidePanelHeader.webContents.send('side-panel-info', { name });
     }
-    catch (e) { log.debug('side-panel', 'if', e); }
+    catch (e) { log.debug('side-panel', 'send the title', e); }
     try { wd.tabs?.resizeAllTabs(); }
-    catch (e) { log.debug('side-panel', 'if', e); }
+    catch (e) { log.debug('side-panel', 'make room for the panel', e); }
     return true;
 }
 

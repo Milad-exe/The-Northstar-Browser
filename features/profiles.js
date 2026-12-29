@@ -206,9 +206,9 @@ function sessionFor(id) {
     const sess = session.fromPartition(`persist:profile-${key}`);
     setup(sess, { persist: true });
     try { adBlocker.enableBlockingInSession(sess); }
-    catch (e) { log.debug('profiles', 'if', e); }
+    catch (e) { log.debug('profiles', 'ad blocking', e); }
     try { downloadManager.attach(sess); }
-    catch (e) { log.debug('profiles', 'if', e); }
+    catch (e) { log.debug('profiles', 'downloads', e); }
     for (const [pid, f] of [
         [`chrome-spoof-prof-${key}`, 'chrome-spoof.js'],
         [`adblock-cosmetic-prof-${key}`, 'ad-block-cosmetic.js'],
@@ -216,7 +216,7 @@ function sessionFor(id) {
         try {
             sess.registerPreloadScript({ type: 'frame', id: pid, filePath: path.join(__dirname, '../preload', f) });
         }
-        catch (e) { log.debug('profiles', 'for', e); }
+        catch (e) { log.debug('profiles', 'register a preload', e); }
     }
     sessions.set(key, sess);
     return sess;
@@ -258,7 +258,7 @@ function remove(id) {
             const { session } = require('electron');
             session.fromPartition(`persist:profile-${key}`).clearStorageData();
         }
-        catch (e) { log.debug('profiles', 'if', e); }
+        catch (e) { log.debug('profiles', 'clear a removed profile', e); }
     }
     return true;
 }

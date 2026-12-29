@@ -441,7 +441,7 @@ function installGapHandlers(ctx) {
             const profiles = require('../features/profiles');
             session = profiles.sessionFor(profileIdOf(_e));
         }
-        catch (e) { log.debug('extensions', 'ensurePrimed', e); }
+        catch (e) { log.debug('extensions', 'identity session', e); }
         return require('../features/ext-identity')
             .launchWebAuthFlow(id, { url, interactive }, wd?.window || null, session);
     });
@@ -482,7 +482,7 @@ function installGapHandlers(ctx) {
         needDevtoolsPage(_e);
         const wc = devtoolsExt.inspectedTab(activeWindow());
         try { ignoreCache ? wc?.reloadIgnoringCache() : wc?.reload(); }
-        catch (e) { log.debug('extensions', 'activeWindow', e); }
+        catch (e) { log.debug('extensions', 'devtools reload', e); }
         return true;
     });
     handle('ext:devtools.createPanel', (_e, panel = {}) => { needDevtoolsPage(_e); return devtoolsExt.registerPanel(needId(_e), panel); });
@@ -521,7 +521,7 @@ function attachGapHandlers(sw, wm) {
             }
         }
     }
-    catch (e) { log.debug('extensions', 'extIdOf', e); }
+    catch (e) { log.debug('extensions', 'worker space', e); }
     const profileIdOf = () => cachedProfile;
     extEvents.addWorker(sw, cachedProfile);
     // Establish the bookmark baseline now, so this worker's first real edit

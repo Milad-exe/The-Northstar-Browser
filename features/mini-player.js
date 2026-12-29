@@ -265,7 +265,7 @@ async function pushState(wd) {
         // event) reopens it if audio starts again. Fixes the panel lingering
         // after leaving a media page.
         let audible = false;
-        try { audible = tab.webContents.isCurrentlyAudible(); } catch (e) { log.debug('mini-player', 'if', e); }
+        try { audible = tab.webContents.isCurrentlyAudible(); } catch (e) { log.debug('mini-player', 'is it audible', e); }
         if (!tab.hasPlayingMedia && !audible) {
             hide(wd);
             return;
@@ -274,7 +274,7 @@ async function pushState(wd) {
         try {
             title = tab.webContents.getTitle() || '';
         }
-        catch (e) { log.debug('mini-player', 'if', e); }
+        catch (e) { log.debug('mini-player', 'title', e); }
         s = { title, artist: '', cur: 0, dur: 0, paused: !tab.hasPlayingMedia };
     }
     s.muted = !!tab.webContents.audioMuted;
@@ -336,7 +336,7 @@ async function action(wd, act, value) {
             try {
                 await tab.webContents.executeJavaScript(TOGGLE_JS, true);
             }
-            catch (e) { log.debug('mini-player', 'if', e); }
+            catch (e) { log.debug('mini-player', 'toggle', e); }
         }
         pushState(wd);
     }
@@ -353,7 +353,7 @@ async function action(wd, act, value) {
         try {
             tab.webContents.audioMuted = !tab.webContents.audioMuted;
         }
-        catch (e) { log.debug('mini-player', 'if', e); }
+        catch (e) { log.debug('mini-player', 'mute', e); }
         pushState(wd);
     }
     else if (act === 'seek') {
@@ -362,7 +362,7 @@ async function action(wd, act, value) {
             try {
                 await tab.webContents.executeJavaScript(SEEK_JS(frac), true);
             }
-            catch (e) { log.debug('mini-player', 'if', e); }
+            catch (e) { log.debug('mini-player', 'seek', e); }
         }
         pushState(wd);
     }
@@ -372,7 +372,7 @@ async function action(wd, act, value) {
             try {
                 await tab.webContents.executeJavaScript(VOLUME_JS(vol), true);
             }
-            catch (e) { log.debug('mini-player', 'if', e); }
+            catch (e) { log.debug('mini-player', 'volume', e); }
         }
         pushState(wd);
     }
@@ -382,7 +382,7 @@ async function action(wd, act, value) {
         try {
             wd.tabs.showTab(t);
         }
-        catch (e) { log.debug('mini-player', 'if', e); }
+        catch (e) { log.debug('mini-player', 'go to the tab', e); }
     }
     else if (act === 'close') {
         wd.miniPlayerDismissedFor = wd.miniPlayerTab;

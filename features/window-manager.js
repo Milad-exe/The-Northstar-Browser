@@ -462,14 +462,14 @@ class WindowManager {
             try {
                 window.webContents.send('window-maximize-changed', true);
             }
-            catch (e) { log.debug('window-manager', 'navigate', e); }
+            catch (e) { log.debug('window-manager', 'tell the chrome: maximized', e); }
             this._persistWindowBounds(window);
         });
         window.on('unmaximize', () => {
             try {
                 window.webContents.send('window-maximize-changed', false);
             }
-            catch (e) { log.debug('window-manager', 'navigate', e); }
+            catch (e) { log.debug('window-manager', 'tell the chrome: restored', e); }
             this._persistWindowBounds(window);
         });
         window.on('enter-full-screen', () => {
@@ -490,7 +490,7 @@ class WindowManager {
                 else if (shouldMaximize)
                     window.maximize();
             }
-            catch (e) { log.debug('window-manager', 'navigate', e); }
+            catch (e) { log.debug('window-manager', 'first full screen or maximize', e); }
             // inactive: tab tear-off — focusing a new window mid-drag would
             // break mouse capture.
             /* deferShow: the window is built and loaded but stays hidden until
@@ -501,7 +501,7 @@ class WindowManager {
             try {
                 options?.inactive ? window.showInactive() : window.show();
             }
-            catch (e) { log.debug('window-manager', 'navigate', e); }
+            catch (e) { log.debug('window-manager', 'first show', e); }
             require('./startup-trace').done(); // first window shown: log the launch time
         });
         window.loadFile(resolveAppFile('renderer/Browser/index.html'));
@@ -513,7 +513,7 @@ class WindowManager {
                 if (!window.isDestroyed() && !window.isVisible() && !options?.deferShow)
                     window.show();
             }
-            catch (e) { log.debug('window-manager', 'navigate', e); }
+            catch (e) { log.debug('window-manager', 'late show', e); }
         }, 3000);
         // Save window bounds whenever it moves or resizes (debounced)
         let _saveBoundsTimer = null;
@@ -626,7 +626,7 @@ class WindowManager {
                 params.isTabButton = contextInfo.isTabButton;
                 params.targetAreaIsTabBar = contextInfo.targetAreaIsTabBar;
             }
-            catch (_) { log.debug('window-manager', '_saveBounds', _); }
+            catch (_) { log.debug('window-manager', 'context menu target', _); }
             const contextMenuInstance = new contextMenu(window, params, this);
             if (contextMenuInstance.getTemplate().length === 0) {
                 return;
@@ -709,11 +709,11 @@ class WindowManager {
                     try {
                         const wc = windowData.window.webContents;
                         if (wc.isLoading())
-                            wc.once('did-finish-load', () => { try { tabs.broadcastFolders(); } catch (e) { log.debug('window-manager', '_saveBounds', e); } });
+                            wc.once('did-finish-load', () => { try { tabs.broadcastFolders(); } catch (e) { log.debug('window-manager', 'restored folders', e); } });
                         else
                             tabs.broadcastFolders();
                     }
-                    catch (e) { log.debug('window-manager', '_saveBounds', e); }
+                    catch (e) { log.debug('window-manager', 'restored folders', e); }
                     // Focus the saved active tab if it's in the active workspace,
                     // else the active workspace's first tab.
                     const inWs = tabs.tabsInWorkspace(tabs.profileId);
@@ -810,10 +810,10 @@ class WindowManager {
                                         activeTab.webContents.focus();
                                     }
                                 }
-                                catch (e) { log.debug('window-manager', 'focusIdx', e); }
+                                catch (e) { log.debug('window-manager', 'focus the next window\'s page', e); }
                             }, 20);
                         }
-                        catch (e) { log.debug('window-manager', 'focusIdx', e); }
+                        catch (e) { log.debug('window-manager', 'focus the next window', e); }
                     }
                 }
                 // After a window closes, persist bounds from the remaining primary window.

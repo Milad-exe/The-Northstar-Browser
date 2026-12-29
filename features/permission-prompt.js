@@ -64,7 +64,7 @@ async function ensureOsMediaAccess(names) {
                 await systemPreferences.askForMediaAccess(type);
             }
         }
-        catch (e) { log.debug('permission-prompt', 'for', e); }
+        catch (e) { log.debug('permission-prompt', 'macOS media access', e); }
     }
 }
 // TIER 1 — allowed without asking. Strictly low-risk: no camera/mic/location,

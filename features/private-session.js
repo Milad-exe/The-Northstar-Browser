@@ -107,7 +107,7 @@ function createTabSession() {
         try {
             sess.registerPreloadScript({ type: 'frame', id, filePath: path.join(__dirname, '../preload', file) });
         }
-        catch (e) { log.debug('private-session', 'for', e); }
+        catch (e) { log.debug('private-session', 'register a preload', e); }
     }
     liveSessions.add(sess);
     return sess;

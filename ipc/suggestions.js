@@ -57,14 +57,14 @@ async function ensureView(wd) {
     try {
         wd.window.webContents.send('suggestions-created');
     }
-    catch (e) { log.debug('suggestions', 'if', e); }
+    catch (e) { log.debug('suggestions', 'tell the chrome', e); }
     wd.suggestionsReady = new Promise(res => view.webContents.once('did-finish-load', () => res()));
     await wd.suggestionsReady;
     // loadFile steals Electron-level focus; restore it to keep typing in the URL bar
     try {
         wd.window.webContents.focus();
     }
-    catch (e) { log.debug('suggestions', 'if', e); }
+    catch (e) { log.debug('suggestions', 'focus the address bar', e); }
     return view;
 }
 function hideView(wd) {

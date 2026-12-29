@@ -320,7 +320,7 @@ class Tabs {
             webPrefs.session = profiles.sessionFor(workspace);
         }
         const tab = new WebContentsView({ webPreferences: webPrefs });
-        try { tab.setBorderRadius(this._pageRadius()); } catch (e) { log.debug('tabs', 'container', e); }
+        try { tab.setBorderRadius(this._pageRadius()); } catch (e) { log.debug('tabs', 'page corners', e); }
         if (makePrivate) {
             tab.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
             tab.privateSession = webPrefs.session; // wiped when the tab closes
@@ -670,7 +670,7 @@ class Tabs {
             webPrefs.session = profiles.sessionFor(this.profileId);
         }
         const tab = new WebContentsView({ webPreferences: webPrefs });
-        try { tab.setBorderRadius(this._pageRadius()); } catch (e) { log.debug('tabs', 'container', e); }
+        try { tab.setBorderRadius(this._pageRadius()); } catch (e) { log.debug('tabs', 'page corners', e); }
         if (makePrivate) {
             tab.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
             tab.privateSession = webPrefs.session; // wiped when the tab closes
@@ -753,7 +753,7 @@ class Tabs {
             // showTab. (media-started-playing pauses held media.)
             tab.mutedUntilShown = true;
             tab.bgHoldMedia = true;
-            try { tab.webContents.audioMuted = true; } catch (e) { log.debug('tabs', 'focusOmnibox', e); }
+            try { tab.webContents.audioMuted = true; } catch (e) { log.debug('tabs', 'mute a tab opened behind', e); }
         }
         this.saveStateDebounced();
         this.sendTabUpdate(tabIndex, tab, '', i18n.t('tab.untitled'));

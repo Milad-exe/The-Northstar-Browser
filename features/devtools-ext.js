@@ -156,9 +156,9 @@ function inspectedTab(wd) {
 function teardown(wd) {
     for (const [id, rec] of hosts) {
         try { wd?.window?.contentView?.removeChildView(rec.view); }
-        catch (e) { log.debug('devtools-ext', 'for', e); }
+        catch (e) { log.debug('devtools-ext', 'remove a devtools page', e); }
         try { rec.view.webContents.close(); }
-        catch (e) { log.debug('devtools-ext', 'for', e); }
+        catch (e) { log.debug('devtools-ext', 'close a devtools page', e); }
         hosts.delete(id);
     }
 }
