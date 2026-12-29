@@ -86,11 +86,10 @@ class Shortcuts {
         this.shortcuts = new Map();
         this._shortcutsByKey = new Map();
         this._nextOrder = 0;
-        this.setupEventListeners();
+        this._forgetAltOnBlur();
     }
-    // does nothing, still called in places
-    // WindowManager._routeShortcuts sends the keys of every view to handleInput
-    setupEventListeners() {
+    // key presses come from WindowManager._routeShortcuts
+    _forgetAltOnBlur() {
         // Alt+Tab sends us the Alt keydown and the other window the keyup,
         // so on the way back it looked like a tap and opened the menu bar
         try {

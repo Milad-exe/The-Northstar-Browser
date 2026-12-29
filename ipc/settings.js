@@ -8,7 +8,6 @@ const searchEngines = require('../features/search-engines');
 const i18n = require('../features/i18n');
 const History = require('../features/history');
 const zoom = require('../features/zoom');
-const appIcon = require('../features/app-icon');
 const themeRuntime = require('../features/theme-runtime');
 const { isTrustedInternalSender } = require('../features/ipc-guard');
 const gpuPref = require('../features/gpu-pref');

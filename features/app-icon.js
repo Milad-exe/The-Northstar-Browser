@@ -4,10 +4,6 @@ const { app, nativeImage } = require('electron');
 const { resolveAppFile } = require('../app-paths');
 const log = require('./log');
 
-// the logo's two colors, nothing draws the icon from these
-const FIELD = '#0e0e10';
-const MARK = '#f4f3ef';
-
 let cached = null;
 
 // logo-win.png is padded for the taskbar's square slot
@@ -40,8 +36,7 @@ function setEverywhere(img, windowManager) {
     }
 }
 
-// `_theme` is ignored, callers still pass it
-function apply(_theme, windowManager) {
+function apply(windowManager) {
     const img = icon();
     if (!img) {
         log.warn('app-icon', `${ICON_FILE} missing or unreadable`);
@@ -51,15 +46,4 @@ function apply(_theme, windowManager) {
     return true;
 }
 
-// new windows start with the bundle icon
-function applyToWindow(win) {
-    if (process.platform === 'darwin')
-        return;
-    const img = icon();
-    if (!img)
-        return;
-    try { win.setIcon(img); }
-    catch (e) { log.debug('app-icon', 'applyToWindow', e); }
-}
-
-module.exports = { apply, applyToWindow, icon, FIELD, MARK };
+module.exports = { apply, icon };

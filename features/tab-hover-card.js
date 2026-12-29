@@ -7,7 +7,7 @@ const path = require('path');
 const log = require('./log');
 const focusReturn = require('./focus-return');
 const { createOverlayView } = require('./overlay-view');
-const { signalEnter, playOutThenHide } = require('./overlay-anim');
+const { signalEnter, hideView } = require('./overlay-anim');
 
 const GAP = 6;   // between tab and card
 const EDGE = 8;  // min distance to the window edge
@@ -208,7 +208,6 @@ async function show(windowRecord, data) {
             return;
         view.setBounds(place(windowRecord, data.rect, size, !!data.side, !!data.label));
         const wasOpen = windowRecord.hoverCardOpen;
-        if (windowRecord.hoverCardCancelHide) { windowRecord.hoverCardCancelHide(); windowRecord.hoverCardCancelHide = null; }
         if (!wasOpen) {
             // tab views get added again on every switch, so it can end up behind them
             try {
@@ -237,11 +236,8 @@ function hide(windowRecord) {
         return;
     windowRecord.hoverCardOpen = false;
     const view = windowRecord.hoverCard;
-    windowRecord.hoverCardCancelHide = playOutThenHide(view, () => {
-        windowRecord.hoverCardCancelHide = null;
-        if (!windowRecord.hoverCardOpen)
-            throttle(view, true);
-    });
+    hideView(view);
+    throttle(view, true);
 }
 
 module.exports = { show, hide, place, captureOnBackground, saveThumbs };

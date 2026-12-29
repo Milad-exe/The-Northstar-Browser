@@ -4,7 +4,7 @@
 const log = require('./log');
 const { createOverlayView } = require('./overlay-view');
 const { cardTop, SHELL_PAD } = require('./overlay-bounds');
-const { signalEnter, playOutThenHide } = require('./overlay-anim');
+const { signalEnter, hideView } = require('./overlay-anim');
 
 const WIDTH = 360;
 const HEIGHT = 140;
@@ -87,7 +87,9 @@ function hide(windowRecord) {
         if (tab) tab._hangPrompt = false;
     }
     const view = windowRecord.hangPrompt;
-    playOutThenHide(view, () => require('./focus-return').handBack(windowRecord, view));
+    hideView(view);
+    try { require('./focus-return').handBack(windowRecord, view); }
+    catch (e) { log.warn('hang-prompt', 'hand back focus', e); }
 }
 
 module.exports = { show, hide };

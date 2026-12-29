@@ -188,12 +188,11 @@ class Northstar {
         require('./features/encryption').upgradeProtection();
         // also migrates an old theme on first run
         themeRuntime.bind({ windowManager: this.windowManager, spaces: require('./features/spaces') });
-        const savedTheme = this.windowManager.persistence.get('theme');
         // native widgets (scrollbars, pickers) follow this
         nativeTheme.themeSource = themeRuntime.globalMode() === 'light' ? 'light' : 'dark';
         // set early and always, otherwise the dock shows the bundle's icon until Widevine has loaded
         // the bundle icon still flashes before 'ready', can't fix that from here
-        appIcon.apply(savedTheme || 'default', this.windowManager);
+        appIcon.apply(this.windowManager);
         app.on('web-contents-created', (_ev, wc) => themeRuntime.attach(wc));
     }
     _loadWidevine() {

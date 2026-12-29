@@ -8,15 +8,9 @@ function signalEnter(view) {
     catch (e) { log.debug('overlay-anim', 'signalEnter', e); }
 }
 
-// hides right away despite the name, and the returned cancel() does nothing
-function playOutThenHide(view, onHidden) {
+function hideView(view) {
     try { view.setVisible(false); }
     catch (e) { log.debug('overlay-anim', 'hide', e); }
-    if (onHidden) {
-        try { onHidden(); }
-        catch (e) { log.warn('overlay-anim', 'onHidden', e); }
-    }
-    return () => {};
 }
 
-module.exports = { signalEnter, playOutThenHide };
+module.exports = { signalEnter, hideView };

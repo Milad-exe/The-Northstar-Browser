@@ -78,7 +78,7 @@ function register(ipcMain, { windowManager }) {
             // it may have been closed or reopened while the view was loading
             if (windowRecord.suggestionsTurn !== turn)
                 return false;
-            view.setBounds(itemBounds(bounds, items.length));
+            view.setBounds(itemBounds(bounds));
             // created once, so newer tabs end up above it
             // skip it if it's already on top, this runs on every key press and restacking takes ~5 ms
             try {
@@ -105,7 +105,7 @@ function register(ipcMain, { windowManager }) {
         const { bounds, items = [], activeIndex = -1, query = '', engine = '' } = payload || {};
         try {
             if (bounds && typeof bounds.left === 'number') {
-                windowRecord.suggestions.setBounds(itemBounds(bounds, items.length));
+                windowRecord.suggestions.setBounds(itemBounds(bounds));
             }
             windowRecord.suggestions.webContents.send('suggestions-data', { items, activeIndex, query, engine });
             return true;
@@ -163,9 +163,8 @@ function register(ipcMain, { windowManager }) {
 }
 // `bounds` is where the card goes, the view is bigger to fit the shadow
 // x can go negative, only the shadow is off screen
-function itemBounds(bounds, count) {
+function itemBounds(bounds) {
     // same height for any number of results, otherwise the panel resizes with every key press
-    void count;
     return {
         x: Math.floor(bounds.left - PAD_X),
         y: Math.max(0, Math.floor(bounds.top)),

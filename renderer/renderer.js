@@ -229,11 +229,6 @@
             n?.onDismiss?.();
         });
 
-        // fetched once at startup, a push could arrive before a later window is ready
-        const translateNotice = (k, fallback) => {
-            const v = window.Northstar?.i18n?.t(k);
-            return (!v || v === k) ? fallback : v;
-        };
         // the buttons are in a shadow root, so :empty matches even when there are some
         function initExtActionsGap() {
             const el = document.getElementById('ext-actions');
@@ -264,13 +259,14 @@
                 updateNoticeShown = s.latest;
                 showNotice({
                     icon: true,
-                    text: translateNotice('notice.updateReady', 'Northstar {v} is ready to install. Your tabs reopen after the relaunch.').replace('{v}', s.latest || ''),
-                    action: translateNotice('notice.relaunch', 'Relaunch'),
+                    text: translate('notice.updateReady', 'Northstar {v} is ready to install. Your tabs reopen after the relaunch.').replace('{v}', s.latest || ''),
+                    action: translate('notice.relaunch', 'Relaunch'),
                     onAction: () => window.electronAPI.installUpdate?.(),
                 });
             }
         }
         function initNotices() {
+            // ask once at startup too, an update can be ready before this window is
             try {
                 window.electronAPI.updateState?.().then(applyUpdateState).catch(() => { });
                 window.electronAPI.onUpdateState?.(applyUpdateState);
@@ -284,9 +280,9 @@
                         showNotice({
                             hold: true,
                             over: noticeCurrent,
-                            text: (one ? translateNotice('notice.lostTab', 'Northstar closed unexpectedly. Reopen your tab?')
-                                : translateNotice('notice.lostTabs', 'Northstar closed unexpectedly. Reopen your {count} tabs?')).replace('{count}', n.count),
-                            action: one ? translateNotice('notice.reopenTab', 'Reopen tab') : translateNotice('notice.reopenTabs', 'Reopen tabs'),
+                            text: (one ? translate('notice.lostTab', 'Northstar closed unexpectedly. Reopen your tab?')
+                                : translate('notice.lostTabs', 'Northstar closed unexpectedly. Reopen your {count} tabs?')).replace('{count}', n.count),
+                            action: one ? translate('notice.reopenTab', 'Reopen tab') : translate('notice.reopenTabs', 'Reopen tabs'),
                             onAction: () => window.electronAPI.answerLostTabs(true),
                             onDismiss: () => window.electronAPI.answerLostTabs(false),
                         });
@@ -296,8 +292,8 @@
                     if (n?.id === 'default-browser' && !isPrivateWindow) {
                         showNotice({
                             id: 'default-browser',
-                            text: translateNotice('notice.defaultBrowser', 'Make Northstar your default browser?'),
-                            action: translateNotice('notice.makeDefault', 'Make default'),
+                            text: translate('notice.defaultBrowser', 'Make Northstar your default browser?'),
+                            action: translate('notice.makeDefault', 'Make default'),
                             onAction: () => window.electronAPI.makeDefaultBrowser?.(),
                         });
                     }
@@ -394,7 +390,7 @@
             openCtxMenu,
             openEmojiPicker,
             promptForText,
-            text: translateNotice,
+            text: translate,
         });
         const initFocusModeAndPomodoro = window.Northstar.createFocusTimer({
             getPomSetting,
@@ -2682,12 +2678,12 @@
         async function addCurrentTabToEssentials() {
             const index = activeTabIndex, url = await window.tab.getTabUrl(index);
             if (!/^https?:/i.test(url || '') || tabPrivate.get(index)) {
-                showNotice({ text: translateNotice('chrome.addEssentialFirst', 'Open a site first, then add it to Essentials.') });
+                showNotice({ text: translate('chrome.addEssentialFirst', 'Open a site first, then add it to Essentials.') });
                 return;
             }
             const title = tabs.get(index)?.querySelector('.tab-title')?.textContent || '';
             const ok = await window.essentials.add(url, title, null);
-            if (!ok) showNotice({ text: translateNotice('chrome.addEssentialDone', 'This site is already in Essentials.') });
+            if (!ok) showNotice({ text: translate('chrome.addEssentialDone', 'This site is already in Essentials.') });
         }
         // shows the icon while the page is still loading, slow sites can take 20 s+ to finish
         function markFaviconResolved(index) {

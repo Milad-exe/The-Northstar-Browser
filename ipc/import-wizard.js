@@ -82,4 +82,4 @@ function register(ipcMain, deps) {
     });
 }
 
-module.exports = { register, open, openFirstRun, isUntouched };
+module.exports = { register, open, openFirstRun };

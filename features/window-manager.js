@@ -18,7 +18,6 @@ const lifecycle = require('./lifecycle');
 const { isOverlayOf, overlayViewsOf } = require('./overlay-registry');
 const overlayMenu = require('./overlay-menu');
 const { setTabsOnTop } = require('./overlay-bounds');
-const appIcon = require('./app-icon');
 // vertically centered on the row next to them
 function trafficLights(side) {
     return side === 'side'
@@ -347,7 +346,6 @@ class WindowManager {
         return restoredBounds;
     }
     _buildWindow(width, height, restoredBounds) {
-        // no applyToWindow needed, `icon` below already sets it
         return new BrowserWindow({
             width: restoredBounds ? restoredBounds.width : width,
             height: restoredBounds ? restoredBounds.height : height,
