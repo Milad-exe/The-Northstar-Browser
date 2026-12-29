@@ -21,9 +21,9 @@ function register(ipcMain, { wm }) {
         const wd = windowOf(e);
         if (!wd?.tabs || !Number.isFinite(y))
             return;
-        for (const [idx, tab] of wd.tabs.tabMap) {
+        for (const [idx, { view: tab }] of wd.tabs.records) {
             if (tab?.webContents === e.sender) {
-                wd.tabs.tabScroll.set(idx, Math.max(0, Math.round(y)));
+                wd.tabs.updateTab(idx, { scroll: Math.max(0, Math.round(y)) });
                 return;
             }
         }
@@ -92,7 +92,7 @@ function register(ipcMain, { wm }) {
     ipcMain.handle('tab:reopenClosed', forWindow((wd) => { wd.tabs?.reopenClosedTab(); }));
     ipcMain.handle('tab:setHome', (_e, index, url) => windowOf(_e)?.tabs?.setPinnedHome(index, url) || false);
     ipcMain.handle('tab:resetPinned', (_e, index) => windowOf(_e)?.tabs?.resetPinnedTab(index) || false);
-    ipcMain.handle('tab:getHome', (_e, index) => windowOf(_e)?.tabs?.pinnedHome.get(Number(index)) || '');
+    ipcMain.handle('tab:getHome', (_e, index) => windowOf(_e)?.tabs?.tab(Number(index))?.home || '');
     ipcMain.handle('tab:unload', (_e, index) => windowOf(_e)?.tabs?.unloadTab(index) || false);
     ipcMain.handle('tab:closePinnedPage', (_e, index) => windowOf(_e)?.tabs?.closePinnedPage(index) || false);
     ipcMain.handle('tab:unloadWorkspace', (_e, ws) => windowOf(_e)?.tabs?.unloadWorkspace(ws) || 0);
@@ -119,7 +119,7 @@ function register(ipcMain, { wm }) {
     });
     ipcMain.handle('getTabUrl', (_e, index) => {
         const wd = windowOf(_e);
-        return wd ? (wd.tabs.tabUrls.get(index) || '') : '';
+        return wd ? (wd.tabs.tab(index)?.url || '') : '';
     });
     ipcMain.handle('pinTab', (_e, index) => {
         const wd = windowOf(_e);
@@ -135,17 +135,17 @@ function register(ipcMain, { wm }) {
     ipcMain.handle('tab:auto-reload-set', (_e, index, secs) => windowOf(_e)?.tabs?.autoReload?.set(index, secs) || 0);
     // "Always mute this site" (features/site-mute.js). Not from private.
     ipcMain.handle('tab:site-muted-get', (_e, index) => {
-        const url = windowOf(_e)?.tabs?.tabUrls?.get(Number(index));
+        const url = windowOf(_e)?.tabs?.tab(Number(index))?.url;
         return require('../features/site-mute').isMutedSite(url);
     });
     ipcMain.handle('tab:site-muted-set', (_e, index, on) => {
         const wd = windowOf(_e);
         const t = wd?.tabs;
-        if (!t || t.isPrivateWindow || t.privateTabs?.has?.(Number(index)) || t.tabMap.get(Number(index))?.isPrivate)
+        if (!t || t.isPrivateWindow || t.tab(Number(index))?.private || t.tab(Number(index))?.view?.isPrivate)
             return false;
         const siteMute = require('../features/site-mute');
         siteMute.bind(wm);
-        return siteMute.set(t.tabUrls.get(Number(index)), !!on);
+        return siteMute.set(t.tab(Number(index))?.url, !!on);
     });
     // "Open in ▸ App window" (features/site-apps.js).
     ipcMain.handle('tab:install-app', (_e, index) => {
@@ -158,12 +158,12 @@ function register(ipcMain, { wm }) {
     // The address bar's Dev chip on local pages (features/dev-mode.js).
     ipcMain.handle('tab:dev-action', (_e, index, action) => {
         const tabs = windowOf(_e)?.tabs;
-        const wc = tabs?.tabMap?.get(Number(index))?.webContents;
+        const wc = tabs?.tab(Number(index))?.view?.webContents;
         const devMode = require('../features/dev-mode');
-        if (!wc || !devMode.isDevUrl(tabs.tabUrls.get(Number(index))))
+        if (!wc || !devMode.isDevUrl(tabs.tab(Number(index))?.url))
             return false;
         if (action === 'copy-url') {
-            require('electron').clipboard.writeText(tabs.tabUrls.get(Number(index)) || '');
+            require('electron').clipboard.writeText(tabs.tab(Number(index))?.url || '');
             return true;
         }
         return devMode.run(wc, String(action));

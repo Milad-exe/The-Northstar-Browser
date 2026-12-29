@@ -40,7 +40,7 @@ function parseNorthstarUrl(raw) {
 }
 
 // Parse a bare stored TOKEN → { type, section }, or null. This is the form kept
-// in tabUrls and persisted to the session ('history', 'settings/appearance'),
+// in a tab record's url and persisted to the session ('history', 'settings/appearance'),
 // as opposed to the typed northstar:// URL. Restore reads tokens back, so every
 // place that loads a tab must recognise them or it tries to fetch e.g. "history"
 // as a web address and gets a 404.

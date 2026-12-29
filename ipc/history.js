@@ -71,7 +71,7 @@ function register(ipcMain, { wm }) {
     ipcMain.handle('open-history-tab', (_e) => {
         const wd = wm.getWindowByWebContents(_e.sender);
         if (wd?.tabs)
-            wd.tabs.openInternalPage('history');
+            require('../features/commands').run('history', { tabs: wd.tabs });
     });
 }
 // ── Helpers ──────────────────────────────────────────────────────────────────

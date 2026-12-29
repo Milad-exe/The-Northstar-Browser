@@ -134,7 +134,7 @@ module.exports = {
     _peekView() {
         if (this.splitPair)
             return null;
-        const v = this.tabMap.get(this.activeTabIndex);
+        const v = this.tab(this.activeTabIndex)?.view;
         try { return v && !v.webContents.isDestroyed() ? v : null; }
         catch { return null; }
     },

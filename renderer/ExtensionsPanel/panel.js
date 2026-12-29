@@ -200,8 +200,6 @@
     // Rows here are not activatable — the controls inside them are — so Tab
     // walks the controls and only Escape is wired at the panel level.
     window.Northstar?.keys?.rows(document, { selector: '.dt-row, #store-link', typeahead: false });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape')
-        window.extPanel.close(); });
     refresh();
 })();
 // Overlay enter/exit motion (P1-6): fade the card in on show, play the close

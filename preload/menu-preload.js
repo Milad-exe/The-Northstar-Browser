@@ -30,21 +30,11 @@ ipcRenderer.on('theme-changed', (_e, theme) => {
 });
 contextBridge.exposeInMainWorld("electronAPI", {
     platform: process.platform,
-    windowClick: (pos) => ipcRenderer.send("window-click", pos),
-    addTab: () => ipcRenderer.invoke("menu-new-tab"),
-    addPrivateTab: () => ipcRenderer.invoke("addPrivateTab"),
-    newWindow: () => ipcRenderer.invoke("newWindow"),
-    newPrivateWindow: () => ipcRenderer.invoke("newPrivateWindow"),
-    openHistoryTab: () => ipcRenderer.invoke("open-history-tab"),
+    // Browser commands by name (ipc/commands.js): what each row shows, and running one.
+    describe: (ids) => ipcRenderer.sendSync("commands:describe-sync", ids),
+    run: (id) => ipcRenderer.invoke("commands:run", id),
     openRecentlyClosed: (rect) => ipcRenderer.invoke("recently-closed-menu", rect),
-    openBookmarksTab: () => ipcRenderer.invoke("open-bookmarks-tab"),
-    openSettingsTab: (section) => ipcRenderer.invoke("open-settings-tab", section),
     closeMenu: () => ipcRenderer.invoke("close-menu"),
-    toggleBookmarkBar: () => ipcRenderer.send("toggle-bookmark-bar"),
-    getSettings: () => ipcRenderer.invoke("settings-get"),
-    find: () => ipcRenderer.invoke("menu-find"),
-    print: () => ipcRenderer.invoke("menu-print"),
-    savePage: () => ipcRenderer.invoke("menu-save-page"),
     zoom: (dir) => ipcRenderer.invoke("menu-zoom", dir),
     reportHeight: (h) => ipcRenderer.send("menu-report-height", h),
 });

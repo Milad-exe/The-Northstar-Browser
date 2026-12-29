@@ -25,8 +25,7 @@ function register(ipcMain, { wm }) {
         if (!t) return { folders: [], assignments: [] };
         const folders = t.foldersForWorkspace(t.profileId).map(f => ({ ...f }));
         const ids = new Set(folders.map(f => f.id));
-        const assignments = [...t.tabFolders.entries()].filter(([idx, fid]) => t.tabMap.has(idx) && ids.has(fid));
-        return { folders, assignments };
+        return { folders, assignments: t.folderAssignments(ids) };
     });
 }
 

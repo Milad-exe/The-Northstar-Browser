@@ -1,17 +1,29 @@
 /**
  * IPC — lock-icon site-info panel (connection, permissions, clear data).
  *
- * Rendered as a WebContentsView overlay (like the hamburger menu) so it draws
- * above the page. Opened from the chrome renderer when the address-bar lock icon
+ * A panel (features/panel.js), so it draws above the page. Opened from the chrome renderer when the address-bar lock icon
  * is clicked; the panel's own preload (siteinfo-preload.js) reads/writes data.
  */
 const log = require('../features/log');
 const { session } = require('electron');
-const { panelBounds, withShadow, W_MD } = require('../features/overlay-bounds');
-const { createOverlayView } = require('../features/overlay-view');
-const popupDismiss = require('../features/popup-dismiss');
+const { W_MD } = require('../features/overlay-bounds');
+const { definePanel } = require('../features/panel');
 const siteStyles = require('../features/site-styles');
-const PANEL_W = W_MD;
+
+const panel = definePanel({
+    name: 'site-info',
+    field: 'siteInfoView',
+    fresh: true,
+    preload: 'siteinfo-preload.js',
+    page: 'renderer/SiteInfo/index.html',
+    // Hangs from the lock glyph, so from the left edge of the address field.
+    align: 'left',
+    width: W_MD,
+    height: 300, // a first guess; its page measures itself (site-info-resize)
+    aboutPage: true,
+    onClose: (wd) => { wd.siteInfoInfo = wd.siteInfoSession = null; },
+});
+
 function computeInfo(url, sitePermissions) {
     let origin = null, host = '', secure = false, internal = false;
     try {
@@ -31,7 +43,7 @@ function computeInfo(url, sitePermissions) {
 }
 function activeUrlOf(wd) {
     try {
-        return wd.tabs.tabUrls.get(wd.tabs.activeTabIndex) || '';
+        return wd.tabs.tab(wd.tabs.activeTabIndex)?.url || '';
     }
     catch {
         return '';
@@ -40,7 +52,7 @@ function activeUrlOf(wd) {
 // The active tab's webContents (permission changes are scoped to its session).
 function activeTabOf(wd) {
     try {
-        return wd.tabs.tabMap.get(wd.tabs.activeTabIndex) || null;
+        return wd.tabs.tab(wd.tabs.activeTabIndex)?.view || null;
     }
     catch {
         return null;
@@ -54,7 +66,7 @@ function reloadOriginTabs(wm, origin, { privateSession = null } = {}) {
     for (const w of wm.getAllWindows()) {
         if (!w.tabs)
             continue;
-        w.tabs.tabMap.forEach((tab, index) => {
+        w.tabs.records.forEach(({ view: tab }, index) => {
             try {
                 const wc = tab.webContents;
                 if (!wc || wc.isDestroyed())
@@ -68,34 +80,6 @@ function reloadOriginTabs(wm, origin, { privateSession = null } = {}) {
             catch (e) { log.debug('site-info', 'reloadOriginTabs', e); }
         });
     }
-}
-function closePanel(wd) {
-    if (!wd || !wd.siteInfoView)
-        return;
-    const focusReturn = require('../features/focus-return');
-    const was = focusReturn.idOf(wd.siteInfoView);
-    try {
-        wd.window.contentView.removeChildView(wd.siteInfoView);
-    }
-    catch (e) { log.debug('site-info', 'closePanel', e); }
-    try {
-        wd.siteInfoView.webContents.close?.();
-    }
-    catch (e) { log.debug('site-info', 'closePanel', e); }
-    wd.siteInfoView = null;
-    wd.siteInfoInfo = null;
-    wd.siteInfoSession = null;
-    wd.siteInfoClosedAt = Date.now(); // lets a lock-click that blurred us act as a toggle
-    if (wd.siteInfoCleanup) {
-        try {
-            wd.siteInfoCleanup();
-        }
-        catch (e) { log.debug('site-info', 'if', e); }
-        wd.siteInfoCleanup = null;
-    }
-    // The panel had the keyboard (Esc closed it): hand it back, or every key
-    // after went nowhere until a click.
-    focusReturn.handBack(wd, was);
 }
 // Cookies whose domain belongs to the site (eTLD+1) — for the panel's counter.
 async function countCookies(site, sess) {
@@ -115,18 +99,12 @@ async function countCookies(site, sess) {
 function register(ipcMain, { wm }) {
     const sitePermissions = require('../features/site-permissions');
     const permissionPrompt = require('../features/permission-prompt');
-    // Toggle open at the given anchor rect { x, y } (address-bar coords).
-    ipcMain.handle('open-site-info', async (e, anchor) => {
+    // Toggle open at the lock icon's rect.
+    ipcMain.handle('open-site-info', (e, anchor) => {
         const wd = wm.getWindowByWebContents(e.sender);
         if (!wd)
             return false;
-        if (wd.siteInfoView) {
-            closePanel(wd);
-            return false;
-        }
-        // The click that opens can be the same one that just blurred the panel
-        // closed — treat it as a toggle instead of instantly reopening.
-        if (wd.siteInfoClosedAt && Date.now() - wd.siteInfoClosedAt < 350)
+        if (panel.close(wd))
             return false;
         const info = computeInfo(activeUrlOf(wd), sitePermissions);
         if (info.internal || !info.origin)
@@ -142,50 +120,19 @@ function register(ipcMain, { wm }) {
         }
         info.site = sitePermissions.siteOf(info.host);
         info.protectionOff = sitePermissions.isProtectionOff(info.site);
-        info.cookieCount = await countCookies(info.site, info.private ? wd.siteInfoSession : null);
         // Your own CSS for this host (features/site-styles.js). Read-only in a
         // private window: private leaves nothing behind.
         info.styleHost = siteStyles.hostOf(info.origin);
         info.siteStyle = siteStyles.get(info.styleHost);
-        const view = createOverlayView(wd.window, {
-            preload: 'siteinfo-preload.js',
-            page: 'renderer/SiteInfo/index.html',
-            shadow: true,
-            logTag: 'site-info',
-        });
-        // Anchored to the lock glyph, so it hangs from the left edge of the
-        // address field rather than from the window's corner.
-        const rect = { left: Math.round(anchor?.x ?? 12), bottom: Math.round(anchor?.y ?? 50) };
-        wd.siteInfoAnchor = rect;
-        view.setBounds(withShadow(panelBounds(wd.window, { anchor: rect, align: 'left', width: PANEL_W, height: 300 })));
-        wd.siteInfoView = view;
-        popupDismiss.arm(wd); // watch for a press outside it
         wd.siteInfoInfo = info;
-        // Focus the panel so a click anywhere outside it blurs → closes it.
-        // Also close when the whole window loses focus (switching apps).
-        view.webContents.once('dom-ready', () => { try {
-            view.webContents.focus();
-        }
-        catch (e) { log.debug('site-info', 'open-site-info', e); } });
-        const onContentsBlur = () => closePanel(wd);
-        const onWindowBlur = () => closePanel(wd);
-        view.webContents.on('blur', onContentsBlur);
-        wd.window.once('blur', onWindowBlur);
-        wd.siteInfoCleanup = () => {
-            try {
-                view.webContents.removeListener('blur', onContentsBlur);
-            }
-            catch (e) { log.debug('site-info', 'onWindowBlur', e); }
-            try {
-                wd.window.removeListener('blur', onWindowBlur);
-            }
-            catch (e) { log.debug('site-info', 'onWindowBlur', e); }
-        };
-        return true;
+        return panel.open(wd, { anchor });
     });
-    ipcMain.handle('site-info-current', (e) => {
+    ipcMain.handle('site-info-current', async (e) => {
         const wd = wm.getWindowByWebContents(e.sender);
-        return wd && wd.siteInfoInfo ? wd.siteInfoInfo : { internal: true, permissions: [] };
+        const info = wd?.siteInfoInfo;
+        if (!info)
+            return { internal: true, permissions: [] };
+        return { ...info, cookieCount: await countCookies(info.site, info.private ? wd.siteInfoSession : null) };
     });
     ipcMain.handle('site-permission-set', (e, name, value) => {
         const wd = wm.getWindowByWebContents(e.sender);
@@ -239,16 +186,7 @@ function register(ipcMain, { wm }) {
     });
     // Panel reports its content height so we can size the view snugly.
     ipcMain.handle('site-info-resize', (e, height) => {
-        const wd = wm.getWindowByWebContents(e.sender);
-        if (wd && wd.siteInfoView) {
-            try {
-                wd.siteInfoView.setBounds(withShadow(panelBounds(wd.window, {
-                    anchor: wd.siteInfoAnchor, align: 'left', width: PANEL_W,
-                    height: Math.max(80, Math.min(560, Math.round(height))),
-                })));
-            }
-            catch (e) { log.debug('site-info', 'site-info-resize', e); }
-        }
+        panel.resize(wm.getWindowByWebContents(e.sender), { height: Math.max(80, Math.min(560, Math.round(height))) });
     });
     // Per-site protections shield: persist, close the panel, reload the page so
     // the change takes effect immediately (most browsers do the same).
@@ -258,7 +196,7 @@ function register(ipcMain, { wm }) {
         if (!info || !info.site)
             return false;
         sitePermissions.setProtection(info.site, !!off);
-        closePanel(wd);
+        panel.close(wd);
         try {
             wd.tabs.reload(wd.tabs.activeTabIndex);
         }
@@ -279,7 +217,7 @@ function register(ipcMain, { wm }) {
             return true;
         }
     });
-    ipcMain.handle('close-site-info', (e) => { closePanel(wm.getWindowByWebContents(e.sender)); });
+    ipcMain.handle('close-site-info', (e) => panel.close(wm.getWindowByWebContents(e.sender)));
 }
 
-module.exports = { register, closePanel };
+module.exports = { register };

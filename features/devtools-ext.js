@@ -147,7 +147,7 @@ function isHostSender(sender) {
  */
 function inspectedTab(wd) {
     try {
-        const wc = wd?.tabs?.tabMap?.get(wd.tabs.activeTabIndex)?.webContents || null;
+        const wc = wd?.tabs?.tab(wd.tabs.activeTabIndex)?.view?.webContents || null;
         return wc && /^https?:/i.test(wc.getURL()) ? wc : null;
     }
     catch { return null; }

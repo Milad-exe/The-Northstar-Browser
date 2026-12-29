@@ -2,6 +2,8 @@ const { BrowserWindow, Menu, screen, app } = require('electron');
 const { resolveAppFile } = require('../app-paths');
 const path = require('path');
 const Tabs = require('./tabs');
+const tabRecord = require('./tabs/tab-record');
+const profiles = require('./profiles');
 const Persistence = require('./persistence');
 const History = require('./history');
 const Bookmarks = require('./bookmarks');
@@ -11,7 +13,7 @@ const zoom = require('./zoom');
 const searchEngines = require('./search-engines');
 const i18n = require('./i18n');
 const log = require('./log');
-const { isOverlayOf } = require('./overlay-registry');
+const { isOverlayOf, overlayViewsOf } = require('./overlay-registry');
 const overlayMenu = require('./overlay-menu');
 const { setTabsOnTop } = require('./overlay-bounds');
 const appIcon = require('./app-icon');
@@ -137,6 +139,23 @@ class WindowManager {
         if (!this.profileHistories.has(pid))
             this.profileHistories.set(pid, new History(`-p${pid}`));
         return this.profileHistories.get(pid);
+    }
+    /** Clear every Space's history and past searches since `sinceMs` (0 = all). */
+    async clearHistoryEverywhere(sinceMs) {
+        const spaces = profiles.list().map(p => p.id);
+        const cleared = await Promise.all(spaces.map(id => this.historyFor(id).clearSince(sinceMs)));
+        // Spaces deleted before their history went with them left files behind.
+        if (!sinceMs) {
+            const leftover = await History.leftoverSpaces(path.dirname(this.history.file), spaces);
+            await Promise.all(leftover.map(id => this.deleteSpaceHistory(id)));
+        }
+        return cleared.every(Boolean);
+    }
+    /** A Space was deleted: its history and past searches go with it. */
+    async deleteSpaceHistory(id) {
+        try { await this.historyFor(id).destroy(); }
+        catch (e) { log.error('window-manager', 'a deleted space’s history could not be removed', e); }
+        this.profileHistories?.delete(String(id));
     }
     bookmarksFor(profileId) {
         const pid = String(profileId || '1');
@@ -526,10 +545,11 @@ class WindowManager {
             this._persistWindowBounds(window);
             // Quitting already took the whole-session snapshot (savePrimaryState)
             // and froze it, so there is nothing to do here.
-            if (this._quitting)
+            // Alt+F4 closes twice (features/tabs.js holds the first): one is enough.
+            if (this._quitting || tabs.closed)
                 return;
             try {
-                if (!tabs.tabMap.size || tabs.isPrivateWindow)
+                if (!tabs.records.size || tabs.isPrivateWindow)
                     return;
                 if (this.windows.size === 1) {
                     // Closing the last window IS ending the session — and on
@@ -543,7 +563,9 @@ class WindowManager {
                     // away, so it should not come back next launch — but it can
                     // come back from "Recently closed" this session.
                     require('./recently-closed').recordWindow(tabs);
+                    tabs.stopSaving();
                     this.persistence.forgetWindowState(windowId);
+                    require('./session-recovery').record(windowId, null);
                 }
             }
             catch (e) {
@@ -568,7 +590,7 @@ class WindowManager {
             try {
                 const { webContents } = require('electron');
                 if (!webContents.getFocusedWebContents()) {
-                    const t = tabs && tabs.tabMap.get(tabs.activeTabIndex);
+                    const t = tabs && tabs.tab(tabs.activeTabIndex)?.view;
                     if (t && t.webContents && !t.webContents.isDestroyed())
                         t.webContents.focus();
                     else if (!window.isDestroyed())
@@ -597,13 +619,11 @@ class WindowManager {
                         return {
                             targetElementId: el ? (el.id || '') : '',
                             isTabButton: !!tabEl,
-                            rightClickedTabIndex: tabEl ? (parseInt(tabEl.dataset.index) ?? null) : null,
                             targetAreaIsTabBar: !!tabBarEl && !tabEl,
                         };
                     })()`);
                 params.targetElementId = contextInfo.targetElementId;
                 params.isTabButton = contextInfo.isTabButton;
-                params.rightClickedTabIndex = contextInfo.rightClickedTabIndex;
                 params.targetAreaIsTabBar = contextInfo.targetAreaIsTabBar;
             }
             catch (_) { log.debug('window-manager', '_saveBounds', _); }
@@ -638,7 +658,7 @@ class WindowManager {
             // exists), and only into a window of the profile the state was saved
             // under. A window created FOR a restore carries its slice with it.
             let state = options?.restoreState || null;
-            if (!state && !this.restored && this.persistence.hasState()) {
+            if (!state && !options?.takeTab && !this.restored && this.persistence.hasState()) {
                 const saved = this.persistence.loadAllWindowStates();
                 state = saved[0] || null;
                 this._pendingWindowStates = saved.slice(1);
@@ -651,51 +671,27 @@ class WindowManager {
                 try {
                     // Rebuild every workspace's tabs (each tagged with its own
                     // workspace + container); only the active workspace's show.
-                    const tabKeys = [];
-                    state.tabs.forEach((t) => {
-                        tabs.createLazyTab(t.url, t.title, t.pinned, false, false, false, t.container || null, t.workspace || '1');
-                        const key = tabs.nextTabIndex - 1;
-                        tabKeys.push(key);
-                        // Bring the tab's own back/forward tree and reading
-                        // position with it, not just its address.
-                        if (Array.isArray(t.history) && t.history.length > 1)
-                            tabs.navigationHistory.restoreTab(key, t.history, t.historyIndex || 0);
-                        if (t.scroll > 0)
-                            tabs.tabScroll.set(key, t.scroll);
-                        if (t.seen > 0)
-                            tabs.tidier.seen.set(key, t.seen);
-                    });
-                    // Restore tab folders (tab groups) + their tab membership.
+                    // Folders first: a tab only joins one that exists.
                     if (Array.isArray(state.folders) && state.folders.length) {
                         tabs.folders = state.folders.map(f => ({ ...f }));
                         let maxSeq = 0;
                         for (const f of tabs.folders) { const n = parseInt(String(f.id).replace(/^f/, '')); if (n > maxSeq) maxSeq = n; }
                         tabs._folderSeq = maxSeq + 1;
-                        state.tabs.forEach((t, i) => { if (t.folder) tabs.tabFolders.set(tabKeys[i], t.folder); });
                     }
-                    // User-set labels and icons override page metadata, so they
-                    // have to come back before the tabs report their own titles.
-                    // createLazyTab already reported each tab's saved title, before
-                    // these maps were filled, so re-send the rows that carry one.
-                    const customised = [];
-                    state.tabs.forEach((t, i) => {
-                        if (t.label) tabs.tabLabels.set(tabKeys[i], t.label);
-                        if (t.icon) tabs.tabIcons.set(tabKeys[i], t.icon);
-                        if (t.home) tabs.pinnedHome.set(tabKeys[i], t.home);
-                        if (t.label || t.icon) customised.push(tabKeys[i]);
-                    });
+                    const tabKeys = this._addSavedTabs(tabs, state.tabs);
+                    // The chrome may not be listening yet; say the user's own
+                    // names and icons again once it is.
+                    const customised = tabKeys.filter(k => tabs.tab(k)?.label || tabs.tab(k)?.icon);
                     const resendCustomised = () => {
                         for (const k of customised) {
-                            const tab = tabs.tabMap.get(k);
-                            if (tab) tabs.sendTabUpdate(k, tab, tabs.tabUrls.get(k) || '', tab.lazyTitle);
+                            const tab = tabs.tab(k)?.view;
+                            if (tab) tabs.sendTabUpdate(k, tab, tabs.tab(k)?.url || '', tab.lazyTitle);
                         }
                     };
                     try {
                         const wc = windowData.window.webContents;
                         if (wc.isLoading())
                             wc.once('did-finish-load', () => { try { resendCustomised(); } catch (e) { log.debug('window-manager', 'resendCustomised', e); } });
-                        else
-                            resendCustomised();
                     }
                     catch (e) { log.debug('window-manager', 'resendCustomised', e); }
                     let activeWs = String(state.activeWorkspace || state.profile || '1');
@@ -735,9 +731,13 @@ class WindowManager {
                 // The rest of last session's windows, once this one is up.
                 this._restoreRemainingWindows();
             }
+            else if (options?.takeTab?.(tabs)) {
+                // It opened for a tab torn off another window, which is now here
+                // (features/tab-move.js).
+            }
             else if (Array.isArray(options?.urls) && options.urls.length) {
-                // Reopened from "Recently closed": the window's tabs, in order,
-                // the first one showing.
+                // Several links at once ("Open all in new window" on a bookmark
+                // folder), in order, the first one showing.
                 let first = null;
                 for (const u of options.urls) {
                     // A private window's tabs are private too ("Open all in
@@ -778,6 +778,15 @@ class WindowManager {
                 shortcuts.unregisterAllShortcuts();
             }
             this.windows.delete(windowId);
+            // With the last window the app itself goes (except on a Mac), and
+            // Electron takes the pages down in its own order.
+            if (!this._quitting && (this.windows.size || process.platform === 'darwin')) {
+                tabs.windowClosed();
+                for (const view of overlayViewsOf(windowData)) {
+                    try { view.webContents?.close(); }
+                    catch (e) { log.debug('window-manager', 'closing a panel', e); }
+                }
+            }
             // Forget every remembered lookup; the closed window's contents
             // must never resolve again (getWindowByWebContents re-validates
             // anyway, this just drops the stale entries at once).
@@ -796,7 +805,7 @@ class WindowManager {
                             setTimeout(() => {
                                 try {
                                     const activeIdx = next.tabs.activeTabIndex;
-                                    const activeTab = next.tabs.tabMap.get(activeIdx);
+                                    const activeTab = next.tabs.tab(activeIdx)?.view;
                                     if (activeTab && activeTab.webContents) {
                                         activeTab.webContents.focus();
                                     }
@@ -885,7 +894,7 @@ class WindowManager {
     _isTabOf(windowData, webContents) {
         if (!windowData.tabs)
             return false;
-        for (const [, tab] of windowData.tabs.tabMap) {
+        for (const [, { view: tab }] of windowData.tabs.records) {
             if (tab && tab.webContents === webContents)
                 return true;
         }
@@ -919,6 +928,46 @@ class WindowManager {
         const entries = Array.from(this.windows.entries()).sort((a, b) => a[0] - b[0]);
         return entries[0][1] || null;
     }
+    /** Rebuild saved tabs (Tabs.buildSerializableState rows) at the end of the
+     *  strip, unloaded. Returns their indexes, in the same order. */
+    _addSavedTabs(tabs, saved) {
+        return saved.map(row => tabRecord.open(tabs, row, { as: 'restore' }));
+    }
+    /** The windows an unexpected close lost (features/session-recovery.js): the
+     *  first into `wd`, which is already up, the rest as windows of their own. */
+    reopenLostWindows(wd, windows) {
+        const [state, ...rest] = windows;
+        const tabs = wd.tabs;
+        // An untouched new-tab page gives way, as it does for a restored session.
+        const here = tabs.tabsInWorkspace(tabs.profileId);
+        const blank = here.length === 1 && tabs.tab(here[0])?.url === 'home' ? here[0] : null;
+        // Usually its folders are still there (they are saved with the pinned
+        // tabs), under their own numbers: match them by name.
+        const folderHere = new Map();
+        for (const f of state.folders || []) {
+            if (!state.tabs.some(t => t.folder === f.id))
+                continue;
+            let mine = tabs.folders.find(x => x.name === f.name && String(x.workspace) === String(f.workspace));
+            if (!mine) {
+                mine = { ...f, id: 'f' + tabs._folderSeq++ };
+                delete mine.parent;
+                tabs.folders.push(mine);
+            }
+            folderHere.set(f.id, mine.id);
+        }
+        const keys = this._addSavedTabs(tabs, state.tabs.map(t => ({ ...t, folder: folderHere.get(t.folder) || null })));
+        tabs.broadcastFolders();
+        const drawn = keys.filter(k => (tabs.tab(k)?.workspace || '1') === tabs.profileId);
+        const active = keys[state.activeIndex];
+        if (drawn.length)
+            tabs.showTab(drawn.includes(active) ? active : drawn[0]);
+        if (blank !== null && drawn.length) {
+            tabs.removeTab(blank, { closed: false });
+        }
+        tabs.saveStateDebounced();
+        this._pendingWindowStates = rest;
+        this._restoreRemainingWindows();
+    }
     /** Re-open the other windows from last session, offset so they don't stack. */
     _restoreRemainingWindows() {
         const pending = this._pendingWindowStates || [];
@@ -948,7 +997,7 @@ class WindowManager {
     savePrimaryState() {
         this._quitting = true;
         try {
-            const all = this.getAllWindows().filter(w => w?.tabs && !w.tabs.isPrivateWindow && w.tabs.tabMap.size);
+            const all = this.getAllWindows().filter(w => w?.tabs && !w.tabs.isPrivateWindow && w.tabs.records.size);
             if (!all.length)
                 return false;
             const keepAll = this.persistence.get('restoreAllWindows') !== false;

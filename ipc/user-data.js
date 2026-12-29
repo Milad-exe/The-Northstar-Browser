@@ -14,6 +14,7 @@ const userData = require('../features/user-data');
 const updates = require('../features/updates');
 const certErrors = require('../features/cert-errors');
 const defaultBrowser = require('../features/default-browser');
+const sessionRecovery = require('../features/session-recovery');
 const { keyProtection } = require('../features/encryption');
 const passwordStore = require('../features/password-store');
 const { broadcastBookmarksChanged } = require('./utils');
@@ -244,9 +245,17 @@ function register(ipcMain, { wm, webContents, app }) {
     /* Offer to become the default browser ONCE, in the app, where the answer can
        be remembered. This used to be the OS asking on every single launch
        (setAsDefaultProtocolClient at startup), which no answer could stop. */
+    /** The window whose own chrome is asking (a page never is). */
+    const chromeOf = (e) => {
+        const wd = wm.getWindowByWebContents(e.sender);
+        return wd?.window?.webContents === e.sender ? wd : null;
+    };
     ipcMain.handle('notices:pending', (_e) => {
         const seen = wm.persistence.get('dismissedNotices') || [];
         const out = [];
+        const lost = sessionRecovery.offer(chromeOf(_e));
+        if (lost)
+            out.push({ id: 'reopen-tabs', count: lost });
         try {
             const st = defaultBrowser.status();
             if (!st.isDefault && st.canPrompt && !seen.includes('default-browser'))
@@ -254,6 +263,16 @@ function register(ipcMain, { wm, webContents, app }) {
         }
         catch (e) { log.debug('user-data', 'notices:pending', e); }
         return out;
+    });
+    // The answer to it, from the window that asked.
+    ipcMain.on('session:lost-tabs', (_e, reopen) => {
+        const wd = chromeOf(_e);
+        if (!wd)
+            return;
+        if (reopen)
+            sessionRecovery.accept(wm, wd);
+        else
+            sessionRecovery.decline();
     });
     ipcMain.handle('app:default-browser-status', () => defaultBrowser.status());
     ipcMain.handle('app:make-default-browser', () => defaultBrowser.makeDefault());

@@ -16,12 +16,16 @@ const profiles = require('./profiles');
 const permissionUI = require('./permission-ui');
 const captivePortal = require('./captive-portal');
 const contextMenu = require('./tab-context-menu');
+const sessionRecovery = require('./session-recovery');
 const faviconStore = require('./favicon-store');
+const searchEngines = require('./search-engines');
 const NavigationHistory = require('./navigation-history');
 const FindDialogManager = require('./find-dialog');
 const lifecycle = require('./lifecycle');
 const { READERABLE_JS, EXTRACT_JS, PIP_JS } = require('./reader');
 const extensions = require('./extensions');
+const tabRecord = require('./tabs/tab-record');
+const { hooksOf } = require('./tabs/live-page');
 // The SAME window-relative sidebar clamp the renderer uses for --sidebar-w. Main
 // positions the page view's left edge at this.sidebarWidth, so if the two clamps
 // disagree the page view covers (or leaves a gap beside) the sidebar's resize
@@ -121,14 +125,10 @@ class Tabs {
     shortcuts; // Shortcuts — set later via setShortcuts()
     windowManager; // WindowManager — set later via setWindowManager()
     // ── Tab bookkeeping ───────────────────────────────────────────────────
-    tabMap; // tabIndex → live view
-    tabUrls; // tabIndex → last committed URL
+    records; // tabIndex → its tab record (features/tabs/tab-record.js)
     tabOrder; // visual order of tab indices
-    tabLastActive; // tabIndex → Date.now() of last activation
     activeTabIndex;
     nextTabIndex; // monotonically increasing id source
-    pinnedTabs;
-    privateTabs;
     isPrivateWindow;
     closedTabHistory; // stack for "Reopen Closed Tab"
     // ── Window close / fullscreen state machines ──────────────────────────
@@ -137,10 +137,6 @@ class Tabs {
     isHtmlFullScreen; // page called requestFullscreen()
     htmlFullScreenRequested;
     userFullScreenActive; // user pressed F11 / green button
-    // ── Reader mode ───────────────────────────────────────────────────────
-    readerMode; // tab indices currently showing the reader view
-    readerArticles; // tabIndex → extracted article
-    readerOriginal; // tabIndex → original URL to restore on exit
     // ── Timers / transient ────────────────────────────────────────────────
     bookmarkBarHeight;
     saveTimer;
@@ -155,12 +151,10 @@ class Tabs {
         this.navigationHistory = new NavigationHistory();
         this.findDialog = FindDialogManager.getInstance().createDialog(mainWindow);
         this.shortcuts = null;
-        this.tabMap = new Map();
-        this.tabUrls = new Map();
+        this.records = new Map();
         // Tab sleeping: free the renderer process of long-inactive background
-        // tabs (Chrome's "memory saver"). tabLastActive tracks when a tab was
-        // last the active tab; the scan puts stale ones to sleep.
-        this.tabLastActive = new Map();
+        // tabs. A record's lastActive is when the tab
+        // was last the active one; the scan puts stale ones to sleep.
         // Tab sleeping is a COLLABORATOR (features/tabs/sleep.js), not a mixin:
         // it owns its own timer and names exactly what it reads off Tabs.
         this.sleeper = new TabSleeper(this);
@@ -184,9 +178,6 @@ class Tabs {
         this.isHtmlFullScreen = false;
         this.htmlFullScreenRequested = false;
         this.userFullScreenActive = false;
-        this.pinnedTabs = new Set();
-        this.privateTabs = new Set();
-        this.tabContainers = new Map(); // tabIndex → container id
         this.nextContainerId = 1;
         this.isPrivateWindow = options?.private ?? false;
         // Live sidebar width (px) — drag-resizable, persisted. Clamped with the
@@ -198,17 +189,11 @@ class Tabs {
         this.sidePanelWidth = 0; // set while an extension side panel is docked
         // Which workspace/profile this window is currently browsing as ('1' =
         // default session + legacy stores). Containers scope within it. Tabs are
-        // tagged with the workspace they were opened in (tabProfiles) so
+        // tagged with the workspace they were opened in (record.workspace) so
         // switching workspaces swaps the visible tab set IN PLACE.
         this.profileId = options?.profile ? String(options.profile) : '1';
-        this.tabProfiles = new Map(); // tabIndex → workspace/profile id
         this.folders = []; // [{ id, name, collapsed, workspace }] — tab folders
-        this.tabLabels = new Map(); // tabIndex → user-set label overriding the page title
-        this.tabIcons = new Map(); // tabIndex → user-set icon overriding the favicon
-        this.pinnedHome = new Map(); // tabIndex → the url a pinned tab resets to
-        this.tabFolders = new Map(); // tabIndex → folderId
         this._folderSeq = 1;
-        this.tabScroll = new Map(); // tabIndex → last reported scrollY (session restore)
         this.splitPair = null; // [firstIdx, secondIdx] when split view is active
         this.splitOrient = 'row'; // 'row' = side by side, 'col' = stacked
         this.splitRatio = 0.5; // fraction of the page card taken by the first pane
@@ -222,9 +207,6 @@ class Tabs {
         this.sidebarCompact = false; // side mode: sidebar hidden, page full-bleed
         this.tabOrder = [];
         this.closedTabHistory = []; // stack of {url, title} for "Reopen Closed Tab"
-        this.readerMode = new Set(); // tab indices currently showing the reader view
-        this.readerArticles = new Map(); // tabIndex → extracted article (served to the reader page)
-        this.readerOriginal = new Map(); // tabIndex → original URL to restore on exit
         this.mainWindow.on('resize', () => {
             // The sidebar's allowed width scales with the window, so a resize
             // (crucially, the maximize that fires AFTER this constructor) can move
@@ -259,7 +241,7 @@ class Tabs {
             if (!wasHtmlRequested) {
                 // OS fullscreen was user-initiated (F11 / green button) while YouTube was
                 // in CSS fullscreen — force YouTube to clean up its own state.
-                this.tabMap.forEach(tab => {
+                this.records.forEach(({ view: tab }) => {
                     if (tab && tab.webContents) {
                         tab.webContents.executeJavaScript('if (document.fullscreenElement) document.exitFullscreen();').catch((e) => log.warn('tabs', 'exit page fullscreen', e));
                         this.applyYouTubeExitFullscreen(tab);
@@ -268,7 +250,7 @@ class Tabs {
             }
         });
         this.mainWindow.on('close', (event) => {
-            if (this.tabMap.size > 0 && !this.allowClose) {
+            if (this.records.size > 0 && !this.allowClose) {
                 // A user-initiated OS close (macOS traffic light, Alt-F4, taskbar
                 // menu) arrives here without allowClose set. Honor it: state was
                 // already persisted by window-manager's handler on this same
@@ -287,7 +269,7 @@ class Tabs {
         const originalClose = this.mainWindow.close.bind(this.mainWindow);
         const originalDestroy = this.mainWindow.destroy.bind(this.mainWindow);
         this.mainWindow.close = () => {
-            if (this.tabMap.size > 0 && !this.allowClose) {
+            if (this.records.size > 0 && !this.allowClose) {
                 return;
             }
             const result = originalClose();
@@ -295,7 +277,7 @@ class Tabs {
             return result;
         };
         this.mainWindow.destroy = () => {
-            if (this.tabMap.size > 0 && !this.allowClose) {
+            if (this.records.size > 0 && !this.allowClose) {
                 return;
             }
             return originalDestroy();
@@ -353,14 +335,19 @@ class Tabs {
         // Private tabs stay out, matching Chrome's incognito default.
         if (!makePrivate)
             extensions.addTab(tab.webContents, this.mainWindow);
-        // Setup context menu
-        tab.webContents.on("context-menu", async (_event, params) => {
+        this._watchPageMenu(tab);
+        tab.setBounds(this.getTabBounds());
+        return tab;
+    }
+    /** The right-click menu of a page. */
+    _watchPageMenu(tab) {
+        hooksOf(tab).on('context-menu', async (_event, params) => {
             let menuParams = params;
             if (params?.linkURL) {
                 try {
                     await tab.webContents.executeJavaScript('try { const s = window.getSelection && window.getSelection(); if (s) s.removeAllRanges(); } catch {}', true);
                 }
-                catch (e) { log.debug('tabs', 'container', e); }
+                catch (e) { log.debug('tabs', 'page menu selection', e); }
                 menuParams = { ...params, selectionText: '' };
             }
             const contextMenuInstance = new contextMenu(tab, menuParams, this);
@@ -369,7 +356,9 @@ class Tabs {
                look like a right-click anywhere else in this browser. Falls back
                to native if the overlay cannot be shown, so a menu is never
                simply missing. */
-            const bounds = this.getTabBounds();
+            // The page's own place: in a split it is one half of the card, and a
+            // glance floats over the middle of it.
+            const bounds = tab.getBounds();
             if (overlayMenu.popup(this.getWindowData(), template,
                 bounds.x + (params.x || 0), bounds.y + (params.y || 0)))
                 return;
@@ -378,19 +367,34 @@ class Tabs {
                 menu.popup({ window: this.mainWindow });
             }
         });
-        tab.setBounds(this.getTabBounds());
-        return tab;
     }
-    /** Focus mode, the YouTube fix and the row's title once a lazy view loads. */
-    _watchLazyTitle(tabIndex, tab) {
-        tab.webContents.on('did-finish-load', () => {
+    /** A page tab's preload (Settings' especially) is privileged and fixed at
+     *  creation, so the view must never show anything but its own page: a link
+     *  out of it opens a normal tab instead (loadUrl does the same for a typed
+     *  address). */
+    _keepInternal(tabIndex, tab) {
+        const stayInternal = (event, url) => {
+            if (isTrustedInternalUrl(url))
+                return;
+            event.preventDefault();
+            try { this.openUrlInNormalTab(tabIndex, url); }
+            catch (e) { log.debug('tabs', 'page tab link out', e); }
+        };
+        hooksOf(tab).on('will-navigate', stayInternal);
+        hooksOf(tab).on('will-redirect', stayInternal);
+    }
+    /** Focus mode, the YouTube fix and the row's title once a page loads. */
+    _watchTitle(tabIndex, tab) {
+        hooksOf(tab).on('did-finish-load', () => {
             lifecycle.emit('page-navigated', { tabs: this, webContents: tab.webContents, url: tab.webContents.getURL?.() ?? '' });
             this.applyYouTubeSpaceFix(tab, tab.webContents.getURL?.() ?? '');
             const title = tab.webContents.getTitle();
             if (title) {
                 tab.lazyTitle = title;
-                this.sendTabUpdate(tabIndex, tab, this.tabUrls.get(tabIndex) || '', title);
+                this.sendTabUpdate(tabIndex, tab, this.tab(tabIndex)?.url || '', title);
             }
+            if (tab.pageType)
+                this.saveStateDebounced();
         });
     }
     /**
@@ -406,9 +410,9 @@ class Tabs {
         const sess = profiles.sessionFor(space);
         let n = 0;
         for (const idx of this.tabsInWorkspace(space)) {
-            const old = this.tabMap.get(idx);
-            const url = this.tabUrls.get(idx) || '';
-            if (!old || old.isPrivate || this.tabContainers.has(idx) || !/^https?:/i.test(url))
+            const old = this.tab(idx)?.view;
+            const url = this.tab(idx)?.url || '';
+            if (!old || old.isPrivate || this.tab(idx)?.container || !/^https?:/i.test(url))
                 continue;
             try { if (old.webContents.session === sess) continue; }
             catch (e) { log.debug('tabs', 'rebind: session', e); }
@@ -419,9 +423,9 @@ class Tabs {
             tab.containerId = null;
             tab.lazyLoaded = false;
             tab.lazyTitle = title;
-            this.tabMap.set(idx, tab);
+            this.updateTab(idx, { view: tab });
             this.setupTabListeners(idx, tab);
-            this._watchLazyTitle(idx, tab);
+            this._watchTitle(idx, tab);
             try { this.mainWindow.contentView.removeChildView(old); }
             catch (e) { log.debug('tabs', 'rebind: detach', e); }
             try { old.webContents.close(); }
@@ -464,9 +468,9 @@ class Tabs {
        opener's folder — a link from a tab in "Research" belongs in Research. */
     _noteChild(opener, child) {
         this._openerChain = { opener, last: child };
-        const folder = this.tabFolders.get(opener);
-        if (folder && !this.pinnedTabs.has(child)) {
-            this.tabFolders.set(child, folder);
+        const folder = this.tab(opener)?.folder;
+        if (folder && !this.tab(child)?.pinned) {
+            this.updateTab(child, { folder });
             // After tab-created has drawn its row, so the row has a folder to join.
             setImmediate(() => this.broadcastFolders());
         }
@@ -482,9 +486,10 @@ class Tabs {
         // only applies to non-private tabs.
         const container = (!makePrivate && containerId != null && String(containerId) !== '') ? String(containerId) : null;
         const tab = this._buildPageView(url, { makePrivate, container, workspace });
-        this.tabMap.set(tabIndex, tab);
-        this.tabUrls.set(tabIndex, url || 'newtab');
-        this.tabLastActive.set(tabIndex, Date.now());
+        tabRecord.add(this, tabIndex, tab, {
+            url: url || 'newtab', workspace, container,
+            private: makePrivate, pinned: !!isPinned, lastActive: Date.now(),
+        });
         // Placement: user "open in new tab" actions drop the tab right after the
         // current one — after any earlier tabs opened from it, in order — the way
         // other browsers do; everything else (session restore, etc.) appends to
@@ -497,17 +502,8 @@ class Tabs {
             this.tabOrder.splice(afterPos + 1, 0, tabIndex);
         else
             this.tabOrder.push(tabIndex);
-        if (isPinned) {
-            this.pinnedTabs.add(tabIndex);
-        }
-        if (makePrivate) {
-            this.privateTabs.add(tabIndex);
-        }
         tab.isPrivate = makePrivate;
         tab.containerId = container;
-        if (container)
-            this.tabContainers.set(tabIndex, container);
-        this.tabProfiles.set(tabIndex, workspace);
         if (opener !== null)
             this._noteChild(opener, tabIndex);
         tab.lazyLoaded = false;
@@ -527,14 +523,14 @@ class Tabs {
             this._scheduleEssentialRebind();
         this.navigationHistory.initializeTab(tabIndex, url || 'newtab');
         this.setupTabListeners(tabIndex, tab);
-        this._watchLazyTitle(tabIndex, tab);
+        this._watchTitle(tabIndex, tab);
         this.mainWindow.webContents.send('tab-created', {
             index: tabIndex,
             title: tab.lazyTitle,
             // A restored tab is never loaded until shown, so no url-updated
             // follows; send its address now (it picks the internal-page icon).
-            url: this.tabUrls.get(tabIndex) || '',
-            totalTabs: this.tabMap.size,
+            url: this.tab(tabIndex)?.url || '',
+            totalTabs: this.records.size,
             afterIndex: afterPos !== -1 ? afterIdx : null,
             active: false,
             private: makePrivate,
@@ -570,14 +566,14 @@ class Tabs {
     }
     computeDisplayTitleFor(index, fallbackTitle) {
         try {
-            const tab = this.tabMap.get(index);
+            const tab = this.tab(index)?.view;
             if (tab && tab.lazyLoaded === false && tab.lazyTitle) {
                 return tab.lazyTitle;
             }
             if (tab && tab.lazyTitle && tab.webContents && !tab.webContents.isDestroyed() && !tab.webContents.getTitle()) {
                 return tab.lazyTitle;
             }
-            const urlType = this.tabUrls.get(index) || '';
+            const urlType = this.tab(index)?.url || '';
             if (urlType === 'newtab' || isAppFileUrl(urlType)) {
                 return i18n.t('tab.untitled');
             }
@@ -688,42 +684,15 @@ class Tabs {
         // any space get extensions too. Private tabs stay out.
         if (!makePrivate)
             extensions.addTab(tab.webContents, this.mainWindow);
-        tab.webContents.on("context-menu", async (_event, params) => {
-            let menuParams = params;
-            if (params?.linkURL) {
-                try {
-                    await tab.webContents.executeJavaScript('try { const s = window.getSelection && window.getSelection(); if (s) s.removeAllRanges(); } catch {}', true);
-                }
-                catch (e) { log.debug('tabs', 'container', e); }
-                menuParams = { ...params, selectionText: '' };
-            }
-            const contextMenuInstance = new contextMenu(tab, menuParams, this);
-            const template = contextMenuInstance.getTemplate();
-            /* The app's own menu, not the OS's — a right-click on a page should
-               look like a right-click anywhere else in this browser. Falls back
-               to native if the overlay cannot be shown, so a menu is never
-               simply missing. */
-            const bounds = this.getTabBounds();
-            if (overlayMenu.popup(this.getWindowData(), template,
-                bounds.x + (params.x || 0), bounds.y + (params.y || 0)))
-                return;
-            const menu = Menu.buildFromTemplate(template);
-            menu.popup({ window: this.mainWindow });
-        });
+        this._watchPageMenu(tab);
         const bounds = this.getTabBounds();
         tab.setBounds(bounds);
         tab.setVisible(false);
-        this.tabMap.set(tabIndex, tab);
-        this.tabUrls.set(tabIndex, 'newtab');
-        this.tabLastActive.set(tabIndex, Date.now());
-        if (makePrivate) {
-            this.privateTabs.add(tabIndex);
-        }
+        tabRecord.add(this, tabIndex, tab, {
+            workspace: this.profileId, container, private: makePrivate, lastActive: Date.now(),
+        });
         tab.isPrivate = makePrivate;
         tab.containerId = container;
-        if (container)
-            this.tabContainers.set(tabIndex, container);
-        this.tabProfiles.set(tabIndex, this.profileId);
         // insertAfterIndex: the tab this one is opened FROM (it lands after it,
         // after earlier tabs opened from it), -1 for the front of the order
         // (cross-window drop before the first tab), else the end.
@@ -758,7 +727,7 @@ class Tabs {
         this.mainWindow.webContents.send('tab-created', {
             index: tabIndex,
             title: i18n.t('tab.untitled'),
-            totalTabs: this.tabMap.size,
+            totalTabs: this.records.size,
             afterIndex: insertAfterIndex === -1 ? -1 : (afterPos !== -1 ? insertAfterIndex : null),
             active: shouldActivate,
             private: makePrivate,
@@ -774,7 +743,7 @@ class Tabs {
             this.showTab(tabIndex);
         }
         else {
-            const activeTab = this.tabMap.get(previousActiveTabIndex);
+            const activeTab = this.tab(previousActiveTabIndex)?.view;
             if (activeTab) {
                 activeTab.setVisible(true);
             }
@@ -788,15 +757,7 @@ class Tabs {
         }
         this.saveStateDebounced();
         this.sendTabUpdate(tabIndex, tab, '', i18n.t('tab.untitled'));
-        tab.webContents.on('did-finish-load', () => {
-            lifecycle.emit('page-navigated', { tabs: this, webContents: tab.webContents, url: tab.webContents.getURL?.() ?? '' });
-            this.applyYouTubeSpaceFix(tab, tab.webContents.getURL?.() ?? '');
-            const title = tab.webContents.getTitle();
-            if (title) {
-                tab.lazyTitle = title;
-                this.sendTabUpdate(tabIndex, tab, this.tabUrls.get(tabIndex) || '', title);
-            }
-        });
+        this._watchTitle(tabIndex, tab);
         return tabIndex;
     }
     // Open (url) in a BRAND-NEW isolated instance — a fresh persistent isolated
@@ -835,11 +796,11 @@ class Tabs {
     // into their isolated tenant instance (prompting the first time), else loads
     // normally in place. THE entry point ipc/tabs-basic.js 'loadUrl' calls.
     async openUrlUserInitiated(index, url) {
-        const r = this.resolveIsolation(index, url, this.tabContainers.get(index) || null);
+        const r = this.resolveIsolation(index, url, this.tab(index)?.container || null);
         if (r.mode === 'isolate')
             return this._routeTypedToInstance(index, url);
         if (r.mode === 'ask') {
-            const decision = await this._promptIsolate(this.tabMap.get(index)?.webContents, url);
+            const decision = await this._promptIsolate(this.tab(index)?.view?.webContents, url);
             if (decision === 'isolate')
                 return this._routeTypedToInstance(index, url);
         }
@@ -849,20 +810,6 @@ class Tabs {
     // session is chosen then) — there is deliberately no "move tab to instance".
     // To use a different instance you open a NEW tab in it (openInContainer).
     //
-    // Duplicate a tab into a NEW tab in the SAME container (or default) session.
-    duplicateTab(index) {
-        if (!this.tabMap.has(index))
-            return null;
-        const url = this.tabUrls.get(index);
-        const httpUrl = (typeof url === 'string' && /^https?:/i.test(url)) ? url : null;
-        const orderPos = this.tabOrder.indexOf(index);
-        const insertAfter = orderPos !== -1 ? index : null;
-        const id = this.tabContainers.get(index) || null;
-        const idx = this.createTab(insertAfter, true, this.privateTabs.has(index), id);
-        if (httpUrl)
-            this.loadUrl(idx, httpUrl);
-        return idx;
-    }
     // A captive portal was detected → open its sign-in page in a new tab on the
     // DEFAULT session so the network's auth cookie applies to normal browsing.
     openCaptivePortalSignIn(url) {
@@ -904,7 +851,7 @@ class Tabs {
         // extensions. createTabWithPage builds on the default session, so a site
         // typed on the NTP of a private window loaded outside the private session.
         if (type === 'home') {
-            if (replaceActive && this.tabMap.has(this.activeTabIndex)) {
+            if (replaceActive && this.records.has(this.activeTabIndex)) {
                 this.navigationHistory.addEntry(this.activeTabIndex, 'home');
                 this._loadNewTabPage(this.activeTabIndex);
                 return this.activeTabIndex;
@@ -912,7 +859,7 @@ class Tabs {
             return this.openNewTabPage();
         }
         const activeIdx = this.activeTabIndex;
-        const canReplace = replaceActive && this.tabMap.has(activeIdx);
+        const canReplace = replaceActive && this.records.has(activeIdx);
         const newIdx = this.createTabWithPage(page.file, type, page.title, {
             section,
             insertAfter: canReplace ? activeIdx : null,
@@ -937,20 +884,8 @@ class Tabs {
         try { tab.setBorderRadius(this._pageRadius()); } catch (e) { log.debug('tabs', 'createTabWithPage', e); }
         this.mainWindow.contentView.addChildView(tab);
         tab.webContents.loadFile(resolveAppFile(pagePath), section ? { hash: section } : undefined);
-        // A page tab's preload (Settings' especially) is privileged and fixed at
-        // creation, so the view must never show anything but its own page: a
-        // link out of it opens a normal tab instead (loadUrl does the same for
-        // a typed address).
         tab.pageType = pageType;
-        const stayInternal = (event, url) => {
-            if (isTrustedInternalUrl(url))
-                return;
-            event.preventDefault();
-            try { this.openUrlInNormalTab(tabIndex, url); }
-            catch (e) { log.debug('tabs', 'page tab link out', e); }
-        };
-        tab.webContents.on('will-navigate', stayInternal);
-        tab.webContents.on('will-redirect', stayInternal);
+        this._keepInternal(tabIndex, tab);
         this.raiseFloatingViews();
         UserAgent.setupTab(tab);
         this._applyTabBackground(tab, pageType);
@@ -964,21 +899,21 @@ class Tabs {
         tab.setBounds(bounds);
         tab.lazyTitle = pageTitle || pageType;
         const token = section ? `${pageType}/${section}` : pageType;
-        this.tabMap.set(tabIndex, tab);
-        this.tabUrls.set(tabIndex, token);
-        // The space it was opened in. Unset, tabsInWorkspace read it as space 1,
-        // so a Settings/History tab opened in another space showed up in space 1.
-        this.tabProfiles.set(tabIndex, this.profileId);
+        // With the space it was opened in: left out, a Settings/History tab
+        // opened in another space showed up in space 1.
+        tabRecord.add(this, tabIndex, tab, { url: token, workspace: this.profileId });
         // Position: after a given tab (for in-place replacement of the new-tab
-        // page), otherwise append.
+        // page), -1 for the front, otherwise append.
         const afterPos = (opts.insertAfter != null) ? this.tabOrder.indexOf(opts.insertAfter) : -1;
-        if (afterPos !== -1)
+        if (opts.insertAfter === -1)
+            this.tabOrder.unshift(tabIndex);
+        else if (afterPos !== -1)
             this.tabOrder.splice(afterPos + 1, 0, tabIndex);
         else
             this.tabOrder.push(tabIndex);
         // opts.background: added behind the active tab (the first-run Import
         // page while you are already busy), not shown.
-        const background = !!opts.background && this.tabMap.has(this.activeTabIndex);
+        const background = !!opts.background && this.records.has(this.activeTabIndex);
         if (background)
             tab.setVisible(false);
         else
@@ -988,24 +923,15 @@ class Tabs {
         this.mainWindow.webContents.send('tab-created', {
             index: tabIndex,
             title: pageTitle || pageType,
-            totalTabs: this.tabMap.size,
-            afterIndex: afterPos !== -1 ? opts.insertAfter : null,
+            totalTabs: this.records.size,
+            afterIndex: opts.insertAfter === -1 || afterPos !== -1 ? opts.insertAfter : null,
             workspace: this.profileId,
             active: !background,
         });
         this.sendTabUpdate(tabIndex, tab, token, pageTitle);
         if (!background)
             this.showTab(tabIndex);
-        tab.webContents.on('did-finish-load', () => {
-            lifecycle.emit('page-navigated', { tabs: this, webContents: tab.webContents, url: tab.webContents.getURL?.() ?? '' });
-            this.applyYouTubeSpaceFix(tab, tab.webContents.getURL?.() ?? '');
-            const title = tab.webContents.getTitle();
-            if (title) {
-                tab.lazyTitle = title;
-                this.sendTabUpdate(tabIndex, tab, this.tabUrls.get(tabIndex) || '', title);
-            }
-            this.saveStateDebounced();
-        });
+        this._watchTitle(tabIndex, tab);
         return tabIndex;
     }
     // With macOS vibrancy the window is transparent, so a tab that doesn't fully
@@ -1043,23 +969,21 @@ class Tabs {
     openTabSearch() {
         const from = this.activeTabIndex;
         // Already searching? Don't stack a second one.
-        if (this.tabSearchFrom?.has(from))
+        if (this.tab(from)?.searchFrom != null)
             return from;
         const idx = this.openNewTabPage(false, 'tabs');
-        if (!this.tabSearchFrom)
-            this.tabSearchFrom = new Map();
-        this.tabSearchFrom.set(idx, from);
+        this.updateTab(idx, { searchFrom: from });
         return idx;
     }
     /** End a tab search from its page: switch to `target` (or back to where the
      *  search was opened from when null) and close the search tab. */
     finishTabSearch(searchIdx, target = null) {
-        if (!this.tabSearchFrom?.has(searchIdx))
+        const from = this.tab(searchIdx)?.searchFrom;
+        if (from == null)
             return false;
-        const from = this.tabSearchFrom.get(searchIdx);
-        const dest = (target != null && this.tabMap.has(target)) ? target : from;
-        this.removeTabWithTargetFocus(searchIdx, this.tabMap.has(dest) ? dest : null);
-        if (this.tabMap.has(dest) && this.activeTabIndex !== dest)
+        const dest = (target != null && this.records.has(target)) ? target : from;
+        this.removeTabWithTargetFocus(searchIdx, this.records.has(dest) ? dest : null);
+        if (this.records.has(dest) && this.activeTabIndex !== dest)
             this.showTab(dest);
         return true;
     }
@@ -1068,17 +992,17 @@ class Tabs {
      *  it. The hash carries its flags: `private` (show no history) and `tabs`
      *  (tab-search mode, see openTabSearch). */
     _loadNewTabPage(index, mode = null) {
-        const tab = this.tabMap.get(index);
+        const tab = this.tab(index)?.view;
         if (!tab)
             return;
-        const priv = this.privateTabs.has(index) || this.isPrivateWindow;
+        const priv = this.tab(index)?.private || this.isPrivateWindow;
         const hash = [priv ? 'private' : '', mode === 'tabs' ? 'tabs' : ''].filter(Boolean).join(',');
         try {
             tab.setNavigatingProgrammatically?.(true);
             tab.webContents.loadFile(resolveAppFile(INTERNAL_PAGES.home.file), hash ? { hash } : undefined);
         }
         catch (e) { log.warn('tabs', '_loadNewTabPage', e); }
-        this.tabUrls.set(index, 'home');
+        this.updateTab(index, { url: 'home' });
         this.sendTabUpdate(index, tab, 'home', INTERNAL_PAGES.home.title);
     }
     _applyTabBackground(tab, urlOrType) {
@@ -1094,8 +1018,8 @@ class Tabs {
 
     /** Re-tint every open page view — called when the theme changes. */
     repaintTabBackgrounds() {
-        for (const [idx, tab] of this.tabMap)
-            this._applyTabBackground(tab, this.tabUrls.get(idx));
+        for (const [idx, { view: tab }] of this.records)
+            this._applyTabBackground(tab, this.tab(idx)?.url);
     }
 
     _colorSchemeMode() {
@@ -1132,7 +1056,7 @@ class Tabs {
     // scheme once at load, which is why they needed a manual refresh.
     applyColorSchemeAll() {
         const mode = this._colorSchemeMode();
-        for (const [idx, tab] of this.tabMap) {
+        for (const [idx, { view: tab }] of this.records) {
             this._emulateColorScheme(tab, mode);
             if (idx !== this.activeTabIndex)
                 continue;
@@ -1158,7 +1082,7 @@ class Tabs {
     // underneath the chrome from here, and there is no build step sharing values
     // between the two, so changing one side alone silently misaligns the page.
     // Split-view geometry lives in features/tabs/split.js with its methods.
-    static MAX_RESTORED_HISTORY = 25; // back/forward entries kept per tab in the session file
+
     // Glance geometry lives in features/tabs/glance.js with its methods.
     static UTILITY_BAR_H = 40;
     static TAB_BAR_H = 36;
@@ -1273,7 +1197,7 @@ class Tabs {
         let displayUrl = url;
         // A user-set label wins over whatever the page reports, and keeps winning
         // as the page navigates — until it is reset.
-        const custom = this.tabLabels?.get(tabIndex);
+        const custom = this.tab(tabIndex)?.label;
         let displayTitle = custom || title || this.computeDisplayTitleFor(tabIndex) || "New Tab";
         // A crash or error page is named for the site it stands in for, never
         // for its own message ("This site can't be found").
@@ -1312,7 +1236,7 @@ class Tabs {
         }
         // Provide a default favicon instantly for http/https URLs to prevent empty gaps
         let resolvedFavicon = favicon;
-        if (this.privateTabs.has(tabIndex)) {
+        if (this.tab(tabIndex)?.private) {
             // The chrome renderer loads favicons through the DEFAULT session, so
             // fetching one for a private tab would leak the hostname outside the
             // private session.
@@ -1336,22 +1260,22 @@ class Tabs {
             }
             catch (e) { log.debug('tabs', 'base', e); }
         }
-        const ctrId = this.tabContainers.get(tabIndex) || null;
+        const ctrId = this.tab(tabIndex)?.container || null;
         this.mainWindow.webContents.send('url-updated', {
             index: tabIndex,
             url: displayUrl,
             title: displayTitle,
             favicon: resolvedFavicon,
-            private: this.privateTabs.has(tabIndex),
+            private: !!this.tab(tabIndex)?.private,
             container: ctrId,
             containerMeta: ctrId ? containers.meta(ctrId) : null,
             // So the tab menu can offer "Reset label" only when there is a
             // user label to reset, rather than as an always-present no-op.
-            hasCustomLabel: !!this.tabLabels?.get(tabIndex),
+            hasCustomLabel: !!this.tab(tabIndex)?.label,
             // The user-set icon rides every update, so a restored tab (whose
             // tab-icon-changed was never sent) and a page reporting its own
             // favicon both end with the user's icon showing.
-            icon: this.tabIcons?.get(tabIndex) || null,
+            icon: this.tab(tabIndex)?.icon || null,
         });
         // Keep the window title in sync with the active tab
         if (tabIndex === this.activeTabIndex) {
@@ -1376,7 +1300,7 @@ class Tabs {
         catch (e) { log.debug('tabs', 'sendLoadingState', e); }
     }
     sendNavigationUpdate(tabIndex) {
-        if (this.tabMap.has(tabIndex) && tabIndex === this.activeTabIndex) {
+        if (this.records.has(tabIndex) && tabIndex === this.activeTabIndex) {
             try {
                 this.mainWindow.webContents.send('navigation-updated', {
                     index: tabIndex,
@@ -1395,6 +1319,9 @@ class Tabs {
     }
     addToHistory(url, title, profile = null) {
         if (this.history && url && !isAppFileUrl(url)) {
+            const searched = searchEngines.queryOf(url);
+            if (searched)
+                this.history.noteSearch(searched);
             const profileName = profile ? (containers.meta(profile)?.name || null) : null;
             this.history.addToHistory(url, title || url, profile || null, profileName).catch((e) => log.warn('tabs', 'add to history', e));
             lifecycle.emit('history-visited', { url, title, profileId: this.profileId || '1' });
@@ -1438,7 +1365,7 @@ class Tabs {
     }
     _onEmptied() {
         setImmediate(() => {
-            if (this.mainWindow.isDestroyed() || this.tabMap.size !== 0)
+            if (this.mainWindow.isDestroyed() || this.records.size !== 0)
                 return;
             this.allowClose = true;
             try { this.mainWindow.close(); }
@@ -1452,7 +1379,7 @@ class Tabs {
         // A glance is transient — dismiss it on any tab switch.
         this.closeGlance();
         // So is find in page: it belongs to the tab it was opened on.
-        if (this.findDialog?.view && this.findDialog.activeTab !== this.tabMap.get(index))
+        if (this.findDialog?.view && this.findDialog.activeTab !== this.tab(index)?.view)
             this.findDialog.close(false);
         // The Essentials grid highlights whichever tile owns the tab you are on.
         setImmediate(() => this.sendEssentialTabs());
@@ -1461,15 +1388,15 @@ class Tabs {
             this._clearSplit();
         // Hide what is showing (not every tab: a native call per tab per switch
         // added up with many tabs open). The incoming tab is shown below.
-        this.tabMap.forEach((tab, i) => {
+        this.records.forEach(({ view: tab }, i) => {
             if (i === index)
                 return;
             try { if (tab.getVisible && !tab.getVisible()) return; }
             catch (e) { log.debug('tabs', 'showTab visible', e); }
             tab.setVisible(false);
         });
-        if (this.tabMap.has(index)) {
-            const tab = this.tabMap.get(index);
+        if (this.records.has(index)) {
+            const tab = this.tab(index)?.view;
             // Background tabs skip live resizing (see resizeAllTabs) — catch up
             // on the current bounds before this one becomes visible.
             tab.setBounds(this.getTabBounds());
@@ -1479,8 +1406,8 @@ class Tabs {
             this._emulateColorScheme(tab, this._colorSchemeMode());
             // Sleep bookkeeping: the outgoing tab starts ageing now; the incoming
             // tab is fresh. Wake it if the sleep scan discarded its renderer.
-            this.tabLastActive.set(this.activeTabIndex, Date.now());
-            this.tabLastActive.set(index, Date.now());
+            this.updateTab(this.activeTabIndex, { lastActive: Date.now() });
+            this.updateTab(index, { lastActive: Date.now() });
             this.tidier.seen.delete(index);
             if (tab.slept)
                 this.sleeper.wake(tab);
@@ -1507,7 +1434,7 @@ class Tabs {
             lifecycle.emit('tab-shown', { tabs: this, prevIndex: prevActiveIndex, index });
             if (tab.lazyLoaded === false) {
                 tab.lazyLoaded = true;
-                const lazyUrl = this.tabUrls.get(index);
+                const lazyUrl = this.tab(index)?.url;
                 const internal = parseInternalToken(lazyUrl);
                 if (internal) {
                     // Any internal page token — history, bookmarks, settings, or a
@@ -1520,7 +1447,7 @@ class Tabs {
                     tab.webContents.loadURL(lazyUrl);
                 }
                 else {
-                    const isPrivTab = this.privateTabs.has(index);
+                    const isPrivTab = this.tab(index)?.private;
                     this._loadBlank(tab);
                 }
             }
@@ -1533,11 +1460,11 @@ class Tabs {
                 tab.needsReloadForShortform = false;
                 tab.webContents.reload();
             }
-            const currentUrl = this.tabUrls.get(index) || '';
+            const currentUrl = this.tab(index)?.url || '';
             this.mainWindow.webContents.send('tab-switched', {
                 index: index,
                 url: currentUrl === 'newtab' ? '' : currentUrl,
-                totalTabs: this.tabMap.size
+                totalTabs: this.records.size
             });
             this.sendNavigationUpdate(index);
             // A page dialog waits on its own tab: show it (or hide another's).
@@ -1550,7 +1477,7 @@ class Tabs {
             // Sync reader/PiP button visibility to the newly active tab.
             try {
                 this.mainWindow.webContents.send('media-state', { index, playing: !!tab.hasPlayingMedia });
-                if (this.readerMode.has(index)) {
+                if (this.tab(index)?.reading) {
                     this.mainWindow.webContents.send('reader-state', { index, active: true, available: true });
                 }
                 else {
@@ -1560,9 +1487,8 @@ class Tabs {
             catch (e) { log.debug('tabs', 'prevActiveIndex', e); }
             // Update window title to reflect the newly active tab
             this.updateWindowTitle(index);
-            // Notify the extension system of the active tab (chrome.tabs + actions)
-            if (!this.privateTabs.has(index))
-                extensions.selectTab(tab.webContents); // resolves the session's host
+            // chrome.tabs and the toolbar's extension buttons follow what is shown.
+            extensions.tabShown(this);
             // Put the website back into focus so keyboard events register immediately
             tab.webContents.focus();
             this.raiseFloatingViews();
@@ -1590,25 +1516,25 @@ class Tabs {
         const internal = parseNorthstarUrl(url) || parseInternalToken(url);
         // The new-tab page needs no special preload, so it loads IN this tab,
         // like any address (northstar://home typed, a restored 'home' token).
-        if (internal?.type === 'home' && this.tabMap.has(index)) {
+        if (internal?.type === 'home' && this.records.has(index)) {
             this.navigationHistory.addEntry(index, 'home');
             this._loadNewTabPage(index);
             return;
         }
         if (internal) {
             this.activeTabIndex = index;
-            const blank = this.tabUrls.get(index) === 'newtab';
+            const blank = this.tab(index)?.url === 'newtab';
             this.openInternalPage(internal.type, internal.section, blank);
             return;
         }
         // A web address typed into a Settings/History/Bookmarks tab opens in a new
         // tab: loading it here would hand the site that tab's privileged preload.
-        if (this.tabMap.get(index)?.pageType) {
+        if (this.tab(index)?.view?.pageType) {
             this.openUrlInNormalTab(index, url);
             return;
         }
-        if (this.tabMap.has(index)) {
-            const tab = this.tabMap.get(index);
+        if (this.records.has(index)) {
+            const tab = this.tab(index)?.view;
             tab.slept = false; // loading revives a slept (discarded) renderer
             // Leaving the new-tab page: fade it out NOW. Chromium keeps the old
             // document painted until the new one commits, and a static clock
@@ -1619,7 +1545,7 @@ class Tabs {
             if (index !== this.activeTabIndex)
                 this._keepFocusFrom(tab.webContents);
             tab.webContents.loadURL(url);
-            this.tabUrls.set(index, url);
+            this.updateTab(index, { url });
             // Set a temporary title before the page actually loads
             let tempTitle = url;
             try {
@@ -1659,7 +1585,7 @@ class Tabs {
         // taking focus, so focusing back synchronously is undone at once.
         const giveBack = () => setTimeout(() => {
             try {
-                const active = this.tabMap.get(this.activeTabIndex);
+                const active = this.tab(this.activeTabIndex)?.view;
                 if (active?.webContents === wc || holder.isDestroyed() || wc.isDestroyed() || !wc.isFocused())
                     return;
                 holder.focus();
@@ -1698,55 +1624,35 @@ class Tabs {
             catch (e) { log.debug('tabs', 'destroyTab', e); } });
         }
     }
+    /** The window has closed: its pages go with it. A view outlives its window,
+     *  so left alone they played on unseen, and a private one kept its session. */
+    windowClosed() {
+        this.stopSaving();
+        for (const [, { view }] of this.records)
+            this.destroyTab(view);
+    }
     recordClosed(index) {
         // Private tabs must not be resurrectable via "reopen closed tab".
-        if (this.privateTabs.has(index))
+        if (this.tab(index)?.private)
             return;
-        // A tab-search page is a throwaway, not something you'd reopen. (Every
-        // close passes through here, so this is also where its entry is dropped.)
-        if (this.tabSearchFrom?.delete(index))
+        // A tab-search page is a throwaway, not something you'd reopen.
+        if (this.tab(index)?.searchFrom != null)
             return;
-        const url = this.tabUrls.get(index);
+        const url = this.tab(index)?.url;
         if (url && url !== 'newtab' && !isAppFileUrl(url)) {
-            const tab = this.tabMap.get(index);
-            let title = url;
-            try {
-                title = tab?._closeTitle || tab?.webContents?.getTitle() || url;
-            }
-            catch (e) { log.debug('tabs', 'recordClosed', e); }
-            // Enough to put it back the way it was: its Back/Forward history,
-            // the tab it sat after, its folder and container (reopenClosedTab).
-            let history = null;
-            try {
-                const h = this.navigationHistory.getHistory(index);
-                if (h && Array.isArray(h.entries) && h.entries.length) {
-                    history = {
-                        entries: h.entries.map(e => ({ url: e.data, title: e.title || null })),
-                        at: Math.max(0, h.entries.findIndex(e => e.index === h.currentIndex)),
-                    };
-                }
-            }
-            catch (e) { log.debug('tabs', 'recordClosed history', e); }
             // The tab it sat after IN ITS OWN SPACE (tabOrder holds every
             // space), or -1 when it was the space's first: without that, the
             // first tab had no anchor and came back at the end of the strip.
             let after = null;
             try {
-                const own = this.tabsInWorkspace(String(this.tabProfiles.get(index) || this.profileId || '1'));
+                const own = this.tabsInWorkspace(String(this.tab(index)?.workspace || this.profileId || '1'));
                 const ordered = this.tabOrder.filter(i => own.includes(i));
                 const at = ordered.indexOf(index);
                 if (at === 0) after = -1;
                 else if (at > 0) after = ordered[at - 1];
             }
             catch (e) { log.debug('tabs', 'recordClosed anchor', e); }
-            this.closedTabHistory.push({
-                url, title, closedAt: Date.now(), history,
-                after,
-                // Where it was read to, so Ctrl+Shift+T puts you back there.
-                scroll: this.tabScroll.get(index) || 0,
-                folder: this.tabFolders.get(index) || null,
-                container: this.tabContainers?.get(index) || null,
-            });
+            this.closedTabHistory.push({ ...tabRecord.capture(this, index), closedAt: Date.now(), after });
             if (this.closedTabHistory.length > 20)
                 this.closedTabHistory.shift();
         }
@@ -1760,10 +1666,10 @@ class Tabs {
         if (pos === -1)
             return null;
         for (let i = pos + 1; i < order.length; i++)
-            if (this.tabMap.has(order[i]))
+            if (this.records.has(order[i]))
                 return order[i];
         for (let i = pos - 1; i >= 0; i--)
-            if (this.tabMap.has(order[i]))
+            if (this.records.has(order[i]))
                 return order[i];
         return null;
     }
@@ -1774,66 +1680,46 @@ class Tabs {
        beside it. Creation counts as use, so a fresh background tab ranks by
        when it was made. */
     _successorInWorkspace(index) {
-        const ws = String(this.tabProfiles.get(index) || this.profileId || '1');
+        const ws = String(this.tab(index)?.workspace || this.profileId || '1');
         let best = null, bestAt = -Infinity;
-        for (const i of this.tabMap.keys()) {
-            if (i === index || String(this.tabProfiles.get(i) || '1') !== ws)
+        for (const i of this.records.keys()) {
+            if (i === index || String(this.tab(i)?.workspace || '1') !== ws)
                 continue;
-            const at = this.tabLastActive.get(i) || 0;
+            const at = this.tab(i)?.lastActive || 0;
             if (at > bestAt) { best = i; bestAt = at; }
         }
         return best;
     }
-    // Like _neighborInOrder but stays inside the closed tab's workspace, so
-    // closing the last tab of a workspace never jumps to another workspace's tab.
-    _neighborInWorkspace(index) {
-        const ws = String(this.tabProfiles.get(index) || this.profileId || '1');
-        const order = this.tabOrder;
-        const pos = order.indexOf(index);
-        if (pos === -1)
-            return null;
-        const ok = (i) => this.tabMap.has(i) && String(this.tabProfiles.get(i) || '1') === ws;
-        for (let i = pos + 1; i < order.length; i++) if (ok(order[i])) return order[i];
-        for (let i = pos - 1; i >= 0; i--) if (ok(order[i])) return order[i];
-        return null;
+    /** Take tab `index` out of this window: its view, its details, its row.
+     *  `closed`: the user closed it, so it can be reopened — a tab that moved
+     *  to another window was never closed. */
+    /* `keepPage`: the tab is going to another window with its page running
+       (features/tabs/live-page.js). */
+    _dropTab(index, closed, keepPage = false) {
+        this._forgetEssentialTab(index);
+        if (closed)
+            this.recordClosed(index);
+        if (keepPage)
+            this._letGoOfPage(this.tab(index).view);
+        else
+            this.destroyTab(this.tab(index)?.view); // wipes a private tab's session
+        tabRecord.forget(this, index);
+        if (this.splitPair && this.splitPair.includes(index))
+            this._clearSplit();
+        lifecycle.emit('tab-closed', { tabs: this, index });
+        this.navigationHistory.removeTab(index);
+        this.mainWindow.webContents.send('tab-removed', {
+            index: index,
+            totalTabs: this.records.size
+        });
     }
-    removeTab(index) {
-        if (this.tabMap.has(index)) {
-            this._forgetEssentialTab(index);
+    removeTab(index, { closed = true, keepPage = false } = {}) {
+        if (this.records.has(index)) {
             const wasActive = this.activeTabIndex === index;
             const nextActive = wasActive ? this._successorInWorkspace(index) : null;
-            const tab = this.tabMap.get(index);
-            this.recordClosed(index);
-            this.destroyTab(tab);
-            this.tabMap.delete(index);
-            this.tabUrls.delete(index);
-            this.pinnedTabs.delete(index);
-            this.privateTabs.delete(index); // session wipe happens in destroyTab()
-            this.tabContainers.delete(index); // container SESSION persists (shared, reusable)
-            this.tabProfiles.delete(index);
-            if (this.tabFolders.delete(index)) this.broadcastFolders();
-            if (this.splitPair && this.splitPair.includes(index))
-                this._clearSplit();
-            this.tabOrder = this.tabOrder.filter(i => i !== index);
-            this.tabScroll.delete(index);
-            this.tabLastActive.delete(index);
-            this.tidier.seen.delete(index);
-            // Per-tab customisations and reader state die with the tab (the
-            // reader map can hold a whole article's HTML).
-            this.tabLabels.delete(index);
-            this.tabIcons.delete(index);
-            this.pinnedHome.delete(index);
-            this.readerMode.delete(index);
-            this.readerArticles.delete(index);
-            this.readerOriginal.delete(index);
-            lifecycle.emit('tab-closed', { tabs: this, index });
-            this.navigationHistory.removeTab(index);
-            this.mainWindow.webContents.send('tab-removed', {
-                index: index,
-                totalTabs: this.tabMap.size
-            });
+            this._dropTab(index, closed, keepPage);
             if (wasActive) {
-                if (nextActive !== null && this.tabMap.has(nextActive)) {
+                if (nextActive !== null && this.records.has(nextActive)) {
                     this.showTab(nextActive);
                 }
                 else {
@@ -1847,7 +1733,7 @@ class Tabs {
                     this._focusChromeWhenEmpty();
                 }
             }
-            if (this.tabMap.size === 0)
+            if (this.records.size === 0)
                 this._onEmptied();
             this.saveStateDebounced();
         }
@@ -1856,12 +1742,12 @@ class Tabs {
      *  goes back to showing the page it is still on — its URL, title and
      *  history — rather than the address that was optimistically set. */
     revertToCommitted(index) {
-        const tab = this.tabMap.get(index);
+        const tab = this.tab(index)?.view;
         const wc = tab?.webContents;
         if (!wc || wc.isDestroyed())
             return;
         const committed = wc.getURL();
-        const shown = this.tabUrls.get(index);
+        const shown = this.tab(index)?.url;
         // Only a web address left in place of the page still showing; an
         // internal page or a crash/error stand-in keeps its own entry.
         if (!/^(https?|file):/i.test(shown || '') || shown === committed)
@@ -1870,7 +1756,7 @@ class Tabs {
             // Nothing (or the new-tab page) was ever replaced: back to blank.
             const token = committed && committed !== 'about:blank' ? 'home' : 'newtab';
             this.navigationHistory.abandonCurrent(index, shown);
-            this.tabUrls.set(index, token);
+            this.updateTab(index, { url: token });
             tab.lazyTitle = null;
             this.sendTabUpdate(index, tab, token, i18n.t('chrome.newTab'));
             this.sendNavigationUpdate(index);
@@ -1880,7 +1766,7 @@ class Tabs {
         if (isAppFileUrl(committed) || !/^(https?|file):/i.test(committed))
             return;
         this.navigationHistory.abandonCurrent(index, shown);
-        this.tabUrls.set(index, committed);
+        this.updateTab(index, { url: committed });
         tab.lazyTitle = null;
         this.sendTabUpdate(index, tab, committed, wc.getTitle());
         this.sendNavigationUpdate(index);
@@ -1896,7 +1782,7 @@ class Tabs {
      * keeps the tab. A page that never answers (hung) closes anyway.
      */
     askToClose(index, proceed) {
-        const tab = this.tabMap.get(index);
+        const tab = this.tab(index)?.view;
         const wc = tab?.webContents;
         let pageDialogs = null;
         try { pageDialogs = require('./page-dialogs'); }
@@ -1917,7 +1803,7 @@ class Tabs {
             done = true;
             clearInterval(poll);
             tab._askingClose = false;
-            if (close && this.tabMap.get(index) === tab)
+            if (close && this.tab(index)?.view === tab)
                 proceed();
         };
         wc.once('destroyed', () => finish(true));
@@ -1941,49 +1827,20 @@ class Tabs {
         }
     }
     removeTabWithTargetFocus(index, targetTabIndex = null) {
-        if (this.tabMap.has(index)) {
+        if (this.records.has(index)) {
             const wasActive = this.activeTabIndex === index;
             // Prefer an explicit valid target; otherwise the most recently
             // used tab IN THIS TAB'S SPACE (_successorInWorkspace). The
             // whole-strip neighbour (and the old tabOrder[0] fallback) showed
             // another space's tab while you stayed in this one.
-            const nextActive = (targetTabIndex !== null && this.tabMap.has(targetTabIndex))
+            const nextActive = (targetTabIndex !== null && this.records.has(targetTabIndex))
                 ? targetTabIndex : this._successorInWorkspace(index);
-            const tab = this.tabMap.get(index);
-            this.recordClosed(index);
-            this.destroyTab(tab);
-            this.tabMap.delete(index);
-            this.tabUrls.delete(index);
-            this.pinnedTabs.delete(index);
-            this.privateTabs.delete(index); // session wipe happens in destroyTab()
-            this.tabContainers.delete(index); // container SESSION persists (shared, reusable)
-            this.tabProfiles.delete(index);
-            if (this.tabFolders.delete(index)) this.broadcastFolders();
-            if (this.splitPair && this.splitPair.includes(index))
-                this._clearSplit();
-            this.tabOrder = this.tabOrder.filter(i => i !== index);
-            this.tabScroll.delete(index);
-            this.tabLastActive.delete(index);
-            this.tidier.seen.delete(index);
-            // Per-tab customisations and reader state die with the tab (the
-            // reader map can hold a whole article's HTML).
-            this.tabLabels.delete(index);
-            this.tabIcons.delete(index);
-            this.pinnedHome.delete(index);
-            this.readerMode.delete(index);
-            this.readerArticles.delete(index);
-            this.readerOriginal.delete(index);
-            lifecycle.emit('tab-closed', { tabs: this, index });
-            this.navigationHistory.removeTab(index);
-            this.mainWindow.webContents.send('tab-removed', {
-                index: index,
-                totalTabs: this.tabMap.size
-            });
-            if (this.tabMap.size === 0)
+            this._dropTab(index, true);
+            if (this.records.size === 0)
                 this._onEmptied();
             else {
                 if (wasActive) {
-                    if (nextActive !== null && this.tabMap.has(nextActive))
+                    if (nextActive !== null && this.records.has(nextActive))
                         this.showTab(nextActive);
                     else {
                         // The space is empty now: stay in it (as the close
@@ -2004,7 +1861,7 @@ class Tabs {
         }
     }
     getTotalTabs() {
-        return this.tabMap.size;
+        return this.records.size;
     }
     /**
      * Catch background tabs up on the current bounds once a resize has settled.
@@ -2026,7 +1883,7 @@ class Tabs {
                 return;
             const bounds = this.getTabBounds();
             const radius = this._pageRadius();
-            this.tabMap.forEach((tab, index) => {
+            this.records.forEach(({ view: tab }, index) => {
                 if (index === this.activeTabIndex || tab.lazyLoaded === false || tab.slept)
                     return;
                 try {
@@ -2048,7 +1905,7 @@ class Tabs {
         // that turns window resizing into a jank festival. Hidden tabs get
         // their bounds applied in showTab() the moment they become visible.
         const radius = this._pageRadius();
-        this.tabMap.forEach((tab, index) => {
+        this.records.forEach(({ view: tab }, index) => {
             if (index === this.activeTabIndex) {
                 tab.setBounds(bounds);
                 try { tab.setBorderRadius(radius); } catch (e) { log.debug('tabs', 'resizeAllTabs', e); }
@@ -2078,7 +1935,7 @@ class Tabs {
     }
     collapseAllTabs() {
         // Move tabs off-screen so native views don't cover HTML overlays
-        this.tabMap.forEach((tab) => {
+        this.records.forEach(({ view: tab }) => {
             tab.setBounds({ x: -9999, y: -9999, width: 1, height: 1 });
         });
     }
@@ -2086,35 +1943,30 @@ class Tabs {
         this.resizeAllTabs();
     }
     muteTab(index) {
-        if (this.tabMap.has(index)) {
-            const tab = this.tabMap.get(index);
+        if (this.records.has(index)) {
+            const tab = this.tab(index)?.view;
             const isMuted = tab.webContents.isAudioMuted();
             tab.webContents.setAudioMuted(!isMuted);
             this.sendMediaIndicators(index, tab); // flip the speaker icon at once
         }
     }
     pinTab(index) {
-        const isPinned = this.pinnedTabs.has(index);
+        const isPinned = this.tab(index)?.pinned;
         if (!isPinned) {
-            const totalTabs = this.tabMap.size;
-            const futurePinned = this.pinnedTabs.size + 1;
-            const futureUnpinned = totalTabs - futurePinned;
             /* No auto-created tab. "Always keep one unpinned tab" is a
                top-tab-strip rule; this browser is allowed to have NO tabs at
                all (CLAUDE.md: a window opens with none, and closing the last
                leaves it that way), so pinning your only tab used to spawn a
                blank one out of nowhere. */
-            void futureUnpinned;
-            this.pinnedTabs.add(index);
+            this.updateTab(index, { pinned: true });
             // Pinning captures where the tab "lives"; Reset returns here however
             // far the tab has since navigated.
-            const here = this.tabUrls.get(index);
-            if (here && here !== 'newtab' && !this.pinnedHome.has(index))
-                this.pinnedHome.set(index, here);
+            const here = this.tab(index)?.url;
+            if (here && here !== 'newtab' && !this.tab(index)?.home)
+                this.updateTab(index, { home: here });
         }
         else {
-            this.pinnedTabs.delete(index);
-            this.pinnedHome.delete(index);
+            this.updateTab(index, { pinned: false, home: null });
         }
         this.mainWindow.webContents.send('pin-tab', { index });
         this.saveStateDebounced();
@@ -2126,82 +1978,51 @@ class Tabs {
         // spaces' or the Essentials'. Demanding every tab here silently dropped
         // every drag once a second space existed; merge instead, so the drawn
         // tabs swap among their own slots and the rest keep theirs.
-        const full = this.tabOrder.filter(i => this.tabMap.has(i));
-        for (const i of this.tabMap.keys())
+        const full = this.tabOrder.filter(i => this.records.has(i));
+        for (const i of this.records.keys())
             if (!full.includes(i))
                 full.push(i);
         this.tabOrder = mergeOrder(full, newOrder.map(Number));
         this.saveStateDebounced();
     }
-    buildSerializableState() {
-        const includeAll = !!(this.persistence && this.persistence.getPersistMode());
-        const order = this.tabOrder.length ? this.tabOrder : Array.from(this.tabMap.keys());
+    /** What session restore needs to bring this window back. Pinned tabs only,
+     *  unless you keep every tab between launches; `all` ignores that setting. */
+    buildSerializableState({ all = false } = {}) {
+        const includeAll = all || !!(this.persistence && this.persistence.getPersistMode());
+        const order = this.tabOrder.length ? this.tabOrder : Array.from(this.records.keys());
         // A blank new-tab page (url token 'newtab', no navigation, not an
         // essential's saved home) carries nothing worth restoring — persisting it
         // just means an empty "New tab" reappears on the next launch. Never save one.
         const isBlankNewTab = (idx) =>
-            !this._essentialHomeOfTab(idx) && (this.tabUrls.get(idx) || 'newtab') === 'newtab';
+            !this._essentialHomeOfTab(idx) && (this.tab(idx)?.url || 'newtab') === 'newtab';
         const selected = (includeAll
-            ? order.filter(idx => !this.privateTabs.has(idx))
-            : order.filter(idx => this.pinnedTabs.has(idx) && !this.privateTabs.has(idx)))
+            ? order.filter(idx => !this.tab(idx)?.private)
+            : order.filter(idx => this.tab(idx)?.pinned && !this.tab(idx)?.private))
             .filter(idx => !isBlankNewTab(idx));
         const keepHistory = this.persistence?.get('restoreTabHistory') !== false;
-        const tabs = selected.map((idx) => {
-            /* An Essential comes back at its OWN page, not three links deep
-               into wherever it was left last night — a pin that reverts to the
-               url it was pinned at is the behaviour of both browsers this
-               follows (they reset their pins to the original link they were
-               pinned at). Its
-               back/forward tree and reading position go with it, since they
-               describe a session that has ended. */
-            const essentialHome = this._essentialHomeOfTab(idx);
-            const url = essentialHome || this.tabUrls.get(idx) || 'newtab';
-            let title = this.computeDisplayTitleFor(idx) || i18n.t('tab.untitled');
-            // Back/forward and scroll position, so a restored tab is the tab you
-            // left rather than a fresh load of the same address. Capped: a very
-            // long history is not worth an unbounded state file.
-            let history = null, historyIndex = 0;
-            if (keepHistory && !essentialHome) {
-                const h = this.navigationHistory.getHistory(idx);
-                if (h && Array.isArray(h.entries) && h.entries.length > 1) {
-                    const entries = h.entries
-                        .slice()
-                        .sort((a, b) => a.index - b.index)
-                        .map(e => ({ url: e.data, title: e.title || null }));
-                    const pos = h.entries.findIndex(e => e.index === h.currentIndex);
-                    const start = Math.max(0, entries.length - Tabs.MAX_RESTORED_HISTORY);
-                    history = entries.slice(start);
-                    historyIndex = Math.max(0, (pos === -1 ? entries.length - 1 : pos) - start);
-                }
-            }
-            return {
-                url,
-                title,
-                pinned: this.pinnedTabs.has(idx),
-                container: this.tabContainers.get(idx) || null,
-                workspace: this.tabProfiles.get(idx) || '1',
-                folder: this.tabFolders.get(idx) || null,
-                label: this.tabLabels.get(idx) || null,
-                icon: this.tabIcons.get(idx) || null,
-                home: this.pinnedHome.get(idx) || null,
-                scroll: essentialHome ? 0 : (this.tabScroll.get(idx) || 0),
-                seen: this.tidier.seenAt(idx),
-                ...(history ? { history, historyIndex } : {}),
-            };
-        });
+        const tabs = selected.map((idx) => tabRecord.sessionRow(this, idx, { keepHistory }));
         // Map active to its ordinal within the SAVED list (selected), not the
         // full tab order — filtered-out tabs (private / unpinned) would shift
         // the index and the wrong tab would be focused on restore.
         const activeOrdinal = Math.max(0, selected.indexOf(this.activeTabIndex));
         return { tabs, activeIndex: activeOrdinal, persistAllTabs: includeAll, profile: this.profileId, activeWorkspace: this.profileId, folders: this.folders.map(f => ({ ...f })) };
     }
+    /** The window is closing by hand and forgotten: a save still waiting (or
+     *  set off by its pages going) would bring it back at the next start. */
+    stopSaving() {
+        this.closed = true;
+        clearTimeout(this.saveTimer);
+    }
     saveStateDebounced() {
-        if (!this.persistence)
+        if (!this.persistence || this.closed)
             return;
         clearTimeout(this.saveTimer);
         this.saveTimer = setTimeout(() => {
             try {
                 this.persistence.saveWindowState(this.windowKey, this.buildSerializableState());
+                // Tabs that file leaves out are kept for a crash only.
+                const lost = !this.isPrivateWindow && !this.persistence.getPersistMode();
+                sessionRecovery.record(this.windowKey, lost ? this.buildSerializableState({ all: true }) : null);
             }
             catch (e) { log.debug('tabs', 'saveStateDebounced', e); }
         }, 200);
@@ -2221,7 +2042,7 @@ class Tabs {
    them independent. They still share one `this`, so Tabs remains the hub —
    real decoupling would mean collaborators with their own state, which is a
    bigger change than a file split. */
-Object.assign(Tabs.prototype,
+Object.assign(Tabs.prototype, tabRecord.onTabs, require('./tabs/live-page').onTabs,
     require('./tabs/split'), require('./tabs/glance'), require('./tabs/organize'),
     require('./tabs/essentials'), require('./tabs/listeners'),
     require('./tabs/navigation'), require('./tabs/reader'),

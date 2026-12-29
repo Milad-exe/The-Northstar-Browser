@@ -52,14 +52,16 @@
 
     /**
      * Folders keyed by their parent id (null for top level), each list in the
-     * folders' own order.
+     * folders' own order. One whose parent isn't in the list is top level, or
+     * it and its tabs would not be drawn at all.
      * @param {{ id: string, parent?: string | null }[]} folders
      * @returns {Map<string | null, object[]>}
      */
     function childrenByParent(folders) {
         const children = new Map();
+        const ids = new Set(folders.map((folder) => folder.id));
         for (const folder of folders) {
-            const parentId = folder.parent || null;
+            const parentId = ids.has(folder.parent) ? folder.parent : null;
             const list = children.get(parentId);
             if (list) list.push(folder);
             else children.set(parentId, [folder]);

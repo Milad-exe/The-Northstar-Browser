@@ -77,9 +77,9 @@ function tabOf(wc) {
     let wd = null;
     try { wd = wm?.getWindowByWebContents(wc); }
     catch (e) { log.debug('page-notify', 'window of', e); }
-    if (!wd?.tabs?.tabMap)
+    if (!wd?.tabs?.records)
         return null;
-    for (const [i, v] of wd.tabs.tabMap) {
+    for (const [i, { view: v }] of wd.tabs.records) {
         if (v?.webContents === wc)
             return { wd, index: i };
     }

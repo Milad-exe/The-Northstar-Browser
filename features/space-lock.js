@@ -64,9 +64,11 @@ $asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { 
 function Wait-Op($op, $type) { $t = $asTask.MakeGenericMethod($type).Invoke($null, @($op)); $t.Wait() | Out-Null; $t.Result }
 `;
 
+const psArgs = (script) => ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script];
+
 function powershell(script, timeoutMs) {
     return new Promise((resolve) => {
-        execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+        execFile('powershell.exe', psArgs(script),
             { windowsHide: true, timeout: timeoutMs }, (err, stdout) => {
                 if (err) {
                     log.debug('space-lock', 'powershell', err);
@@ -75,6 +77,43 @@ function powershell(script, timeoutMs) {
                 }
                 resolve(String(stdout || '').trim());
             });
+    });
+}
+
+/**
+ * powershell(), started from a worker thread. Starting PowerShell holds the
+ * thread that asks for ~300 ms (Windows scans it first), and the availability
+ * check runs at launch: on the main thread that delayed the first window. The
+ * worker ends with the command. No worker → the main thread, as before.
+ */
+const PS_WORKER = `
+const { parentPort, workerData } = require('worker_threads');
+require('child_process').execFile('powershell.exe', workerData.args, { windowsHide: true, timeout: workerData.timeout },
+    (err, stdout) => parentPort.postMessage({ err: err ? String(err.message || err) : null, out: String(stdout || '').trim() }));`;
+
+function powershellOffThread(script, timeoutMs) {
+    return new Promise((resolve) => {
+        let settled = false;
+        const finish = (value) => { if (!settled) { settled = true; resolve(value); } };
+        const fallback = (e) => {
+            if (settled)
+                return;
+            log.debug('space-lock', 'no worker for powershell', e);
+            finish(powershell(script, timeoutMs));
+        };
+        try {
+            const { Worker } = require('worker_threads');
+            const w = new Worker(PS_WORKER, { eval: true, workerData: { args: psArgs(script), timeout: timeoutMs } });
+            w.once('message', ({ err, out }) => {
+                if (err)
+                    log.debug('space-lock', 'powershell', err);
+                finish(err ? '' : out);
+            });
+            w.once('error', fallback);
+            w.once('exit', (code) => fallback(new Error('worker exit ' + code)));
+            w.unref(); // never what keeps the browser running
+        }
+        catch (e) { fallback(e); }
     });
 }
 
@@ -89,7 +128,7 @@ function available() {
         availability = Promise.resolve(ok);
     }
     else if (process.platform === 'win32') {
-        availability = powershell(PS_PRELUDE +
+        availability = powershellOffThread(PS_PRELUDE +
             `Wait-Op ([Windows.Security.Credentials.UI.UserConsentVerifier]::CheckAvailabilityAsync()) ([Windows.Security.Credentials.UI.UserConsentVerifierAvailability])`,
             15_000).then((out) => out === 'Available');
     }

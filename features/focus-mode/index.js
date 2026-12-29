@@ -88,7 +88,7 @@ class FocusMode {
     applyShortformToAll(windowData) {
         if (!windowData.tabs)
             return;
-        windowData.tabs.tabMap.forEach((tab) => {
+        windowData.tabs.records.forEach(({ view: tab }) => {
             if (!tab.webContents || tab.webContents.isDestroyed())
                 return;
             const url = tab.webContents.getURL ? tab.webContents.getURL() : '';
@@ -98,7 +98,7 @@ class FocusMode {
     clearShortformFromAll(windowData) {
         if (!windowData.tabs)
             return;
-        windowData.tabs.tabMap.forEach((tab, index) => {
+        windowData.tabs.records.forEach(({ view: tab }, index) => {
             if (!tab.webContents || tab.webContents.isDestroyed())
                 return;
             const url = tab.webContents.getURL ? tab.webContents.getURL() : '';
@@ -115,7 +115,7 @@ class FocusMode {
     applyToAll(windowData, enable) {
         if (!windowData.tabs)
             return;
-        windowData.tabs.tabMap.forEach((tab, index) => {
+        windowData.tabs.records.forEach(({ view: tab }, index) => {
             if (!tab.webContents || tab.webContents.isDestroyed())
                 return;
             if (enable) {

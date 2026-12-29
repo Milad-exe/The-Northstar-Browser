@@ -6,8 +6,8 @@
  * owns its own state (the scan timer) and holds an explicit reference back to
  * the Tabs instance, rather than being spread onto Tabs.prototype and sharing
  * `this`. That is the difference worth noticing: everything it touches on Tabs
- * is named here in one place (tabMap, activeTabIndex, pinnedTabs, tabUrls,
- * tabLastActive, persistence, mainWindow), so the coupling is visible and the
+ * is named here in one place (the tab records, activeTabIndex,
+ * persistence, mainWindow), so the coupling is visible and the
  * whole thing can be unit-tested against a stub Tabs. New tab subsystems should
  * prefer this shape over a mixin when they own a lifecycle of their own.
  *
@@ -59,19 +59,19 @@ class TabSleeper {
             return;
         const cutoff = Date.now() - this._sleepMinutes(p) * 60_000;
         const eligible = new Map(); // webContents → tab index
-        t.tabMap.forEach((tab, i) => {
+        t.records.forEach(({ view: tab }, i) => {
             if (i === t.activeTabIndex || tab.slept)
                 return;
             if (tab.lazyLoaded === false)
                 return; // not loaded — nothing to free
-            if (t.pinnedTabs.has(i))
+            if (t.tab(i)?.pinned)
                 return;
-            const url = t.tabUrls.get(i) || '';
+            const url = t.tab(i)?.url || '';
             if (!/^https?:/i.test(url))
                 return; // only real web pages
             if (require('../dev-mode').isDevUrl(url))
                 return; // a local dev server's tab keeps its state
-            if ((t.tabLastActive.get(i) || 0) > cutoff)
+            if ((t.tab(i)?.lastActive || 0) > cutoff)
                 return;
             // Chrome-parity protections (discard_eligibility_policy.cc), cheapest
             // first and every one failing safe — flags set by the page lifecycle
@@ -119,7 +119,7 @@ class TabSleeper {
             for (const other of group) {
                 done.add(other);
                 const idx = eligible.get(other);
-                const tab = t.tabMap.get(idx);
+                const tab = t.tab(idx)?.view;
                 if (!tab)
                     continue;
                 tab.slept = true;
@@ -132,6 +132,9 @@ class TabSleeper {
             try { wc.forcefullyCrashRenderer(); } // frees the whole renderer process
             catch (e) { log.debug('tab-sleep', 'discard', e); }
         }
+        // How many, never which: a crash just after can be read against it.
+        if (done.size)
+            log.info('tab-sleep', `put ${done.size} tab(s) to sleep`);
     }
 
     /** Idle minutes before a tab may sleep: the setting, or 5 when the system
@@ -180,7 +183,7 @@ class TabSleeper {
      *
      * Scroll position is restored on wake via the SAME path session-restore uses:
      * the last scrollY the page reported while it was active is still held in
-     * Tabs.tabScroll (a background tab fires no scroll events, so it never
+     * its tab record (a background tab fires no scroll events, so it never
      * changed), and the tab's did-finish-load listener scrolls there when
      * `_restoreScroll` is armed. We re-arm it here — to a non-`false` value so the
      * did-navigate handler does NOT drop the stored position before the reload

@@ -107,8 +107,10 @@ function register(ipcMain, { wm }) {
         }
         catch (e) { log.debug('tabs', 'workspaces:delete', e); }
         const ok = profiles.remove(key);
-        if (ok)
+        if (ok) {
+            wm.deleteSpaceHistory(key);
             broadcastProfiles();
+        }
         return ok;
     });
     // Switcher menu: pick a workspace (switches in place), open one in a NEW

@@ -52,6 +52,8 @@ body {
    A label on the left and −/value/+ on the right: the same row height, gutter
    and type as every other row, so it reads as one of them rather than as a
    widget parked in the menu. */
+.menu-row:disabled { opacity: 0.38; cursor: default; } /* as in CtxMenu */
+.menu-row:disabled:hover { background: transparent; }
 .zoom-row {
   /* Same gap and height as .surface-row.menu-row, so "Zoom" lines up. */
   display: flex; align-items: center; gap: var(--sp-5);

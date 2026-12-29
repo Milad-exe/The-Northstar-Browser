@@ -15,7 +15,7 @@ const crypto = require('crypto');
 const os = require('os');
 const { pathToFileURL } = require('url');
 
-module.exports = ({ test, assert, root, path, fs }) => {
+module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
     const History = require(path.join(root, 'features/history'));
     const suggest = require(path.join(root, 'features/suggest'));
     const util = require(path.join(root, 'renderer/lib/util'));
@@ -138,7 +138,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
             historyFor: () => history,
             bookmarksFor: () => ({ getAll: async () => bookmarks }),
             profileOf: () => '1',
-            getWindowByWebContents: () => ({ tabs: { privateTabs: new Set() } }),
+            getWindowByWebContents: () => ({ tabs: tabsWith() }),
         };
     }
     /** Register an ipc/* module against a fake ipcMain; returns channel → handler. */

@@ -41,7 +41,7 @@ module.exports = {
     /** The live tab this Essential owns IN THIS SPACE, or null. */
     essentialTabIndex(key) {
         const idx = this._essentialMap().get(this._essentialKey(key));
-        return (idx != null && this.tabMap.has(idx)) ? idx : null;
+        return (idx != null && this.records.has(idx)) ? idx : null;
     },
     /** The Essential (identity key) that owns tab `index`, or null. */
     essentialKeyOfTab(index) {
@@ -96,13 +96,13 @@ module.exports = {
         const space = String(this.profileId || '1');
         const taken = new Set(this._essentialMap().values());
         for (const idx of this.tabOrder) {
-            if (!this.tabMap.has(idx) || taken.has(idx))
+            if (!this.records.has(idx) || taken.has(idx))
                 continue;
-            if (String(this.tabProfiles.get(idx) || '1') !== space)
+            if (String(this.tab(idx)?.workspace || '1') !== space)
                 continue;
-            if (this.privateTabs.has(idx))
+            if (this.tab(idx)?.private)
                 continue;
-            if (!wanted.has(this.tabUrls.get(idx)))
+            if (!wanted.has(this.tab(idx)?.url))
                 continue;
             return this.bindEssentialTab(key, idx);
         }
@@ -120,7 +120,7 @@ module.exports = {
         const bound = this.essentialTabIndex(key);
         if (bound != null) {
             const alreadyHere = bound === this.activeTabIndex;
-            const wandered = home && this.tabUrls.get(bound) !== home;
+            const wandered = home && this.tab(bound)?.url !== home;
             this.showTab(bound);
             // Clicking the one you are already in is the "take me back" gesture.
             if (alreadyHere && wandered)
@@ -163,7 +163,7 @@ module.exports = {
         const idx = this.openEssential(key, home, container);
         if (typeof idx !== 'number')
             return false;
-        if (home && this.tabUrls.get(idx) !== home)
+        if (home && this.tab(idx)?.url !== home)
             this.loadUrl(idx, home);
         return true;
     },
@@ -175,7 +175,7 @@ module.exports = {
             for (const [composite, idx] of this._essentialMap()) {
                 // Only THIS space's bindings — a tile shows "has a tab" for the
                 // space you are in, not for one you left.
-                if (!composite.startsWith(prefix) || !this.tabMap.has(idx))
+                if (!composite.startsWith(prefix) || !this.records.has(idx))
                     continue;
                 live.push({ key: composite.slice(prefix.length), index: idx, active: idx === this.activeTabIndex });
             }
@@ -215,18 +215,18 @@ module.exports = {
     },
     _rebindRestoredEssentials() {
         const items = stored(this.profileId);
-        if (!items.length || !this.tabMap.size)
+        if (!items.length || !this.records.size)
             return;
         const map = this._essentialMap();
         const taken = new Set(map.values());
         let hit = false;
         for (const idx of this.tabOrder) {
-            if (!this.tabMap.has(idx) || taken.has(idx) || this.privateTabs.has(idx))
+            if (!this.records.has(idx) || taken.has(idx) || this.tab(idx)?.private)
                 continue;
-            const url = this.tabUrls.get(idx);
+            const url = this.tab(idx)?.url;
             if (!url || url === 'newtab')
                 continue;
-            const space = String(this.tabProfiles.get(idx) || '1');
+            const space = String(this.tab(idx)?.workspace || '1');
             const it = items.find(e => (url === (e.home || e.url) || url === e.url)
                 && !map.has(rules.bindingKey(space, rules.identity(e.url, e.profile))));
             if (!it)
@@ -253,6 +253,6 @@ module.exports = {
         const home = this._essentialHomeOfTab(index);
         if (!home)
             return false;
-        return rules.shouldPeek(home, this.tabUrls.get(index) || '', target);
+        return rules.shouldPeek(home, this.tab(index)?.url || '', target);
     },
 };

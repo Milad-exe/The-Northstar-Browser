@@ -110,7 +110,7 @@ function register(ipcMain, { wm, screen }) {
         // possible (DOM node count is a poor proxy for relayout cost).
         t._sidebarBlankTab = null;
         try {
-            const tab0 = t.tabMap.get(t.activeTabIndex);
+            const tab0 = t.tab(t.activeTabIndex)?.view;
             if (tab0 && tab0.webContents && !tab0.webContents.isDestroyed()) {
                 tab0.setVisible(false);
                 t._sidebarBlankTab = tab0;
@@ -165,7 +165,7 @@ function register(ipcMain, { wm, screen }) {
             if (!t._sidebarResizing) return;
             if (input.type === 'mouseUp') endResize(wd, t.sidebarWidth);
         };
-        const wc = t.tabMap.get(t.activeTabIndex)?.webContents;
+        const wc = t.tab(t.activeTabIndex)?.view?.webContents;
         const chromeWc = wd.window.webContents;
         t._sidebarInput = { wc: wc || null, chromeWc, onInput: endOnUp };
         try { if (wc) wc.on('input-event', endOnUp); } catch (e) { log.debug('tabs', 'onInput', e); }
@@ -199,7 +199,7 @@ function register(ipcMain, { wm, screen }) {
     ipcMain.on('page:focus', (_e) => {
         try {
             const t = windowOf(_e)?.tabs;
-            const wc = t && t.tabMap.get(t.activeTabIndex)?.webContents;
+            const wc = t && t.tab(t.activeTabIndex)?.view?.webContents;
             if (wc && !wc.isDestroyed())
                 wc.focus();
         }
@@ -213,7 +213,7 @@ function register(ipcMain, { wm, screen }) {
         const wd = windowOf(_e);
         const t = wd?.tabs;
         if (!t || t._menuWatch) return;
-        const wc = t.tabMap.get(t.activeTabIndex)?.webContents;
+        const wc = t.tab(t.activeTabIndex)?.view?.webContents;
         // No active tab (an emptied space) means no page view to steal the
         // pointer, so the renderer's own pointermove/up drive the drag and there
         // is nothing to attach to here.

@@ -106,6 +106,15 @@ for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
     }
     catch (e) { log.debug('main', 'signal handler', e); }
 }
+// Crashes and unexpected closes: note where it crashed, offer the tabs back.
+// Only for the instance that owns the profile; both read files the running
+// one writes.
+const sessionRecovery = require('./features/session-recovery');
+if (gotSingleInstanceLock) {
+    if (app.isPackaged || process.env.NORTHSTAR_RECOVERY === '1')
+        require('./features/crash-notes').start({ app, crashReporter: require('electron').crashReporter });
+    sessionRecovery.start(app);
+}
 app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
 // HTTP/3 (QUIC): opt every connection into the h3 handshake race. It is TLS 1.3
 // underneath — no security trade-off — and Chromium already falls back to TCP
@@ -138,6 +147,16 @@ if (process.platform === 'darwin')
     const own = ['FedCm', 'MediaRouter', 'DialMediaRouteProvider', 'CastMediaRouteProvider', 'GlobalMediaControlsCastStartStop'];
     const given = String(app.commandLine.getSwitchValue('disable-features') || '').split(',').map(f => f.trim()).filter(Boolean);
     app.commandLine.appendSwitch('disable-features', [...new Set([...given, ...own])].join(','));
+}
+// A page that prefetches links makes the engine start a spare page process. The
+// next process anything needs is that spare, and when it is an extension's
+// worker, Electron says a spare is no extension's and the engine ends the whole
+// browser ("Unsuitable process reused for site", electron.exe+0x197c1e2 on
+// 38.8.6). So no spare; the prefetch itself still happens.
+{
+    const own = 'PrefetchUseContentRefactor:start_spare_renderer/false';
+    const given = app.commandLine.getSwitchValue('enable-features');
+    app.commandLine.appendSwitch('enable-features', given ? `${given},${own}` : own);
 }
 app.userAgentFallback = UserAgent.generate();
 // Settings › Performance › graphics acceleration — must run before 'ready'.
@@ -179,6 +198,7 @@ class Northstar {
                 zoom: require('./features/zoom'),
                 siteStyles: require('./features/site-styles'),
                 spaceLock: require('./features/space-lock'),
+                tabMove: require('./features/tab-move'),
                 defaultBrowser,
                 certErrors,
                 updates: require('./features/updates'),
@@ -454,8 +474,9 @@ class Northstar {
                 const containers = require('./features/containers');
                 const active = new Set();
                 for (const wd of this.windowManager.windows.values())
-                    for (const id of (wd.tabs?.tabContainers?.values?.() || []))
-                        active.add(id);
+                    for (const { container } of wd.tabs?.records?.values() || [])
+                        if (container)
+                            active.add(container);
                 containers.gc(active);
             }
             catch (e) { log.debug('main', 'cycle', e); }
@@ -522,14 +543,6 @@ class Northstar {
         // window so extension loading never delays startup; any tabs created
         // in the meantime are registered with the extension system once ready.
         extensionManager.setup(session.defaultSession, this.windowManager)
-            .then(() => {
-            for (const wd of this.windowManager.getAllWindows()) {
-                try {
-                    wd.tabs?.tabMap.forEach(tab => extensionManager.addTab(tab.webContents, wd.window));
-                }
-                catch (e) { log.debug('main', 'cycle', e); }
-            }
-        })
             .catch((e) => log.warn('main', 'extension setup failed', e));
     }
     /* Dock activation and second launches surface or open a window. */

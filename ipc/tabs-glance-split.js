@@ -55,7 +55,7 @@ function register(ipcMain, { wm }) {
         endSplitResize(t);
         const hooks = [];
         t.splitPair.forEach((idx, i) => {
-            const wc = t.tabMap.get(idx)?.webContents;
+            const wc = t.tab(idx)?.view?.webContents;
             if (!wc)
                 return;
             // input.x/y are relative to that pane's own top-left corner — and the

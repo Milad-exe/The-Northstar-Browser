@@ -4,7 +4,7 @@
  * tab on a fixed interval — a dashboard, a status page, a ticket queue.
  *
  * A COLLABORATOR like the sleeper (features/tabs/sleep.js): it owns one timer
- * per tab and names what it reads off Tabs (tabMap). It is session-only, like
+ * per tab and names what it reads off Tabs (the tab records). It is session-only, like
  * Vivaldi's: a restart starts every tab with it off.
  *
  * A reload never throws work away: a tab with unsaved form input (tab.dirty),
@@ -41,7 +41,7 @@ class AutoReloader {
     set(index, secs) {
         this.clear(index);
         secs = Number(secs);
-        if (!CHOICES.includes(secs) || !this.tabs.tabMap.has(index))
+        if (!CHOICES.includes(secs) || !this.tabs.records.has(index))
             return 0;
         const timer = setInterval(() => {
             const t = this.timers.get(index);
@@ -70,7 +70,7 @@ class AutoReloader {
     }
 
     tick(index) {
-        const tab = this.tabs.tabMap.get(index);
+        const tab = this.tabs.tab(index)?.view;
         if (!tab || this.tabs.mainWindow?.isDestroyed?.()) {
             this.clear(index); // closed without telling us
             return false;

@@ -64,7 +64,7 @@ function register(ipcMain, { wm }) {
             // nothing and "use this page as its page" quietly did nothing.
             const bound = wd.tabs.essentialTabIndex(essentialKey(url, profile));
             if (bound != null)
-                next = wd.tabs.tabUrls.get(bound);
+                next = wd.tabs.tab(bound)?.url;
         }
         const ok = profiles.setEssentialHome(wm.profileOf(_e.sender), url, profile || null, next);
         if (ok) broadcastEssentials();

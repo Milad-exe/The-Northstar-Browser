@@ -13,7 +13,7 @@ function register(ipcMain, { wm }) {
     const isPrivate = (wd) => !!wd?.tabs?.isPrivateWindow;
     /** The tab-search page that sent this, so it can close first. */
     const searchIndexOf = (wd, sender) => {
-        for (const [i, tab] of wd?.tabs?.tabMap || [])
+        for (const [i, { view: tab }] of wd?.tabs?.records || [])
             if (tab.webContents === sender)
                 return i;
         return null;

@@ -46,14 +46,14 @@ module.exports = {
         if (!this.splitPair)
             return;
         const [l, r] = this.splitPair;
-        if (!this.tabMap.has(l) || !this.tabMap.has(r)) {
+        if (!this.records.has(l) || !this.records.has(r)) {
             this._clearSplit();
             return;
         }
         const halves = this._splitHalves();
         const radius = this._pageRadius();
         const place = (idx, bounds) => {
-            const tab = this.tabMap.get(idx);
+            const tab = this.tab(idx)?.view;
             if (tab.slept)
                 this.sleeper.wake(tab);
             tab.setBounds(bounds);
@@ -161,12 +161,12 @@ module.exports = {
      */
     splitWithActive(otherIdx, position = 'right') {
         const a = this.activeTabIndex;
-        if (otherIdx == null || otherIdx === a || !this.tabMap.has(otherIdx) || !this.tabMap.has(a))
+        if (otherIdx == null || otherIdx === a || !this.records.has(otherIdx) || !this.records.has(a))
             return;
         // Split only within one workspace, and not private tabs.
-        if ((this.tabProfiles.get(a) || '1') !== (this.tabProfiles.get(otherIdx) || '1'))
+        if ((this.tab(a)?.workspace || '1') !== (this.tab(otherIdx)?.workspace || '1'))
             return;
-        if (this.privateTabs.has(a) || this.privateTabs.has(otherIdx))
+        if (this.tab(a)?.private || this.tab(otherIdx)?.private)
             return;
         this.splitOrient = (position === 'top' || position === 'bottom') ? 'col' : 'row';
         this.splitRatio = 0.5;
@@ -182,16 +182,16 @@ module.exports = {
     splitDropped(draggedIdx, zone) {
         if (!['left', 'right', 'top', 'bottom'].includes(zone))
             return;
-        if (draggedIdx == null || !this.tabMap.has(draggedIdx))
+        if (draggedIdx == null || !this.records.has(draggedIdx))
             return;
-        const ws = this.tabProfiles.get(draggedIdx) || '1';
+        const ws = this.tab(draggedIdx)?.workspace || '1';
         let partner = null, bestAt = -1;
-        for (const [idx] of this.tabMap) {
-            if (idx === draggedIdx || (this.tabProfiles.get(idx) || '1') !== ws)
+        for (const [idx] of this.records) {
+            if (idx === draggedIdx || (this.tab(idx)?.workspace || '1') !== ws)
                 continue;
-            if (this.privateTabs.has(idx) || this.privateTabs.has(draggedIdx))
+            if (this.tab(idx)?.private || this.tab(draggedIdx)?.private)
                 continue;
-            const at = this.tabLastActive.get(idx) || 0;
+            const at = this.tab(idx)?.lastActive || 0;
             if (at > bestAt) {
                 bestAt = at;
                 partner = idx;
@@ -254,7 +254,7 @@ module.exports = {
     // it paints the target half and reports the drop back.
     showSplitDrop(draggedIdx) {
         this._dragTabIndex = draggedIdx;
-        if (!this.tabMap.size)
+        if (!this.records.size)
             return;
         // Standing a view up costs ~9ms of main-process time, which would be a
         // hitch at the start of every drag — including plain reorders. Keep the
@@ -351,7 +351,7 @@ module.exports = {
      *
      * Split view was previously reachable only by right-clicking a tab, which
      * meant most people never found it. With no explicit partner to pair with,
-     * the sensible one is the tab you were on last — tabLastActive already
+     * the sensible one is the tab you were on last — its record's lastActive already
      * tracks that for the sleep scan.
      */
     toggleSplit() {
@@ -362,16 +362,16 @@ module.exports = {
         const active = this.activeTabIndex;
         let best = null;
         let bestAt = -1;
-        for (const [idx] of this.tabMap) {
+        for (const [idx] of this.records) {
             if (idx === active)
                 continue;
             // Same workspace, and never private — splitWithActive enforces this
             // too, but picking a candidate it would reject just no-ops.
-            if ((this.tabProfiles.get(idx) || '1') !== (this.tabProfiles.get(active) || '1'))
+            if ((this.tab(idx)?.workspace || '1') !== (this.tab(active)?.workspace || '1'))
                 continue;
-            if (this.privateTabs.has(idx) || this.privateTabs.has(active))
+            if (this.tab(idx)?.private || this.tab(active)?.private)
                 continue;
-            const at = this.tabLastActive.get(idx) || 0;
+            const at = this.tab(idx)?.lastActive || 0;
             if (at > bestAt) {
                 bestAt = at;
                 best = idx;

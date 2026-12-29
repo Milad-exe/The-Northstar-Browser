@@ -57,20 +57,20 @@ function savedThumbs() {
     catch (e) { log.warn('tab-hover-card', 'saved tab previews unreadable, starting without them', e); }
     return saved;
 }
-const isPrivate = (wd, index) => !!(wd?.tabs?.isPrivateWindow || wd?.tabs?.privateTabs?.has?.(index));
+const isPrivate = (wd, index) => !!(wd?.tabs?.isPrivateWindow || wd?.tabs?.tab(index)?.private);
 function remember(wd, index, url, data) {
     wd.hoverCardThumbs = wd.hoverCardThumbs || new Map();
     wd.hoverCardThumbs.delete(index); // re-insert: Map order is the recency order
     wd.hoverCardThumbs.set(index, { url, at: Date.now(), data });
     for (const k of [...wd.hoverCardThumbs.keys()]) {
         if (wd.hoverCardThumbs.size <= THUMB_MAX) break;
-        if (!wd.tabs?.tabMap?.has(k) || wd.hoverCardThumbs.size > THUMB_MAX) wd.hoverCardThumbs.delete(k);
+        if (!wd.tabs?.records.has(k) || wd.hoverCardThumbs.size > THUMB_MAX) wd.hoverCardThumbs.delete(k);
     }
 }
 async function capture(wd, index) {
-    const tab = wd.tabs?.tabMap?.get(index);
+    const tab = wd.tabs?.tab(index)?.view;
     const wc = tab?.webContents;
-    const url = wd.tabs?.tabUrls?.get(index) || '';
+    const url = wd.tabs?.tab(index)?.url || '';
     if (!wc || wc.isDestroyed() || tab.slept || wc.isCrashed() || tab.lazyLoaded === false)
         return null;
     if (!/^https?:/i.test(url) || isPrivate(wd, index))
@@ -91,7 +91,7 @@ function captureOnBackground(wd, index) {
     // Flicking through tabs: a picture of this page taken moments ago is still
     // right, and each capture costs the main process a resize and an encode.
     const prev = wd.hoverCardThumbs?.get(index);
-    if (prev && prev.url === (wd.tabs?.tabUrls?.get(index) || '') && Date.now() - prev.at < RECAPTURE_MS)
+    if (prev && prev.url === (wd.tabs?.tab(index)?.url || '') && Date.now() - prev.at < RECAPTURE_MS)
         return;
     capture(wd, index).catch((e) => log.debug('tab-hover-card', 'capture on background', e));
 }
@@ -102,7 +102,7 @@ function captureOnBackground(wd, index) {
 async function previewFor(wd, index) {
     if (isPrivate(wd, index))
         return null;
-    const url = wd.tabs?.tabUrls?.get(index) || '';
+    const url = wd.tabs?.tab(index)?.url || '';
     if (!/^https?:/i.test(url))
         return null;
     const hit = wd.hoverCardThumbs?.get(index);
@@ -125,15 +125,15 @@ function saveThumbs(wm) {
             if (wd.tabs?.isPrivateWindow) continue;
             for (const [index, t] of [...(wd.hoverCardThumbs || new Map())].reverse()) {
                 if (out.size >= SAVED_MAX) break;
-                if (!wd.tabs?.tabMap?.has(index) || isPrivate(wd, index) || out.has(t.url)) continue;
+                if (!wd.tabs?.records.has(index) || isPrivate(wd, index) || out.has(t.url)) continue;
                 out.set(t.url, t.data);
             }
         }
         // Tabs that never loaded this session keep the picture they came in with.
         for (const wd of wm.getAllWindows()) {
             if (wd.tabs?.isPrivateWindow) continue;
-            for (const [index] of wd.tabs?.tabMap || []) {
-                const u = wd.tabs.tabUrls?.get(index);
+            for (const [index] of wd.tabs?.records || []) {
+                const u = wd.tabs.tab(index)?.url;
                 if (out.size >= SAVED_MAX) break;
                 if (u && !out.has(u) && !isPrivate(wd, index) && savedThumbs().has(u)) out.set(u, savedThumbs().get(u));
             }

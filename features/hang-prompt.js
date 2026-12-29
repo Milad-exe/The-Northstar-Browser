@@ -23,7 +23,7 @@ function boundsFor(wd) {
     // fall back to the window content box if it isn't available.
     let area = wd.window.getContentBounds();
     try {
-        const pv = wd.tabs?.tabMap?.get(wd.tabs.activeTabIndex);
+        const pv = wd.tabs?.tab(wd.tabs.activeTabIndex)?.view;
         const r = pv?.getBounds?.();
         if (r && r.width)
             area = r;
@@ -54,7 +54,7 @@ async function ensureView(wd) {
         const ctx = wd.hangPromptCtx;
         hide(wd);
         if (!ctx) return;
-        const tab = ctx.tabs?.tabMap?.get(ctx.tabIndex);
+        const tab = ctx.tabs?.tab(ctx.tabIndex)?.view;
         if (tab && tab.webContents && !tab.webContents.isDestroyed()) {
             tab._killedForHang = true;
             try { tab.webContents.forcefullyCrashRenderer(); }
@@ -94,7 +94,7 @@ function hide(wd) {
     wd.hangPromptOpen = false;
     const ctx = wd.hangPromptCtx;
     if (ctx) {
-        const tab = ctx.tabs?.tabMap?.get(ctx.tabIndex);
+        const tab = ctx.tabs?.tab(ctx.tabIndex)?.view;
         if (tab) tab._hangPrompt = false;
     }
     const view = wd.hangPrompt;

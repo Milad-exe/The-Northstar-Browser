@@ -110,19 +110,11 @@
             }
         }
         let activeTabIndex = 0;
-        let currentTabUrl = '';
-        // True once the user (click) or Cmd+L/Cmd+K intentionally focuses the
-        // omnibox — lets the startup focus guard tell an intended focus from the
-        // native focus-restore that pulls the bar on launch / new window.
-        let omniFocusIntent = false;
-        let currentTabTitle = '';
         const tabTitles = new Map(); // tab index → page title
         const tabTints = new Map();  // tab index → '#rrggbb' its page lends the toolbar
         // ── Shared helpers (renderer/lib/util.js) ─────────────────────────────────
         // Bound here, above the init sequence: anything declared after it is TDZ
         // while init runs (see CLAUDE.md invariant 2).
-        const { debounce, throttle, looksLikeUrl, normalizeUrl, linkScore, isLowValueMatch,
-                cleanliness, urlDisplayParts, reindexActive, preconnectOrigin } = window.Northstar.util;
         // Strip order and folder grouping rules (renderer/lib/strip-order.js).
         const stripOrderLib = window.Northstar.stripOrder;
         // ── Settings (synchronous) ────────────────────────────────────────────────
@@ -144,7 +136,8 @@
             });
         }
         catch (e) { window.northstarLog?.debug('renderer', 'language listener: ' + e); }
-        const getSearchEngine = () => settings.searchEngine || 'google';
+        try { window.tabsUI?.onSearchEngineChanged?.((id) => { settings.searchEngine = id; }); }
+        catch (e) { window.northstarLog?.debug('renderer', 'search engine listener: ' + e); }
         // Engines come from the main process (features/search-engines.js) so the
         // built-ins have one definition; `engines-changed` keeps this fresh when
         // the user edits them in Settings.
@@ -154,10 +147,7 @@
         try { window.tabsUI?.onSearchSuggestionsChanged?.((on) => { settings.searchSuggestions = on; }); }
         catch (e) { window.northstarLog?.debug('renderer', 'search suggestions listener: ' + e); }
         try { window.tabsUI?.onEnginesChanged?.((list) => { if (Array.isArray(list) && list.length) engineList = list; }); }
-        catch (e) { window.northstarLog?.debug('renderer', 'getSearchEngine: ' + e); }
-        const engineById = (id) => engineList.find(e => e.id === id) || engineList[0];
-        /** Search URL for typed text, honouring a leading engine keyword. */
-        const searchUrlFor = (text) => window.Northstar.util.searchUrl(text, engineList, getSearchEngine());
+        catch (e) { window.northstarLog?.debug('renderer', 'engines listener: ' + e); }
         const getPomSetting = (key, def) => (typeof settings[key] === 'number' ? settings[key] : def);
         /** The shortcut a chrome menu shows beside a command: from the one
          *  command table (features/commands.js), which rides in the settings
@@ -182,7 +172,6 @@
                 document.documentElement.removeAttribute('data-private-window');
         });
         // ── Shared state ──────────────────────────────────────────────────────────
-        let menuOpen = false;
         /**
          * Ask for one line of text. Used by anything that edits a single value
          * (an Essential's page, …) so those actions do not each grow their own
@@ -230,14 +219,9 @@
         // ── DOM references ─────────────────────────────────────────────────────────
         const tabBar = document.getElementById('tab-bar');
         const tabsContainer = document.getElementById('tabs-container');
-        const searchBar = document.getElementById('searchBar');
         const backBtn = document.getElementById('back-btn');
         const forwardBtn = document.getElementById('forward-btn');
         const reloadBtn = document.getElementById('reload-btn');
-        const omnibox = document.querySelector('.omnibox');
-        const omniIcon = document.getElementById('omni-icon');
-        const urlDisplay = document.getElementById('url-display');
-        const omniGhost = document.getElementById('omni-ghost');
         const menuBtn = document.getElementById('menu-btn');
         const addBtn = document.getElementById('new-tab-btn');
         const tabDragSpacer = document.getElementById('tab-drag-spacer');
@@ -253,8 +237,8 @@
             items: bookmarkBarItems,
             button: bookmarkBtn,
             initiallyVisible: !!settings.bookmarkBarVisible,
-            currentUrl: () => currentTabUrl,
-            currentTitle: () => currentTabTitle,
+            currentUrl: () => addressBar.url(),
+            currentTitle: () => tabTitles.get(activeTabIndex) || '',
             activeTabIndex: () => activeTabIndex,
             paintCachedFavicon,
             makeFolderIcon,
@@ -289,6 +273,12 @@
         function showNotice(n) {
             if (!noticeBar || !n || !n.text)
                 return;
+            // A question that must be answered (`hold`) stays up; the next notice
+            // waits behind it.
+            if (noticeCurrent?.hold && !n.forMs) {
+                noticeCurrent.over = n;
+                return;
+            }
             // `forMs` is a passing message: it goes by itself, and whatever it
             // covered comes back.
             if (n.forMs) {
@@ -311,7 +301,11 @@
             try { n?.onAction?.(); }
             catch (e) { window.northstarLog?.debug('renderer', 'notice action: ' + e); }
         });
-        noticeDismiss?.addEventListener('click', () => hideNotice(true));
+        noticeDismiss?.addEventListener('click', () => {
+            const n = noticeCurrent;
+            hideNotice(true);
+            n?.onDismiss?.();
+        });
 
         /* What the main process already knows we should be asking. Pulled once
            at startup rather than pushed, so a window opened later does not race
@@ -373,6 +367,20 @@
             try {
                 window.electronAPI.pendingNotices?.().then((list) => {
                     const n = (list || [])[0];
+                    if (n?.id === 'reopen-tabs') {
+                        // Northstar closed unexpectedly (features/session-recovery.js).
+                        const one = n.count === 1;
+                        showNotice({
+                            hold: true,
+                            over: noticeCurrent,
+                            text: (one ? T_NOTICE('notice.lostTab', 'Northstar closed unexpectedly. Reopen your tab?')
+                                : T_NOTICE('notice.lostTabs', 'Northstar closed unexpectedly. Reopen your {count} tabs?')).replace('{count}', n.count),
+                            action: one ? T_NOTICE('notice.reopenTab', 'Reopen tab') : T_NOTICE('notice.reopenTabs', 'Reopen tabs'),
+                            onAction: () => window.electronAPI.answerLostTabs(true),
+                            onDismiss: () => window.electronAPI.answerLostTabs(false),
+                        });
+                        return;
+                    }
                     // Not in a private window: it is a throwaway, and asking
                     // there reads as the private window wanting to stay.
                     if (n?.id === 'default-browser' && !isPrivateWindow) {
@@ -405,6 +413,22 @@
         // declared after them is TDZ when they run (CLAUDE.md invariant 2). The
         // helpers passed in are hoisted function declarations or state declared
         // above; each factory only reads them when its init() runs.
+        const addressBar = window.Northstar.createAddressBar({
+            els: {
+                field: document.getElementById('searchBar'),
+                box: document.querySelector('.omnibox'),
+                icon: document.getElementById('omni-icon'),
+                display: document.getElementById('url-display'),
+                ghost: document.getElementById('omni-ghost'),
+                live: document.getElementById('omni-live'),
+            },
+            activeTab: () => activeTabIndex,
+            isPrivate: () => isPrivateWindow || !!tabPrivate.get(activeTabIndex),
+            openTabs: otherWebTabs,
+            engines: () => ({ list: engineList, id: settings.searchEngine || 'google' }),
+            suggestSearches: () => settings.searchSuggestions !== false,
+            onUrl: updateDevChip,
+        });
         const essentialsUi = window.Northstar.createEssentials({
             tabs,
             paintCachedFavicon,
@@ -445,7 +469,8 @@
         initTabBar(); // registers all tab IPC listeners
         initWindowControls();
         initNavButtons();
-        initAddressBar();
+        addressBar.init();
+        initStrayDrops();
         initBookmarkBar();
         initFocusModeAndPomodoro();
         initPageActions();
@@ -738,31 +763,19 @@
                 releaseFocusToPage(reloadBtn);
             });
             addBtn.addEventListener('click', () => window.tab.newPage());
-            window.addEventListener('click', (e) => {
-                if (menuOpen)
-                    window.electronAPI.windowClick({ x: e.clientX, y: e.clientY });
-            });
             // Whatever had focus before, a press in the chrome means the chrome
             // is what you are using — take focus on the way DOWN so the click
             // itself lands on the control rather than paying for the focus.
             window.addEventListener('pointerdown', (e) => {
                 try { window.tabsUI?.focusChrome?.(); }
                 catch (err) { window.northstarLog?.debug('renderer', 'focusChrome: ' + err); }
-                // A press outside the address field gives it up AT ONCE. The
-                // field used to hold on for 400ms while the suggestions faded,
-                // which made that first press read as "nothing happened".
-                if (document.activeElement !== searchBar)
-                    return;
-                // The menu bar acts on the field (Edit > Select All, Paste):
-                // pressing it must not take the field's focus. Blurred, the
-                // chrome's next focus sent the keyboard to the page, so typing
-                // after a menu command went nowhere.
-                if (e.target.closest?.('.omnibox, #menu-bar'))
-                    return;
-                hideSuggestions();
-                searchBar.blur();
+                // A press outside the address bar gives it up AT ONCE. The menu
+                // bar acts on the field (Edit > Select All, Paste), so pressing
+                // that must not: blurred, the chrome's next focus sent the
+                // keyboard to the page and typing went nowhere.
+                if (!e.target.closest?.('.omnibox, #menu-bar'))
+                    addressBar.leave();
             }, true);
-            window.menu.onClosed(() => { menuOpen = false; });
         }
         /**
          * Back/forward buttons — click navigates one step; holding the button
@@ -836,203 +849,16 @@
             backBtn.style.opacity = canGoBack ? '1' : '0.5';
             forwardBtn.style.opacity = canGoForward ? '1' : '0.5';
         }
-        // ─────────────────────────────────────────────────────────────────────────
-        // Address bar + URL suggestions overlay
-        // ─────────────────────────────────────────────────────────────────────────
-        function initAddressBar() {
-            // Create the suggestions overlay on the address bar's first focus,
-            // not at startup: it is a renderer process (~23 MB) a window that
-            // never uses the bar should not pay for. Typing straight after the
-            // first click loses no keys (checked with real input at 5 ms/key).
-            let suggestionsWarmed = false;
-            const warmSuggestions = () => {
-                if (suggestionsWarmed)
-                    return;
-                suggestionsWarmed = true;
-                window.suggestions.warm?.().catch?.(() => { });
-            };
-            searchBar.addEventListener('focus', warmSuggestions, { once: true });
-            searchBar.addEventListener('input', (e) => {
-                userTyping = true;
-                barEdited = true;
-                // Only autocomplete on insertions — autofilling right after the user
-                // deletes text would "bring back" the URL they just erased.
-                lastInputWasInsert = !!(e.inputType && e.inputType.startsWith('insert'));
-                ghostAccepted = null;
-                if (lastInputWasInsert)
-                    applyInlineAutofill(searchBar.value);
-                else
-                    clearGhost();
-                updateSuggestions();
-            });
-            searchBar.addEventListener('focus', () => {
-                clearGhost();
-                updateUrlDisplay();
-                updateOmniboxIcon();
-                preconnectEngine(); // (P0-4) warm the search engine on focus
-                loadCompletionSites(); // the sites to complete, as of now
-
-                if (userTyping) {
-                    if (searchBar.value.trim())
-                        updateSuggestions();
-                }
-                else if (barEdited) {
-                    // Refocusing with an uncommitted edit — keep the typed text
-                    // (it is preserved until you actually navigate).
-                    searchBar.select();
-                }
-                else {
-                    // On the new-tab page (or a blank tab) the bar stays empty and
-                    // ready; otherwise focus shows the current URL, selected (P2).
-                    const blank = !currentTabUrl || currentTabUrl === 'newtab' || currentTabUrl === 'home';
-                    if (!blank && searchBar.value !== shownUrl(currentTabUrl))
-                        searchBar.value = shownUrl(currentTabUrl);
-                    // A press is deciding between click (select all, on its
-                    // mouseup) and drag (select what was dragged over).
-                    if (!pressFocusing)
-                        searchBar.select();
-                }
-            });
-            /* Click vs drag into the unfocused bar, as Chrome does it: a plain
-               click selects the whole address (so typing replaces it), a drag
-               selects just what it crossed. Selecting all on focus made a
-               click land a caret mid-URL (the mouseup collapsed it) and a drag
-               select everything. */
-            let pressFocusing = false;
-            searchBar.addEventListener('mousedown', (e) => {
-                pressFocusing = e.button === 0 && document.activeElement !== searchBar;
-            });
-            searchBar.addEventListener('mouseup', () => {
-                if (!pressFocusing)
-                    return;
-                pressFocusing = false;
-                if (searchBar.selectionStart === searchBar.selectionEnd)
-                    searchBar.select();
-            });
-            searchBar.addEventListener('blur', () => { pressFocusing = false; });
-            searchBar.addEventListener('blur', () => {
-                clearGhost();
-                ghostAccepted = null;
-                // Uncommitted typed text stays in the bar; otherwise rest
-                // on the full URL with the host emphasised (url-display overlay).
-                if (!barEdited && currentTabUrl)
-                    searchBar.value = restingValueFor(currentTabUrl);
-                updateUrlDisplay();
-                updateOmniboxIcon();
-                setTimeout(() => {
-                    if (overlayPointerDown)
-                        return;
-                    if (document.activeElement === searchBar)
-                        return;
-                    hideSuggestions();
-                }, 400);
-            });
-            searchBar.addEventListener('keydown', onSearchKeyDown);
-            // The right-click menu is the next surface: the suggestion list
-            // closes rather than sitting underneath it.
-            searchBar.addEventListener('contextmenu', () => hideSuggestions());
-            /* A drop on the address bar goes there, as in Chrome: a file opens
-               as file:///…, a dragged link opens, dropped text is searched or
-               opened. Without this the chrome's own document took the drop and
-               Chromium opened an empty window for it. */
-            // Anywhere else in the chrome, a stray drop does nothing rather
-            // than navigating the chrome itself (which opened an empty window).
-            // (Only when no drop target took it: those set their own effect.)
+        /** A stray drop on the chrome does nothing, rather than navigating the
+         *  chrome itself (which opened an empty window). Only when no drop
+         *  target took it: those set their own effect. */
+        function initStrayDrops() {
             document.addEventListener('dragover', (e) => {
                 if (e.defaultPrevented) return;
                 e.preventDefault();
                 e.dataTransfer.dropEffect = 'none';
             });
             document.addEventListener('drop', (e) => e.preventDefault());
-            const omniDropTarget = omnibox || searchBar;
-            const omniDropUrl = (dt) => {
-                const f = dt.files && dt.files[0];
-                if (f) {
-                    const p = window.urlUtils?.getPathForFile?.(f) || '';
-                    return p ? 'file:///' + encodeURI(p.replace(/\\/g, '/').replace(/^\/+/, '')) : '';
-                }
-                const uri = (dt.getData('text/uri-list') || '').split(/\r?\n/).map(x => x.trim()).find(x => x && !x.startsWith('#'));
-                return uri || (dt.getData('text/plain') || '').trim();
-            };
-            omniDropTarget.addEventListener('dragover', (e) => {
-                e.preventDefault();
-                e.dataTransfer.dropEffect = 'copy';
-            });
-            omniDropTarget.addEventListener('drop', (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                const v = omniDropUrl(e.dataTransfer);
-                if (!v)
-                    return;
-                searchBar.value = v;
-                commitNavigation(v);
-            });
-            // "Paste and go / search" from the address bar's right-click menu:
-            // the same commit Enter makes, with the clipboard's text.
-            window.electronAPI?.onPasteAndGo?.((text) => {
-                if (!text) return;
-                searchBar.value = text;
-                hideSuggestions();
-                commitNavigation(text);
-                searchBar.blur();
-            });
-            // Moving the caret invalidates a completion that was drawn for the end
-            // of the text.
-            searchBar.addEventListener('mouseup', () => setTimeout(clearGhost, 0));
-            // Lock / security icon → standard site-info panel (connection,
-            // permissions, clear data). Only meaningful on real http(s) pages.
-            omniIcon?.addEventListener('mousedown', (e) => {
-                const kind = omnibox?.dataset.omni;
-                if (kind !== 'secure' && kind !== 'insecure')
-                    return;
-                e.preventDefault();
-                e.stopPropagation();
-                const r = omniIcon.getBoundingClientRect();
-                try {
-                    window.siteInfo.open({ x: Math.round(r.left), y: Math.round(r.bottom) });
-                }
-                catch (e) { window.northstarLog?.debug('renderer', 'warmSuggestions: ' + e); }
-            });
-            // Overlay view was (re)created — restore focus to the address bar, but
-            // only if the user was actually typing (a warm-up that finishes after
-            // focus has moved on must not grab it back or fake a typing session).
-            window.suggestions.onCreated(() => { if (userTyping) {
-                try {
-                    searchBar.focus();
-                }
-                catch (e) { window.northstarLog?.debug('renderer', 'warmSuggestions: ' + e); }
-            } });
-            window.suggestions.onSelected(onSuggestionSelected);
-            window.suggestions.onPointerDown(() => {
-                overlayPointerDown = true;
-                setTimeout(() => { overlayPointerDown = false; }, 350);
-            });
-            // Hovering a row in the overlay moves the keyboard selection to match,
-            // so Enter goes to the hovered row. The overlay already repainted the
-            // highlight, so this only updates the index (no re-render).
-            window.suggestions.onHover?.((index) => {
-                if (typeof index === 'number' && index >= 0 && index < currentSuggestions.length)
-                    activeSuggestionIndex = index;
-            });
-            if (window.contentInteraction) {
-                window.contentInteraction.onClicked(() => { hideSuggestions(); searchBar.blur(); });
-            }
-            // New blank tab (main process) → focus + select the address bar so the
-            // user can immediately type a URL. This fires more than once per new
-            // tab (the page load can steal focus back) — don't clobber text the
-            // user already started typing.
-            window.electronAPI.onFocusAddressBar?.(() => {
-                omniFocusIntent = true; // Cmd+L / Cmd+K is an intentional focus
-                if (userTyping && document.activeElement === searchBar)
-                    return;
-                try {
-                    searchBar.focus();
-                    searchBar.select();
-                }
-                catch (e) { window.northstarLog?.debug('renderer', 'warmSuggestions: ' + e); }
-            });
-            window.addEventListener('resize', positionSuggestions);
-            window.addEventListener('scroll', positionSuggestions, true);
         }
         // Alt-tab return: a native tab view doesn't regain focus on window
         // activation on its own, so the page you were reading came back unfocused
@@ -1052,883 +878,17 @@
                 catch (e) { window.northstarLog?.debug('renderer', 'refocus page: ' + e); }
             }
         });
-        // ── Suggestion state ──────────────────────────────────────────────────────
-        let currentSuggestions = [];
-        let activeSuggestionIndex = -1;
-        // Declared HERE, above updateSuggestions/renderSuggestions which read them
-        // (CLAUDE.md invariant 2 — a `let` below its reader is in the TDZ during
-        // init). suggestSeq guards stale async renders; suggestAbort cancels the
-        // in-flight remote suggest when a newer keystroke supersedes it.
-        let suggestSeq = 0;
-        let suggestAbort = null;
-        // P0-2 — split passes. The LOCAL pass (open tabs/bookmarks/history) runs
-        // un-throttled on every keystroke; the REMOTE pass (search suggest) is
-        // throttled so a fast burst hits the network once, not per key. Remote
-        // rows are kept across keystrokes so the list doesn't lose height while a
-        // new request is in flight, and expire 500 ms after typing stops if not
-        // refreshed. `syncResult` carries the local half so the remote pass can
-        // re-merge without recomputing it. All declared above their readers
-        // (invariant 2); `remoteThrottle` is assigned after fetchRemote exists.
-        let keptRemote = { q: '', rows: [] };
-        // Engine answers by engine+query: going back a letter, or typing the
-        // same thing again, shows them at once with no request.
-        const remoteCache = new Map();
-        const REMOTE_CACHE_MAX = 120;
-        const remoteKey = (q) => getSearchEngine() + '|' + q.toLowerCase();
-        const cacheRemote = (q, rows) => {
-            const k = remoteKey(q);
-            remoteCache.delete(k);
-            remoteCache.set(k, rows);
-            if (remoteCache.size > REMOTE_CACHE_MAX)
-                remoteCache.delete(remoteCache.keys().next().value);
-        };
-        // The rows to show for `q` before its own answer arrives: its cached
-        // answer, else the last answer's rows that still extend what is typed
-        // (as other browsers keep them), so the list doesn't jump each key.
-        const remoteRowsFor = (q) => {
-            if (keptRemote.q === q)
-                return keptRemote.rows;
-            const hit = remoteCache.get(remoteKey(q));
-            if (hit)
-                return hit;
-            const ql = q.toLowerCase();
-            return keptRemote.rows.filter(r => {
-                const t = String(r.query || '').toLowerCase();
-                return t.length > ql.length && t.startsWith(ql);
-            });
-        };
-        let remoteExpire = null;
-        let syncResult = null;
-        let remoteThrottle = null;
-        // Omnibox a11y (P0-7): the live region is read here (above its readers,
-        // invariant 2). `announce` writes the polite region; empty strings clear it.
-        const omniLive = document.getElementById('omni-live');
-        const announce = (msg) => { if (omniLive) omniLive.textContent = msg || ''; };
-        let overlayPointerDown = false;
-        let userTyping = false;
-        let lastInputWasInsert = false;
-        // Hosts seen in history, kept here so inline completion can be applied on
-        // the keystroke itself. It used to run inside the debounced, awaited
-        // suggestion fetch, so the address bar rewrote itself a beat AFTER you
-        // stopped typing — a delayed, unasked-for edit of your own text, which
-        // is what made it feel wrong. browsers complete synchronously.
-        let hostCache = [];
-        // True once hostCache holds the engine's sites (most used first, only
-        // ones sure enough to complete); until then it is learned from rows.
-        let hostCacheRanked = false;
-        const loadCompletionSites = () => {
-            const sites = window.suggestions?.sites;
-            if (!sites)
-                return;
-            sites().then((list) => {
-                if (Array.isArray(list)) {
-                    hostCache = list;
-                    hostCacheRanked = true;
-                }
-            }).catch((e) => window.northstarLog?.debug('renderer', 'omnibox-sites: ' + e));
-        };
-        const rememberHosts = (items) => {
-            if (hostCacheRanked)
-                return;
-            for (const it of items || []) {
-                try {
-                    const h = new URL(it.url).hostname.toLowerCase();
-                    if (h && !hostCache.includes(h))
-                        hostCache.push(h);
-                }
-                catch (e) { window.northstarLog?.debug('renderer', 'rememberHosts: ' + e); }
-            }
-            if (hostCache.length > 400)
-                hostCache = hostCache.slice(-400);
-        };
-        // ── Inline completion (ghost text) ────────────────────────────────────────
-        // The remainder is painted dim after the caret rather than written into
-        // the input. Tab / → make it real text, Shift+Tab takes that back.
-        // Enter goes to the completion, Chrome-style (chrome-ux P2-5, decided by
-        // Milad 2026-10-04): the top dropdown row becomes the completed address so
-        // the highlighted row is always what Enter runs. Shift+Enter searches the
-        // literal typed text instead (the search row sits right below).
-        let ghostRest = ''; // the un-accepted remainder currently painted
-        let ghostAccepted = null; // { typed, full } for Shift+Tab undo
-        function clearGhost() {
-            ghostRest = '';
-            if (!omniGhost)
-                return;
-            omniGhost.querySelector('.typed').textContent = '';
-            omniGhost.querySelector('.rest').textContent = '';
-            omnibox?.classList.remove('has-ghost');
-        }
-        function setGhost(typed, rest) {
-            if (!omniGhost || !rest) {
-                clearGhost();
-                return;
-            }
-            ghostRest = rest;
-            omniGhost.querySelector('.typed').textContent = typed;
-            omniGhost.querySelector('.rest').textContent = rest;
-            omnibox?.classList.add('has-ghost');
-            // Long text scrolls the input, which would leave the ghost floating
-            // over the wrong glyphs — drop it rather than lie about the position.
-            if (searchBar.scrollWidth > searchBar.clientWidth + 1 || searchBar.scrollLeft > 0)
-                clearGhost();
-        }
-        /** Accept the painted completion into the bar. */
-        function acceptGhost() {
-            if (!ghostRest)
-                return false;
-            const typed = searchBar.value;
-            searchBar.value = typed + ghostRest;
-            clearGhost();
-            ghostAccepted = { typed, full: searchBar.value };
-            searchBar.setSelectionRange(searchBar.value.length, searchBar.value.length);
-            updateSuggestions();
-            return true;
-        }
-        /** Undo the last acceptance, putting the remainder back as ghost text. */
-        function unacceptGhost() {
-            if (!ghostAccepted || searchBar.value !== ghostAccepted.full)
-                return false;
-            const { typed, full } = ghostAccepted;
-            ghostAccepted = null;
-            searchBar.value = typed;
-            searchBar.setSelectionRange(typed.length, typed.length);
-            setGhost(typed, full.slice(typed.length));
-            updateSuggestions();
-            return true;
-        }
-        /** Best host in the local cache that extends `typed`; '' if none. */
-        const ghostFromHistory = (typed) => {
-            if (!typed || typed.includes(' ') || /^[a-z]+:/i.test(typed))
-                return '';
-            if (document.activeElement !== searchBar)
-                return '';
-            if (searchBar.selectionStart !== typed.length || searchBar.selectionEnd !== typed.length)
-                return '';
-            const ql = typed.toLowerCase();
-            let best = null;
-            for (const h of hostCache) {
-                const bare = h.replace(/^www\./, '');
-                const cand = bare.startsWith(ql) ? bare : (h.startsWith(ql) ? h : null);
-                if (!cand || cand.length <= typed.length)
-                    continue;
-                // The engine's list is most-used first: the first match is
-                // the site you mean. The learned list falls back to shortest.
-                if (hostCacheRanked) {
-                    best = cand;
-                    break;
-                }
-                if (!best || cand.length < best.length)
-                    best = cand;
-            }
-            return best ? best.slice(typed.length) : '';
-        };
-        const applyInlineAutofill = (typed) => {
-            const rest = ghostFromHistory(typed);
-            if (rest)
-                setGhost(typed, rest);
-            else
-                clearGhost();
-        };
-        let currentQuery = ''; // the user's typed text, for match highlighting
-        let barEdited = false; // uncommitted typed text in the bar (survives blur)
-        function getSuggestionsBounds() {
-            /* Measure the FIELD, not the <input> inside it. The input starts
-               after the lock/search glyph and stops short of the right padding,
-               so anchoring to it hung the dropdown ~39px in from the field's
-               left edge and 51px narrower — a panel that lined up with the text
-               rather than with the control it belongs to. */
-            const field = searchBar.closest('.omnibox') || searchBar;
-            const r = field.getBoundingClientRect();
-            return { left: r.left, top: r.bottom + 4, width: r.width };
-        }
-        function positionSuggestions() {
-            if (!currentSuggestions.length)
-                return;
-            window.suggestions.update(getSuggestionsBounds(), currentSuggestions, activeSuggestionIndex, currentQuery, getSearchEngine());
-        }
-        function hideSuggestions() {
-            userTyping = false;
-            clearGhost();
-            updateSuggestions.cancel();
-            window.suggestions.close();
-            currentSuggestions = [];
-            activeSuggestionIndex = -1;
-            searchBar.setAttribute('aria-expanded', 'false'); // (P0-7)
-            announce(''); // nothing stale left in the live region once it's closed
-        }
-        // Pre-warm the connection to a highlighted suggestion's origin so Enter
-        // starts hot. The decision of WHAT to warm is the pure preconnectOrigin
-        // (renderer/lib/util.js): a url/navigate row → its own origin, a search
-        // row → the engine's origin — never a tab switch, a container row, or a
-        // non-web scheme, and only the ORIGIN, so no path or query leaves the
-        // machine before the user commits. Deduped per origin; skipped entirely
-        // in a private window or on a private tab so nothing leaks there.
-        const searchEngineOrigin = () => {
-            try { return new URL(searchUrlFor('a')).origin; }
-            catch { return null; }
-        };
-        let lastPreconnected = '';
-        function preconnect(origin) {
-            if (!origin || origin === lastPreconnected)
-                return;
-            if (isPrivateWindow || tabPrivate.get(activeTabIndex))
-                return;
-            lastPreconnected = origin;
-            window.suggestions.preconnect?.(origin);
-        }
-        function preconnectSuggestion(item) {
-            try { preconnect(preconnectOrigin(item, searchEngineOrigin())); }
-            catch (e) { window.northstarLog?.debug('renderer', 'preconnectSuggestion: ' + e); }
-        }
-        // On focus, before any suggestion exists, warm the default engine — the
-        // most likely Enter target for a fresh query.
-        function preconnectEngine() {
-            try { preconnect(searchEngineOrigin()); }
-            catch (e) { window.northstarLog?.debug('renderer', 'preconnectEngine: ' + e); }
-        }
-        function renderSuggestions(list) {
-            if (!userTyping)
-                return;
-            // Keep the highlighted row by identity across re-renders (P0-3): when
-            // async rows merge in, the selection follows the same row rather than
-            // snapping back to the top. The base row is always index 0.
-            activeSuggestionIndex = reindexActive(currentSuggestions, activeSuggestionIndex, list);
-            currentSuggestions = list;
-            if (!list.length) {
-                hideSuggestions();
-                return;
-            }
-            preconnectSuggestion(currentSuggestions[activeSuggestionIndex] || list[0]);
-            window.suggestions.open(getSuggestionsBounds(), currentSuggestions, activeSuggestionIndex, currentQuery, getSearchEngine()).catch(() => { });
-            // A11y (P0-7): the dropdown is open, and announce how many rows it has.
-            searchBar.setAttribute('aria-expanded', 'true');
-            announce(`${list.length} suggestion${list.length === 1 ? '' : 's'}`);
-        }
-        function setActiveSuggestion(newIndex) {
-            if (!currentSuggestions.length)
-                return;
-            if (newIndex < 0)
-                newIndex = currentSuggestions.length - 1;
-            if (newIndex >= currentSuggestions.length)
-                newIndex = 0;
-            activeSuggestionIndex = newIndex;
-            const item = currentSuggestions[newIndex];
-            if (item) {
-                clearGhost();
-                searchBar.value = item.url || item.query || '';
-                preconnectSuggestion(item);
-                // A11y (P0-7): announce the row the arrow landed on.
-                const title = item.title || item.query || item.url || '';
-                const loc = item.url && item.url !== title ? `, ${item.url}` : '';
-                announce(`${title}${loc}, ${newIndex + 1} of ${currentSuggestions.length}`);
-            }
-            window.suggestions.update(getSuggestionsBounds(), currentSuggestions, activeSuggestionIndex, currentQuery, getSearchEngine());
-        }
-        /**
-         * Commit an address-bar navigation: load the URL, close the popup, and
-         * move focus off the bar so it falls back to its resting display —
-         * the expected behaviour on Enter or a suggestion click.
-         */
-        function commitNavigation(value) {
-            barEdited = false;
-            userTyping = false;
-            ghostAccepted = null;
-            const formatted = loadUrlInActiveTab(value);
-            if (formatted)
-                currentTabUrl = formatted; // optimistic; url-updated confirms
-            // An address you typed or picked: its visit counts as typed, which
-            // is what ranks and completes it first next time (not a search).
-            if (formatted && (looksLikeUrl(String(value).trim()) || /^https?:\/\//i.test(String(value).trim()))) {
-                try { window.suggestions?.typed?.(formatted)?.catch?.((e) => window.northstarLog?.debug('renderer', 'omnibox-typed: ' + e)); }
-                catch (e) { window.northstarLog?.debug('renderer', 'omnibox-typed: ' + e); }
-            }
-            hideSuggestions();
-            searchBar.blur();
-            updateOmniboxIcon();
-        }
-        function handleSuggestionSelect(index) {
-            const item = currentSuggestions[index];
-            if (!item)
-                return;
-            if (item.type === 'switch-tab') {
-                hideSuggestions();
-                searchBar.blur();
-                window.tab.switch(item.tabIndex);
-            }
-            else if ((item.type === 'history' || item.type === 'bookmark') && item.url) {
-                if (item.profile) { hideSuggestions(); searchBar.blur(); window.tab.openInContainer(item.profile, item.url); return; }
-                searchBar.value = item.url;
-                commitNavigation(item.url);
-            }
-            else if (item.query) {
-                searchBar.value = item.query;
-                commitNavigation(item.query);
-            }
-        }
-        function onSuggestionSelected(item) {
-            if (!item)
-                return;
-            // The click landed in the overlay view — reclaim OS focus for the
-            // chrome view first so the blur below lands on a focused bar.
-            try {
-                searchBar.focus();
-            }
-            catch (e) { window.northstarLog?.debug('renderer', 'onSuggestionSelected: ' + e); }
-            if (item.type === 'switch-tab') {
-                hideSuggestions();
-                searchBar.blur();
-                window.tab.switch(item.tabIndex);
-                return;
-            }
-            if ((item.type === 'history' || item.type === 'bookmark') && item.url) {
-                if (item.profile) { hideSuggestions(); searchBar.blur(); window.tab.openInContainer(item.profile, item.url); return; }
-                searchBar.value = item.url;
-                commitNavigation(item.url);
-            }
-            else if (item.query) {
-                searchBar.value = item.query;
-                commitNavigation(item.query);
-            }
-            else {
-                hideSuggestions();
-            }
-        }
-        function onSearchKeyDown(e) {
-            // Inline completion first: Tab (or → / End with the caret at the end)
-            // turns the dim remainder into real text, Shift+Tab takes it back.
-            // Only when there is something to act on — otherwise Tab keeps cycling
-            // the suggestion list.
-            if (e.key === 'Tab' && !e.shiftKey && ghostRest) {
-                e.preventDefault();
-                acceptGhost();
-                return;
-            }
-            if (e.key === 'Tab' && e.shiftKey && ghostAccepted && searchBar.value === ghostAccepted.full) {
-                e.preventDefault();
-                unacceptGhost();
-                return;
-            }
-            if ((e.key === 'ArrowRight' || e.key === 'End') && ghostRest
-                && searchBar.selectionStart === searchBar.value.length
-                && searchBar.selectionEnd === searchBar.value.length) {
-                e.preventDefault();
-                acceptGhost();
-                return;
-            }
-            if (e.key === 'ArrowLeft' || e.key === 'Home')
-                clearGhost();
-            // Shift+Enter with a completion painted searches exactly what was
-            // typed, ignoring the completion (P2-5). Only on the top row(s): an
-            // arrowed-to history row keeps its own meaning.
-            if (e.key === 'Enter' && e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && ghostRest) {
-                const item = currentSuggestions[activeSuggestionIndex];
-                if (!item || item.completion) {
-                    e.preventDefault();
-                    const typed = searchBar.value.trim();
-                    if (typed)
-                        commitNavigation(searchUrlFor(typed));
-                    return;
-                }
-            }
-            // Shift+Enter otherwise opens the target in a NEW window (Chrome):
-            // the highlighted row's page or query, else what is in the bar.
-            // A tab-switch row has nothing to open, so it is left alone.
-            if (e.key === 'Enter' && e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
-                const item = activeSuggestionIndex >= 0 ? currentSuggestions[activeSuggestionIndex] : null;
-                if (item?.type !== 'switch-tab') {
-                    e.preventDefault();
-                    const target = item?.url || formatToUrl(item?.query || searchBar.value);
-                    if (target) {
-                        try { window.browserBookmarks.openInNewWindow(target); }
-                        catch (err) { window.northstarLog?.debug('renderer', 'shift-enter new window: ' + err); }
-                        hideSuggestions();
-                        searchBar.blur();
-                    }
-                    return;
-                }
-            }
-            // Alt+Enter opens the target in a NEW tab rather than the current one
-            // (P0-8), as in Chrome/Firefox. A highlighted url row uses its url;
-            // otherwise the bar text is resolved the same way a normal commit is.
-            if (e.key === 'Enter' && e.altKey) {
-                e.preventDefault();
-                const item = activeSuggestionIndex >= 0 ? currentSuggestions[activeSuggestionIndex] : null;
-                const target = (item && item.url) ? item.url : formatToUrl(searchBar.value);
-                if (target) {
-                    try { window.browserBookmarks.openInNewTab(target, true); }
-                    catch (err) { window.northstarLog?.debug('renderer', 'alt-enter new tab: ' + err); }
-                    hideSuggestions();
-                }
-                return;
-            }
-            // Ctrl/Cmd+Enter wraps a bare term in www. … .com; anything
-            // that already looks like a URL just navigates normally.
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                e.preventDefault();
-                const v = searchBar.value.trim();
-                if (!v)
-                    return;
-                searchBar.value = /[\s./:]/.test(v) ? v : `www.${v}.com`;
-                commitNavigation(searchBar.value);
-                return;
-            }
-            if (currentSuggestions.length) {
-                if (e.key === 'ArrowDown') {
-                    e.preventDefault();
-                    setActiveSuggestion(activeSuggestionIndex + 1);
-                    return;
-                }
-                if (e.key === 'ArrowUp') {
-                    e.preventDefault();
-                    setActiveSuggestion(activeSuggestionIndex - 1);
-                    return;
-                }
-                if (e.key === 'Tab') {
-                    e.preventDefault();
-                    setActiveSuggestion(activeSuggestionIndex + (e.shiftKey ? -1 : 1));
-                    return;
-                }
-                if (e.key === 'Escape') {
-                    e.preventDefault();
-                    // Arrowing put a row's address in the bar: Escape gives
-                    // back what was typed (Chrome) rather than keeping it.
-                    if (activeSuggestionIndex >= 0 && currentQuery && searchBar.value !== currentQuery) {
-                        clearGhost();
-                        searchBar.value = currentQuery;
-                        searchBar.setSelectionRange(currentQuery.length, currentQuery.length);
-                    }
-                    hideSuggestions();
-                    return;
-                }
-                // Shift+Delete forgets a history suggestion, as in Chrome/Firefox.
-                // Only history (bookmarks/open tabs/search aren't "history").
-                if (e.key === 'Delete' && e.shiftKey && activeSuggestionIndex >= 0) {
-                    const item = currentSuggestions[activeSuggestionIndex];
-                    if (item && item.type === 'history' && item.url) {
-                        e.preventDefault();
-                        try { window.browserHistory.remove(item.url); }
-                        catch (err) { window.northstarLog?.debug('renderer', 'forget suggestion: ' + err); }
-                        currentSuggestions.splice(activeSuggestionIndex, 1);
-                        if (activeSuggestionIndex >= currentSuggestions.length)
-                            activeSuggestionIndex = currentSuggestions.length - 1;
-                        // The bar showed the forgotten row's address: show the
-                        // row that is highlighted now, or what was typed.
-                        const now = currentSuggestions[activeSuggestionIndex];
-                        clearGhost();
-                        searchBar.value = now ? (now.url || now.query || currentQuery) : currentQuery;
-                        if (currentSuggestions.length)
-                            window.suggestions.update(getSuggestionsBounds(), currentSuggestions, activeSuggestionIndex, currentQuery, getSearchEngine());
-                        else
-                            hideSuggestions();
-                        return;
-                    }
-                }
-                if (e.key === 'Enter' && activeSuggestionIndex >= 0) {
-                    e.preventDefault();
-                    const item = currentSuggestions[activeSuggestionIndex];
-                    // The completion row loads the completed address (P2-5); the
-                    // typed row loads exactly what is in the bar.
-                    if (item?.type === 'action' || item?.type === 'navigate') {
-                        const url = item.completion ? item.query : searchBar.value.trim();
-                        if (url)
-                            commitNavigation(url);
-                        return;
-                    }
-                    handleSuggestionSelect(activeSuggestionIndex);
-                    return;
-                }
-            }
-            else if (e.key === 'Escape') {
-                // Popup already closed: a second Escape reverts the bar to the
-                // page URL, keeping focus.
-                e.preventDefault();
-                barEdited = false;
-                userTyping = false;
-                clearGhost();
-                ghostAccepted = null;
-                searchBar.value = shownUrl(currentTabUrl || '');
-                searchBar.select();
-                updateOmniboxIcon();
-                return;
-            }
-            if (e.key === 'Enter') {
-                const url = (searchBar.value + (ghostRest || '')).trim();
-                if (url)
-                    commitNavigation(url);
-            }
-        }
-        // ── Suggestion data sources ───────────────────────────────────────────────
-        // The open tabs other than this one, for the engine to rank.
-        function openTabCandidates() {
+        /** The other tabs that show a page, for the address bar to suggest. */
+        function otherWebTabs() {
             const out = [];
             tabs.forEach((btn, index) => {
-                if (index === activeTabIndex)
-                    return;
                 const url = tabUrls.get(index) || '';
-                if (!url || url === 'newtab' || url === 'home' || url.startsWith('file://'))
+                if (index === activeTabIndex || !url || url === 'newtab' || url === 'home' || url.startsWith('file://'))
                     return;
                 out.push({ index, url, title: btn.querySelector('.tab-title')?.textContent || '' });
             });
             return out;
         }
-        // Local rows from the engine, or null where there is none (then the
-        // page-side matching below runs).
-        async function rankLocal(q) {
-            const rank = window.suggestions?.rank;
-            if (!rank)
-                return null;
-            try {
-                const rows = await rank(q, openTabCandidates(), 12);
-                return Array.isArray(rows) ? rows : null;
-            }
-            catch (e) {
-                window.northstarLog?.debug('renderer', 'omnibox-rank: ' + e);
-                return null;
-            }
-        }
-        function getOpenTabSuggestions(q) {
-            const ql = q.toLowerCase();
-            const results = [];
-            tabs.forEach((btn, index) => {
-                if (index === activeTabIndex)
-                    return;
-                const url = tabUrls.get(index) || '';
-                const title = btn.querySelector('.tab-title')?.textContent || '';
-                if (!url || url === 'newtab' || url.startsWith('file://'))
-                    return;
-                if (!url.toLowerCase().includes(ql) && !title.toLowerCase().includes(ql))
-                    return;
-                results.push({ type: 'switch-tab', tabIndex: index, title: title || url, url });
-            });
-            return results;
-        }
-        async function getBookmarkSuggestions(q, limit = 3) {
-            try {
-                const entries = await window.browserBookmarks.getAll();
-                if (!Array.isArray(entries) || !q)
-                    return [];
-                const ql = q.toLowerCase();
-                const results = [];
-                for (const e of entries) {
-                    if (!e.url)
-                        continue;
-                    if (!e.url.toLowerCase().includes(ql) && !(e.title || '').toLowerCase().includes(ql))
-                        continue;
-                    const base = e.title || e.url;
-                    const pName = null;
-                    results.push({ type: 'bookmark', url: e.url, title: pName ? `${base}  ·  ${pName}` : base, profile: e.profile || null });
-                    if (results.length >= limit)
-                        break;
-                }
-                return results;
-            }
-            catch {
-                return [];
-            }
-        }
-        async function getHistorySuggestions(q, limit = 5) {
-            try {
-                const entries = await (window.browserHistory.search
-                    ? window.browserHistory.search(q, limit * 3)
-                    : window.browserHistory.get());
-                if (!Array.isArray(entries) || !q)
-                    return [];
-                const results = [];
-                const seen = new Set();
-                for (const e of entries) {
-                    if (!e.url)
-                        continue;
-                    // Key by URL *and profile* so the same page under two containers
-                    // stays as two distinct suggestions.
-                    const key = normalizeUrl(e.url) + '|' + (e.profile || '');
-                    if (seen.has(key))
-                        continue;
-                    seen.add(key);
-                    const base = e.title || e.url;
-                    const pName = null;
-                    results.push({
-                        type: 'history', url: e.url,
-                        title: pName ? `${base}  ·  ${pName}` : base,
-                        profile: e.profile || null,
-                    });
-                    if (results.length >= limit)
-                        break;
-                }
-                return results;
-            }
-            catch {
-                return [];
-            }
-        }
-        async function getSearchSuggestions(q, limit = 6, signal = undefined) {
-            if (!q)
-                return [];
-            // Firefox disables remote search suggestions in private browsing —
-            // never leak keystrokes for a private window or private tab.
-            if (isPrivateWindow || tabPrivate.get(activeTabIndex))
-                return [];
-            // The user's switch (Settings › Privacy): local results only.
-            if (settings.searchSuggestions === false)
-                return [];
-            const engine = getSearchEngine();
-            const suggestMap = {
-                google: `https://suggestqueries.google.com/complete/search?client=firefox&q=${encodeURIComponent(q)}`,
-                duckduckgo: `https://duckduckgo.com/ac/?q=${encodeURIComponent(q)}&type=list`,
-                bing: `https://api.bing.com/osjson.aspx?query=${encodeURIComponent(q)}`,
-            };
-            try {
-                const url = suggestMap[engine] || suggestMap.google;
-                // Main fetches it (ipc/omnibox.js search-suggest): the
-                // engines' CORS rules refuse this page's own fetch.
-                const remote = window.suggestions?.remote;
-                const text = remote
-                    ? await remote(url)
-                    : await (await fetch(url, { cache: 'no-store', signal })).text();
-                if (signal?.aborted || !text)
-                    return [];
-                const data = JSON.parse(text);
-                const arr = Array.isArray(data) && Array.isArray(data[1]) ? data[1] : [];
-                return arr.slice(0, limit).map(s => ({ type: engine, query: s }));
-            }
-            catch {
-                return [];
-            }
-        }
-        /**
-         * standard inline autocomplete: if the top domain match extends what
-         * the user typed, return the completed host (e.g. "you" → "youtube.com").
-         * Returns null when it isn't safe to complete (caret not at end, user is
-         * deleting, query has spaces, etc.). Caller paints it as ghost text.
-         */
-        function computeAutofill(q, url) {
-            if (!lastInputWasInsert || !userTyping)
-                return null;
-            if (document.activeElement !== searchBar)
-                return null;
-            if (searchBar.value !== q)
-                return null; // user typed more since
-            if (q.includes(' ') || /^https?:\/\//i.test(q))
-                return null;
-            if (searchBar.selectionStart !== q.length ||
-                searchBar.selectionEnd !== q.length)
-                return null; // caret must be at the end
-            const ql = q.toLowerCase();
-            let host;
-            try {
-                host = new URL(url).hostname.toLowerCase();
-            }
-            catch {
-                return null;
-            }
-            const bare = host.replace(/^www\./, '');
-            const match = bare.startsWith(ql) ? bare : (host.startsWith(ql) ? host : null);
-            return (match && match.length > q.length) ? match : null;
-        }
-        // Assemble the final list from the local half (base + ghost domain +
-        // ranked links) and whatever remote search rows we currently hold. Shared
-        // by both passes so the ordering/caps (base → ghost → ≤3 search → ≤4
-        // links = ≤8, see MAX_HEIGHT in ipc/suggestions.js) are identical however
-        // the list was triggered.
-        function assembleSuggestions(local, remoteRows) {
-            const { base, typedRow, ghostKey, topDomain, rankedLinks } = local;
-            const merged = [base];
-            const seenQuery = new Set([String(base.query).toLowerCase()]);
-            if (base.completion) {
-                // The completion row is first; the typed text (search) is second.
-                merged.push(typedRow);
-                seenQuery.add(String(typedRow.query).toLowerCase());
-            }
-            else if (ghostKey) {
-                // A match whose ghost could not be painted (e.g. the text
-                // overflows) stays reachable as its own row.
-                merged.push(topDomain);
-            }
-            // History / bookmarks / open tabs next — tight cap (max 4). They
-            // rank above remote searches: a page you've been to (or have open)
-            // is the likelier target, and local rows render on the keystroke, so
-            // putting the late-arriving network rows BELOW them means nothing
-            // you are aiming at moves when they land (chrome-ux rule 2).
-            let linkCount = 0;
-            for (const link of rankedLinks) {
-                if (ghostKey && normalizeUrl(link.url) === ghostKey)
-                    continue;
-                merged.push(link);
-                if (++linkCount >= 4)
-                    break;
-            }
-            // Then search suggestions (max 3); skip base-query dupes.
-            let searchCount = 0;
-            for (const s of remoteRows || []) {
-                const k = (s.query || '').toLowerCase();
-                if (k && !seenQuery.has(k)) {
-                    merged.push(s);
-                    seenQuery.add(k);
-                    if (++searchCount >= 3)
-                        break;
-                }
-            }
-            return merged;
-        }
-        // The REMOTE pass: fetch search suggestions and merge them in. Throttled
-        // (leading edge, ≥100 ms) so a fast keystroke burst hits the network once.
-        // Reads the query fresh at fire time — on a trailing call that is the
-        // latest keystroke, not the one that scheduled it. Seq-guarded + aborted
-        // so a slow earlier response can never overwrite a newer render (P0-1).
-        async function fetchRemote() {
-            const q = searchBar.value.trim();
-            if (!q || !syncResult || syncResult.q !== q)
-                return; // local pass hasn't caught up to this query yet
-            const seq = suggestSeq;
-            const cached = remoteCache.get(remoteKey(q));
-            if (cached) {
-                keptRemote = { q, rows: cached };
-                if (userTyping && syncResult && syncResult.q === q)
-                    renderSuggestions(assembleSuggestions(syncResult, cached));
-                return;
-            }
-            try { suggestAbort?.abort(); } catch (e) { /* already settled */ }
-            suggestAbort = new AbortController();
-            try {
-                const rows = await getSearchSuggestions(q, 6, suggestAbort.signal);
-                if (seq !== suggestSeq)
-                    return; // a newer keystroke superseded this request
-                if (rows.length)
-                    cacheRemote(q, rows);
-                keptRemote = { q, rows };
-                if (userTyping && syncResult && syncResult.q === q)
-                    renderSuggestions(assembleSuggestions(syncResult, rows));
-            }
-            catch { /* keep whatever is rendered */ }
-        }
-        remoteThrottle = throttle(fetchRemote, 100);
-        // The LOCAL pass, run on every keystroke with NO debounce: open tabs are
-        // in-memory and bookmarks/history are local IPC, so their rows render as
-        // soon as they resolve rather than 120 ms after you stop typing. Previous
-        // remote rows are carried through (assembleSuggestions) so the list keeps
-        // its height while the throttled remote pass catches up.
-        function updateSuggestions() {
-            const q = searchBar.value.trim();
-            // This keystroke's number — the remote pass checks it before landing.
-            const seq = ++suggestSeq;
-            // Arm the expiry: 500 ms after the last keystroke, drop remote rows
-            // that were never refreshed so a stale search list doesn't linger.
-            clearTimeout(remoteExpire);
-            remoteExpire = setTimeout(() => {
-                // Only rows for another query are stale: the current query's
-                // must stay (they were all dropped, so suggestions vanished
-                // half a second after typing stopped).
-                if (keptRemote.rows.length && keptRemote.q !== searchBar.value.trim()) {
-                    keptRemote = { q: '', rows: [] };
-                    if (userTyping && syncResult)
-                        renderSuggestions(assembleSuggestions(syncResult, []));
-                }
-            }, 500);
-            if (!q) {
-                hideSuggestions();
-                return;
-            }
-            const ql = q.toLowerCase();
-            currentQuery = q; // typed text drives the bold-completion highlighting
-            // Immediate feedback before the local IPC resolves.
-            // A ghost already painted from the host cache is the top row (P2-5).
-            const typedNow = looksLikeUrl(q) ? { type: 'navigate', query: q } : { type: 'action', query: q };
-            renderSuggestions(ghostRest && searchBar.value === q
-                ? [{ type: 'navigate', query: q + ghostRest, completion: true }, typedNow]
-                : [typedNow]);
-            (async () => {
-                try {
-                    // Over-fetch links so relevance scoring has enough candidates
-                    // to find good matches before we truncate the list.
-                    const ranked = await rankLocal(q);
-                    if (seq !== suggestSeq)
-                        return;
-                    if (Array.isArray(ranked)) {
-                        // The engine ranked them (ns_core::suggest): per-word
-                        // matching, frecency, one row per address. Completion
-                        // comes only from its confident sites (ghostFromHistory).
-                        const typedRow = looksLikeUrl(q) ? { type: 'navigate', query: q } : { type: 'action', query: q };
-                        const base = ghostRest && searchBar.value === q
-                            ? { type: 'navigate', query: q + ghostRest, completion: true }
-                            : typedRow;
-                        const ghostKey = base.completion ? normalizeUrl('https://' + base.query) : null;
-                        syncResult = { q, ql, base, typedRow, ghostKey, topDomain: null, rankedLinks: ranked };
-                        renderSuggestions(assembleSuggestions(syncResult, remoteRowsFor(q)));
-                        remoteThrottle();
-                        return;
-                    }
-                    const openTabs = getOpenTabSuggestions(q);
-                    const [bookmarks, hist] = await Promise.all([
-                        getBookmarkSuggestions(q, 12),
-                        getHistorySuggestions(q, 20),
-                    ]);
-                    // A newer keystroke has already run — drop these stale results.
-                    if (seq !== suggestSeq)
-                        return;
-                    // Score each link/tab; drop irrelevant and low-value
-                    // (auth/redirect) matches. Bookmarks slightly outrank history.
-                    const scored = [];
-                    const consider = (item, bias) => {
-                        const s = linkScore(item, ql);
-                        if (s < 0 || isLowValueMatch(item.url, s))
-                            return;
-                        scored.push({ item, score: s + bias, clean: cleanliness(item) });
-                    };
-                    for (const b of bookmarks)
-                        consider(b, -0.1);
-                    for (const h of hist)
-                        consider(h, 0);
-                    rememberHosts(hist);
-                    for (const t of openTabs)
-                        consider(t, -0.2);
-                    // Sort by relevance tier, then cleanliness (short, titled first).
-                    scored.sort((a, b) => (a.score - b.score) || (a.clean - b.clean));
-                    // Dedup by normalized host+path (ignoring www), keep the best.
-                    const rankedLinks = [];
-                    const seenLinks = new Set();
-                    for (const { item } of scored) {
-                        const key = normalizeUrl(item.url);
-                        if (seenLinks.has(key))
-                            continue;
-                        seenLinks.add(key);
-                        rankedLinks.push(item);
-                    }
-                    // Ghost-complete from the top domain-prefix match. The bar keeps
-                    // exactly what was typed — the completion is only painted — so
-                    // the first row (what Enter runs) stays the typed query, and the
-                    // completed domain stays reachable as its own row below.
-                    const topDomain = rankedLinks.find(x => linkScore(x, ql) === 0);
-                    const completed = topDomain ? computeAutofill(q, topDomain.url) : null;
-                    if (completed && searchBar.value === q)
-                        setGhost(q, completed.slice(q.length));
-                    // A painted completion (from this match or the host cache)
-                    // is what Enter runs, so it is the top row; the literal
-                    // search follows it (P2-5).
-                    const typedRow = looksLikeUrl(q)
-                        ? { type: 'navigate', query: q }
-                        : { type: 'action', query: q };
-                    const base = ghostRest && searchBar.value === q
-                        ? { type: 'navigate', query: q + ghostRest, completion: true }
-                        : typedRow;
-                    const ghostKey = completed ? normalizeUrl(topDomain.url) : null;
-                    // Carry remote rows through only while they match this query;
-                    // otherwise they belong to an older keystroke and are dropped.
-                    syncResult = { q, ql, base, typedRow, ghostKey, topDomain, rankedLinks };
-                    renderSuggestions(assembleSuggestions(syncResult, remoteRowsFor(q)));
-                    // Kick the throttled remote pass (private tabs fetch nothing).
-                    remoteThrottle();
-                }
-                catch { /* keep base rendered */ }
-            })();
-        }
-        // hideSuggestions() calls this: stop the throttle and expiry, abort any
-        // in-flight remote request, and forget carried-over rows.
-        updateSuggestions.cancel = () => {
-            remoteThrottle?.cancel();
-            clearTimeout(remoteExpire);
-            try { suggestAbort?.abort(); } catch (e) { /* already settled */ }
-            keptRemote = { q: '', rows: [] };
-            syncResult = null;
-        };
         /* A space's accent is picked in a popup over the chrome, not on a trip
            to Settings: you are choosing a colour for the thing you are looking
            at, and the answer should appear next to it (renderer/ThemePanel). */
@@ -1991,7 +951,7 @@
                and its panel already has an empty state to show. */
             available.push('downloads');
             const url = String(tabUrls.get(activeTabIndex) || '');
-            const internal = !!northstarDisplay(url) || !/^https?:/i.test(url);
+            const internal = !/^https?:/i.test(url);
             let host = '';
             try { host = url && /^https?:/i.test(url) ? new URL(url).hostname.replace(/^www\./, '') : ''; }
             catch (e) { window.northstarLog?.debug('renderer', 'pageActionsState: ' + e); }
@@ -2039,67 +999,13 @@
             catch (e) { window.northstarLog?.debug('renderer', 'pageActions wiring: ' + e); }
         }
 
-        // ── URL loading ───────────────────────────────────────────────────────────
-        // Turn omnibox / dropped input into a loadable URL: pass through real
-        // URLs, http-ify bare domains, and send anything else to the search engine.
-        function formatToUrl(input) {
-            // Shared with the new-tab page via renderer/lib/util.toNavigableUrl, so
-            // the two entry surfaces resolve typed text identically.
-            return window.Northstar.util.toNavigableUrl(input, engineList, getSearchEngine());
-        }
-        function loadUrlInActiveTab(url) {
-            const formatted = formatToUrl(url);
-            window.tab.loadUrl(activeTabIndex, formatted);
-            return formatted;
-        }
-        function getDomainDisplay(url) {
-            if (!url || url === 'newtab' || url.startsWith('file://'))
-                return url || '';
-            return window.urlUtils?.getDomain(url) || url;
-        }
-        // Internal-page tokens ('settings', 'settings/appearance', 'history',
-        // 'bookmarks') display as northstar:// urls in the omnibox. Accepts a bare
-        // token or an already-formed northstar:// url; null for anything else.
-        function northstarDisplay(token) {
-            if (!token)
-                return null;
-            if (/^northstar:\/\//i.test(token))
-                return token;
-            const base = String(token).split('/')[0];
-            if (['settings', 'history', 'bookmarks'].includes(base))
-                return 'northstar://' + token;
-            return null;
-        }
-        // ── standard resting URL display ─────────────────────────────────────
-        // While the bar is unfocused the full URL stays visible, painted into the
-        // #url-display overlay: host in full text colour, scheme and path dimmed.
-        // The input underneath keeps the complete URL (transparent text) so focus
-        // and select-all behave normally.
-        // Resting input value: the full URL for http(s) pages, the legacy domain
-        // fallback for internal pages (newtab, file://).
-        function restingValueFor(url) {
-            // The new-tab page (and a blank tab) rest with an EMPTY, ready bar —
-            // you type, you go. 'home' is the NTP token (P2).
-            if (!url || url === 'newtab' || url === 'home')
-                return '';
-            const ns = northstarDisplay(url);
-            if (ns)
-                return ns;
-            return urlDisplayParts(url) ? shownUrl(url) : getDomainDisplay(url);
-        }
-        // The address as the bar shows it: host in its own script, non-ASCII
-        // path/query text decoded (lib/display-url.js humanUrl).
-        function shownUrl(url) {
-            try { return window.Northstar.humanUrl ? window.Northstar.humanUrl(url) : url; }
-            catch { return url; }
-        }
         // ── Dev chip (local dev pages; features/dev-mode.js) ───────────────
         const devErrors = new Map(); // tab index → console errors since load
         function updateDevChip() {
             const chip = document.getElementById('dev-chip');
             if (!chip)
                 return;
-            const dev = !!window.Northstar?.util?.devHost?.(currentTabUrl);
+            const dev = !!window.Northstar?.util?.devHost?.(addressBar.url());
             chip.classList.toggle('hidden', !dev);
             const n = devErrors.get(activeTabIndex) || 0;
             const count = chip.querySelector('.dev-chip-count');
@@ -2156,8 +1062,8 @@
                 const n = devErrors.get(i) || 0;
                 openCtxMenu(Math.round(r.left), Math.round(r.bottom + 4), [
                     [n ? `Console · ${n} error${n === 1 ? '' : 's'}` : 'Console', act('console'), '', { glyph: 'code' }],
-                    ['Developer tools', act('devtools'), 'Ctrl+Shift+I', { glyph: 'code' }],
-                    ['Hard reload', act('hard-reload'), 'Ctrl+Shift+R', { glyph: 'reload' }],
+                    ['Developer tools', act('devtools'), '', { accelerator: commandHint('devTools'), glyph: 'code' }],
+                    ['Hard reload', act('hard-reload'), '', { accelerator: commandHint('hardReload'), glyph: 'reload' }],
                     ['sep'],
                     ['Copy address', act('copy-url'), '', { glyph: 'duplicate' }],
                 ]);
@@ -2168,71 +1074,6 @@
                 if (Number(index) === activeTabIndex)
                     updateDevChip();
             });
-        }
-        function updateUrlDisplay() {
-            updateDevChip();
-            const parts = currentTabUrl ? urlDisplayParts(shownUrl(currentTabUrl)) : null;
-            const resting = document.activeElement !== searchBar && !barEdited &&
-                !!parts && searchBar.value === shownUrl(currentTabUrl);
-            if (resting) {
-                const [scheme, host, rest] = parts;
-                // A secure page drops its scheme at rest; http:// stays visible
-                // because it is the warning.
-                const pre = /^https:\/\/$/i.test(scheme) ? '' : scheme;
-                // At rest: the site, then the page's name. Until it has a name,
-                // its path. The full address is in the field on focus.
-                const title = currentTabTitle && !currentTabTitle.startsWith(host) ? currentTabTitle : '';
-                urlDisplay.textContent = '';
-                const hostEl = document.createElement('span');
-                hostEl.className = 'host';
-                hostEl.textContent = host.replace(/^www\./i, '');
-                urlDisplay.append(pre, hostEl, title ? ` / ${title}` : rest.replace(/^\/$/, ''));
-            }
-            omnibox?.classList.toggle('showing-url', resting);
-        }
-        function updateSearchBarUrl(url) {
-            // Never clobber the address bar while the user is typing in it — page
-            // events (redirects, title/favicon updates) kept re-inserting the old
-            // URL over freshly typed text.
-            if (document.activeElement === searchBar && userTyping)
-                return;
-            // Uncommitted typed text survives same-page updates (title / favicon
-            // refreshes); only a real navigation replaces it.
-            if (barEdited && url === currentTabUrl)
-                return;
-            barEdited = false;
-            currentTabUrl = url || ''; // callers re-assign right after; needed here so the display check is coherent
-            if (document.activeElement !== searchBar) {
-                searchBar.value = restingValueFor(url);
-            }
-            else {
-                searchBar.value = shownUrl(url);
-            }
-            updateUrlDisplay();
-            updateOmniboxIcon();
-            hideSuggestions();
-        }
-        // Context-aware address-bar icon: a lock on HTTPS, a "not secure" glyph on
-        // HTTP, and the search glyph while typing or on internal / new-tab pages.
-        function updateOmniboxIcon() {
-            if (!omnibox)
-                return;
-            if (document.activeElement === searchBar) {
-                omnibox.dataset.omni = 'search';
-                return;
-            }
-            const url = currentTabUrl || '';
-            // http on loopback (localhost, *.localhost, 127.x, [::1]) is a secure
-            // context — it never leaves the machine — so no "Not secure" warning.
-            if (/^https:\/\//i.test(url) ||
-                /^http:\/\/(localhost|[^/:]+\.localhost|127(\.\d{1,3}){3}|\[::1\])(:\d+)?(\/|$)/i.test(url))
-                omnibox.dataset.omni = 'secure';
-            else if (/^http:\/\//i.test(url))
-                omnibox.dataset.omni = 'insecure';
-            else if (/^(northstar|file|about|data|blob|chrome):/i.test(url))
-                omnibox.dataset.omni = 'internal'; // app page, not a web origin (P2-1)
-            else
-                omnibox.dataset.omni = 'search';    // blank / new tab
         }
         // Loading state → tab spinner + reload/stop button toggle.
         // Inline SVG throbber (P1-1). Built lazily per tab and removed when the
@@ -2317,7 +1158,7 @@
                 tabPrivate.delete(data.index);
                 tabLoading.delete(data.index);
                 removeTabButton(data.index);
-                hideSuggestions();
+                addressBar.close();
                 setTimeout(() => { updateTabWidths(data.totalTabs); updateScrollShadows(); }, 10);
             });
             // A new-tab page has no favicon of its own; the row shows the app's
@@ -2354,11 +1195,9 @@
                 }
                 setActiveTab(data.index);
                 updateReloadButton();
-                currentTabTitle = tabTitles.get(data.index) || '';
                 applyPageTint();
-                updateSearchBarUrl(data.url || '');
-                currentTabUrl = data.url || '';
-                updateBookmarkBtn(currentTabUrl);
+                addressBar.show({ tab: data.index, url: data.url, title: tabTitles.get(data.index) });
+                updateBookmarkBtn(data.url || '');
                 tabs.get(data.index)?.scrollIntoView({ behavior: SMOOTH(), block: 'nearest', inline: 'nearest' });
                 updateScrollShadows();
                 // Show per-tab private indicator on address bar (only in non-private windows)
@@ -2390,10 +1229,8 @@
                     tabPrivate.set(data.index, !!data.private);
                 tabTitles.set(data.index, data.title || '');
                 if (data.index === activeTabIndex) {
-                    currentTabTitle = data.title || '';
-                    updateSearchBarUrl(data.url);
-                    currentTabUrl = data.url || '';
-                    updateBookmarkBtn(currentTabUrl);
+                    addressBar.show({ tab: data.index, url: data.url, title: data.title });
+                    updateBookmarkBtn(data.url || '');
                     // Sync private-tab attribute
                     if (!isPrivateWindow) {
                         if (tabPrivate.get(data.index)) {
@@ -2517,9 +1354,9 @@
                 if (out.length) return out;
                 const uriList = dt.getData('text/uri-list');
                 const first = uriList && uriList.split(/\r?\n/).map(s => s.trim()).find(s => s && !s.startsWith('#'));
-                if (first) return [formatToUrl(first)];
+                if (first) return [addressBar.navigable(first)];
                 const text = (dt.getData('text/plain') || '').trim();
-                if (text && isNaN(text)) return [formatToUrl(text)];
+                if (text && isNaN(text)) return [addressBar.navigable(text)];
                 return [];
             }
             /* Where a drag over the strip would land, as other browsers show it:
@@ -2656,7 +1493,7 @@
             }, { passive: false });
             tabsContainer.addEventListener('scroll', updateScrollShadows);
             // Right-click the empty part of the tab list → a custom menu.
-            const emptyAreaMenu = (e) => {
+            const emptyAreaMenu = async (e) => {
                 // Anything with its own menu handles itself.
                 if (e.target.closest('.tab-button') || e.target.closest('.folder-header')
                     || e.target.closest('.sidebar-foot') || e.target.closest('#space-header')
@@ -2665,32 +1502,29 @@
                 e.preventDefault(); e.stopPropagation();
                 // Grouped as in the reference design doc. Only actions with a real
                 // implementation are listed — no placeholder rows.
+                const { clientX, clientY, fromFrame } = e;
+                const cmd = await commandRows(['toggleCompact', 'toggleTabBarSide', 'newTab', 'reopenClosedTab', 'reload',
+                    'bookmarkPage', 'bookmarkAllTabs', 'minimize', 'closeWindow']);
                 const rows = [];
                 // Compact collapses the sidebar rail to icons; top mode has no
                 // rail, so the toggle did nothing there. Offer it only in side
                 // mode. (Compact is a single on/off state, so it is one row, not
                 // a submenu that only ever held one child.)
                 if (document.documentElement.dataset.tabbar !== 'top')
-                    rows.push(['Compact sidebar', () => window.tabsUI.toggleCompact(), '', { checked: !!window.__compactOn }]);
+                    rows.push(cmd('toggleCompact'));
                 // Switch the tab strip between the left sidebar and the top bar.
-                const sideNow = document.documentElement.dataset.tabbar !== 'top';
-                rows.push([sideNow ? 'Tabs on top' : 'Tabs on side',
-                    () => window.northstarSettings.set('tabBarSide', sideNow ? 'top' : 'side')]);
+                rows.push(cmd('toggleTabBarSide'));
                 rows.push(
-                    [T('chrome.newTab', 'New tab'), () => window.tab.newPage(), '', { accelerator: commandHint('newTab') }],
+                    cmd('newTab'),
                     ['New folder', newFolderInline],
-                    ['Reopen closed tab', () => window.tabsUI.reopenClosed(), '', { accelerator: commandHint('reopenClosedTab') }],
+                    cmd('reopenClosedTab'),
                     ['sep'],
                     // Reload and Bookmark act on the current tab only, so they
                     // don't say "selected" (several tabs can be selected).
                     ['Select all tabs', () => selectAllTabs()],
-                    ['Reload tab', () => window.tab.reload(activeTabIndex), '', { accelerator: commandHint('reload') }],
-                    ['Bookmark tab…', () => {
-                        const btn = tabs.get(activeTabIndex);
-                        const title = btn?.querySelector('.tab-title')?.textContent || '';
-                        if (currentTabUrl) window.browserBookmarks.add(currentTabUrl, title);
-                    }, '', { accelerator: commandHint('bookmarkPage') }],
-                    ['Bookmark all tabs', () => window.browserBookmarks.addAllTabs?.(), '', { accelerator: commandHint('bookmarkAllTabs') }],
+                    cmd('reload'),
+                    cmd('bookmarkPage'),
+                    cmd('bookmarkAllTabs'),
                     ['sep'],
                     /* The sidebar you right-clicked belongs to a space, so this
                        sets THAT space's accent — same as the space menu. */
@@ -2699,14 +1533,14 @@
                 // A right-click on the title area (a drag region — Windows hands
                 // it to us instead of showing its system menu) also offers what
                 // that system menu would: Minimize, Maximize/Restore, Close.
-                if (e.fromFrame && window.windowControls && window.windowControls.platform !== 'darwin') {
+                if (fromFrame && window.windowControls && window.windowControls.platform !== 'darwin') {
                     const maxed = document.documentElement.dataset.maximized === '1';
                     rows.push(['sep'],
-                        ['Minimize', () => window.windowControls.minimize()],
+                        cmd('minimize'),
                         [maxed ? 'Restore' : 'Maximize', () => window.windowControls.maximize()],
-                        ['Close window', () => window.windowControls.close(), '', { accelerator: commandHint('closeWindow') }]);
+                        cmd('closeWindow'));
                 }
-                openCtxMenu(e.clientX, e.clientY, rows);
+                openCtxMenu(clientX, clientY, rows);
             };
             tabsContainer.addEventListener('contextmenu', emptyAreaMenu);
             // The spacer fills the rest of the column in side mode, so a
@@ -3381,13 +2215,14 @@
             });
             // The foot "+" opens a menu rather than creating a space outright —
             // it's the create-anything affordance in the reference.
-            document.getElementById('sb-add-ws')?.addEventListener('click', (e) => {
+            document.getElementById('sb-add-ws')?.addEventListener('click', async (e) => {
                 const r = e.currentTarget.getBoundingClientRect();
+                const cmd = await commandRows(['newTab']);
                 openCtxMenu(r.left, r.top - 8, [
                     ['New space…', () => openCreateSpace()],
                     ['New folder', () => newFolderInline()],
                     ['sep'],
-                    [T('chrome.newTab', 'New tab'), () => window.tab.newPage(), '', { accelerator: commandHint('newTab') }],
+                    cmd('newTab'),
                 ]);
             });
             document.getElementById('sb-settings')?.addEventListener('click', () => {
@@ -3641,14 +2476,13 @@
                 freezeTopStripClose(); // middle-click is a mouse close too (P1-3)
                 closeTabPage(btn, parseInt(index));
             });
-            // Right-click a sidebar tab → a custom menu (pin, folder, close, …).
+            // Right-click a tab, its × included → a custom menu (pin, folder, close, …).
             btn.addEventListener('dblclick', (e) => {
                 if (e.target.closest('.tab-close')) return;
                 e.preventDefault();
                 startTabRename(btn, parseInt(index));
             });
             btn.addEventListener('contextmenu', async (e) => {
-                if (e.target.closest('.tab-close')) return;
                 e.preventDefault(); e.stopPropagation();
                 const idx = parseInt(index);
                 const isPinned = btn.classList.contains('pinned');
@@ -3663,6 +2497,12 @@
                    shortcut for the same action (they act on the active tab). */
                 const sel = selectionFor(idx);
                 const tabUrl = () => window.tab.getTabUrl(idx);
+                // Some rows are only for a website, and a private tab never leaves
+                // anything behind (an Essential, an app, a page in a profile).
+                const isWeb = /^https?:/i.test(await tabUrl().catch(() => '') || '');
+                const isPrivate = isPrivateWindow || !!tabPrivate.get(idx);
+                const keepable = isWeb && !isPrivate;
+                const onTop = document.documentElement.dataset.tabbar === 'top';
                 const tidyRows = await tidyUi.rows().catch(() => []);
                 // Reload every ▸ — session-only periodic reload (features/tabs/auto-reload.js).
                 // e.preventDefault() already ran above, so awaiting here is safe.
@@ -3678,14 +2518,16 @@
                         moveSub.push([f.name || 'Folder', () => window.folders.assign(idx, f.id), '', { glyph: 'folder' }]);
                     if (curFolder) moveSub.push(['Remove from folder', () => window.folders.assign(idx, null)]);
                     if (moveSub.length) moveSub.push(['sep']);
+                    // The ends of the list it is in: its folder's, or the loose tabs'.
                     moveSub.push(
-                        ['Move to top', () => {
-                            const first = [...tabsContainer.querySelectorAll('.tab-button:not(.pinned):not(.in-folder)')][0];
+                        [onTop ? 'Move to start' : 'Move to top', () => {
+                            const first = [...tabsContainer.querySelectorAll('.tab-button:not(.pinned)')]
+                                .find(b => (folderState.assign.get(+b.dataset.index) || null) === curFolder);
                             if (first && first !== btn) tabsContainer.insertBefore(btn, first);
                             window.tab.reorder(stripOrder());
                             reportTabOrder();
                         }],
-                        ['Move to bottom', () => {
+                        [onTop ? 'Move to end' : 'Move to bottom', () => {
                             tabsContainer.appendChild(btn);
                             window.tab.reorder(stripOrder());
                             reportTabOrder();
@@ -3693,32 +2535,30 @@
                         ['sep'],
                     );
                 }
-                moveSub.push(['New window', async () => {
-                    const url = await tabUrl();
-                    window.dragdrop.detachToNewWindow(idx, e.screenX, e.screenY, url);
-                }]);
+                // Not for a window's only tab: it would only swap one window for another.
+                moveSub.push(['New window', () => window.dragdrop.detachToNewWindow(idx, e.screenX, e.screenY), '', { disabled: tabs.size < 2 }]);
                 // Open in ▸ — a container, or split view.
                 const openInC = async (containerId) => {
                     const url = await tabUrl();
                     if (/^https?:/i.test(url || '')) window.tab.openInContainer(containerId, url);
                 };
-                const openSub = (_containersCache || []).map(c => [c.name, () => openInC(c.id), '', { glyph: 'profile' }]);
+                const openSub = isPrivate ? [] : (_containersCache || []).map(c => [c.name, () => openInC(c.id), '', { glyph: 'profile', disabled: !isWeb }]);
                 /* Always offer to make one — an empty flyout looked broken.
                    Creating a container here opens the tab in it straight away. */
-                openSub.push(['New profile…', () => {
+                if (!isPrivate) openSub.push(['New profile…', () => {
                     promptForText('Name the new profile', '', async (name) => {
                         const nm = (name || '').trim();
                         if (!nm) return;
                         const c = await window.containers.createNamed(nm);
                         if (c?.id) openInC(c.id);
                     });
-                }]);
+                }, '', { disabled: !isWeb }]);
                 // Its own window + Start-menu shortcut (features/site-apps.js).
-                if (!isPrivateWindow && !tabPrivate.get(idx))
-                    openSub.push(['sep'], ['App window', () => window.tab.installApp?.(idx), '', { glyph: 'open' }]);
+                if (!isPrivate)
+                    openSub.push(['sep'], ['App window', () => window.tab.installApp?.(idx), '', { glyph: 'open', disabled: !isWeb }]);
                 if (splitPair && splitPair.includes(idx))
                     openSub.push(['sep'], ['Close split view', () => window.tabsUI.closeSplit()]);
-                else if (idx !== activeTabIndex)
+                else if (idx !== activeTabIndex && !isPrivate && !tabPrivate.get(activeTabIndex))
                     openSub.push(['sep'], ['Split with the active tab', () => window.tabsUI.split(idx)]);
                 // Customise ▸ — label, icon, pinned home, unload.
                 const customSub = [
@@ -3736,7 +2576,9 @@
                         ['Reset pinned tab', () => window.tab.resetPinned(idx)],
                     ] : []),
                     ['sep'],
-                    ['Unload tab', () => window.tab.unload(idx)],
+                    // Not a page that is on screen: it would go blank under you.
+                    ['Unload tab', () => window.tab.unload(idx), '', { disabled: idx === activeTabIndex
+                        || !!(splitPair?.includes(idx) && splitPair.includes(activeTabIndex)) }],
                 ];
                 // Pinned tabs are workspace-scoped; promoting one to an Essential
                 // makes it global, so the pin is dropped with it. An essential's
@@ -3753,46 +2595,42 @@
                         if (!/^https?:/i.test(url || '')) return;
                         const ok = await window.essentials.add(url, title, null);
                         if (ok && isPinned) window.tab.pin(idx);
-                    }, '', { glyph: 'essential' }];
+                    }, '', { glyph: 'essential', disabled: !keepable }];
                 let siteMuteRow = null;
-                if (!isPrivateWindow && !tabPrivate.get(idx) && sel.length <= 1) {
-                    const u = await tabUrl();
-                    if (/^https?:/i.test(u || '')) {
-                        const on = !!(await window.tab.siteMuted?.(idx));
-                        siteMuteRow = [on ? 'Unmute site' : 'Always mute site', () => window.tab.setSiteMuted?.(idx, !on), '', { glyph: on ? 'unmute' : 'mute' }];
-                    }
+                if (keepable && sel.length <= 1) {
+                    const on = !!(await window.tab.siteMuted?.(idx));
+                    siteMuteRow = [on ? 'Unmute site' : 'Always mute site', () => window.tab.setSiteMuted?.(idx, !on), '', { glyph: on ? 'unmute' : 'mute' }];
                 }
+                // Closed together: the tabs after this one, as they are drawn.
+                const drawn = [...document.querySelectorAll('#tabs-container .tab-button:not(.ws-hidden):not(.pinned):not(.is-essential)')].map(b => +b.dataset.index);
+                const after = drawn.includes(idx) ? drawn.slice(drawn.indexOf(idx) + 1) : isPinned ? drawn : [];
+                const cmd = await commandRows(['newTab', 'reload', 'duplicateTab', 'togglePin', 'toggleMute', 'closeTab', 'closeOtherTabs'], idx, 'tabMenu');
                 const rows = [
-                    [T('chrome.newTab', 'New tab'), () => window.tab.newPage(), '', { accelerator: commandHint('newTab'), glyph: 'plus' }],
+                    cmd('newTab'),
                     ['sep'],
-                    ['Reload', () => window.tab.reload(idx), '', { accelerator: commandHint('reload'), glyph: 'reload' }],
-                    ['Reload every', reloadSub, '', { glyph: 'reload' }],
+                    cmd('reload'),
+                    ['Reload every', reloadSub, '', { glyph: 'reload', disabled: !isWeb }],
                     // Right after this tab, with its history (Tabs.duplicateTab).
-                    ['Duplicate', () => window.tab.duplicate(idx), '', { accelerator: commandHint('duplicateTab'), glyph: 'duplicate' }],
-                    [isPinned ? 'Unpin' : 'Pin', () => window.tab.pin(idx), '', { accelerator: commandHint('togglePin'), glyph: isPinned ? 'unpin' : 'pin' }],
-                    [btn.dataset.muted ? 'Unmute tab' : 'Mute tab', () => window.tab.toggleMute(idx), '', { glyph: btn.dataset.muted ? 'unmute' : 'mute' }],
+                    cmd('duplicateTab'),
+                    cmd('togglePin'),
+                    cmd('toggleMute'),
                     // Every tab on this site, now and later (features/site-mute.js).
                     ...(siteMuteRow ? [siteMuteRow] : []),
                     ['sep'],
                     essentialRow,
                     ['Move to', moveSub, '', { glyph: 'move' }],
-                    ['Open in', openSub, '', { glyph: 'open' }],
+                    ...(openSub.length ? [['Open in', openSub[0][0] === 'sep' ? openSub.slice(1) : openSub, '', { glyph: 'open' }]] : []),
                     ['Customize', customSub, '', { glyph: 'edit' }],
                     ['sep'],
                     // Neutral, not red: a closed tab comes back with Ctrl+Shift+T.
-                    [sel.length > 1 ? `Close ${sel.length} tabs` : 'Close',
-                        () => { for (const i of sel) closeTabPage(tabs.get(i), i); clearSelection(); },
-                        '', sel.length > 1 ? { glyph: 'close' } : { accelerator: commandHint('closeTab'), glyph: 'close' }],
+                    sel.length > 1
+                        ? [`Close ${sel.length} tabs`,
+                            () => { for (const i of sel) closeTabPage(tabs.get(i), i); clearSelection(); }, '', { glyph: 'close' }]
+                        : cmd('closeTab'),
                     ['Close others', [
-                        ['Close tabs below', () => {
-                            const all = [...document.querySelectorAll('#tabs-container .tab-button:not(.ws-hidden):not(.pinned)')];
-                            const at = all.findIndex(b => +b.dataset.index === idx);
-                            if (at >= 0) for (const b of all.slice(at + 1)) window.tab.remove(+b.dataset.index);
-                        }],
-                        ['Close all but this', () => {
-                            for (const b of [...document.querySelectorAll('#tabs-container .tab-button:not(.ws-hidden):not(.pinned)')])
-                                if (+b.dataset.index !== idx) window.tab.remove(+b.dataset.index);
-                        }],
+                        [onTop ? 'Close tabs to the right' : 'Close tabs below',
+                            () => { for (const i of after) window.tab.remove(i); }, '', { disabled: !after.length }],
+                        cmd('closeOtherTabs'),
                     ], '', { glyph: 'closeOthers' }],
                     // The same choices as the sidebar heading's Tidy.
                     ...(tidyRows.length ? [[T_NOTICE('tidy.menu', 'Tidy tabs'), tidyRows, '', { glyph: 'folder' }]] : []),
@@ -4030,8 +2868,7 @@
                     // Released outside the strip → main decides: split into a page
                     // card (this window's or another's), move into the window
                     // under the cursor, or detach into a new one.
-                    const url = await window.tab.getTabUrl(index);
-                    const res = await window.dragdrop.drop(index, url);
+                    const res = await window.dragdrop.drop(index);
                     if (res === 'none' || res === 'window-moved' || res === 'split')
                         restoreOrder();
                 };
@@ -4369,18 +3206,31 @@
             if (/^(settings|history|bookmarks)(\/[a-z]+)?$/i.test(url)) return 'northstar://' + url;
             return /^[a-z]+:/i.test(url) ? url : null;
         }
+        /** Menu rows for browser commands. What a command is called, its keys, icon,
+         *  tick, whether it can be used and what it does come from the command list
+         *  (features/commands.js); a menu only names it: `cmd('reload')`.
+         *  `tab` is the tab the commands are for (none: the active one). */
+        async function commandRows(ids, tab, surface) {
+            const found = await window.commands.describe(ids, tab, surface);
+            return (id) => {
+                const { label, enabled, ...flags } = found[id];
+                return [label, () => window.commands.run(id, tab), '', { ...flags, disabled: !enabled }];
+            };
+        }
         function openCtxMenu(x, y, rows) {
             lastCtxPoint = { x, y };
             const serialize = (rs) => rs.map((r) => {
                 if (r[0] === 'sep') return { sep: true };
                 const sub = Array.isArray(r[1]) ? r[1] : null;
                 // r[3] is optional row flags: { checked } draws a trailing check,
+                // { disabled } greys it,
                 // { accelerator } a shortcut hint, { icon } an emoji in the icon column,
                 // { glyph } a named Iconaut icon (renderer/lib/menu-glyphs.js).
                 const f = r[3] || {};
                 return {
                     label: r[0], cls: r[2] || '',
                     ...(f.checked ? { checked: true } : {}),
+                    ...(f.disabled ? { disabled: true } : {}),
                     ...(typeof f.accelerator === 'string' ? { accelerator: f.accelerator } : {}),
                     ...(typeof f.icon === 'string' && f.icon ? { icon: f.icon } : {}),
                     ...(typeof f.glyph === 'string' && f.glyph ? { glyph: f.glyph } : {}),
@@ -4476,7 +3326,12 @@
                     pullContainers();
                 }), '', { glyph: 'profile' }],
                 ['sep'],
-                ['New folder', () => newFolderInline(), '', { glyph: 'folderPlus' }],
+                // In the space this menu is for: go there first. A locked one that
+                // stays shut gets none.
+                ['New folder', async () => {
+                    if (String(p.id) !== String(activeWorkspace)) await window.profiles.switch(p.id);
+                    if (String((await window.profiles.current())?.id) === String(p.id)) newFolderInline();
+                }, '', { glyph: 'folderPlus' }],
                 ['New space…', () => openCreateSpace(), '', { glyph: 'spaces' }],
                 ...(_spacesCache.length > 1 && String(p.id) !== '1' ? [['sep'], ['Delete space', [
                     // Wipes the space's logins and closes its tabs, so it asks
@@ -4491,6 +3346,14 @@
             const spaceRows = (_spacesCache || [])
                 .filter(p => String(p.id) !== String(activeWorkspace))
                 .map(p => [p.name, () => window.folders.move(id, p.id), '', p.emoji ? { icon: p.emoji } : { glyph: 'spaces' }]);
+            // A folder's menu is about all of it, the folders inside included.
+            const inside = (fid) => [fid, ...folderState.folders.filter(f => f.parent === fid).flatMap(f => inside(f.id))];
+            const tree = inside(id);
+            const members = [...folderState.assign].filter(([, fid]) => tree.includes(fid)).map(([i]) => i);
+            const removeAll = () => {
+                for (const i of members) { try { window.tab.remove(i); } catch (e) { window.northstarLog?.debug('renderer', 'delete folder: ' + e); } }
+                for (const fid of tree) window.folders.remove(fid);
+            };
             openCtxMenu(x, y, [
                 ['Rename folder…', () => { const h = tabsContainer.querySelector(`.folder-header[data-folder="${CSS.escape(id)}"]`); if (h) startFolderRename(h, id); }],
                 ['Change icon…', () => { const h = tabsContainer.querySelector(`.folder-header[data-folder="${CSS.escape(id)}"]`); const r = h ? h.getBoundingClientRect() : { right: x, top: y }; openEmojiPicker(r.right + 4, r.top, (e) => window.folders.icon(id, e)); }],
@@ -4502,21 +3365,15 @@
                         if (h) startFolderRename(h, sub);
                     }, 160);
                 }],
-                ['Unload all tabs', () => {
-                    for (const [i, fid] of folderState.assign.entries())
-                        if (fid === id) window.tab.unload(i);
-                }],
+                ['Unload all tabs', () => { for (const i of members) window.tab.unload(i); },
+                    '', { disabled: !members.some(i => i !== activeTabIndex) }],
                 ['sep'],
                 ...(spaceRows.length ? [['Change space', spaceRows], ['sep']] : []),
                 ['Ungroup (keep tabs)', () => window.folders.remove(id)],
-                ['Delete folder', [
-                    // Closes every tab in it, so it asks, one level in.
-                    [`Close ${[...folderState.assign.values()].filter(fid => fid === id).length} tabs and delete`, () => {
-                        const members = [...folderState.assign.entries()].filter(([, fid]) => fid === id).map(([i]) => i);
-                        for (const i of members) { try { window.tab.remove(i); } catch (e) { window.northstarLog?.debug('renderer', 'delete folder: ' + e); } }
-                        window.folders.remove(id);
-                    }, 'danger'],
-                ]],
+                // Closes every tab in it, so it asks, one level in.
+                ['Delete folder', members.length ? [
+                    [`Close ${members.length} ${members.length === 1 ? 'tab' : 'tabs'} and delete`, removeAll, 'danger'],
+                ] : removeAll],
             ]);
         }
         // Shared by the tab-list menu and the foot "+" — a function declaration so
@@ -4564,6 +3421,7 @@
             const input = document.createElement('input');
             input.className = 'folder-rename-input';
             input.value = label.textContent;
+            const before = input.value;
             input.maxLength = 60;
             label.replaceWith(input);
             try { window.tabsUI.focusChrome(); } catch (e) { window.northstarLog?.debug('renderer', 'startTabRename: ' + e); }
@@ -4574,7 +3432,8 @@
                 btn.classList.remove('renaming');
                 const val = input.value;
                 input.replaceWith(label);
-                if (save) window.tab.setLabel(idx, val);
+                // Left as it was, it is still the page's title and goes on changing.
+                if (save && val !== before) window.tab.setLabel(idx, val);
             };
             input.addEventListener('keydown', (e) => {
                 e.stopPropagation();
@@ -5202,7 +4061,6 @@
             const btn = document.getElementById('extensions-btn');
             if (!btn || !window.extensionsUI)
                 return;
-            let panelOpen = false;
             // ── standard pinning ────────────────────────────────────────────
             // Unpinned actions stay rendered (so a panel activation can still click
             // them and anchor their popup to the toolbar) but are lifted out of the
@@ -5292,20 +4150,14 @@
             btn.addEventListener('click', async (e) => {
                 e.stopPropagation();
                 const r = btn.getBoundingClientRect();
-                panelOpen = await window.extensionsUI.togglePanel({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
-                btn.classList.toggle('active', panelOpen);
+                const open = await window.extensionsUI.togglePanel({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+                btn.classList.toggle('active', open);
             });
-            window.extensionsUI.onPanelClosed(() => {
-                panelOpen = false;
-                btn.classList.remove('active');
-            });
-            // Close the panel AND any open action popup on clicks outside
-            // (chrome or page content) — mirrors the usual dismissal behaviour.
+            window.extensionsUI.onPanelClosed(() => btn.classList.remove('active'));
+            // Close any open action popup on clicks outside (chrome or page).
             // Clicks inside the action strip (or our synthetic activation clicks)
             // are the ones OPENING a popup — those must not dismiss it.
             window.addEventListener('click', (e) => {
-                if (panelOpen && !btn.contains(e.target))
-                    window.extensionsUI.closePanel();
                 const insideActionStrip = typeof e.composedPath === 'function' &&
                     e.composedPath().some((n) => n && n.tagName === 'BROWSER-ACTION-LIST');
                 if (!insideActionStrip)
@@ -5313,8 +4165,6 @@
             });
             if (window.contentInteraction) {
                 window.contentInteraction.onClicked(() => {
-                    if (panelOpen)
-                        window.extensionsUI.closePanel();
                     window.extensionsUI.closeActionPopup();
                 });
             }
@@ -5375,7 +4225,6 @@
                 }
                 catch (err) { window.northstarLog?.debug('renderer', 'menu anchor: ' + err); }
                 window.menu.open(anchor);
-                menuOpen = true;
             });
         }
     });

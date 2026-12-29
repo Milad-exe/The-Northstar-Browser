@@ -113,7 +113,7 @@
                                 el.classList.add('drag-into');
                                 const rect = el.getBoundingClientRect();
                                 try {
-                                    await window.electronAPI.openFolderDropdown({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }, item);
+                                    await window.electronAPI.openFolderDropdown({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }, item, { dragging: true });
                                 }
                                 catch (e) { window.northstarLog?.debug('bookmark-bar', 'makeDraggable: ' + e); }
                             }, 500);
@@ -366,7 +366,7 @@
             if (e.target.closest('.bookmark-bar-item, .bookmark-bar-divider'))
                 return;
             e.preventDefault();
-            window.browserBookmarks.showBarContextMenu({ type: 'bar-bg', bookmarkBarVisible });
+            window.browserBookmarks.showBarContextMenu({ type: 'bar-bg' });
         });
         bookmarkBar.addEventListener('dragover', (e) => {
             if (!bmDragActive || !dragSrcFolderId)
@@ -414,7 +414,7 @@
                 }
             }
             catch (e) { window.northstarLog?.debug('bookmark-bar', 'updateBookmarkBtn: ' + e); }
-            await window.electronAPI.openBookmarkPrompt({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }, ctx.currentUrl(), bkmkTitle, hasObj, bkmkId);
+            await window.electronAPI.toggleBookmarkPrompt({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }, ctx.currentUrl(), bkmkTitle, hasObj, bkmkId);
         });
         // ── Bookmark bar event wiring ─────────────────────────────────────────────
         function initBookmarkBar() {
@@ -463,7 +463,12 @@
             input.size = Math.max((defaultName || '').length, 8);
             btn.appendChild(input);
             btn.addEventListener('click', (e) => e.stopPropagation(), { capture: true, once: true });
-            requestAnimationFrame(() => { input.focus(); input.select(); });
+            // The keyboard is with the page (the menu handed it back): without this
+            // the name was typed into the page, and the bar waited on it for good.
+            try { window.tabsUI.focusChrome(); } catch (e) { window.northstarLog?.debug('bookmark-bar', 'startInlineBarRename: ' + e); }
+            // Now, not next frame: chrome that gets the keyboard with no field in
+            // focus passes it straight on to the page (renderer.js).
+            input.focus(); input.select();
             let done = false;
             async function commit() {
                 if (done)

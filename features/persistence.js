@@ -18,7 +18,8 @@ const DEFAULTS = {
     persistAllTabs: false,
     searchEngine: 'google', // 'google' | 'duckduckgo' | 'bing'
     // Send what's typed in the address bar to the search engine for live
-    // suggestions (never from private windows). Off = local results only.
+    // suggestions, when it is one that offers them (ipc/omnibox.js); never from
+    // private windows. Off = local results only.
     searchSuggestions: true,
     bookmarkBarVisible: false,
     blockShortform: false,
@@ -381,7 +382,10 @@ class Persistence {
      * snapshot taken at quit was immediately overwritten by an emptier one and
      * the session came back with a single tab. The quit snapshot is final.
      */
-    freeze() { this._frozen = true; }
+    freeze() {
+        this._frozen = true;
+        require('./session-recovery').freeze();
+    }
     /**
      * Record one window's state and persist the whole set. Keyed by the live
      * window id so a window that closes drops out of the file, and the order

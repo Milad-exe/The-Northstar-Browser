@@ -101,17 +101,17 @@ function writeShortcut(a) {
  */
 function installFromTab(wd, index) {
     const t = wd?.tabs;
-    const url = t?.tabUrls?.get(index) || '';
+    const url = t?.tab(index)?.url || '';
     if (!/^https?:\/\//i.test(url))
         return null;
-    if (t.isPrivateWindow || t.privateTabs?.has?.(index) || t.tabMap.get(index)?.isPrivate)
+    if (t.isPrivateWindow || t.tab(index)?.private || t.tab(index)?.view?.isPrivate)
         return null; // private means nothing kept
     let title = '';
-    try { title = t.tabMap.get(index)?.webContents?.getTitle() || ''; }
+    try { title = t.tab(index)?.view?.webContents?.getTitle() || ''; }
     catch (e) { log.debug('site-apps', 'title', e); }
     const host = new URL(url).hostname.replace(/^www\./, '');
     const id = `${host.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-${Date.now().toString(36)}`;
-    const a = { id, url, name: safeName(title.split(/\s[|–—-]\s/)[0] || host), profile: String(t.tabProfiles?.get(index) || wd.profileId || '1') };
+    const a = { id, url, name: safeName(title.split(/\s[|–—-]\s/)[0] || host), profile: String(t.tab(index)?.workspace || wd.profileId || '1') };
     save([...list(), a]);
     writeIcon(id, url);
     writeShortcut(a);
@@ -154,7 +154,7 @@ function menuTemplate(win, wc, params) {
         { type: 'separator' },
     ];
     if (params.linkURL)
-        t.push({ label: 'Open link in Northstar', click: () => inBrowser(params.linkURL) },
+        t.push(...(/^https?:/i.test(params.linkURL) ? [{ label: 'Open link in Northstar', click: () => inBrowser(params.linkURL) }] : []),
             { label: 'Copy link address', click: () => clipboard.writeText(params.linkURL) }, { type: 'separator' });
     // Labelled rows, not roles: the app's own menu draws labels, and a role
     // row has none.
@@ -168,7 +168,8 @@ function menuTemplate(win, wc, params) {
     t.push({ label: 'Open in Northstar', accelerator: 'CmdOrCtrl+L', click: () => inBrowser(wc.getURL()) },
         { label: 'Copy address', click: () => clipboard.writeText(wc.getURL()) },
         { type: 'separator' },
-        { label: 'Uninstall app…', glyph: 'trash', click: () => win.__uninstall?.() });
+        // Its window and Start menu shortcut go at once, so it asks, one level in.
+        { label: 'Uninstall app', glyph: 'trash', submenu: [{ label: 'Uninstall and close', click: () => win.__uninstall?.() }] });
     return t;
 }
 
@@ -244,7 +245,7 @@ function openApp(id) {
         const ctrl = i.control || i.meta, k = (i.key || '').toLowerCase();
         const h = wc.navigationHistory;
         let done = true;
-        if ((ctrl && k === 'r') || k === 'f5') wc.reload();
+        if ((ctrl && k === 'r') || k === 'f5') require('./shortcuts').afterKeyPress(() => { if (!wc.isDestroyed()) wc.reload(); });
         else if (i.alt && k === 'arrowleft') { if (h.canGoBack()) h.goBack(); }
         else if (i.alt && k === 'arrowright') { if (h.canGoForward()) h.goForward(); }
         else if (ctrl && i.shift && k === 'i') wc.toggleDevTools();

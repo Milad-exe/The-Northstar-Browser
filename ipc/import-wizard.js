@@ -39,9 +39,9 @@ function open(wd, { background = false } = {}) {
 function untouched(wd) {
     try {
         const t = wd?.tabs;
-        if (!t || t.tabMap.size !== 1)
+        if (!t || t.records.size !== 1)
             return false;
-        const url = t.tabUrls.get([...t.tabMap.keys()][0]) || '';
+        const url = t.tab([...t.records.keys()][0])?.url || '';
         return !url || url === 'newtab' || url === 'home' || url === 'about:blank' || url.startsWith('northstar://home');
     }
     catch (e) {

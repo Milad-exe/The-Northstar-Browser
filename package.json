@@ -144,7 +144,7 @@
   },
   "overrides": {
     "electron-chrome-web-store": {
-      "adm-zip": "-zip"
+      "adm-zip": "$adm-zip"
     }
   }
 }

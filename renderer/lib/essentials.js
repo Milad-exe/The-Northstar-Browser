@@ -142,9 +142,13 @@
                         let homeHost = it.home || it.url;
                         try { homeHost = new URL(it.home || it.url).hostname.replace(/^www\./, ''); }
                         catch (e) { window.northstarLog?.debug('renderer', 'essential menu: ' + e); }
+                        const open = tile.dataset.tabIndex ? Number(tile.dataset.tabIndex) : null;
+                        // The tab's own state: the tile shows it only while sound plays.
+                        const muted = open !== null && tabs.get(open)?.dataset.muted === '1';
                         openCtxMenu(ev.clientX, ev.clientY, [
                             [`Go back to ${homeHost}`, () => window.essentials.goHome(it.url, it.profile || null)],
-                            ['Use this page as its page', () => window.essentials.setHome(it.url, it.profile || null, null)],
+                            // The page its tab is on, so only while it has one.
+                            ['Use this page as its page', () => window.essentials.setHome(it.url, it.profile || null, null), '', { disabled: open === null }],
                             ['Set its page…', () => {
                                 const current = it.home || it.url;
                                 promptForText('Page to go back to', current, (v) => {
@@ -153,7 +157,8 @@
                                 });
                             }],
                             ['sep'],
-                            ['Open in a new tab', () => window.browserBookmarks.openInNewTab(it.url, true)],
+                            ['Open in a new tab', () => (it.profile ? window.tab.openInContainer(it.profile, it.url)
+                                : window.browserBookmarks.openInNewTab(it.url, true))],
                             /* Renaming is cosmetic — the url stays the identity key, so
                                a tile can be called "Mail" without re-pointing it or
                                orphaning the tab it owns. */
@@ -166,10 +171,10 @@
                             }],
                             ['Change icon…', () => openEmojiPicker(ev.clientX, ev.clientY,
                                 (emo) => window.essentials.setIcon(it.url, it.profile || null, emo), true)],
-                            ['Bookmark…', () => window.browserBookmarks.add(it.url, it.title || '')],
-                            ...(tile.dataset.tabIndex ? [['sep'],
-                                [tile.classList.contains('is-muted') ? 'Unmute' : 'Mute', () => window.tab.toggleMute(Number(tile.dataset.tabIndex)), '', { glyph: tile.classList.contains('is-muted') ? 'unmute' : 'mute' }],
-                                ['Close', () => window.tab.remove(Number(tile.dataset.tabIndex)), '', { glyph: 'close' }]] : []),
+                            ['Bookmark', () => window.browserBookmarks.add(it.url, it.title || '')],
+                            ...(open !== null ? [['sep'],
+                                [muted ? 'Unmute' : 'Mute', () => window.tab.toggleMute(open), '', { glyph: muted ? 'unmute' : 'mute' }],
+                                ['Close', () => window.tab.remove(open), '', { glyph: 'close' }]] : []),
                             ['sep'],
                             ['Remove from Essentials', () => window.essentials.remove(it.url, it.profile || null)], // re-addable: neutral
                         ]);

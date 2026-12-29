@@ -25,6 +25,7 @@
  * Events:
  *   tab-shown          { tabs, prevIndex, index }  showTab made `index` active
  *   tab-closed         { tabs, index }             removeTab* dropped the tab's state
+ *   tab-adopted        { tabs, index, webContents }  a tab came from another window, page running
  *   media-state        { tabs, index, playing }    a tab's media started/paused
  *   page-navigated     { tabs, webContents, url }  a tab's page loaded or navigated
  *   history-visited    { url, title, profileId }   a real visit was recorded
@@ -70,11 +71,25 @@ const SUBSCRIBERS = [
         if (prevIndex !== index && prevIndex != null)
             require('./tab-hover-card').captureOnBackground(tabs.getWindowData(), prevIndex);
     }, { level: 'debug', scope: 'tabs', message: 'hover-card capture' }],
+    // A private tab darkens the window's frame, and the caption buttons' ink with it.
+    ['tab-shown', ({ tabs }) => require('./theme-runtime').paintCaption(tabs.getWindowData()),
+        { level: 'debug', scope: 'tabs', message: 'caption ink' }],
     ['tab-closed', ({ tabs, index }) => miniPlayer.onTabClosed(tabs.getWindowData(), index),
         { level: 'debug', scope: 'tabs', message: 'removeTab' }],
     // A closed tab's periodic reload stops with it (its index may be reused).
     ['tab-closed', ({ tabs, index }) => tabs.autoReload?.clear(index),
         { level: 'debug', scope: 'tabs', message: 'auto-reload clear' }],
+    // Focus mode belongs to a window; the page may have come out of it, or into it.
+    ['tab-adopted', ({ tabs, webContents }) => {
+        const wd = tabs.getWindowData();
+        if (focusMode.isActive(wd))
+            focusMode.applyToTab(wd, webContents, webContents.getURL());
+        else
+            focusMode.removeGrayscale(webContents);
+    }, { scope: 'tabs', message: 'focus mode on a moved tab' }],
+    // A permission it is still waiting for is asked in its new window.
+    ['tab-adopted', ({ tabs, index, webContents }) => require('./permission-ui').follow(tabs.getWindowData(), index, webContents),
+        { scope: 'tabs', message: 'permission requests of a moved tab' }],
     // Media playing in a background tab shows the mini player.
     ['media-state', ({ tabs, index, playing }) => miniPlayer.onMediaState(tabs.getWindowData(), index, playing),
         { level: 'debug', scope: 'tabs', message: 'mini player media state' }],

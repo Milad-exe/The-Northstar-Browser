@@ -2,13 +2,14 @@
  * IPC handlers — tab drag and drop across windows.
  *
  * Covers: tracking a dragged tab over other windows, resolving the drop (move
- * into another window's strip or page card, split this window, or detach into
- * a new window), the window under a point, and moving a tab between windows.
+ * into another window's strip or page card, split this window, or tear off into
+ * a new window) and the window under a point. The moving itself, and its rules,
+ * is features/tab-move.js.
  *
  * Split out of the former ipc/tabs.js; channel names are unchanged.
  */
 const log = require('../features/log');
-const { sanitizeUrl } = require('../features/url-security');
+const { canMove, moveTab, tearOff } = require('../features/tab-move');
 const { senderLookup } = require('./sender');
 function register(ipcMain, { wm, BrowserWindow, screen }) {
     const { windowOf } = senderLookup(wm);
@@ -27,12 +28,8 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
     /* Tear a tab off into its own window at screen point `p`, the way Chrome
        does: the new window is the size of the one it left, its title bar sits
        under the cursor, and it is kept wholly on the display it was dropped
-       on. The tab keeps its address, history, container and private-ness.
-       A fresh tab is made once the new window's chrome has loaded and its
-       starting new-tab page is dropped: loading the address into that page
-       raced its own load, and the row and address bar kept reading "New tab"
-       over the page until a reload. */
-    const detachTab = (src, tabIndex, p, safeUrl) => {
+       on. */
+    const tearOffAt = (src, tabIndex, p) => {
         const nb = (() => {
             try { return src.window.isMaximized() || src.window.isFullScreen() ? src.window.getNormalBounds() : src.window.getBounds(); }
             catch { return { width: 1200, height: 800 }; }
@@ -44,38 +41,7 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
         const width = Math.min(nb.width, wa.width), height = Math.min(nb.height, wa.height);
         const x = Math.max(wa.x, Math.min(Math.round(p.x - 140), wa.x + wa.width - width));
         const y = Math.max(wa.y, Math.min(Math.round(p.y - 20), wa.y + wa.height - height));
-        const containerId = src.tabs.tabContainers.get(tabIndex) || null;
-        const isPrivate = src.tabs.privateTabs.has(tabIndex);
-        let history = null;
-        try {
-            const h = src.tabs.navigationHistory.getHistory(tabIndex);
-            if (h?.entries?.length)
-                history = { entries: h.entries.map(e => ({ url: e.data, title: e.title || null })), at: Math.max(0, h.entries.findIndex(e => e.index === h.currentIndex)) };
-        }
-        catch (e) { log.debug('tabs', 'detach history', e); }
-        const newWin = wm.createWindow(width, height);
-        newWin.window.setBounds({ x, y, width, height });
-        newWin.window.webContents.once('did-finish-load', () => {
-            try {
-                if (newWin.window.isDestroyed())
-                    return;
-                const starters = Array.from(newWin.tabs.tabMap.keys());
-                const idx = newWin.tabs.createTab(null, true, isPrivate, containerId);
-                if (history)
-                    newWin.tabs.navigationHistory.restoreTab(idx, history.entries, history.at);
-                if (safeUrl)
-                    newWin.tabs.loadUrl(idx, safeUrl);
-                for (const s0 of starters)
-                    if (s0 !== idx && newWin.tabs.tabMap.has(s0))
-                        newWin.tabs.removeTab(s0);
-                newWin.tabs.sendNavigationUpdate?.(idx);
-            }
-            catch (e) { log.debug('tabs', 'detach load', e); }
-        });
-        src.tabs.removeTab(tabIndex);
-        try { newWin.window.focus(); }
-        catch (e) { log.debug('tabs', 'detach focus', e); }
-        return newWin;
+        return tearOff(wm, src, tabIndex, { x, y, width, height });
     };
     // ── Tab drag / drop across windows ───────────────────────────────────────
     ipcMain.handle('get-this-window-id', (_e) => {
@@ -128,25 +94,6 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
                 best = k;
         return d[best] <= DROP_EDGE ? best : null;
     };
-    /**
-     * Move a dragged tab into `target` (another window) and, if it was dropped on
-     * an edge, split it against the page that window was showing.
-     */
-    const moveIntoWindow = (src, tabIndex, target, url, zone) => {
-        const prevActive = target.tabs.activeTabIndex;
-        const idx = target.tabs.createTab(null, true);
-        if (url)
-            target.tabs.loadUrl(idx, url);
-        src.tabs.removeTab(tabIndex); // closes the source window if it was its last tab
-        if (zone && target.tabs.tabMap.has(prevActive))
-            target.tabs.splitWithActive(prevActive, zone);
-        try {
-            target.window.focus();
-            target.window.moveTop();
-        }
-        catch (e) { log.debug('tabs', 'moveIntoWindow', e); }
-        return 'moved';
-    };
     const setMergeHover = (wd, on) => {
         try {
             if (wd && !wd.window.isDestroyed())
@@ -194,8 +141,10 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
                         }
                         catch (e) { log.debug('tabs', 'tab-drag-track', e); }
                     }
-                    // Highlight the strip we'd drop into (other windows only).
-                    const overStrip = over && over !== srcWd && p.y <= over.window.getBounds().y + MERGE_STRIP_H;
+                    // Highlight the strip we'd drop into (other windows only,
+                    // and only one that would take the tab).
+                    const takes = canMove(srcWd, over);
+                    const overStrip = takes && p.y <= over.window.getBounds().y + MERGE_STRIP_H;
                     const hoverTarget = overStrip ? over : null;
                     if (hoverTarget !== dragTrack.hoverTarget) {
                         if (dragTrack.hoverTarget)
@@ -207,7 +156,7 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
                     // Over ANOTHER window's page card: that window's sheet can't
                     // see the pointer (the drag belongs to the source window), so
                     // drive its highlight from this poll instead.
-                    const f = (over && over !== srcWd && !overStrip) ? cardPointIn(over, p) : null;
+                    const f = (takes && !overStrip) ? cardPointIn(over, p) : null;
                     const cardTarget = f ? over : null;
                     if (dragTrack.cardTarget && dragTrack.cardTarget !== cardTarget)
                         try { dragTrack.cardTarget.tabs.hideSplitDrop(); } catch (e) { log.debug('tabs', 'f', e); }
@@ -219,7 +168,7 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
             }, 60) };
     });
     // Resolve a drop that ended OUTSIDE the source strip. Returns what happened.
-    ipcMain.handle('tab-drag-drop', async (_e, tabIndex, url) => {
+    ipcMain.handle('tab-drag-drop', async (_e, tabIndex) => {
         // The strip highlighted during the drag is the drop target the user
         // saw — prefer it over recomputing from scratch (which can pick a
         // different window when several overlap).
@@ -233,7 +182,9 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
         try {
             const p = screen.getCursorScreenPoint();
             const target = hovered || windowAtCursor(p);
-            const safeUrl = url && url !== 'newtab' ? sanitizeUrl(url) : null;
+            // Private onto normal, or normal onto private: the tab stays put.
+            if (target && target.id !== src.id && !canMove(src, target))
+                return 'none';
             // ── Drop on ANOTHER window's tab strip → move the tab there ──────
             const onStrip = hovered ? true
                 : (target && p.y <= target.window.getBounds().y + MERGE_STRIP_H);
@@ -246,17 +197,8 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
                     insertAfter = await target.window.webContents.executeJavaScript(`window.__tabDropIndex ? window.__tabDropIndex(${Math.round(p.x - tb.x)}) : null`, true);
                 }
                 catch (e) { log.debug('tabs', 'hovered', e); }
-                const idx = target.tabs.createTab(Number.isInteger(insertAfter) ? insertAfter : null, true);
-                if (safeUrl)
-                    target.tabs.loadUrl(idx, safeUrl);
-                src.tabs.removeTab(tabIndex); // closes the source window if it was the last tab
                 setMergeHover(target, false);
-                try {
-                    target.window.focus();
-                    target.window.moveTop();
-                }
-                catch (e) { log.debug('tabs', 'hovered', e); }
-                return 'moved';
+                return moveTab(wm, src, tabIndex, target, { after: Number.isInteger(insertAfter) ? insertAfter : null }) ? 'moved' : 'none';
             }
             // ── Drop on THIS window's own page card → split ──────────────────
             // Normally the drop sheet over the card reports that release itself;
@@ -281,11 +223,11 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
                 if (f) {
                     target.tabs.hideSplitDrop();
                     setMergeHover(target, false);
-                    return moveIntoWindow(src, tabIndex, target, safeUrl, edgeZone(f));
+                    return moveTab(wm, src, tabIndex, target, { zone: edgeZone(f) }) ? 'moved' : 'none';
                 }
             }
             // ── Drop anywhere else → detach into its own window ──────────────
-            if (src.tabs.tabMap.size <= 1) {
+            if (src.tabs.records.size <= 1) {
                 // Only tab: the "detached window" is just the source window moved.
                 const b = src.window.getBounds();
                 src.window.setBounds({ x: Math.round(p.x - 140), y: Math.round(p.y - 20), width: b.width, height: b.height });
@@ -295,8 +237,7 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
                 catch (e) { log.debug('tabs', 'hovered', e); }
                 return 'window-moved';
             }
-            detachTab(src, tabIndex, p, safeUrl);
-            return 'detached';
+            return tearOffAt(src, tabIndex, p) ? 'detached' : 'none';
         }
         catch (err) {
             console.error('tab-drag-drop:', err);
@@ -334,43 +275,12 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
         }
         return { id: matches[0].id };
     });
-    ipcMain.handle('move-tab-to-window', async (_e, fromId, tabIndex, targetId, url) => {
-        const src = wm.getWindowById(fromId);
-        const dst = wm.getWindowById(targetId);
-        if (!src || !dst)
-            return false;
-        try {
-            // Carry the tab's identity across: container (shared session, so the
-            // jar is preserved) and private flag stay with the tab.
-            const containerId = src.tabs.tabContainers.get(tabIndex) || null;
-            const isPrivate = src.tabs.privateTabs.has(tabIndex);
-            const idx = dst.tabs.createTab(null, true, isPrivate, containerId);
-            if (url && url !== 'newtab')
-                dst.tabs.loadUrl(idx, sanitizeUrl(url));
-            src.tabs.removeTab(tabIndex);
-            // The tab now lives in the destination window — focus follows it
-            // (most browsers do the same), otherwise the move looks like nothing
-            // happened when the destination sits behind the source.
-            try {
-                dst.window.focus();
-                dst.window.moveTop();
-            }
-            catch (e) { log.debug('tabs', 'move-tab-to-window', e); }
-            return true;
-        }
-        catch (err) {
-            console.error('move-tab-to-window:', err);
-            return false;
-        }
-    });
-    ipcMain.handle('detach-to-new-window', async (_e, tabIndex, screenX, screenY, url) => {
+    ipcMain.handle('detach-to-new-window', async (_e, tabIndex, screenX, screenY) => {
         const src = windowOf(_e);
         if (!src)
             return false;
         try {
-            const safeUrl = (url && url !== 'newtab') ? sanitizeUrl(url) : null;
-            detachTab(src, tabIndex, dropPoint(screenX, screenY), safeUrl);
-            return true;
+            return !!tearOffAt(src, tabIndex, dropPoint(screenX, screenY));
         }
         catch (err) {
             console.error('detach-to-new-window:', err);

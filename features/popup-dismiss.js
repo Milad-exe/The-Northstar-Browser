@@ -2,29 +2,23 @@
 /**
  * Click-outside dismissal for every UI popup, in ONE place.
  *
- * Each popup (app menu, downloads, extensions, theme panel, page actions, site
- * info, bookmark prompt, bookmark-folder dropdown, context menu, permission
- * prompt, save-password prompt) is its own WebContentsView, and an extension's
- * action popup is its own child window, so no single DOM sees every click.
- * The popups used to each guess at dismissal from their own corner — a chrome
- * `click` listener here, a view `blur` there — and every guess had holes: a
- * press on another overlay, the side panel, a drag region or a second app left
- * the popup standing.
- *
- * This watches from main instead, where every surface reports:
+ * Each popup (the panels of features/panel.js, the context menu) is its own
+ * WebContentsView, and an extension's action popup is its own child window, so
+ * no single DOM sees every click. This watches from main, where every surface
+ * reports:
  *   - a mouse/touch press in ANY webContents of the window (page, overlay, side
  *     panel, find bar, …) closes every open popup except the one pressed in;
- *   - a press in the chrome itself closes the anchored popups unless it lands
- *     on their own toolbar button (that button toggles; the chrome renderer
- *     handles it). The other popups hold focus, so a chrome press blurs them
- *     and their own blur path closes them;
+ *   - a press in the chrome closes a panel unless it lands on the panel's own
+ *     button: that click is the button's to handle, and it closes the panel;
  *   - the window losing focus (another app, a second window) closes them all -
  *     extension action popups included, which their library deliberately keeps
  *     open when focus leaves the app (unless the popup itself took focus);
  *   - presses the OS keeps for itself (caption, drag regions, resize borders)
  *     arrive through dismissAll() from the window hooks in ipc/menu.js and
- *     features/window-manager.js.
- * The popups' own paths stay as they were; closing twice is a no-op.
+ *     features/window-manager.js;
+ *   - a press the page itself reports (preload.js content-view-click), through
+ *     pressed().
+ * Closing twice is a no-op.
  */
 const log = require('./log');
 const { inShadow } = require('./overlay-bounds');
@@ -32,92 +26,17 @@ const { app, webContents } = require('electron');
 
 const inRect = (r, x, y) => !!r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
 
-// The closers live in the overlays' own modules (ipc/), required lazily:
-// they require this module back.
+/*
+ * Every popup there is; each adds itself (add):
+ *   name, isOpen(wd), close(wd), view(wd)
+ *   also(wd)         other views that count as inside it
+ *   anchor(wd)       its button's rect, or null; without the function, a press
+ *                    in the chrome is not judged here
+ *   onOwnPress(wd)   that button was pressed
+ *   tooSoon(wd)      it came up this moment, so a press isn't about it
+ *   keepOnBlur       going to another app and back must not lose it
+ */
 const POPUPS = [
-    {
-        name: 'menu',
-        isOpen: wd => !!wd.menu,
-        view: wd => wd.menu,
-        anchor: wd => wd.menuAnchor,
-        close: wd => require('../ipc/utils').closeWindowMenu(wd),
-    },
-    {
-        name: 'folder-dropdown',
-        isOpen: wd => !!wd.folderDropdown,
-        view: wd => wd.folderDropdown,
-        // A row's right-click menu works on the list under it (New Folder Here,
-        // Rename): choosing from it is not a press outside the list.
-        also: wd => wd.ctxMenuOpen ? [wd.ctxMenu, ...(wd.ctxSubs || [])] : [],
-        close: wd => require('../ipc/utils').closeFolderDropdown(wd),
-    },
-    {
-        name: 'bookmark-prompt',
-        isOpen: wd => !!wd.bookmarkPrompt,
-        view: wd => wd.bookmarkPrompt,
-        close: wd => {
-            require('../ipc/utils').closeBookmarkPrompt(wd);
-            try { wd.window.webContents.send('bookmark-prompt-closed'); }
-            catch (e) { log.debug('popup-dismiss', 'bookmark-prompt-closed', e); }
-        },
-    },
-    {
-        name: 'downloads',
-        isOpen: wd => !!wd.downloadsPanelOpen,
-        view: wd => wd.downloadsPanel,
-        anchor: wd => wd.downloadsPanelAnchor,
-        close: wd => require('../ipc/downloads').hidePanel(wd),
-    },
-    {
-        name: 'extensions',
-        isOpen: wd => !!wd.extensionsPanelOpen,
-        view: wd => wd.extensionsPanel,
-        anchor: wd => wd.extensionsPanelAnchor,
-        close: wd => require('../ipc/extensions').hidePanel(wd),
-    },
-    {
-        name: 'theme-panel',
-        isOpen: wd => !!wd.themePanelOpen,
-        view: wd => wd.themePanel,
-        close: wd => require('../ipc/theme-panel').hidePanel(wd),
-    },
-    {
-        name: 'page-actions',
-        isOpen: wd => !!wd.pageActionsOpen,
-        view: wd => wd.pageActions,
-        close: wd => require('../ipc/page-actions').hidePanel(wd),
-    },
-    {
-        name: 'site-info',
-        isOpen: wd => !!wd.siteInfoView,
-        view: wd => wd.siteInfoView,
-        close: wd => require('../ipc/site-info').closePanel(wd),
-    },
-    {
-        name: 'ctxmenu',
-        isOpen: wd => !!wd.ctxMenuOpen,
-        view: wd => wd.ctxMenu,
-        // Its submenu levels are the same menu: a press in one is inside it.
-        also: wd => wd.ctxSubs || [],
-        close: wd => require('../ipc/ctxmenu').hideMenu(wd),
-    },
-    {
-        // Click-away parks the request behind its chip (Chrome's quiet path);
-        // the site's request is not answered.
-        name: 'permission-prompt',
-        isOpen: wd => !!wd.permShowing && Date.now() - (wd.permShownAt || 0) > 250,
-        view: wd => wd.permView,
-        close: wd => require('./permission-ui').dismiss(wd),
-    },
-    {
-        name: 'password-prompt',
-        // Switching to another app and back must not lose the offer (the
-        // password you just typed): it stays until you answer or click away.
-        keepOnBlur: true,
-        isOpen: wd => { try { return !!wd.passwordPrompt?.getVisible?.(); } catch { return false; } },
-        view: wd => wd.passwordPrompt,
-        close: wd => wd.passwordPrompt?.setVisible(false),
-    },
     {
         // Extension action popups: child windows, so a press can never land
         // "inside" one from here. No anchor: a chrome press may be the action
@@ -137,17 +56,12 @@ const POPUPS = [
     },
 ];
 
+const add = (popup) => { POPUPS.push(popup); };
+
 /** Live extension action popups whose parent is `wd`'s window. */
 function actionPopupsOf(wd) {
-    let popups;
-    try { popups = require('./extensions').popups; }
+    try { return require('./extensions').popupsOf(wd.window); }
     catch { return []; }
-    if (!popups || !popups.size)
-        return [];
-    return [...popups].filter(p => {
-        try { return !p.isDestroyed?.() && p.parent === wd.window; }
-        catch { return false; }
-    });
 }
 
 function viewWc(view) {
@@ -167,12 +81,13 @@ function closeOne(wd, p) {
     catch (e) { log.warn('popup-dismiss', `close ${p.name}`, e); }
 }
 
-/** Close every popup in `wd` (the OS-owned presses and window changes). */
-function dismissAll(wd, { blur = false } = {}) {
+/** Close every popup in `wd` (the OS-owned presses and window changes), but
+ *  the one named `except`: it is opening. */
+function dismissAll(wd, { blur = false, except = '' } = {}) {
     if (!wd)
         return;
     for (const p of POPUPS)
-        if (p.isOpen(wd) && !(blur && p.keepOnBlur))
+        if (p.name !== except && p.isOpen(wd) && !((blur || except) && p.keepOnBlur))
             closeOne(wd, p);
 }
 
@@ -180,20 +95,22 @@ const PRESS = new Set(['mouseDown', 'touchStart', 'gestureTapDown']);
 
 const anyOpen = wd => POPUPS.some(p => { try { return p.isOpen(wd); } catch { return false; } });
 
+/** `wc` was pressed at input.x, input.y (its own coordinates). */
 function onPress(wd, wc, input) {
     if (!wd.window || wd.window.isDestroyed())
         return;
     const fromChrome = wc === wd.window.webContents;
     for (const p of POPUPS) {
-        if (!p.isOpen(wd) || (viewWc(p.view(wd)) === wc && !onShadow(p.view(wd), input))
+        if (!p.isOpen(wd) || p.tooSoon?.(wd) || (viewWc(p.view(wd)) === wc && !onShadow(p.view(wd), input))
             || (p.also && p.also(wd).some(v => viewWc(v) === wc)))
-            continue; // closed, or the press is inside it
+            continue; // closed, only just up, or the press is inside it
         if (fromChrome) {
-            // Only popups with a known toolbar button are judged here: a press
-            // on that button is its toggle, and the renderer owns it.
-            const anchor = p.anchor?.(wd);
-            if (!anchor || inRect(anchor, input.x, input.y))
+            if (!p.anchor)
                 continue;
+            if (inRect(p.anchor(wd), input.x, input.y)) {
+                p.onOwnPress?.(wd);
+                continue;
+            }
         }
         closeOne(wd, p);
     }
@@ -303,4 +220,4 @@ function start(wm) {
     catch (e) { log.warn('popup-dismiss', 'could not watch extension popups', e); }
 }
 
-module.exports = { start, dismissAll, arm, anyOpen };
+module.exports = { add, start, dismissAll, arm, anyOpen, pressed: onPress };

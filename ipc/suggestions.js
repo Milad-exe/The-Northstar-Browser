@@ -26,11 +26,11 @@ const PAD_X = 20;
 const PAD_BOTTOM = 26;
 const LIST_CHROME = PAD_BOTTOM + 8; // body padding bottom + the card's own
 // Fits the full capped list (≤8 rows: base + ≤4 links + ≤3 search) without
-// scrolling: 8 * ITEM_HEIGHT + LIST_CHROME. The caps live in renderer.js
-// updateSuggestions.
+// scrolling: 8 * ITEM_HEIGHT + LIST_CHROME. The caps live in
+// renderer/lib/address-suggestions.js.
 const MAX_HEIGHT = 8 * ITEM_HEIGHT + LIST_CHROME;
 /* The constant the panel is always drawn at. It is MAX_HEIGHT — the full eight
-   rows renderer.js caps the list at — because a shorter preset would hide the
+   rows the address bar caps the list at — because a shorter preset would hide the
    last results behind a scroll on every full dropdown, and these are ranked:
    the ones you cannot see are the ones you asked for. One height that fits
    everything beats a shorter one that fits most things. */
@@ -99,8 +99,13 @@ function register(ipcMain, { wm }) {
         if (!wd)
             return false;
         const { bounds, items = [], activeIndex = -1, query = '', engine = '' } = payload || {};
+        const turn = wd.suggestionsTurn = (wd.suggestionsTurn || 0) + 1;
         try {
             const view = await ensureView(wd);
+            // The first time, making the view takes a moment: you may have gone
+            // somewhere (closed) or typed on (a newer open) meanwhile.
+            if (wd.suggestionsTurn !== turn)
+                return false;
             view.setBounds(itemBounds(bounds, items.length));
             // Raise above the active tab's WebContentsView — the overlay is
             // created once and can otherwise sit behind a tab that was added
@@ -145,23 +150,8 @@ function register(ipcMain, { wm }) {
         const wd = wm.getWindowByWebContents(_e.sender);
         if (!wd)
             return false;
+        wd.suggestionsTurn = (wd.suggestionsTurn || 0) + 1;
         return hideView(wd);
-    });
-    // Domain favicon for an omnibox suggestion whose site we haven't visited —
-    // fetched from the search engine's favicon service (Chrome/Firefox do this),
-    // cached like the rest. NEVER for a private window/tab: it would leak the
-    // typed domain, same rule as network search suggestions.
-    ipcMain.handle('favicon-remote', (_e, host) => {
-        const faviconStore = require('../features/favicon-store');
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
-            return '';
-        const t = wd.tabs;
-        const active = t && t.tabMap.get(t.activeTabIndex);
-        if (t?.isPrivateWindow || (active && active.isPrivate))
-            return '';
-        const engine = wm.persistence.get('searchEngine') || 'duckduckgo';
-        return faviconStore.getForHostRemote(host, engine);
     });
     ipcMain.handle('suggestions-select', (_e, item) => {
         const wd = wm.getWindowByWebContents(_e.sender);
@@ -205,7 +195,7 @@ function register(ipcMain, { wm }) {
     });
 }
 // ── Helpers ──────────────────────────────────────────────────────────────────
-/* `bounds` is where the CARD goes (renderer.js getSuggestionsBounds: the
+/* `bounds` is where the CARD goes (renderer/lib/address-bar.js bounds: the
    address field's rect, 4px below it). The view is grown around it — never
    moved — so the card lands on `bounds` whatever the pad is. x is allowed to go
    negative for a field close to the window's left edge: the part that hangs off

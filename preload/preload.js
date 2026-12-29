@@ -288,6 +288,11 @@ document.addEventListener('click', (event) => {
     try { ipcRenderer.send('glance:from-page', a.href); }
     catch { }
 }, true);
+// Browser commands by name, for the chrome's menus (ipc/commands.js, chrome only).
+exposeInternal('commands', {
+    describe: (ids, tab, surface) => ipcRenderer.invoke('commands:describe', ids, tab, surface),
+    run: (id, tab) => ipcRenderer.invoke('commands:run', id, tab),
+});
 exposeInternal("tab", {
     add: () => ipcRenderer.invoke("addTab"),
     newPage: () => ipcRenderer.invoke("tabs:new-page"), // open the new-tab page (P2)
@@ -498,6 +503,7 @@ exposeInternal('tabsUI', {
     onSidebarWidth: (handler) => ipcRenderer.on('sidebar-width-changed', (_e, w) => handler(w)),
     // Search engines were edited in Settings — the omnibox resolves typed text
     // synchronously, so it keeps its own copy of the list.
+    onSearchEngineChanged: (handler) => ipcRenderer.on('search-engine-changed', (_e, id) => handler(id)),
     onEnginesChanged: (handler) => ipcRenderer.on('engines-changed', (_e, list) => handler(list)),
     onSearchSuggestionsChanged: (handler) => ipcRenderer.on('search-suggestions-changed', (_e, on) => handler(on)),
     // Interface language changed in Settings — the chrome re-labels itself.
@@ -560,10 +566,9 @@ exposeInternal('persist', {
 exposeInternal("dragdrop", {
     getWindowAtPoint: (screenX, screenY) => ipcRenderer.invoke('get-window-at-point', screenX, screenY),
     getThisWindowId: () => ipcRenderer.invoke('get-this-window-id'),
-    moveTabToWindow: (fromWindowId, tabIndex, targetWindowId, url) => ipcRenderer.invoke('move-tab-to-window', fromWindowId, tabIndex, targetWindowId, url),
-    detachToNewWindow: (tabIndex, screenX, screenY, url) => ipcRenderer.invoke('detach-to-new-window', tabIndex, screenX, screenY, url),
+    detachToNewWindow: (tabIndex, screenX, screenY) => ipcRenderer.invoke('detach-to-new-window', tabIndex, screenX, screenY),
     dragTrack: (on, tabIndex) => ipcRenderer.send('tab-drag-track', !!on, tabIndex),
-    drop: (tabIndex, url) => ipcRenderer.invoke('tab-drag-drop', tabIndex, url),
+    drop: (tabIndex) => ipcRenderer.invoke('tab-drag-drop', tabIndex),
     onMergeHover: (fn) => ipcRenderer.on('tab-merge-hover', (_e, v) => fn(v)),
     // The drag was released over the page card, so the chrome never saw the
     // pointerup — main tells it to stand down.
@@ -571,8 +576,7 @@ exposeInternal("dragdrop", {
 });
 exposeInternal("menu", {
     open: (anchor) => ipcRenderer.invoke('open', anchor),
-    close: () => ipcRenderer.invoke('close-menu'),
-    onClosed: (callback) => ipcRenderer.on('menu-closed', callback)
+    close: () => ipcRenderer.invoke('close-menu')
 });
 // The Firefox-style Alt menu bar (frameless Windows — see features/menu-bar.js).
 // NB: the key is `appMenuBar`, NOT `menubar` — `window.menubar` is a standard
@@ -595,6 +599,9 @@ exposeInternal("browserHistory", {
     search: (query, limit) => ipcRenderer.invoke('history-search', query, limit),
     // The address bar's ranked local rows (open tabs, bookmarks, history).
     rank: (query, tabs, limit) => ipcRenderer.invoke('omnibox-rank', query, tabs, limit),
+    // Your own past searches, and forgetting one.
+    searches: (query, limit) => ipcRenderer.invoke('omnibox-searches', query, limit),
+    forgetSearch: (text) => ipcRenderer.invoke('omnibox-forget-search', text),
     remove: (url, timestamp) => ipcRenderer.invoke('remove-history-entry', url, timestamp),
     // The history page's "Clear history" — same handler Settings uses.
     clear: () => ipcRenderer.invoke('settings-clear-history'),
@@ -628,7 +635,6 @@ exposeInternal('suggestions', {
     onHover: (handler) => ipcRenderer.on('suggestion-hover', (_e, index) => handler(index))
 });
 exposeInternal("electronAPI", {
-    windowClick: (pos) => ipcRenderer.send("window-click", pos),
     // A right-click the OS took (a window-drag region): where, so the chrome
     // can show its own menu there.
     onChromeContextMenu: (cb) => ipcRenderer.on('chrome-context-menu', (_e, p) => cb(p)),
@@ -653,13 +659,15 @@ exposeInternal("electronAPI", {
     reportChromeHeight: (height) => ipcRenderer.send('chrome-height-changed', height),
     dismissNotice: (id) => ipcRenderer.send('notice-dismissed', id),
     pendingNotices: () => ipcRenderer.invoke('notices:pending'),
+    answerLostTabs: (reopen) => ipcRenderer.send('session:lost-tabs', !!reopen),
     onNotice: (cb) => ipcRenderer.on('notice', (_e, n) => cb(n)),
     updateState: () => ipcRenderer.invoke('app:update-state'),
     installUpdate: () => ipcRenderer.invoke('app:install-update'),
     onUpdateState: (cb) => ipcRenderer.on('update-state', (_e, s) => cb(s)),
     makeDefaultBrowser: () => ipcRenderer.invoke('app:make-default-browser'),
     openBookmarkPrompt: (bounds, url, title, hasObj, id, mode) => ipcRenderer.invoke('bookmark-prompt-open', bounds, url, title, hasObj, id, mode),
-    openFolderDropdown: (anchorRect, folderData) => ipcRenderer.invoke('folder-dropdown-open', anchorRect, folderData),
+    toggleBookmarkPrompt: (bounds, url, title, hasObj, id) => ipcRenderer.invoke('bookmark-prompt-toggle', bounds, url, title, hasObj, id),
+    openFolderDropdown: (anchorRect, folderData, how) => ipcRenderer.invoke('folder-dropdown-open', anchorRect, folderData, how),
     closeFolderDropdown: () => ipcRenderer.send('folder-dropdown-close'),
     onExternBookmarkDragStart: (cb) => ipcRenderer.on('extern-bookmark-drag-start', (_e, id, folderId) => cb(id, folderId)),
     onExternBookmarkDragEnd: (cb) => ipcRenderer.on('extern-bookmark-drag-end', () => cb()),
@@ -690,7 +698,8 @@ exposeInternal('browserBookmarks', {
     onChanged: (handler) => ipcRenderer.on('bookmarks-changed', () => handler()),
     showContextMenu: (url) => ipcRenderer.send('show-bookmark-context-menu', url),
     showBarContextMenu: (item) => ipcRenderer.send('show-bookmark-bar-context-menu', item),
-    openInNewTab: (url, switchToTab) => ipcRenderer.invoke('open-url-in-new-tab', url, switchToTab),
+    // `asHere`: privately when the tab it is opened from is private.
+    openInNewTab: (url, switchToTab, asHere) => ipcRenderer.invoke('open-url-in-new-tab', url, switchToTab, asHere),
     openInNewWindow: (url) => ipcRenderer.invoke('open-url-in-new-window', url),
 });
 // Tab hover card (features/tab-hover-card.js): the chrome says which tab is
@@ -761,7 +770,6 @@ exposeInternal('northstarSettings', {
 });
 exposeInternal('extensionsUI', {
     togglePanel: (anchor) => ipcRenderer.invoke('extensions-panel-toggle', anchor),
-    closePanel: () => ipcRenderer.invoke('extensions-panel-close'),
     onChanged: (fn) => ipcRenderer.on('extensions-changed', () => fn()),
     onPanelClosed: (fn) => ipcRenderer.on('extensions-panel-closed', () => fn()),
     // standard pinning: unpinned actions collapse out of the toolbar strip.
@@ -778,7 +786,7 @@ exposeInternal('extensionsUI', {
 });
 exposeInternal('downloads', {
     getAll: () => ipcRenderer.invoke('downloads-get'),
-    togglePanel: (anchor) => ipcRenderer.invoke('downloads-panel-toggle', anchor),
+    togglePanel: (anchor, how) => ipcRenderer.invoke('downloads-panel-toggle', anchor, how),
     closePanel: () => ipcRenderer.invoke('downloads-panel-close'),
     onChanged: (fn) => ipcRenderer.on('downloads-changed', (_e, item) => fn(item)),
     onPanelClosed: (fn) => ipcRenderer.on('downloads-panel-closed', () => fn()),

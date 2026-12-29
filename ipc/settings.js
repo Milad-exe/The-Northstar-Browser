@@ -18,6 +18,7 @@ const appIcon = require('../features/app-icon');
 const themeRuntime = require('../features/theme-runtime');
 const { isTrustedInternalSender } = require('../features/ipc-guard');
 const gpuPref = require('../features/gpu-pref');
+const profiles = require('../features/profiles');
 const commands = require('../features/commands');
 const settingsBus = require('../features/settings-bus');
 const { onSetting } = settingsBus;
@@ -26,6 +27,14 @@ const PRIVACY_KEYS = [
     'adBlockEnabled', 'blockThirdPartyCookies', 'httpsUpgrade',
     'stripTrackingParams', 'privacySignals', 'trimReferrer',
 ];
+/** Sign one cookie jar out of everything and drop what sites stored in it. */
+async function clearSiteData(jar) {
+    await jar.clearStorageData({
+        storages: ['cookies', 'localstorage', 'indexdb', 'websql',
+            'serviceworkers', 'cachestorage', 'filesystem', 'shadercache'],
+    });
+    await jar.clearAuthCache();
+}
 function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
     focusMode.setShortformEnabled(wm, !!wm.persistence.get('blockShortform'));
     // Seed every privacy layer from persisted settings (defaults are maximal).
@@ -123,8 +132,8 @@ function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
         zoom.clear(origin || null);
         // Apply immediately to anything currently showing that origin.
         wm.getAllWindows().forEach(w => {
-            w.tabs?.tabMap?.forEach((tab, idx) => {
-                const url = w.tabs.tabUrls.get(idx) || '';
+            w.tabs?.records?.forEach(({ view: tab }, idx) => {
+                const url = w.tabs.tab(idx)?.url || '';
                 if (!origin || zoom.originOf(url) === origin)
                     zoom.apply(tab.webContents, url);
             });
@@ -194,65 +203,51 @@ function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
     });
     // Live tracking-protection stats for the Privacy settings panel.
     ipcMain.handle('privacy-get-stats', () => privacy.getStats());
-    ipcMain.handle('settings-clear-history', async () => {
-        try {
-            return await wm.history.clearHistory();
-        }
-        catch {
+    // The History page's "Clear history": the Space it is showing.
+    ipcMain.handle('settings-clear-history', async (_e) => {
+        if (!trusted(_e, 'settings-clear-history'))
             return false;
-        }
+        return wm.historyFor(wm.profileOf(_e.sender)).clearHistory();
     });
-    // Clear browsing data across a time range. Note: Electron can't scope
-    // cookies/cache/site-data to a time range, so those clear entirely when
-    // selected; the range applies to history and download list.
+    // Clear browsing data in every Space and Profile, across a time range.
+    // Note: Electron can't scope cookies/cache/site-data to a time range, so
+    // those clear entirely when selected; the range applies to history (pages
+    // and searches) and the download list.
     ipcMain.handle('clear-browsing-data', async (_e, payload) => {
         if (!isTrustedInternalSender(_e.sender)) {
             log.warn('settings', 'blocked clear-browsing-data from untrusted sender');
             return { ok: false };
         }
-        const { session } = require('electron');
         const downloadManager = require('../features/download-manager');
         const { range = 'all', types = {} } = payload || {};
         const SPANS = { hour: 3600e3, day: 864e5, week: 6048e5, month: 24192e5, all: Infinity };
         const span = SPANS[range] ?? Infinity;
         const since = span === Infinity ? 0 : Date.now() - span;
-        const sess = session.defaultSession;
+        const jars = profiles.allSessions();
         try {
+            let ok = true;
             if (types.history) {
-                await wm.history.clearSince(since);
+                ok = await wm.clearHistoryEverywhere(since);
+                require('../features/session-recovery').forget();
             }
             if (types.downloads) {
                 downloadManager.clearFinished();
             }
-            if (types.cache) {
-                await sess.clearCache();
-            }
-            if (types.cookies) {
-                await sess.clearStorageData({
-                    storages: ['cookies', 'localstorage', 'indexdb', 'websql',
-                        'serviceworkers', 'cachestorage', 'filesystem', 'shadercache'],
-                });
-                try {
-                    await sess.clearAuthCache();
-                }
-                catch (e) { log.debug('settings', 'clear-browsing-data', e); }
-            }
-            // Notify chrome so the history/bookmark UIs can refresh.
-            try {
-                wm.getAllWindows().forEach(w => w.window.webContents.send('browsing-data-cleared'));
-            }
-            catch (e) { log.debug('settings', 'clear-browsing-data', e); }
-            return { ok: true };
+            if (types.cache)
+                await Promise.all(jars.map(jar => jar.clearCache()));
+            if (types.cookies)
+                await Promise.all(jars.map(clearSiteData));
+            return { ok };
         }
         catch (err) {
+            log.error('settings', 'browsing data could not be cleared', err);
             return { ok: false, error: err.message };
         }
     });
     // section is optional ('passwords', 'extensions', …) — omitted opens the root.
     ipcMain.handle('open-settings-tab', (_e, section) => {
         const wd = wm.getWindowByWebContents(_e.sender);
-        if (wd?.tabs)
-            wd.tabs.openInternalPage('settings', section || null);
+        wd?.shortcuts?.openPage('settings', typeof section === 'string' && section ? section : null);
     });
     // The look's own channels (appearance-get / appearance-accent) are in
     // ipc/appearance.js.
@@ -361,7 +356,8 @@ function registerLiveSettings({ wm, webContents, focusMode }) {
     onSetting('tabBarSide', (value) => wm.setTabBarSide(value));
     // Chrome windows re-apply toolbar visibility live.
     onSetting('utilityBar', (value) => sendToChromes('utility-bar-changed', value));
-    // Takes effect on the next keystroke, not the next launch.
+    // Both take effect on the next keystroke, not the next launch.
+    onSetting('searchEngine', (value) => sendToChromes('search-engine-changed', value));
     onSetting('searchSuggestions', (value) => sendToChromes('search-suggestions-changed', !!value));
     onSetting('persistAllTabs', (_value, { sender }) => {
         const wd = wm.getWindowByWebContents(sender);

@@ -13,6 +13,11 @@
         const allowBtn = document.getElementById('allow');
         const blockBtn = document.getElementById('block');
         let current = null;
+        // It comes by itself: a press or an Enter meant for the page, landing as it
+        // appears, must not answer it.
+        const UNSEEN_MS = 500;
+        let shownAt = 0;
+        const allow = () => { if (Date.now() - shownAt > UNSEEN_MS) decide(true); };
         function hostOf(origin) {
             try {
                 return new URL(origin).host;
@@ -35,6 +40,7 @@
         }
         function render(data) {
             current = data;
+            shownAt = Date.now();
             iconEl.innerHTML = ICONS[data.iconType] || ICONS.generic;
             // Callers may override the question + button labels (e.g. the isolate
             // doorhanger). Default to the permission "Allow this site to X?" form.
@@ -65,13 +71,13 @@
             }
             catch (e) { window.northstarLog?.debug('prompt', 'decide: ' + e); }
         }
-        allowBtn.addEventListener('click', () => decide(true));
+        allowBtn.addEventListener('click', allow);
         blockBtn.addEventListener('click', () => decide(false));
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape')
                 decide(false, true);
-            if (e.key === 'Enter')
-                decide(true);
+            if (e.key === 'Enter' && !e.repeat && e.target.tagName !== 'BUTTON') // a button answers for itself
+                allow();
         });
         window.permissionUI.onData(render);
     })();

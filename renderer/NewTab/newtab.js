@@ -46,7 +46,7 @@
         const bg = ev && (ev.ctrlKey || ev.metaKey || ev.button === 1);
         const fg = ev && ev.shiftKey;
         if ((bg || fg) && window.browserBookmarks?.openInNewTab) {
-            window.browserBookmarks.openInNewTab(url, !!fg && !bg);
+            window.browserBookmarks.openInNewTab(url, !!fg && !bg, true);
             return;
         }
         // northstar:// is not a scheme the page can load itself; main resolves it.
@@ -90,8 +90,8 @@
         img.className = 'ntp-glyph';
         img.alt = '';
         const icons = window.Northstar.rowIcons || {};
-        img.src = r.kind === 'cmd' ? icons.cmd : r.kind === 'session' ? icons.stack : r.kind === 'archived' ? icons.archive : r.kind === 'tab' ? icons.tab : r.kind === 'bookmark' ? icons.bkmk : r.kind === 'history' ? icons.hist : icons.globe;
-        const host = (r.kind === 'cmd' || r.kind === 'session') ? '' : hostOf(r.url);
+        img.src = r.kind === 'cmd' ? icons.cmd : r.kind === 'session' ? icons.stack : r.kind === 'archived' ? icons.archive : r.kind === 'tab' ? icons.tab : r.kind === 'bookmark' ? icons.bkmk : (r.kind === 'history' || r.kind === 'search') ? icons.hist : icons.globe;
+        const host = (r.kind === 'cmd' || r.kind === 'session' || r.kind === 'search') ? '' : hostOf(r.url);
         if (host && window.faviconCache?.get) {
             window.faviconCache.get(host).then((data) => { if (data) img.src = data; })
                 .catch((e) => log('favicon: ' + e));
@@ -181,7 +181,7 @@
             // Same anatomy as the address-bar dropdown (ui-polish U1-4):
             // icon · title — secondary. A tab row's secondary says what Enter
             // does; any other row's is its displayUrl (no scheme, www. or query).
-            const text = r.kind === 'session' ? { primary: r.title, secondary: '' } : window.Northstar.rowText(r.title, r.url);
+            const text = r.kind === 'session' || r.kind === 'search' ? { primary: r.title, secondary: '' } : window.Northstar.rowText(r.title, r.url);
             const main = document.createElement('span');
             main.className = 'ntp-sug-main';
             const title = document.createElement('span');
@@ -212,7 +212,7 @@
                 url.textContent = secondary;
                 main.append(sep, url);
             }
-            if (r.url) el.title = r.url;
+            if (r.url && r.kind !== 'search') el.title = r.url;
             el.append(rowIcon(r), main);
             el.addEventListener('mousedown', (e) => e.preventDefault()); // keep focus in the field
             el.addEventListener('click', (e) => choose(r, e));
@@ -390,11 +390,17 @@
         // each place, open tabs first for their address.
         if (window.browserHistory.rank) {
             const tabsIn = openTabs.filter(t => t && /^https?:/i.test(t.url || '')).map(t => ({ index: t.index, url: t.url, title: t.title || '' }));
-            window.browserHistory.rank(q.trim(), tabsIn, 6).then((ranked) => {
+            Promise.all([
+                window.browserHistory.rank(q.trim(), tabsIn, 6),
+                window.browserHistory.searches(q.trim(), 3),
+            ]).then(([ranked, searches]) => {
                 if (mine !== seq || !Array.isArray(ranked)) return;
-                rows = ranked.map(r => r.type === 'switch-tab'
+                // Places you know, then your own past searches, which open
+                // the results for them.
+                rows = [...ranked.slice(0, MAX_MODE_ROWS - searches.length).map(r => r.type === 'switch-tab'
                     ? { kind: 'tab', url: r.url, title: r.title || '', index: r.tabIndex }
-                    : { kind: r.type === 'bookmark' ? 'bookmark' : 'history', url: r.url, title: r.title || '' });
+                    : { kind: r.type === 'bookmark' ? 'bookmark' : 'history', url: r.url, title: r.title || '' }),
+                ...searches.map(s => ({ kind: 'search', title: s, url: util.exactSearchUrl(s, engines, defEngine) }))];
                 if (!rows.some(r => rowKey(r) === activeKey)) activeKey = null;
                 render();
             }).catch((e) => log('rank: ' + e));
@@ -423,6 +429,11 @@
             const next = e.key === 'ArrowDown' ? (i + 1) % (n + 1) : (i < 0 ? n - 1 : i - 1);
             activeKey = (next >= 0 && next < n) ? rowKey(rows[next]) : null; // n / -1 = back to the typed text
             render();
+        }
+        else if (e.key === 'Delete' && e.shiftKey && rows[activeIndex()]?.kind === 'search') {
+            e.preventDefault();
+            window.browserHistory.forgetSearch(rows[activeIndex()].title).then(update)
+                .catch((err) => log('forget search: ' + err));
         }
         else if (e.key === 'Delete' && e.shiftKey && (TABS || mode === 'tabs')) {
             // Shift+Delete forgets the selected archived tab or saved session.

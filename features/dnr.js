@@ -295,7 +295,7 @@ class CompiledRule {
         this.rank = ACTION_RANK[this.action.type] ?? 9;
         const c = rule.condition || {};
         this.condition = c;
-        this.regex = null;
+        this._regex = null;
         this.isRegex = false;
         try {
             if (c.regexFilter) {
@@ -304,15 +304,15 @@ class CompiledRule {
                     this.invalid = true;
                     return;
                 }
-                this.regex = new RegExp(c.regexFilter, c.isUrlFilterCaseSensitive ? '' : 'i');
+                this._regex = new RegExp(c.regexFilter, c.isUrlFilterCaseSensitive ? '' : 'i');
                 this.isRegex = true;
             }
-            else if (c.urlFilter) {
-                this.regex = compileUrlFilter(c.urlFilter, !!c.isUrlFilterCaseSensitive);
+            else if (c.urlFilter && typeof c.urlFilter !== 'string') {
+                this.invalid = true;
             }
         }
         catch {
-            this.regex = null;
+            this._regex = null;
             this.invalid = true;
         }
         // Index key for the domain-bucketed lookup (see Dnr._candidates).
@@ -337,13 +337,30 @@ class CompiledRule {
         this.excludedRequestMethods = c.excludedRequestMethods ? new Set(c.excludedRequestMethods.map(m => m.toLowerCase())) : null;
     }
 
+    /** The pattern, or null when any URL will do. A urlFilter's is compiled the
+     *  first time a request gets as far as this rule: most of a blocklist's
+     *  tens of thousands never do, and compiling them all froze the launch. */
+    get regex() {
+        if (!this._regex && !this.isRegex && !this.invalid && this.condition.urlFilter) {
+            try { this._regex = compileUrlFilter(this.condition.urlFilter, !!this.condition.isUrlFilterCaseSensitive); }
+            catch (e) {
+                log.debug('dnr', `rule ${this.id} from ${this.extensionId}`, e);
+                this.invalid = true;
+            }
+        }
+        return this._regex;
+    }
+
     matches(req) {
+        if (this.invalid)
+            return false;
+        const regex = this.regex;
         if (this.invalid)
             return false;
         // Only user-supplied regexFilter needs the budget; compiled urlFilter
         // patterns are ours and linear by construction.
-        if (this.regex) {
-            const hit = this.isRegex ? testWithBudget(this, req.url) : this.regex.test(req.url);
+        if (regex) {
+            const hit = this.isRegex ? testWithBudget(this, req.url) : regex.test(req.url);
             if (!hit)
                 return false;
         }
@@ -581,6 +598,7 @@ class Dnr {
             const decl = manifest.declarative_net_request;
             const rec = this._rec(ext.id);
             rec.manifest = manifest;
+            const before = new Map(rec.staticSets);
             rec.staticSets.clear();
             // Host access, for gating redirect/modifyHeaders below.
             const perms = manifest.permissions || [];
@@ -610,7 +628,7 @@ class Dnr {
                 const set = { enabled: res.enabled !== false, file, rules: null, id: String(res.id), ext: ext.id };
                 rec.staticSets.set(String(res.id), set);
                 if (set.enabled)
-                    this._loadSet(set);
+                    this._loadSet(set, before.get(set.id));
             }
             // Dynamic rules survive restarts; session rules deliberately do not.
             rec.dynamic = this._readDynamic(ext.id).map(r => new CompiledRule(r, ext.id, 'dynamic'));
@@ -625,11 +643,19 @@ class Dnr {
         }
     }
 
-    /** Read and compile one static ruleset (once, while it is enabled). */
-    _loadSet(set) {
+    /** Read one static ruleset (once, while it is enabled). `before` is the same
+     *  set from this extension's last registration: every space loads its own
+     *  copy of an extension, and an unchanged file needs reading only once. */
+    _loadSet(set, before = null) {
         if (set.rules)
             return set.rules;
         try {
+            const st = fs.statSync(set.file);
+            set.stamp = `${st.mtimeMs}:${st.size}`;
+            if (before?.rules && before.file === set.file && before.stamp === set.stamp) {
+                set.rules = before.rules;
+                return set.rules;
+            }
             const parsed = JSON.parse(fs.readFileSync(set.file, 'utf-8'));
             set.rules = Array.isArray(parsed)
                 ? parsed.slice(0, MAX_STATIC_RULES).map(r => new CompiledRule(r, set.ext, 'static'))

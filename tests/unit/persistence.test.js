@@ -293,6 +293,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         const wm = {
             persistence,
             setTabBarSide: (v) => record(`wm.setTabBarSide ${v}`),
+            clearHistoryEverywhere: async (since) => { record(`history everywhere since ${since}`); return true; },
             getAllWindows: () => [{ window: { webContents: chrome } }],
             getWindowByWebContents: () => ({ tabs: { saveStateDebounced: () => record('tabs.saveStateDebounced') } }),
         };
@@ -313,6 +314,11 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
                 'features/app-icon': {},
                 'features/theme-runtime': { onAppearanceSet: (v) => record(`theme.onAppearanceSet ${JSON.stringify(v)}`) },
                 'features/ipc-guard': { isTrustedInternalSender: (s) => !!s?.trusted },
+                'features/profiles': { allSessions: () => ['default', 'work'].map((name) => ({
+                    clearCache: async () => record(`${name} cache`),
+                    clearStorageData: async ({ storages }) => record(`${name} ${storages[0]}`),
+                    clearAuthCache: async () => record(`${name} auth`),
+                })) },
                 'features/gpu-pref': {
                     save: (on) => record(`gpu.save ${on}`), sync: () => { }, launchedWith: () => true,
                 },
@@ -326,8 +332,19 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
             const ok = handlers['settings-set']({ sender }, key, value);
             return { ok, calls: [...calls] };
         };
-        return { set, handlers };
+        return { set, handlers, calls };
     }
+
+    test('clear browsing data: every cookie jar, the history of every space, and only from Settings', async () => {
+        const { handlers, calls } = registerSettings();
+        const clear = (payload, trusted = true) => handlers['clear-browsing-data']({ sender: { trusted } }, payload);
+        assert.deepStrictEqual(await clear({ range: 'all', types: { history: true, cookies: true, cache: true } }), { ok: true });
+        assert.deepStrictEqual([...calls].sort(), ['default auth', 'default cache', 'default cookies', 'history everywhere since 0', 'work auth', 'work cache', 'work cookies']);
+        calls.length = 0;
+        assert.strictEqual((await clear({ range: 'all', types: { cookies: true } }, false)).ok, false);
+        assert.deepStrictEqual(calls, []);
+        assert.strictEqual(typeof loadStore('features/profiles').allSessions, 'function');
+    });
 
     test('settings-set: each live setting runs its side effects after persisting, in order', () => {
         const { set } = registerSettings();

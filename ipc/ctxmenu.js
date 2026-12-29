@@ -143,6 +143,15 @@ function hideMenu(wd) {
     catch (e) { log.debug('ctxmenu', 'hideMenu', e); }
 }
 
+popupDismiss.add({
+    name: 'ctxmenu',
+    isOpen: wd => !!wd.ctxMenuOpen,
+    view: wd => wd.ctxMenu,
+    // Its submenu levels are the same menu: a press in one is inside it.
+    also: wd => wd.ctxSubs || [],
+    close: hideMenu,
+});
+
 function register(ipcMain, { wm }) {
     async function openMenu(wd, data) {
         if (!wd)

@@ -49,12 +49,7 @@ function findExtension(extensionId, session) {
     if (own)
         return own;
     try {
-        const exts = require('./extensions');
-        for (const s of [exts.session, ...(exts.hosts?.keys?.() || [])]) {
-            const hit = lookup(s);
-            if (hit)
-                return hit;
-        }
+        return require('./extensions').find(extensionId);
     }
     catch (e) { log.debug('ext-permissions', 'findExtension', e); }
     return null;

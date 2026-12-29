@@ -6,15 +6,13 @@
  */
 const log = require('../features/log');
 const { dialog } = require('electron');
-const { signalEnter, playOutThenHide } = require('./../features/overlay-anim');
-const { createOverlayView } = require('../features/overlay-view');
-const popupDismiss = require('../features/popup-dismiss');
+const { definePanel } = require('../features/panel');
 const extensions = require('../features/extensions');
+const extLibrary = require('../features/ext-library');
 const WEB_STORE_URL = 'https://chromewebstore.google.com/';
-// ── Toolbar panel (puzzle icon) — same overlay pattern as the downloads panel ──
-const { panelBounds, withShadow, W_MD } = require('../features/overlay-bounds');
+// ── Toolbar panel (puzzle icon) ──
+const { W_MD } = require('../features/overlay-bounds');
 const { isTrustedInternalSender } = require('../features/ipc-guard');
-const PANEL_WIDTH = W_MD;
 // Mirrors renderer/ExtensionsPanel/styles.css + the shared panel anatomy: a
 // --bar-h head, a --row-h foot over its divider, two-line rows, and an empty
 // state that needs more than one row's worth of room to read as a sentence.
@@ -23,45 +21,16 @@ const FOOT_H = 41;
 const ITEM_H = 58;
 const EMPTY_H = 108;
 const MAX_PANEL_H = 500;
-function boundsFor(win, anchor, count) {
-    const body = count > 0 ? count * ITEM_H + 8 : EMPTY_H;
-    return withShadow(panelBounds(win, {
-        anchor,
-        width: PANEL_WIDTH,
-        height: Math.min(MAX_PANEL_H, HEAD_H + FOOT_H + body),
-    }));
-}
-async function ensurePanel(wd) {
-    if (wd.extensionsPanel) {
-        if (wd.extensionsPanelReady)
-            await wd.extensionsPanelReady;
-        return wd.extensionsPanel;
-    }
-    const view = createOverlayView(wd.window, {
-        preload: 'extensions-panel-preload.js',
-        page: 'renderer/ExtensionsPanel/index.html',
-        shadow: true,
-        hidden: true,
-        logTag: 'extensions',
-    });
-    wd.extensionsPanel = view;
-    wd.extensionsPanelReady = new Promise(res => view.webContents.once('did-finish-load', () => res()));
-    await wd.extensionsPanelReady;
-    return view;
-}
-function hidePanel(wd) {
-    if (!wd?.extensionsPanel)
-        return false;
-    wd.extensionsPanelOpen = false;
-    // Fade the card out (P1-6), then hide the view and tell the chrome.
-    const view = wd.extensionsPanel;
-    playOutThenHide(view, () => {
-        try { wd.window.webContents.send('extensions-panel-closed'); }
-        catch (e) { log.debug('extensions', 'hidePanel', e); }
-        require('./../features/focus-return').handBack(wd, view);
-    });
-    return true;
-}
+const heightFor = (count) => Math.min(MAX_PANEL_H, HEAD_H + FOOT_H + (count > 0 ? count * ITEM_H + 8 : EMPTY_H));
+const panel = definePanel({
+    name: 'extensions',
+    field: 'extensionsPanel',
+    preload: 'extensions-panel-preload.js',
+    page: 'renderer/ExtensionsPanel/index.html',
+    width: W_MD,
+    height: heightFor(0),
+    onClose: (wd) => wd.window.webContents.send('extensions-panel-closed'),
+});
 /**
  * Gap-layer handlers (see preload/ext-polyfill.js).
  *
@@ -97,6 +66,16 @@ function logGap({ id, api } = {}) {
     const hint = GAP_HINTS[api];
     console.warn(`[extensions] ${id} needs ${api}, which this browser does not implement`
         + (hint ? ` — ${hint}` : ''));
+}
+
+/** Once per extension and event: whose listener failed (preload/ext-polyfill.js). Not the message, which can quote a page. */
+const seenErrors = new Set();
+function logListenerError(id, { channel, name } = {}) {
+    const event = String(channel).replace(/[^\w.:-]/g, '').slice(0, 60);
+    if (seenErrors.has(`${id}:${event}`))
+        return;
+    seenErrors.add(`${id}:${event}`);
+    log.warn('extensions', `${id}: its listener for ${event} threw ${String(name).replace(/\W/g, '').slice(0, 40)}`);
 }
 
 /**
@@ -187,6 +166,13 @@ function installGapHandlers(ctx) {
         return (!isPrivateWindow(wd) && windowDetails(wd)) || allWindowDetails()[0] || null;
     });
 
+    // ── chrome.contextMenus.update ───────────────────────────────────────────
+    handle('ext:contextMenus.update', (_e, { id, changes } = {}) => {
+        const library = extLibrary.of(sessionOf(_e));
+        library?.updateMenuItem(needPerm(_e, 'contextMenus'), id, changes);
+        return true;
+    });
+
     // ── chrome.tabCapture ────────────────────────────────────────────────────
     // Capturing a tab hands its pixels and audio to the extension, so Chrome's
     // rules apply in full: the extension must declare tabCapture, the target
@@ -194,12 +180,12 @@ function installGapHandlers(ctx) {
     // must have invoked the extension on that tab by clicking its toolbar
     // button (features/ext-permissions.js records that grant).
     const tabIndexOf = (wd, wc) => {
-        for (const [idx, tab] of wd?.tabs?.tabMap || [])
+        for (const [idx, { view: tab }] of wd?.tabs?.records || [])
             if (tab?.webContents === wc)
                 return idx;
         return null;
     };
-    const isPrivateTab = (wd, idx) => !!(wd?.tabs?.isPrivateWindow || wd?.private || wd?.tabs?.privateTabs?.has(idx));
+    const isPrivateTab = (wd, idx) => !!(wd?.tabs?.isPrivateWindow || wd?.private || wd?.tabs?.tab(idx)?.private);
     handle('ext:getMediaStreamId', (_e, { targetTabId, consumerTabId } = {}) => {
         const id = needPerm(_e, 'tabCapture');
         // Chrome hands back an id the CONSUMER can pass to getUserMedia with
@@ -213,7 +199,7 @@ function installGapHandlers(ctx) {
                 target = wc;
         }
         else {
-            target = wd?.tabs?.tabMap?.get(wd?.tabs?.activeTabIndex)?.webContents || null;
+            target = wd?.tabs?.tab(wd?.tabs?.activeTabIndex)?.view?.webContents || null;
         }
         if (!target)
             throw new Error('tabCapture: no target tab');
@@ -333,6 +319,7 @@ function installGapHandlers(ctx) {
         });
         for (const row of doomed)
             await store.removeFromHistory(row.url, row.timestamp);
+        store.clearSearchesBetween(startTime || 0, endTime || Date.now());
         extEvents.broadcast('ext:history.visitRemoved', { allHistory: false, urls: doomed.map(r => r.url) }, profileIdOf(_e), 'history');
         return true;
     });
@@ -583,6 +570,7 @@ function attachGapHandlers(sw, wm) {
     });
     // One line per missing API, so the next gap is named in the log.
     router.on('ext:unsupported', (_e, payload = {}) => logGap(payload));
+    router.on('ext:listener-error', (_e, payload = {}) => logListenerError(extIdOf(), payload));
 }
 
 /**
@@ -646,12 +634,7 @@ function register(ipcMain, { wm }) {
                 wd.window.webContents.send('extensions-changed');
             }
             catch (e) { log.debug('extensions', 'register', e); }
-            if (wd.extensionsPanel) {
-                try {
-                    wd.extensionsPanel.webContents.send('extensions-data', listWithPinned());
-                }
-                catch (e) { log.debug('extensions', 'register', e); }
-            }
+            panel.send(wd, 'extensions-data', listWithPinned());
         }
     });
     // Side panel: Chrome opens it on the toolbar action click when the extension
@@ -696,7 +679,7 @@ function register(ipcMain, { wm }) {
         let id = -1;
         try {
             const wd = wm.getMostRecentlyFocusedWindow?.() || wm.getPrimaryWindow?.();
-            id = wd?.tabs?.tabMap?.get(wd.tabs.activeTabIndex)?.webContents?.id ?? -1;
+            id = wd?.tabs?.tab(wd.tabs.activeTabIndex)?.view?.webContents?.id ?? -1;
         }
         catch (e) { log.debug('extensions', 'ext:devtools.tabIdSync', e); }
         e.returnValue = id;
@@ -767,18 +750,10 @@ function register(ipcMain, { wm }) {
     // Open the Chrome Web Store and bring it into focus. If a store tab is
     // already open in the window, switch to it instead of opening another.
     ipcMain.handle('extensions-open-store', (_e) => {
-        let wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd) {
-            for (const w of wm.getAllWindows()) {
-                if (w.extensionsPanel?.webContents === _e.sender) {
-                    wd = w;
-                    break;
-                }
-            }
-        }
+        const wd = wm.getWindowByWebContents(_e.sender);
         if (!wd?.tabs)
             return false;
-        for (const [idx, url] of wd.tabs.tabUrls) {
+        for (const [idx, { url }] of wd.tabs.records) {
             if (typeof url === 'string' && url.includes('chromewebstore.google.com')) {
                 try {
                     wd.tabs.showTab(idx);
@@ -816,30 +791,17 @@ function register(ipcMain, { wm }) {
                 wd.window.webContents.send('ext-pinned-changed', map);
             }
             catch (e) { log.debug('extensions', 'extensions-set-pinned', e); }
-            if (wd.extensionsPanel) {
-                try {
-                    wd.extensionsPanel.webContents.send('extensions-data', listWithPinned());
-                }
-                catch (e) { log.debug('extensions', 'extensions-set-pinned', e); }
-            }
+            panel.send(wd, 'extensions-data', listWithPinned());
         }
         return true;
     });
     // Panel row click — activate the extension's action in the chrome page
     // (opens its popup / fires its onClicked), exactly's panel.
     ipcMain.handle('extensions-activate', (_e, id) => {
-        let wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd) {
-            for (const w of wm.getAllWindows()) {
-                if (w.extensionsPanel?.webContents === _e.sender) {
-                    wd = w;
-                    break;
-                }
-            }
-        }
+        const wd = wm.getWindowByWebContents(_e.sender);
         if (!wd)
             return false;
-        hidePanel(wd);
+        panel.close(wd);
         try {
             wd.window.webContents.send('ext-activate-action', id);
         }
@@ -847,80 +809,27 @@ function register(ipcMain, { wm }) {
         return true;
     });
     // Toggle the panel under the puzzle toolbar button. Returns the new state.
-    ipcMain.handle('extensions-panel-toggle', async (_e, anchor) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
-            return false;
-        if (wd.extensionsPanelOpen) {
-            hidePanel(wd);
-            return false;
-        }
+    ipcMain.handle('extensions-panel-toggle', (_e, anchor) => {
         extensions.closePopups(); // opening the panel dismisses any action popup
-        try {
-            const view = await ensurePanel(wd);
-            const items = listWithPinned();
-            // DevTools panels get their own rows, so they count toward the
-            // height — otherwise the section opens below the fold.
-            let extraRows = 0;
-            try { extraRows = require('../features/devtools-ext').listPanels().length; }
-            catch (e) { log.debug('extensions', 'extensions-panel-toggle', e); }
-            view.setBounds(boundsFor(wd.window, anchor, items.length + extraRows));
-            // Re-add on every open: newly created tab views would otherwise
-            // sit above the panel in the contentView child order.
-            try {
-                wd.window.contentView.removeChildView(view);
-            }
-            catch (e) { log.debug('extensions', 'extensions-panel-toggle', e); }
-            try {
-                wd.window.contentView.addChildView(view);
-            }
-            catch (e) { log.debug('extensions', 'extensions-panel-toggle', e); }
-            view.webContents.send('extensions-data', items);
-            view.setVisible(true);
-            wd.extensionsPanelOpen = true;
-            popupDismiss.arm(wd); // watch for a press outside it
-            wd.extensionsPanelAnchor = anchor; // for the self-measured resize
-            signalEnter(view); // P1-6 fade-in
-            return true;
-        }
-        catch (err) {
-            console.error('extensions-panel-toggle:', err);
-            return false;
-        }
+        const items = listWithPinned();
+        // DevTools panels get their own rows, so they count toward the
+        // height — otherwise the section opens below the fold.
+        let extraRows = 0;
+        try { extraRows = require('../features/devtools-ext').listPanels().length; }
+        catch (e) { log.debug('extensions', 'extensions-panel-toggle', e); }
+        return panel.toggle(wm.getWindowByWebContents(_e.sender), {
+            anchor, height: heightFor(items.length + extraRows),
+            show: (wc) => wc.send('extensions-data', items),
+        });
     });
     // The panel measures its own rendered height and asks to be resized. Rows
     // are not a uniform height (the DevTools section adds a header plus rows),
     // so a count-based estimate clipped the last row.
-    ipcMain.handle('extensions-panel-height', (_e, height) => {
-        let wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd) {
-            for (const w of wm.getAllWindows()) {
-                if (w.extensionsPanel?.webContents === _e.sender) { wd = w; break; }
-            }
-        }
-        const anchor = wd?.extensionsPanelAnchor;
-        if (!wd?.extensionsPanel || !anchor || !Number.isFinite(height))
-            return false;
-        const h = Math.max(80, Math.min(MAX_PANEL_H, Math.ceil(height) + 2));
-        try {
-            wd.extensionsPanel.setBounds(withShadow(panelBounds(wd.window, { anchor, width: PANEL_WIDTH, height: h })));
-        }
-        catch (e) { log.debug('extensions', 'extensions-panel-height', e); }
-        return true;
-    });
-    ipcMain.handle('extensions-panel-close', (_e) => {
-        // Called from the chrome renderer OR from inside the panel itself.
-        let wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd) {
-            for (const w of wm.getAllWindows()) {
-                if (w.extensionsPanel?.webContents === _e.sender) {
-                    wd = w;
-                    break;
-                }
-            }
-        }
-        return hidePanel(wd);
-    });
+    ipcMain.handle('extensions-panel-height', (_e, height) => panel.resize(wm.getWindowByWebContents(_e.sender), {
+        height: Math.max(80, Math.min(MAX_PANEL_H, Math.ceil(height) + 2)),
+    }));
+    // Called from the chrome renderer OR from inside the panel itself.
+    ipcMain.handle('extensions-panel-close', (_e) => panel.close(wm.getWindowByWebContents(_e.sender)));
 }
 
-module.exports = { attachGapHandlers, registerFrameGapHandlers, register, hidePanel };
+module.exports = { attachGapHandlers, registerFrameGapHandlers, register };

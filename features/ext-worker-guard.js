@@ -12,13 +12,16 @@
  *    after shutdown has begun. Chromium's CHECK in
  *    RenderProcessHostImpl::GetProcessHostForSiteInstance then kills the app
  *    with a breakpoint (0x80000003) — the "exception Breakpoint" box Windows
- *    shows when the PC shuts down with Northstar open.
+ *    shows when the PC shuts down with Northstar open. (The same CHECK also
+ *    fired in normal use; that one was the spare process a prefetch starts,
+ *    turned off in main.js.)
  *  - in normal use: an access violation in
  *    ElectronBrowserClient::AppendExtraCommandLineSwitches during
  *    ServiceWorkerProcessManager::AllocateWorkerProcess — the browser closes
  *    "for no reason".
  *
- * Neither is fixable from JS, so this cuts how often that path runs:
+ * Neither is fixable from JS, so this cuts how often that path runs
+ * (features/ext-library.js hands it every event for a worker):
  *  1. Once the app is quitting (or Windows is ending the session) no worker is
  *     started or messaged. Nothing an extension could do with the event would
  *     survive the quit anyway.
@@ -26,6 +29,15 @@
  *     through startWorkerForScope again.
  *  3. Starts are coalesced per scope: events that arrive while a worker is
  *     starting wait for that one start rather than each requesting their own.
+ *
+ * Two more, reproduced Dec 2026, both access violations at quit:
+ *  - an extension is still being LOADED (the first seconds after launch).
+ *    Electron reads it on another thread and finishes after the session is gone.
+ *  - an extension has a message in flight, most often with several Spaces (each
+ *    has its own copy). Electron ends the worker while it is taking the session
+ *    down, and closing the message's channel reaches into what is already gone.
+ * So the last step of a quit, windows already closed, lets loads finish and then
+ * unloads every extension while its session is still whole (holdQuit).
  */
 const log = require('./log');
 
@@ -53,6 +65,88 @@ function watchQuit() {
     catch (e) { log.debug('ext-worker-guard', 'existing windows', e); }
 }
 
+const LOAD_WAIT_MS = 5000; // a load takes well under a second
+const STOP_WAIT_MS = 2000; // and a worker stops in a few milliseconds
+const loading = new Set(); // loads Electron has not finished
+const guarded = new Set(); // every session extensions are loaded into
+let leaving = false;
+
+/** Count `session`'s extension loads, and shut its extensions down before the app goes. */
+function guardLoads(session) {
+    const api = session?.extensions || session;
+    if (typeof api?.loadExtension !== 'function' || guarded.has(session))
+        return;
+    if (!guarded.size)
+        require('electron').app.on('will-quit', holdQuit);
+    guarded.add(session);
+    // Once leaving, a caller hears nothing more: the store loader would go on
+    // to start the worker, or the next extension.
+    const never = () => new Promise(() => {});
+    const load = api.loadExtension.bind(api);
+    api.loadExtension = (...args) => {
+        if (leaving)
+            return never();
+        const p = load(...args);
+        const done = () => { loading.delete(p); };
+        loading.add(p);
+        p.then(done, done);
+        return p.then((ext) => (leaving ? never() : ext));
+    };
+}
+
+/** Resolves true when `promise` settles within `ms`. */
+function within(promise, ms) {
+    let timer;
+    const late = new Promise(r => { timer = setTimeout(() => r(false), ms); });
+    return Promise.race([promise.then(() => true), late]).finally(() => clearTimeout(timer));
+}
+
+const extensionsIn = (session) => (session.extensions || session).getAllExtensions?.() || [];
+
+/** Unload `session`'s extensions. What they have stored stays, as when one is turned off. */
+function unloadAll(session) {
+    const api = session.extensions || session;
+    // Our own listeners would take this for the user turning them off (the
+    // proxy handed back, toolbar buttons dropped).
+    api.removeAllListeners?.('extension-unloaded');
+    for (const ext of extensionsIn(session)) {
+        try { api.removeExtension(ext.id); }
+        catch (e) { log.warn('ext-worker-guard', `unload ${ext.id}`, e); }
+    }
+}
+
+function workersRunning() {
+    for (const session of guarded) {
+        const running = Object.values(session.serviceWorkers?.getAllRunning?.() || {});
+        if (running.some(w => String(w?.scope).startsWith('chrome-extension://')))
+            return true;
+    }
+    return false;
+}
+
+function holdQuit(event) {
+    if (leaving)
+        return;
+    leaving = true;
+    if (!loading.size && ![...guarded].some(s => extensionsIn(s).length))
+        return;
+    event.preventDefault();
+    shutDown()
+        .catch((e) => log.warn('ext-worker-guard', 'shutting extensions down', e))
+        // exit(), not quit(): every quit handler has already run once.
+        .finally(() => require('electron').app.exit(0));
+}
+
+async function shutDown() {
+    if (!await within(Promise.allSettled([...loading]), LOAD_WAIT_MS))
+        log.warn('ext-worker-guard', 'an extension was still loading; quitting anyway');
+    for (const session of guarded)
+        unloadAll(session);
+    const until = Date.now() + STOP_WAIT_MS;
+    while (workersRunning() && Date.now() < until)
+        await new Promise(r => setTimeout(r, 20));
+}
+
 /** The running worker for `scope` in `session`, or null. */
 function runningWorker(session, scope) {
     try {
@@ -66,63 +160,31 @@ function runningWorker(session, scope) {
     return null;
 }
 
-/**
- * Wrap `host`'s router so its event delivery follows the rules above. Safe to
- * call more than once; a host without the expected shape is left alone.
- */
-function guard(host) {
-    const router = host?.ctx?.router;
-    if (!router || typeof router.sendEvent !== 'function' || router.__nsGuarded)
+const starting = new WeakMap(); // session → Map(scope → Promise<ServiceWorkerMain>)
+
+/** Send one event to an extension's worker, by the rules above. */
+function deliver(session, extensionId, channel, args) {
+    if (quitting)
         return;
-    watchQuit();
-    router.__nsGuarded = true;
-    const starting = new Map(); // scope → Promise<ServiceWorkerMain>
-    const original = router.sendEvent.bind(router);
-    router.sendEvent = function (targetExtensionId, eventName, ...args) {
-        if (quitting)
-            return;
-        const all = router.listeners?.get(eventName);
-        if (!all || !all.length)
-            return;
-        const ipcName = `crx-${eventName}`;
-        const session = router.session;
-        let others = false;
-        for (const listener of all) {
-            const { type, extensionId } = listener;
-            if (targetExtensionId && targetExtensionId !== extensionId)
-                continue;
-            if (type !== 'service-worker') {
-                others = true;
-                continue;
-            }
-            const scope = `chrome-extension://${extensionId}/`;
-            const live = runningWorker(session, scope);
-            if (live) {
-                try { live.send(ipcName, ...args); }
-                catch (e) { log.debug('ext-worker-guard', `send ${eventName}`, e); }
-                continue;
-            }
-            let start = starting.get(scope);
-            if (!start) {
-                start = session.serviceWorkers.startWorkerForScope(scope)
-                    .finally(() => starting.delete(scope));
-                starting.set(scope, start);
-            }
-            start.then((sw) => {
-                if (!quitting)
-                    sw.send(ipcName, ...args);
-            }).catch((e) => log.debug('ext-worker-guard', `wake ${extensionId} for ${eventName}`, e));
-        }
-        // Frame listeners (extension pages) keep the library's own delivery,
-        // which never starts a worker. Hand it only those listeners.
-        if (others) {
-            const frames = all.filter(l => l.type !== 'service-worker');
-            const saved = router.listeners.get(eventName);
-            router.listeners.set(eventName, frames);
-            try { original(targetExtensionId, eventName, ...args); }
-            finally { router.listeners.set(eventName, saved); }
-        }
-    };
+    const scope = `chrome-extension://${extensionId}/`;
+    const live = runningWorker(session, scope);
+    if (live) {
+        try { live.send(channel, ...args); }
+        catch (e) { log.debug('ext-worker-guard', `send ${channel}`, e); }
+        return;
+    }
+    if (!starting.has(session))
+        starting.set(session, new Map());
+    const starts = starting.get(session);
+    let start = starts.get(scope);
+    if (!start) {
+        start = session.serviceWorkers.startWorkerForScope(scope).finally(() => starts.delete(scope));
+        starts.set(scope, start);
+    }
+    start.then((sw) => {
+        if (!quitting)
+            sw.send(channel, ...args);
+    }).catch((e) => log.debug('ext-worker-guard', `wake ${extensionId} for ${channel}`, e));
 }
 
-module.exports = { guard, _isQuitting: () => quitting };
+module.exports = { deliver, guardLoads, watchQuit, stopped: () => quitting };

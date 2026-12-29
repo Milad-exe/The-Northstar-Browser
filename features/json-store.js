@@ -13,6 +13,9 @@
  *    along, so a burst of changes costs one write. `delayMs: 0` (the default)
  *    writes on the next turn of the event loop; a positive delay is a trailing
  *    debounce (each save() restarts the timer).
+ *  - saveForgetting(): write now and keep no older copy, for a change that
+ *    deletes something the user wants gone.
+ *  - remove(): no file any more, nor any copy of it.
  *  - flushSync(): write a scheduled save now. Runs by itself on 'before-quit'
  *    and 'will-quit', so a scheduled write never dies with the process.
  *
@@ -29,7 +32,7 @@ const path = require('path');
 const { app } = require('electron');
 const log = require('./log');
 const { encrypt, decrypt, isEncrypted } = require('./encryption');
-const { atomicWriteFileSync, rescueUnreadable } = require('./atomic-write');
+const { atomicWriteFileSync, rescueUnreadable, dropCopies } = require('./atomic-write');
 
 /**
  * @param {object} options
@@ -111,7 +114,23 @@ function createJsonStore({ name, file, serialize, encrypted = false, indent, mod
         write();
     }
 
-    return { load, save, flushSync };
+    function saveForgetting() {
+        cancelPending();
+        write();
+        dropCopies(resolvePath());
+    }
+
+    function remove() {
+        cancelPending();
+        try { fs.unlinkSync(resolvePath()); }
+        catch (e) {
+            if (e.code !== 'ENOENT')
+                log.error(name, 'store file could not be deleted', e);
+        }
+        dropCopies(resolvePath(), { all: true });
+    }
+
+    return { load, save, saveForgetting, remove, flushSync };
 }
 
 module.exports = { createJsonStore };

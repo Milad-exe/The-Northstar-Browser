@@ -13,98 +13,26 @@
  * first.
  */
 const log = require('../features/log');
-const { signalEnter, playOutThenHide } = require('../features/overlay-anim');
 const { clipboard } = require('electron');
-const { createOverlayView } = require('../features/overlay-view');
-const popupDismiss = require('../features/popup-dismiss');
-const { panelBounds, withShadow, W_SM } = require('../features/overlay-bounds');
+const { definePanel } = require('../features/panel');
+const { W_SM } = require('../features/overlay-bounds');
 
-const PANEL_W = W_SM;
-/* Sized to the content: one action row, three rows, a separator pair and the
-   security line. */
-const PANEL_H = 236;
-
-async function ensurePanel(wd) {
-    if (wd.pageActions) {
-        if (wd.pageActionsReady)
-            await wd.pageActionsReady;
-        return wd.pageActions;
-    }
-    const view = createOverlayView(wd.window, {
-        preload: 'page-actions-preload.js',
-        page: 'renderer/PageActions/index.html',
-        shadow: true,
-        hidden: true,
-        webPreferences: { transparent: true },
-        logTag: 'page-actions',
-    });
-    wd.pageActions = view;
-    /* Clicking anywhere else closes it — focus leaving the view is the one signal
-       the chrome and the page both produce.
-
-       The grace period is not optional. Showing a WebContentsView and focusing
-       it produces a burst of focus churn, and a blur inside that burst closed
-       the panel between opening and the user's click landing — so every row
-       press did nothing at all. features/permission-ui.js carries the same
-       guard for the same reason. */
-    view.webContents.on('blur', () => {
-        if (Date.now() - (wd.pageActionsShownAt || 0) < 300)
-            return;
-        if (wd.pageActionsOpen)
-            hidePanel(wd);
-    });
-    wd.pageActionsReady = new Promise(res => view.webContents.once('did-finish-load', () => res()));
-    await wd.pageActionsReady;
-    return view;
-}
-
-function hidePanel(wd) {
-    if (!wd?.pageActions)
-        return false;
-    wd.pageActionsOpen = false;
-    // Fade the card out (P1-6), then hide the view and hand focus back.
-    const view = wd.pageActions;
-    playOutThenHide(view, () => {
-        // Back to whichever surface had the keyboard before (features/focus-return.js).
-        require('../features/focus-return').handBack(wd, view);
-    });
-    return true;
-}
+const panel = definePanel({
+    name: 'page-actions',
+    field: 'pageActions',
+    preload: 'page-actions-preload.js',
+    page: 'renderer/PageActions/index.html',
+    webPreferences: { transparent: true },
+    width: W_SM,
+    // Its content: one action row, three rows, a separator pair, the security line.
+    height: 236,
+    aboutPage: true,
+});
 
 function register(ipcMain, { wm }) {
-    ipcMain.handle('page-actions-toggle', async (_e, anchor, state) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
-            return false;
-        if (wd.pageActionsOpen)
-            return hidePanel(wd);
-        try {
-            const view = await ensurePanel(wd);
-            view.setBounds(withShadow(panelBounds(wd.window, {
-                anchor: anchor || null, width: PANEL_W, height: PANEL_H,
-            })));
-            // Raise above the active tab's view (CLAUDE.md invariant 4).
-            try {
-                wd.window.contentView.removeChildView(view);
-                wd.window.contentView.addChildView(view);
-            }
-            catch (e) { log.debug('page-actions', 'raise', e); }
-            view.setVisible(true);
-            wd.pageActionsOpen = true;
-            popupDismiss.arm(wd); // watch for a press outside it
-            wd.pageActionsShownAt = Date.now();
-            try { view.webContents.send('page-actions-state', state || {}); }
-            catch (e) { log.debug('page-actions', 'state', e); }
-            signalEnter(view); // P1-6 fade-in
-            try { view.webContents.focus(); }
-            catch (e) { log.debug('page-actions', 'focus', e); }
-            return true;
-        }
-        catch (err) {
-            log.warn('page-actions', 'toggle', err);
-            return false;
-        }
-    });
+    ipcMain.handle('page-actions-toggle', (_e, anchor, state) => panel.toggle(wm.getWindowByWebContents(_e.sender), {
+        anchor, show: (wc) => wc.send('page-actions-state', state || {}),
+    }));
 
     /* An action press goes back to the CHROME, which already owns every one of
        these behaviours — the panel only says which was pressed.
@@ -115,34 +43,24 @@ function register(ipcMain, { wm }) {
        a permission prompt that never came. Electron's clipboard has no such
        requirement. */
     ipcMain.handle('page-actions-run', (_e, action) => {
-        for (const wd of wm.getAllWindows()) {
-            if (wd.pageActions?.webContents !== _e.sender)
-                continue;
-            const name = String(action || '');
+        const wd = wm.getWindowByWebContents(_e.sender);
+        if (!wd)
+            return false;
+        const name = String(action || '');
+        try {
             if (name === 'copy-link') {
-                try {
-                    const t = wd.tabs;
-                    const url = t && t.tabUrls.get(t.activeTabIndex);
-                    if (url && /^https?:/i.test(url))
-                        clipboard.writeText(url);
-                }
-                catch (e) { log.debug('page-actions', 'copy-link', e); }
-                return true;
+                const url = wd.tabs?.tab(wd.tabs.activeTabIndex)?.url;
+                if (/^https?:/i.test(url || ''))
+                    clipboard.writeText(url);
             }
-            try { wd.window.webContents.send('page-action', name); }
-            catch (e) { log.debug('page-actions', 'run', e); }
-            return true;
+            else
+                wd.window.webContents.send('page-action', name);
         }
-        return false;
+        catch (e) { log.debug('page-actions', 'run', e); }
+        return true;
     });
 
-    ipcMain.handle('page-actions-close', (_e) => {
-        for (const wd of wm.getAllWindows()) {
-            if (wd.pageActions?.webContents === _e.sender)
-                return hidePanel(wd);
-        }
-        return false;
-    });
+    ipcMain.handle('page-actions-close', (_e) => panel.close(wm.getWindowByWebContents(_e.sender)));
 }
 
-module.exports = { register, hidePanel };
+module.exports = { register };

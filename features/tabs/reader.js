@@ -20,7 +20,7 @@ module.exports = {
     // Ask the page whether it looks like an article; tell the chrome to
     // enable/disable the reader button for the active tab.
     detectReaderable(index, tab) {
-        if (this.readerMode.has(index))
+        if (this.tab(index)?.reading)
             return; // reader page itself isn't "readerable"
         const url = (tab.webContents.getURL && tab.webContents.getURL()) || '';
         if (!/^https?:/.test(url)) {
@@ -43,17 +43,16 @@ module.exports = {
             .catch((e) => log.warn('tabs', 'reader availability check', e));
     },
     async toggleReader(index) {
-        const tab = this.tabMap.get(index);
+        const tab = this.tab(index)?.view;
         if (!tab)
             return;
-        if (this.readerMode.has(index)) {
+        if (this.tab(index)?.reading) {
             // Exit — restore the original page.
-            const orig = this.readerOriginal.get(index);
-            this.readerMode.delete(index);
-            this.readerArticles.delete(index);
+            const orig = this.tab(index)?.articleUrl;
+            this.updateTab(index, { reading: false, article: null });
             tab.setNavigatingProgrammatically(true);
             if (orig) {
-                this.tabUrls.set(index, orig);
+                this.updateTab(index, { url: orig });
                 tab.webContents.loadURL(orig);
             }
             else
@@ -72,18 +71,16 @@ module.exports = {
             catch (e) { log.debug('tabs', 'toggleReader', e); }
             return;
         }
-        this.readerArticles.set(index, article);
-        this.readerOriginal.set(index, tab.webContents.getURL());
-        this.readerMode.add(index);
+        this.updateTab(index, { reading: true, article, articleUrl: tab.webContents.getURL() });
         tab.setNavigatingProgrammatically(true);
         tab.webContents.loadFile(resolveAppFile('renderer/Reader/index.html'));
     },
     getReaderArticle(index) {
-        return this.readerArticles.get(index) || null;
+        return this.tab(index)?.article || null;
     },
     // ── Picture-in-Picture ───────────────────────────────────────────────────────
     togglePictureInPicture(index) {
-        const tab = this.tabMap.get(index);
+        const tab = this.tab(index)?.view;
         if (!tab || !tab.webContents || tab.webContents.isDestroyed())
             return;
         // userGesture = true so the PiP request counts as user-activated.

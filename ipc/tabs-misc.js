@@ -133,7 +133,7 @@ function register(ipcMain, { wm }) {
                 return;
             const idx = wd.tabs.activeTabIndex;
             // Never pre-warm from a private tab, or a whole private window.
-            if (wd.tabs.isPrivateWindow || wd.tabs.privateTabs?.has?.(idx))
+            if (wd.tabs.isPrivateWindow || wd.tabs.tab(idx)?.private)
                 return;
             const n = (omniboxPreconnectCounts.get(e.sender.id) || 0) + 1;
             if (n > 120)
@@ -141,7 +141,7 @@ function register(ipcMain, { wm }) {
             if (n === 1)
                 e.sender.once('destroyed', () => omniboxPreconnectCounts.delete(e.sender.id));
             omniboxPreconnectCounts.set(e.sender.id, n);
-            const active = wd.tabs.tabMap.get(idx);
+            const active = wd.tabs.tab(idx)?.view;
             const sess = active?.webContents?.session || e.sender.session;
             sess.preconnect({ url: origin, numSockets: 1 });
         }
@@ -159,13 +159,13 @@ function register(ipcMain, { wm }) {
         try { idxs = wd.shortcuts?._orderedTabIndexes?.(); }
         catch (err) { log.debug('tabs', 'list-open order', err); }
         if (!Array.isArray(idxs))
-            idxs = t.tabsInWorkspace ? t.tabsInWorkspace(t.profileId) : [...t.tabMap.keys()];
+            idxs = t.tabsInWorkspace ? t.tabsInWorkspace(t.profileId) : [...t.records.keys()];
         const out = [];
         for (const i of idxs) {
-            const url = String(t.tabUrls.get(i) || '');
+            const url = String(t.tab(i)?.url || '');
             if (!url || url === 'newtab' || url === 'home')
                 continue; // a blank tab / the new-tab page isn't a search target
-            const tab = t.tabMap.get(i);
+            const tab = t.tab(i)?.view;
             let title = '';
             try {
                 if (tab && tab.webContents && !tab.webContents.isDestroyed())
@@ -187,7 +187,7 @@ function register(ipcMain, { wm }) {
         const t = wd?.tabs;
         if (!t)
             return false;
-        for (const [i, tab] of t.tabMap) {
+        for (const [i, { view: tab }] of t.records) {
             if (tab.webContents === e.sender)
                 return t.finishTabSearch(i, Number.isInteger(index) ? index : null);
         }
@@ -210,7 +210,7 @@ function register(ipcMain, { wm }) {
         const run = wd.shortcuts?.commandHandlers?.()[id];
         if (typeof run !== 'function')
             return false;
-        for (const [i, tab] of t.tabMap) {
+        for (const [i, { view: tab }] of t.records) {
             if (tab.webContents === e.sender) {
                 t.finishTabSearch(i, null);
                 break;

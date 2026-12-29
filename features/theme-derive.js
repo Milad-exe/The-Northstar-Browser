@@ -122,7 +122,8 @@ const ink = (accent, accent2, on) => ({ accent, accent2, on });
 
 /** The accents, in picker order. Dark-mode accents sit at a calm chroma
     (about 0.13 at L 0.74, the rule `custom()` uses), so a selection reads as
-    colour without turning neon on graphite. Light-mode ones are deep enough to
+    colour without turning neon on graphite. Blue sits deeper than the rest:
+    at that lightness it washed out to a pastel. Light-mode ones are deep enough to
     hold white text at 4.5:1 or better. */
 const ACCENTS = Object.freeze([
     { id: 'magenta', name: 'Magenta', dark: ink('#ed86a4', '#ff9bb8', '#250e15'), light: ink('#d81b6a', '#b8155a', '#ffffff') },
@@ -130,7 +131,7 @@ const ACCENTS = Object.freeze([
     { id: 'amber', name: 'Amber', dark: ink('#da9e3f', '#eeb154', '#201301'), light: ink('#965800', '#7d4a00', '#ffffff') },
     { id: 'green', name: 'Green', dark: ink('#4cc493', '#61d8a6', '#021c11'), light: ink('#11865a', '#0d6f4a', '#ffffff') },
     { id: 'teal', name: 'Teal', dark: ink('#15c5b1', '#3cd9c4', '#001b17'), light: ink('#007a6f', '#00665d', '#ffffff') },
-    { id: 'blue', name: 'Blue', dark: ink('#71adfb', '#91c1ff', '#091628'), light: ink('#1f68e0', '#1857c0', '#ffffff') },
+    { id: 'blue', name: 'Blue', dark: ink('#4c8df6', '#6ea5ff', '#06122a'), light: ink('#1f68e0', '#1857c0', '#ffffff') },
     { id: 'violet', name: 'Violet', dark: ink('#af9af5', '#c1b0ff', '#171226'), light: ink('#6d4ae0', '#5b3bc4', '#ffffff') },
     { id: 'graphite', name: 'Graphite', dark: ink('#e4e4e7', '#ffffff', '#111113'), light: ink('#3f3f46', '#27272a', '#ffffff') },
 ]);
@@ -244,6 +245,14 @@ function rgba(hex, a) {
     return `rgba(${r},${g},${b},${x})`;
 }
 
+/** A switched-on toggle's knob: white, unless the accent is itself so pale
+    (Graphite in dark mode) that white would vanish on it. */
+function knobOn(i) {
+    const [r, g, b] = (hexRgb(i.accent) || [0, 0, 0]).map(linear);
+    const contrast = 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05);
+    return contrast < 1.6 ? i.on : '#ffffff';
+}
+
 /** One step more specific than the stylesheet's Halo blocks, and never over
     a private window's own ground. */
 const SELECTOR = 'html[data-theme][data-theme^="halo"]:not([data-private-window="true"]):not([data-private-tab="true"])';
@@ -267,6 +276,7 @@ function tokens(mode, accent, glow, tint) {
         ['--accent', i.accent],
         ['--accent-2', i.accent2],
         ['--accent-ink', i.on],
+        ['--accent-knob', knobOn(i)],
         ['--accent-wash', rgba(i.accent, wash)],
         ['--glow', rgba(i.accent, ga)],
         ['--glow-wash', rgba(i.accent, wa)],

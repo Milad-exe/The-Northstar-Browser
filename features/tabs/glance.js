@@ -9,14 +9,13 @@
  */
 'use strict';
 const log = require('../log');
-const overlayMenu = require('../overlay-menu');
 const path = require('path');
-const { WebContentsView, Menu } = require('electron');
+const { WebContentsView } = require('electron');
 const { resolveAppFile } = require('../../app-paths');
 const UserAgent = require('../user-agent');
-const contextMenu = require('../tab-context-menu');
 const extensions = require('../extensions');
 const preloadForPage = require('./preload-for-page');
+const { hooksOf } = require('./live-page');
 
 const GLANCE_BAR_H = 34; // header strip above the glance card
 const GLANCE_BAR_GAP = 6;
@@ -54,7 +53,7 @@ module.exports = {
         if (!/^https?:/i.test(url || ''))
             return;
         this.closeGlance();
-        const active = this.tabMap.get(this.activeTabIndex);
+        const active = this.tab(this.activeTabIndex)?.view;
         // Dim backdrop over the page so the glance reads as a floating card; a click
         // on it blurs the glance, which dismisses it (see the blur handler below).
         try {
@@ -78,6 +77,9 @@ module.exports = {
             },
         });
         try { view.setBorderRadius(14); } catch (e) { log.debug('glance', 'openGlance', e); }
+        // What it opens stays as private, and in the same profile, as it is.
+        view.isPrivate = !!active?.isPrivate;
+        view.containerId = active?.containerId || null;
         view.setBackgroundColor('#00000000');
         this.mainWindow.contentView.addChildView(view);
         this.glanceView = view;
@@ -108,7 +110,7 @@ module.exports = {
         view.webContents.setWindowOpenHandler(({ url: u }) => {
             setImmediate(() => {
                 try {
-                    const idx = this.createTab(this.activeTabIndex, true, false);
+                    const idx = this.createTab(this.activeTabIndex, true, view.isPrivate, view.containerId);
                     this.loadUrl(idx, u);
                 }
                 catch (e) { log.debug('glance', 'openGlance', e); }
@@ -116,10 +118,13 @@ module.exports = {
             this.closeGlance();
             return { action: 'deny' };
         });
+        this._watchPageMenu(view);
         this._layoutGlance();
         view.webContents.loadURL(url);
         // Esc closes; Cmd/Ctrl+Enter promotes the glance to a real tab.
-        view.webContents.on('before-input-event', (e, input) => {
+        // These are the glance's alone: they come off when it becomes a tab.
+        const glance = hooksOf(view);
+        glance.on('before-input-event', (e, input) => {
             if (input.type !== 'keyDown')
                 return;
             if (input.key === 'Escape') { e.preventDefault(); this.closeGlance(); }
@@ -129,14 +134,19 @@ module.exports = {
         // (armed on its first 'focus'), so the launching click's focus churn or a
         // slow first paint can't dismiss it the instant it opens.
         let armed = false;
-        view.webContents.on('focus', () => { armed = true; });
-        view.webContents.on('blur', () => {
+        glance.on('focus', () => { armed = true; });
+        glance.on('blur', () => {
             if (!armed || Date.now() - (this._glanceOpenedAt || 0) < 350)
                 return;
             // Clicking the header strip blurs the card, so closing immediately
             // would tear the header down before its button click registered.
             // Defer briefly and stand down if the header took the focus.
             setTimeout(() => {
+                // Its own right-click menu has the keyboard and gives it back, or
+                // already has (a tab it opened behind had it for a moment).
+                if (this.getWindowData()?.ctxMenuOpen
+                    || (!view.webContents.isDestroyed() && view.webContents.isFocused()))
+                    return;
                 try {
                     if (this.glanceBar && !this.glanceBar.webContents.isDestroyed()
                         && this.glanceBar.webContents.isFocused())
@@ -169,7 +179,7 @@ module.exports = {
         this.glanceUrl = null;
         try { this.mainWindow.contentView.removeChildView(v); } catch (e) { log.debug('glance', 'closeGlance', e); }
         try { v.webContents.close?.(); } catch (e) { log.debug('glance', 'closeGlance', e); }
-        try { this.tabMap.get(this.activeTabIndex)?.webContents.focus(); } catch (e) { log.debug('glance', 'closeGlance', e); }
+        try { this.tab(this.activeTabIndex)?.view?.webContents.focus(); } catch (e) { log.debug('glance', 'closeGlance', e); }
     },
     // Expand: the glanced page takes over the tab it was opened from, so the
     // preview grows into the page card instead of spawning a second tab.
@@ -193,7 +203,7 @@ module.exports = {
             this.closeGlance();
             return;
         }
-        if (view && this.tabMap.has(target)) {
+        if (view && this.records.has(target)) {
             this.glanceView = null; // closeGlance must not tear down the view we keep
             this.glanceUrl = null;
             this.closeGlance(); // bar + backdrop only
@@ -209,7 +219,7 @@ module.exports = {
         else {
             this.closeGlance();
         }
-        if (this.tabMap.has(target))
+        if (this.records.has(target))
             this.loadUrl(target, url);
         else {
             const idx = this.createTab(target, true, false);
@@ -218,12 +228,12 @@ module.exports = {
     },
     /** Make an already-loaded overlay view the view backing tab `index`. */
     _adoptViewAsTab(index, view, url) {
-        const old = this.tabMap.get(index);
-        // Drop the glance-only behaviours (Esc to close, click-away, promote).
-        for (const ev of ['before-input-event', 'focus', 'blur'])
-            try { view.webContents.removeAllListeners(ev); } catch (e) { log.debug('glance', '_adoptViewAsTab', e); }
-        view.isPrivate = old ? old.isPrivate : this.privateTabs.has(index);
-        view.containerId = old ? old.containerId : (this.tabContainers.get(index) || null);
+        const old = this.tab(index)?.view;
+        // Drop the glance-only behaviours (Esc to close, click-away, promote),
+        // and only those: the browser's own shortcuts listen here too.
+        hooksOf(view).release();
+        view.isPrivate = old ? old.isPrivate : this.tab(index)?.private;
+        view.containerId = old ? old.containerId : (this.tab(index)?.container || null);
         // The private session belongs to the tab, not the view — carry it over so
         // destroying the old view doesn't wipe the session this page is using.
         if (old && old.privateSession) {
@@ -233,24 +243,8 @@ module.exports = {
         view.lazyLoaded = true;
         view.slept = false;
         try { view.setBorderRadius(this._pageRadius()); } catch (e) { log.debug('glance', '_adoptViewAsTab', e); }
-        view.webContents.on('context-menu', async (_event, params) => {
-            let menuParams = params;
-            if (params?.linkURL) {
-                try {
-                    await view.webContents.executeJavaScript('try { const s = window.getSelection && window.getSelection(); if (s) s.removeAllRanges(); } catch {}', true);
-                }
-                catch (e) { log.debug('glance', '_adoptViewAsTab', e); }
-                menuParams = { ...params, selectionText: '' };
-            }
-            const template = new contextMenu(view, menuParams, this).getTemplate();
-            if (overlayMenu.popup(this.getWindowData(), template, menuParams.x || 0, menuParams.y || 0))
-                return;
-            const menu = Menu.buildFromTemplate(template);
-            if (this.mainWindow && !this.mainWindow.isDestroyed())
-                menu.popup({ window: this.mainWindow });
-        });
-        this.tabMap.set(index, view);
-        this.tabUrls.set(index, url);
+        this._watchPageMenu(view);
+        this.updateTab(index, { view, url });
         if (old)
             this.destroyTab(old);
         view._groundReady = true; // the glanced page is already on screen

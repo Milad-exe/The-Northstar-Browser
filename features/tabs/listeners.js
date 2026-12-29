@@ -23,22 +23,44 @@ const isAppFile = isAppFileUrl;
 const faviconStore = require('../favicon-store');
 const i18n = require('../i18n');
 const log = require('../log');
+const focusReturn = require('../focus-return');
 const lifecycle = require('../lifecycle');
 const zoom = require('../zoom');
 const { internalTokenFor } = require('./internal-page');
+const { hooksOf } = require('./live-page');
 const NO_PAGE_DRAG = '*, *::before, *::after { -webkit-app-region: no-drag !important; app-region: no-drag !important; }';
 
 module.exports = {
+    _sendDevErrors(index, count) {
+        if (!this.mainWindow?.isDestroyed())
+            this.mainWindow.webContents.send('tab-dev-errors', { index, count });
+    },
     setupTabListeners(tabIndex, tab) {
-        let isNavigatingProgrammatically = false;
-        let lastAddedUrl = null;
+        // This window's listeners go through `page`, so the tab can move to
+        // another window with its page running (features/tabs/live-page.js);
+        // where its navigation stands is on the view, and goes along.
+        const page = hooksOf(tab);
+        // A page starting to load takes the keyboard, one opened behind too: keys
+        // then scrolled and typed into a tab out of sight. Whoever had it keeps it.
+        const keepKeyboard = () => setImmediate(() => { // not while it is moving
+            if (tab.webContents && !tab.webContents.isDestroyed()
+                && tabIndex !== this.activeTabIndex && !tab.getVisible())
+                focusReturn.handBack(this.getWindowData(), tab);
+        });
+        page.on('focus', keepKeyboard);
+        keepKeyboard(); // it took it while being made, before this listened
+        const nav = tab._nav ||= {
+            programmatic: false, // the app is navigating it, not the page
+            lastUrl: null, // the last address put in its history
+            native: null, // see snapNative
+        };
         /* The mouse came onto the page: the chrome's hover label goes. The page
            is a view of its own, so the chrome's document may never hear the
            pointer leave and a label stayed up (as the native build's
            "pointer-on-page"). At most once a half-second, only while moving. */
         let pagePointerAt = 0;
         try {
-            tab.webContents.on('input-event', (_e, input) => {
+            page.on('input-event', (_e, input) => {
                 if (input.type !== 'mouseMove' && input.type !== 'mouseEnter')
                     return;
                 const now = Date.now();
@@ -57,17 +79,16 @@ module.exports = {
            and which one was showing. Compared on the next commit to tell a
            Back/Forward the PAGE made (history.back(), a site's own Back button,
            a web app closing a dialog) from a fresh navigation. */
-        let nativeSnap = null;
         const nativeUrls = () => {
-            const nav = tab.webContents.navigationHistory;
+            const own = tab.webContents.navigationHistory;
             const urls = [];
-            for (let k = 0; k < nav.length(); k++)
-                urls.push(nav.getEntryAtIndex(k)?.url || '');
-            return { at: nav.getActiveIndex(), urls };
+            for (let k = 0; k < own.length(); k++)
+                urls.push(own.getEntryAtIndex(k)?.url || '');
+            return { at: own.getActiveIndex(), urls };
         };
         const snapNative = () => {
-            try { nativeSnap = nativeUrls(); }
-            catch (e) { nativeSnap = null; log.debug('tabs', 'native history snapshot', e); }
+            try { nav.native = nativeUrls(); }
+            catch (e) { nav.native = null; log.debug('tabs', 'native history snapshot', e); }
         };
         /* If this commit is the page moving through its own history, move the
            tab's tree (the only Back/Forward the app uses, CLAUDE.md invariant 9)
@@ -76,7 +97,7 @@ module.exports = {
            the toolbar's Back then went FORWARD to the page just left. Returns
            true when it moved the tree. */
         const followNativeStep = (url) => {
-            const before = nativeSnap;
+            const before = nav.native;
             if (!before)
                 return false;
             let now;
@@ -99,8 +120,8 @@ module.exports = {
             return true;
         };
         const recordStep = (url) => {
-            this.tabUrls.set(tabIndex, url);
-            lastAddedUrl = url;
+            this.updateTab(tabIndex, { url });
+            nav.lastUrl = url;
             this.sendTabUpdate(tabIndex, tab, url);
             this.sendNavigationUpdate(tabIndex);
             this.saveStateDebounced();
@@ -119,7 +140,7 @@ module.exports = {
         // Ctrl+mouse wheel zooms, a step per notch, through the same path as
         // Ctrl+= / Ctrl+- (clamped, remembered per site). Electron reports the
         // gesture but zooms nothing itself, so the wheel did nothing.
-        tab.webContents.on('zoom-changed', (_e, direction) => {
+        page.on('zoom-changed', (_e, direction) => {
             try {
                 if (this.activeTabIndex !== tabIndex)
                     return;
@@ -129,15 +150,15 @@ module.exports = {
             }
             catch (e) { log.debug('tabs', 'wheel zoom', e); }
         });
-        tab.webContents.on('will-navigate', blockDangerousNav);
-        tab.webContents.on('will-redirect', blockDangerousNav);
+        page.on('will-navigate', blockDangerousNav);
+        page.on('will-redirect', blockDangerousNav);
         /* An Essential stays on its site. A link that would take it somewhere
            else opens as a glance OVER it instead — the browsers this design
            follows do the same, precisely so the one tab you keep pointing at
            a site is still pointing at it an hour later. Sign-in hand-offs and a
            tab that has already been sent elsewhere deliberately are left alone
            (features/tabs/essential-rules.js). */
-        tab.webContents.on('will-navigate', (event, url) => {
+        page.on('will-navigate', (event, url) => {
             try {
                 if (!this._essentialPeek(tabIndex, url))
                     return;
@@ -146,7 +167,7 @@ module.exports = {
             }
             catch (e) { log.debug('tabs', 'essential peek', e); }
         });
-        tab.webContents.on('did-navigate', (event, url) => {
+        page.on('did-navigate', (event, url) => {
             // Keep the view backing in sync: frosted (transparent) for internal
             // pages, opaque for web content so vibrancy doesn't bleed through.
             this._applyTabBackground(tab, url);
@@ -156,21 +177,21 @@ module.exports = {
             zoom.apply(tab.webContents, url);
             // Navigating away invalidates the restored reading position.
             if (tab._restoreScroll === false)
-                this.tabScroll.delete(tabIndex);
+                this.updateTab(tabIndex, { scroll: 0 });
             // Reader view loaded — keep the address bar showing the real page URL
             // and the article title instead of the internal file:// path.
             if (url.includes('/Reader/index.html')) {
-                const orig = this.readerOriginal.get(tabIndex) || '';
-                const art = this.readerArticles.get(tabIndex);
-                this.tabUrls.set(tabIndex, orig || 'reader');
-                lastAddedUrl = orig;
+                const orig = this.tab(tabIndex)?.articleUrl || '';
+                const art = this.tab(tabIndex)?.article;
+                this.updateTab(tabIndex, { url: orig || 'reader' });
+                nav.lastUrl = orig;
                 this.sendTabUpdate(tabIndex, tab, orig, art?.title || 'Reader View');
                 this.sendNavigationUpdate(tabIndex);
                 try {
                     this.mainWindow.webContents.send('reader-state', { index: tabIndex, active: true, available: true });
                 }
                 catch (e) { log.debug('tabs', 'blockDangerousNav', e); }
-                isNavigatingProgrammatically = false;
+                nav.programmatic = false;
                 snapNative();
                 return;
             }
@@ -185,20 +206,19 @@ module.exports = {
                     let title = failed;
                     try { title = new URL(failed).hostname || failed; }
                     catch (e) { log.debug('tabs', 'error page host', e); }
-                    this.tabUrls.set(tabIndex, failed);
-                    lastAddedUrl = failed;
+                    this.updateTab(tabIndex, { url: failed });
+                    nav.lastUrl = failed;
                     tab.lazyTitle = title;
                     this.sendTabUpdate(tabIndex, tab, failed, title);
                     this.sendNavigationUpdate(tabIndex);
-                    isNavigatingProgrammatically = false;
+                    nav.programmatic = false;
                     snapNative();
                     return;
                 }
             }
             // Any other navigation exits reader mode for this tab.
-            if (this.readerMode.has(tabIndex)) {
-                this.readerMode.delete(tabIndex);
-                this.readerArticles.delete(tabIndex);
+            if (this.tab(tabIndex)?.reading) {
+                this.updateTab(tabIndex, { reading: false, article: null });
                 try {
                     this.mainWindow.webContents.send('reader-state', { index: tabIndex, active: false });
                 }
@@ -207,24 +227,24 @@ module.exports = {
             if (url === 'about:blank') {
                 // The blank tab. It carries the 'newtab' token so the omnibox
                 // stays empty and the tab still reads as blank.
-                this.tabUrls.set(tabIndex, 'newtab');
-                lastAddedUrl = 'newtab';
+                this.updateTab(tabIndex, { url: 'newtab' });
+                nav.lastUrl = 'newtab';
                 this.sendTabUpdate(tabIndex, tab, 'newtab');
                 this.sendNavigationUpdate(tabIndex);
                 return;
             }
-            if (!isAppFile(url) && !isNavigatingProgrammatically && followNativeStep(url)) {
+            if (!isAppFile(url) && !nav.programmatic && followNativeStep(url)) {
                 recordStep(url);
             }
-            else if (!isAppFile(url) && !isNavigatingProgrammatically) {
-                if (lastAddedUrl !== url) {
-                    this.tabUrls.set(tabIndex, url);
+            else if (!isAppFile(url) && !nav.programmatic) {
+                if (nav.lastUrl !== url) {
+                    this.updateTab(tabIndex, { url });
                     this.navigationHistory.addEntry(tabIndex, url);
-                    lastAddedUrl = url;
+                    nav.lastUrl = url;
                     this.sendTabUpdate(tabIndex, tab, url);
                     this.sendNavigationUpdate(tabIndex);
-                    if (!this.privateTabs.has(tabIndex)) {
-                        this.addToHistory(url, tab.webContents.getTitle(), this.tabContainers.get(tabIndex) || null);
+                    if (!this.tab(tabIndex)?.private) {
+                        this.addToHistory(url, tab.webContents.getTitle(), this.tab(tabIndex)?.container || null);
                     }
                     this.saveStateDebounced();
                 }
@@ -234,8 +254,8 @@ module.exports = {
                 // else the plain new-tab page.
                 const token = internalTokenFor(url) || 'newtab';
                 const base = token.split('/')[0];
-                this.tabUrls.set(tabIndex, token);
-                lastAddedUrl = token;
+                this.updateTab(tabIndex, { url: token });
+                nav.lastUrl = token;
                 let title = i18n.t('tab.untitled');
                 if (base === 'settings')
                     title = 'Settings';
@@ -250,7 +270,7 @@ module.exports = {
             }
             lifecycle.emit('page-navigated', { tabs: this, webContents: tab.webContents, url });
             this.applyYouTubeSpaceFix(tab, url);
-            isNavigatingProgrammatically = false;
+            nav.programmatic = false;
             snapNative();
         });
         // window.open / target="_blank" handling.
@@ -274,7 +294,7 @@ module.exports = {
            popup and refuse to let the page override it. So do we: the title is
            the origin, it follows navigation, and page-title-updated is
            suppressed. */
-        tab.webContents.on('did-create-window', (win, details) => {
+        page.on('did-create-window', (win, details) => {
             try {
                 const originOf = (u) => {
                     try { return new URL(u).origin.replace(/^https:\/\//, ''); }
@@ -336,7 +356,7 @@ module.exports = {
             // Shift+click: a new window, as every browser does it.
             if (disposition === 'new-window' && this.windowManager) {
                 setImmediate(() => {
-                    try { this.windowManager.createWindow(1000, 700, { url, private: this.privateTabs.has(tabIndex) || !!this.isPrivateWindow }); }
+                    try { this.windowManager.createWindow(1000, 700, { url, private: this.tab(tabIndex)?.private || !!this.isPrivateWindow }); }
                     catch (e) { log.warn('tabs', 'shift-click window failed', e); }
                 });
                 return { action: 'deny' };
@@ -347,15 +367,15 @@ module.exports = {
             // so a target=_blank link looked as if it had done nothing.
             const foreground = disposition === 'foreground-tab';
             setImmediate(async () => {
-                const isPriv = this.privateTabs.has(tabIndex);
-                const srcContainer = this.tabContainers.get(tabIndex) || null;
+                const isPriv = this.tab(tabIndex)?.private;
+                const srcContainer = this.tab(tabIndex)?.container || null;
                 const r = this.resolveIsolation(tabIndex, url, srcContainer);
                 if (r.mode === 'isolate') {
                     this.openInContainer(url, containers.instanceForHost(url, this.profileId).id, tabIndex);
                     return;
                 }
                 if (r.mode === 'ask') {
-                    const decision = await this._promptIsolate(this.tabMap.get(tabIndex)?.webContents, url);
+                    const decision = await this._promptIsolate(this.tab(tabIndex)?.view?.webContents, url);
                     if (decision === 'isolate') {
                         this.openInContainer(url, containers.instanceForHost(url, this.profileId).id, tabIndex);
                         return;
@@ -375,7 +395,7 @@ module.exports = {
         // panels. Electron surfaces these through 'devtools-open-url' (the
         // DevTools frontend is a separate webContents, so they never reach the
         // window-open handler above). Route them into a new tab like any link.
-        tab.webContents.on('devtools-open-url', (_event, url) => {
+        page.on('devtools-open-url', (_event, url) => {
             try {
                 const proto = new URL(url).protocol;
                 if (proto === 'javascript:' || proto === 'data:' || proto === 'vbscript:')
@@ -385,12 +405,12 @@ module.exports = {
                 return;
             }
             setImmediate(() => {
-                const isPriv = this.privateTabs.has(tabIndex);
+                const isPriv = this.tab(tabIndex)?.private;
                 const newIndex = this.createTab(tabIndex, false, isPriv);
                 this.loadUrl(newIndex, url);
             });
         });
-        tab.webContents.on('did-navigate-in-page', (event, url, isMainFrame) => {
+        page.on('did-navigate-in-page', (event, url, isMainFrame) => {
             // An iframe's own hash/pushState change is not this tab moving: it
             // put the embedded frame's address in the tab's history and bar.
             if (isMainFrame === false)
@@ -398,33 +418,33 @@ module.exports = {
             if (url === 'about:blank') {
                 // The blank tab. It carries the 'newtab' token so the omnibox
                 // stays empty and the tab still reads as blank.
-                this.tabUrls.set(tabIndex, 'newtab');
-                lastAddedUrl = 'newtab';
+                this.updateTab(tabIndex, { url: 'newtab' });
+                nav.lastUrl = 'newtab';
                 this.sendTabUpdate(tabIndex, tab, 'newtab');
                 this.sendNavigationUpdate(tabIndex);
                 return;
             }
-            if (!isAppFile(url) && !isNavigatingProgrammatically && followNativeStep(url)) {
+            if (!isAppFile(url) && !nav.programmatic && followNativeStep(url)) {
                 recordStep(url);
             }
-            else if (!isAppFile(url) && !isNavigatingProgrammatically) {
-                const currentUrl = this.tabUrls.get(tabIndex);
-                if (currentUrl !== url && lastAddedUrl !== url) {
-                    this.tabUrls.set(tabIndex, url);
+            else if (!isAppFile(url) && !nav.programmatic) {
+                const currentUrl = this.tab(tabIndex)?.url;
+                if (currentUrl !== url && nav.lastUrl !== url) {
+                    this.updateTab(tabIndex, { url });
                     // Mirror what the page did: replaceState (same slot) swaps
                     // the current entry, pushState / a #link adds its own step.
                     let now = null;
                     try { now = nativeUrls(); }
                     catch (e) { log.debug('tabs', 'in-page native history', e); }
-                    if (now && nativeSnap && now.at === nativeSnap.at && now.urls.length === nativeSnap.urls.length)
+                    if (now && nav.native && now.at === nav.native.at && now.urls.length === nav.native.urls.length)
                         this.navigationHistory.replaceCurrentEntry(tabIndex, url);
                     else
-                        this.navigationHistory.addEntry(tabIndex, url, { exact: !!(now && nativeSnap && now.at > nativeSnap.at) });
-                    lastAddedUrl = url;
+                        this.navigationHistory.addEntry(tabIndex, url, { exact: !!(now && nav.native && now.at > nav.native.at) });
+                    nav.lastUrl = url;
                     this.sendTabUpdate(tabIndex, tab, url);
                     this.sendNavigationUpdate(tabIndex);
-                    if (!this.privateTabs.has(tabIndex)) {
-                        this.addToHistory(url, tab.webContents.getTitle(), this.tabContainers.get(tabIndex) || null);
+                    if (!this.tab(tabIndex)?.private) {
+                        this.addToHistory(url, tab.webContents.getTitle(), this.tab(tabIndex)?.container || null);
                     }
                     this.saveStateDebounced();
                 }
@@ -433,9 +453,9 @@ module.exports = {
                 // Settings section changes drive location.hash → recompute the
                 // northstar://settings/<section> token so the omnibox stays live.
                 const token = internalTokenFor(url);
-                if (token && this.tabUrls.get(tabIndex) !== token) {
-                    this.tabUrls.set(tabIndex, token);
-                    lastAddedUrl = token;
+                if (token && this.tab(tabIndex)?.url !== token) {
+                    this.updateTab(tabIndex, { url: token });
+                    nav.lastUrl = token;
                     this.sendTabUpdate(tabIndex, tab, token);
                     this.sendNavigationUpdate(tabIndex);
                 }
@@ -446,13 +466,13 @@ module.exports = {
             // does): a native back/forward that resolves as a same-document
             // history navigation (SPA hash/pushState routes) fires only this
             // event, and a stuck flag would suppress the NEXT real entry.
-            isNavigatingProgrammatically = false;
+            nav.programmatic = false;
             snapNative();
         });
-        tab.isNavigatingProgrammatically = () => isNavigatingProgrammatically;
-        tab.setNavigatingProgrammatically = (value) => { isNavigatingProgrammatically = value; };
+        tab.isNavigatingProgrammatically = () => nav.programmatic;
+        tab.setNavigatingProgrammatically = (value) => { nav.programmatic = value; };
         // HTML5 Fullscreen (e.g. YouTube videos)
-        tab.webContents.on('enter-html-full-screen', () => {
+        page.on('enter-html-full-screen', () => {
             this.isHtmlFullScreen = true;
             this.htmlFullScreenRequested = !this.userFullScreenActive;
             if (this.htmlFullScreenRequested && !this.mainWindow.isFullScreen()) {
@@ -460,7 +480,7 @@ module.exports = {
             }
             this.resizeAllTabs();
         });
-        tab.webContents.on('leave-html-full-screen', () => {
+        page.on('leave-html-full-screen', () => {
             if (this.htmlFullScreenRequested && this.mainWindow.isFullScreen()) {
                 // OS fullscreen will exit next. Keep isHtmlFullScreen = true so
                 // getTabBounds() returns full-window bounds during the macOS exit
@@ -494,11 +514,11 @@ module.exports = {
         // Without these a crashed renderer leaves a blank rectangle the user can
         // only fix by closing the tab, and a page stuck in a loop can't be
         // stopped from the UI at all.
-        tab.webContents.on('render-process-gone', (_event, details) => {
+        page.on('render-process-gone', (_event, details) => {
             // 'clean-exit' is the sleep scan discarding an idle tab on purpose.
             if (details?.reason === 'clean-exit' || tab.slept || tab._unloading)
                 return;
-            const url = this.tabUrls.get(tabIndex) || '';
+            const url = this.tab(tabIndex)?.url || '';
             log.error('tabs', `renderer gone for tab ${tabIndex}: ${details?.reason} (exit ${details?.exitCode})`);
             // Mark the row crashed (warning glyph, dimmed title); cleared by the
             // next load the user starts (P1-8). Sent once the crash PAGE has
@@ -508,7 +528,7 @@ module.exports = {
                 try { this.mainWindow.webContents.send('tab-crashed', { index: tabIndex }); }
                 catch (e) { log.debug('tabs', 'tab-crashed', e); }
             };
-            try { tab.webContents.once('did-stop-loading', markCrashed); }
+            try { page.once('did-stop-loading', markCrashed); }
             catch (e) { log.debug('tabs', 'tab-crashed wait', e); markCrashed(); }
             const params = new URLSearchParams({
                 url: url && url !== 'newtab' ? url : '',
@@ -538,7 +558,7 @@ module.exports = {
             catch (e) { log.warn('tabs', 'page dialog check', e); }
             tab._hangPrompt = true;
             const host = (() => {
-                try { return new URL(this.tabUrls.get(tabIndex) || '').host; }
+                try { return new URL(this.tab(tabIndex)?.url || '').host; }
                 catch { return 'This page'; }
             })();
             // A tab-scoped overlay (P2-3), not a native message box: it matches
@@ -553,8 +573,8 @@ module.exports = {
             try { hangPrompt.hide(this.getWindowData()); }
             catch (e) { log.debug('tabs', 'hang prompt hide', e); }
         };
-        tab.webContents.on('unresponsive', offerToStop);
-        tab.webContents.on('responsive', recovered);
+        page.on('unresponsive', offerToStop);
+        page.on('responsive', recovered);
         // Our own watchdog: Electron's 'unresponsive' never fired for a page
         // view pinned in a loop (measured: nothing after 60s of clicks). When
         // you press a key or click in the page you're looking at, the preload
@@ -562,8 +582,13 @@ module.exports = {
         const HANG_MS = 15000;
         let watch = null;
         let pingSeq = 0;
+        page.onRelease(() => {
+            clearTimeout(watch?.timer);
+            clearTimeout(tab._loadingCapTimer);
+            recovered();
+        });
         try {
-            tab.webContents.ipc.on('ns:pong', (_e, n) => {
+            page.ipc('ns:pong', (_e, n) => {
                 if (watch && n === watch.n) {
                     clearTimeout(watch.timer);
                     watch = null;
@@ -572,7 +597,7 @@ module.exports = {
             });
         }
         catch (e) { log.warn('tabs', 'hang watchdog pong', e); }
-        tab.webContents.on('input-event', (_e, input) => {
+        page.on('input-event', (_e, input) => {
             if (watch || this.activeTabIndex !== tabIndex)
                 return;
             const t = input?.type;
@@ -602,10 +627,12 @@ module.exports = {
         // into a download, blocked — must not leave the bar and the row naming
         // the address that never loaded. Checked once loading has settled: a
         // failure's error page is itself loading by then and owns the bar.
-        tab.webContents.on('did-stop-loading', () => {
+        page.on('did-stop-loading', () => {
             setTimeout(() => {
                 try {
-                    if (tab.slept || tab.webContents.isDestroyed() || tab.webContents.isLoading() || isNavigatingProgrammatically)
+                    // An unloaded tab shows about:blank on purpose; reverting to
+                    // that made it forget its address.
+                    if (tab.slept || tab.lazyLoaded === false || tab.webContents.isDestroyed() || tab.webContents.isLoading() || nav.programmatic)
                         return;
                     this.revertToCommitted(tabIndex);
                 }
@@ -613,7 +640,7 @@ module.exports = {
             }, 150);
         });
         // Error page — skip aborts (e.g. navigating away mid-load) and sub-frame errors
-        tab.webContents.on('did-fail-load', (event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+        page.on('did-fail-load', (event, errorCode, errorDescription, validatedURL, isMainFrame) => {
             if (!isMainFrame)
                 return;
             if (errorCode === -3) {
@@ -632,20 +659,20 @@ module.exports = {
                 code: String(errorCode),
                 desc: errorDescription || '',
             });
-            isNavigatingProgrammatically = true;
+            nav.programmatic = true;
             tab.webContents.loadFile(resolveAppFile('renderer/Error/index.html'), { search: '?' + params.toString() });
             // A failed http(s) load may mean a captive portal intercepted us
             // (redirect / TLS block) — probe and, if so, auto-open its sign-in page.
             if ((validatedURL || '').startsWith('http'))
                 captivePortal.check((loginUrl) => this.openCaptivePortalSignIn(loginUrl));
         });
-        tab.webContents.on('found-in-page', (event, result) => {
+        page.on('found-in-page', (event, result) => {
             // Only the tab being searched reports into the bar.
             if (this.findDialog && this.findDialog.activeTab === tab) {
                 this.findDialog.handleFindResult(result);
             }
         });
-        tab.webContents.on('page-title-updated', (event, title) => {
+        page.on('page-title-updated', (event, title) => {
             if (tab._unloading)
                 return; // discarding: keep the row's own title
             // The error page's own title is not the failed site's name (the
@@ -654,36 +681,37 @@ module.exports = {
             catch (e) { log.debug('tabs', 'title on error page', e); }
             tab.lazyTitle = title;
             this.navigationHistory.setCurrentTitle(tabIndex, title);
-            const currentUrl = this.tabUrls.get(tabIndex) || '';
+            const currentUrl = this.tab(tabIndex)?.url || '';
             // The visit was recorded at navigation, before the document had a
             // title. This is where the real one shows up, so this is where
             // history learns it — otherwise every row keeps the URL-shaped
             // placeholder getTitle() returned at commit time.
-            if (!this.privateTabs.has(tabIndex))
-                this.updateHistoryTitle(currentUrl, title, this.tabContainers.get(tabIndex) || null);
+            if (!this.tab(tabIndex)?.private)
+                this.updateHistoryTitle(currentUrl, title, this.tab(tabIndex)?.container || null);
             if (currentUrl !== 'newtab' && currentUrl !== 'history' && !isAppFile(currentUrl)) {
                 this.sendTabUpdate(tabIndex, tab, currentUrl, title);
             }
         });
-        tab.webContents.on('page-favicon-updated', (event, favicons) => {
-            const currentUrl = this.tabUrls.get(tabIndex) || '';
+        page.on('page-favicon-updated', (event, favicons) => {
+            const currentUrl = this.tab(tabIndex)?.url || '';
             if (currentUrl !== 'newtab' && currentUrl !== 'history' && !isAppFile(currentUrl)) {
                 const favicon = favicons && favicons.length > 0 ? favicons[0] : null;
+                tab._favicon = favicon;
                 this.sendTabUpdate(tabIndex, tab, currentUrl, tab.webContents.getTitle(), favicon);
                 // Cache this visited site's favicon by host so suggestions/bookmarks
                 // can show it later with no network fetch (features/favicon-store.js).
-                if (!this.privateTabs.has(tabIndex))
+                if (!this.tab(tabIndex)?.private)
                     faviconStore.remember(currentUrl, favicon);
             }
         });
         // Local dev pages: count console errors for the address bar's Dev chip.
         try {
-            require('../dev-mode').watchConsole(tab.webContents, () => this.tabUrls.get(tabIndex) || '',
-                (count) => { if (!this.mainWindow?.isDestroyed()) this.mainWindow.webContents.send('tab-dev-errors', { index: tabIndex, count }); });
+            require('../dev-mode').watchConsole(page, () => this.tab(tabIndex)?.url || '',
+                (count) => this._sendDevErrors(tabIndex, count), tab._devErrors ||= { count: 0 });
         }
         catch (e) { log.debug('tabs', 'dev console watch', e); }
         this.pageTint.attach(tabIndex, tab);
-        tab.webContents.on('did-start-loading', () => {
+        page.on('did-start-loading', () => {
             clearTimeout(tab._loadingCapTimer);
             this.sendLoadingState(tabIndex, true, 'waiting');
         });
@@ -694,7 +722,7 @@ module.exports = {
         // page. Don't leave the tab spinning that whole time: clear the loading
         // indicator a short grace after dom-ready (unless did-stop-loading beat
         // us to it). Matches when the page actually feels loaded.
-        tab.webContents.on('dom-ready', () => {
+        page.on('dom-ready', () => {
             /* A web page must never be able to move the window. Electron honours
                a page's own -webkit-app-region: drag (sites set it for their
                installed-app title bar — YouTube's top bar does, signed in), and
@@ -713,14 +741,15 @@ module.exports = {
                 catch(e){}
             }, 3000);
         });
-        tab.webContents.on('did-finish-load', () => {
+        page.on('did-finish-load', () => {
             this.sendNavigationUpdate(tabIndex);
             this.detectReaderable(tabIndex, tab);
             // A tab restored from the last session opens where it was left. Once
             // only: after this the page owns its own scrolling. Deferred a beat
             // so late-laying-out pages don't snap back to the top.
-            const y = this.tabScroll.get(tabIndex);
-            if (y > 0 && tab._restoreScroll !== false) {
+            const y = this.tab(tabIndex)?.scroll;
+            // (The blank page of a tab being unloaded is not that page.)
+            if (y > 0 && !tab._unloading && tab._restoreScroll !== false) {
                 tab._restoreScroll = false;
                 setTimeout(() => {
                     try {
@@ -730,14 +759,14 @@ module.exports = {
                 }, 220);
             }
         });
-        tab.webContents.on('did-stop-loading', () => {
+        page.on('did-stop-loading', () => {
             clearTimeout(tab._loadingCapTimer);
             this.sendNavigationUpdate(tabIndex);
             this.sendLoadingState(tabIndex, false);
         });
         // Picture-in-Picture is only offered while media is actually playing.
         // Track a per-tab flag and tell the chrome to show/hide the PiP button.
-        tab.webContents.on('media-started-playing', () => {
+        page.on('media-started-playing', () => {
             // A background-opened tab the user hasn't viewed yet must not play
             // media on its own — muted autoplay, or user-activation inherited from
             // the click that opened the tab, can otherwise start a video in the
@@ -761,7 +790,7 @@ module.exports = {
             lifecycle.emit('media-state', { tabs: this, index: tabIndex, playing: true });
             this.sendMediaIndicators(tabIndex, tab); // muted tabs stay marked while playing
         });
-        tab.webContents.on('media-paused', () => {
+        page.on('media-paused', () => {
             tab.hasPlayingMedia = false;
             if (tabIndex === this.activeTabIndex) {
                 try {
@@ -777,7 +806,7 @@ module.exports = {
         // layer's custom event — a granted getUserMedia is when capture starts.
         // Chromium gives no stream-ended signal, so recording clears on
         // navigation (the temp permission grants clear there too).
-        tab.webContents.on('audio-state-changed', (e) => {
+        page.on('audio-state-changed', (e) => {
             tab.isAudible = !!e.audible;
             // Recently-audible sleep protection (P0-5): stamp the moment of any
             // transition — on start it just became audible, and on stop it was
@@ -790,15 +819,15 @@ module.exports = {
         // the page's own preload over IPC (not a `window.` flag — with
         // contextIsolation the preload's world is invisible to executeJavaScript),
         // and are read synchronously by the sleeper. Both clear on navigation.
-        tab.webContents.ipc.on('page-dirty', () => { tab.dirty = true; });
-        tab.webContents.ipc.on('page-pip', (_e, active) => { tab.inPiP = !!active; });
-        tab.webContents.on('media-capture-started', (names) => {
+        page.ipc('page-dirty', () => { tab.dirty = true; });
+        page.ipc('page-pip', (_e, active) => { tab.inPiP = !!active; });
+        page.on('media-capture-started', (names) => {
             if (!tab.capturing)
                 tab.capturing = new Set();
             (Array.isArray(names) ? names : []).forEach(n => tab.capturing.add(n));
             this.sendMediaIndicators(tabIndex, tab);
         });
-        tab.webContents.on('did-navigate', () => {
+        page.on('did-navigate', () => {
             // The response committed — move the throbber from waiting (grey) to
             // loading (accent + favicon), but only while the page is still
             // fetching, so a cached/instant load doesn't re-arm a finished tab.
@@ -816,6 +845,7 @@ module.exports = {
             // (the preload re-runs and re-reports if the new page earns them).
             tab.dirty = false;
             tab.inPiP = false;
+            tab._favicon = null;
         });
     },
 };

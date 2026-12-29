@@ -2,8 +2,10 @@ const log = require('./log');
 const path = require('path');
 const fs = require('fs').promises;
 const { app } = require('electron');
-const { encrypt, isEncrypted } = require('./encryption');
-const { atomicWriteFile, atomicWriteFileSync, rescueUnreadable } = require('./atomic-write');
+const { encrypt, decrypt, isEncrypted } = require('./encryption');
+const { encryptAsync, decryptAsync } = require('./crypto-worker');
+const { atomicWriteFile, atomicWriteFileSync, rescueUnreadable, dropCopies } = require('./atomic-write');
+const { PastSearches } = require('./past-searches');
 const { mostVisited } = require('../renderer/lib/util');
 /**
  * Browsing history — kept in memory, persisted with a write-behind.
@@ -13,7 +15,11 @@ const { mostVisited } = require('../renderer/lib/util');
  * and re-parsed the whole file, then re-encrypted and rewrote it. Now the list
  * loads once, all reads are memory-speed, and mutations schedule one coalesced
  * encrypted write 500 ms later (flushed synchronously on quit so nothing is
- * lost). Privacy-motivated deletions (remove / clear) flush immediately.
+ * lost). Privacy-motivated deletions (remove / clear) flush immediately and
+ * leave no backup copy behind.
+ *
+ * What you searched for is kept beside the pages (features/past-searches.js):
+ * result pages are not history entries, but clearing and age limits cover both.
  */
 // Retention. The old 1000-entry cap was days of browsing, not months: the page
 // you half-remember from last week was routinely already gone. Most browsers keep 90
@@ -80,6 +86,7 @@ class History {
         this._writeTimer = null;
         this._quitHooked = false;
         this._typedPending = null; // { host, at } from noteTyped()
+        this._searches = new PastSearches(fileSuffix);
         this.initPath(fileSuffix);
     }
     initPath(fileSuffix = '') {
@@ -126,7 +133,7 @@ class History {
             const raw = await fs.readFile(this.file, 'utf8');
             // Plaintext legacy file — migrated to encrypted on next write.
             // Decrypted on a worker thread when big (features/crypto-worker.js).
-            const plaintext = isEncrypted(raw) ? await require('./crypto-worker').decryptAsync(raw) : raw;
+            const plaintext = isEncrypted(raw) ? await decryptAsync(raw) : raw;
             const data = JSON.parse(plaintext);
             // Entries written before the rename tag their container as `persona`.
             for (const e of (Array.isArray(data) ? data : (data?.entries || [])))
@@ -134,7 +141,6 @@ class History {
             this.cache = Array.isArray(data) ? data : [];
         }
         catch (e) {
-            const { decrypt } = require('./encryption');
             const bak = rescueUnreadable(this.file, (t) => JSON.parse(isEncrypted(t) ? decrypt(t) : t), 'history', e);
             this.cache = Array.isArray(bak) ? bak : [];
         }
@@ -159,7 +165,18 @@ class History {
             catch (e) { log.debug('history', '_scheduleWrite', e); }
         }
     }
-    async _flush() {
+    _flush() {
+        return (this._writing = this._write());
+    }
+    /** Write now, and keep no copy of what was just deleted. A write already
+     *  under way finishes first: it could still leave a backup behind. */
+    async _flushForgetting({ all = false } = {}) {
+        const earlier = this._writing;
+        await this._flush();
+        await earlier?.catch(e => log.debug('history', 'the write before a deletion', e));
+        dropCopies(this.file, { all });
+    }
+    async _write() {
         clearTimeout(this._writeTimer);
         this._writeTimer = null;
         if (!this.cache)
@@ -172,7 +189,7 @@ class History {
         const gen = this._writeGen = (this._writeGen || 0) + 1;
         this._inFlight = true;
         try {
-            const text = await require('./crypto-worker').encryptAsync(JSON.stringify(this.cache));
+            const text = await encryptAsync(JSON.stringify(this.cache));
             if (gen !== this._writeGen)
                 return;
             await atomicWriteFile(this.file, text, { stillWanted: () => gen === this._writeGen });
@@ -401,7 +418,7 @@ class History {
             // With a timestamp, drop that one visit (the History page); without
             // one, forget every visit to the url (Shift+Delete on a suggestion).
             this.cache = history.filter(e => !(e.url === url && (timestamp == null || e.timestamp === timestamp)));
-            await this._flush(); // deletion is a privacy action — persist now
+            await this._flushForgetting(); // deletion is a privacy action — persist now
             return true;
         }
         catch {
@@ -412,10 +429,12 @@ class History {
         try {
             await this.ensureFile();
             this.cache = [];
-            await this._flush();
+            this._searches.clear();
+            await this._flushForgetting({ all: true });
             return true;
         }
-        catch {
+        catch (e) {
+            log.error('history', 'history could not be cleared', e);
             return false;
         }
     }
@@ -429,13 +448,48 @@ class History {
                 const t = Date.parse(e.timestamp || 0);
                 return isNaN(t) ? true : t < sinceMs;
             });
-            await this._flush();
+            this._searches.clearBetween(sinceMs);
+            await this._flushForgetting();
             return true;
         }
-        catch {
+        catch (e) {
+            log.error('history', 'history could not be cleared', e);
             return false;
         }
     }
+    /** The Space is gone: so are its pages, its searches and their files. */
+    async destroy() {
+        await this.clearHistory();
+        await fs.unlink(this.file);
+        this.initialized = false;
+    }
+    // ── What you searched for ────────────────────────────────────────────────
+    /** You searched for `text` (never called for a private tab). */
+    noteSearch(text) {
+        this._searches.note(text);
+    }
+    /** Your past searches that fit what is typed so far, best first. */
+    pastSearches(typed, limit) {
+        if (MAX_DAYS > 0)
+            this._searches.trimBefore(Date.now() - MAX_DAYS * 86400000);
+        return this._searches.suggest(typed, limit);
+    }
+    forgetSearch(text) {
+        this._searches.forget(text);
+    }
+    clearSearchesBetween(from, to) {
+        this._searches.clearBetween(from, to);
+    }
+}
+/** Spaces with history files in `dir` that are not in `known` (ids). */
+async function leftoverSpaces(dir, known) {
+    const ids = new Set();
+    for (const n of await fs.readdir(dir)) {
+        const m = /^(?:browsing-history|past-searches)-p(\d+)\.json/.exec(n);
+        if (m && !known.includes(m[1]))
+            ids.add(m[1]);
+    }
+    return [...ids];
 }
 // ── Helpers ──────────────────────────────────────────────────────────────────
 /** One address under one container profile: how visits are deduplicated. */
@@ -490,6 +544,7 @@ function isSearchResultUrl(rawUrl) {
 }
 
 History.setRetention = setRetention;
+History.leftoverSpaces = leftoverSpaces;
 module.exports = History;
 module.exports.isPlaceholderTitle = isPlaceholderTitle;
 module.exports.isSearchResultUrl = isSearchResultUrl;

@@ -81,7 +81,7 @@
        bookmarks) and any new row are covered without each site remembering.
        First match wins — the specific rules sit above the general ones. */
     const RULES = [
-        [/^(close (other|all but|tabs below|duplicate))|close others/i, 'closeOthers'],
+        [/^(close (other|all but|tabs (below|to the right)|duplicate))|close others/i, 'closeOthers'],
         [/close split|split with|beside this page|split/i, 'split'],
         [/^close|^close tab/i, 'close'],
         [/^back$|go back/i, 'back'],

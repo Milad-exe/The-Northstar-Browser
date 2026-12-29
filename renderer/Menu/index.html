@@ -11,21 +11,21 @@
 </head>
 <body>
   <div class="container surface-card surface-pad" role="menu">
-    <button class="surface-row menu-row" id="btn-new-tab">
+    <button class="surface-row menu-row" id="btn-new-tab" data-command="newTab">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.9L12 20.1M3.9 12L20.1 12"/></svg>
-      <span class="row-title" data-i18n="chrome.newTab">New tab</span><span class="sc surface-kbd" data-sc="T"></span>
+      <span class="row-title"></span><span class="sc surface-kbd"></span>
     </button>
-    <button class="surface-row menu-row" id="btn-new-window">
+    <button class="surface-row menu-row" id="btn-new-window" data-command="newWindow">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M2.5 5.5Q2.5 3.5 4.5 3.5L19.5 3.5Q21.5 3.5 21.5 5.5L21.5 18.5Q21.5 20.5 19.5 20.5L4.5 20.5Q2.5 20.5 2.5 18.5Z"/><path d="M2.5 5.5Q2.5 3.5 4.5 3.5L19.5 3.5Q21.5 3.5 21.5 5.5L21.5 18.5Q21.5 20.5 19.5 20.5L4.5 20.5Q2.5 20.5 2.5 18.5ZM6.17 7.25L6.18 7.25M10.11 7.25L10.12 7.25M14.05 7.25L14.06 7.25"/></svg>
-      <span class="row-title" data-i18n="menu.newWindow">New window</span><span class="sc surface-kbd" data-sc="N"></span>
+      <span class="row-title"></span><span class="sc surface-kbd"></span>
     </button>
-    <button class="surface-row menu-row" id="btn-new-private-tab">
+    <button class="surface-row menu-row" id="btn-new-private-tab" data-command="newPrivateTab">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M7.68 8.33L7.68 6.82A3.24 3.24 0 0 1 10.92 3.58L13.08 3.58A3.24 3.24 0 0 1 16.32 6.82L16.32 8.33Q16.32 9.84 14.81 9.84L9.19 9.84Q7.68 9.84 7.68 8.33ZM5.2 14.05L9.62 14.05Q10.81 14.05 10.81 15.24L10.81 16.43Q10.81 19.56 7.41 19.56Q4.01 19.56 4.01 16.43L4.01 15.24Q4.01 14.05 5.2 14.05ZM14.38 14.05L18.8 14.05Q19.99 14.05 19.99 15.24L19.99 16.43Q19.99 19.56 16.59 19.56Q13.19 19.56 13.19 16.43L13.19 15.24Q13.19 14.05 14.38 14.05Z"/><path d="M7.68 8.84L7.68 6.82A3.24 3.24 0 0 1 10.92 3.58L13.08 3.58A3.24 3.24 0 0 1 16.32 6.82L16.32 8.84Q16.32 9.84 15.32 9.84L8.68 9.84Q7.68 9.84 7.68 8.84ZM2.71 9.84L21.29 9.84M5.01 14.05L9.81 14.05Q10.81 14.05 10.81 15.05L10.81 16.43Q10.81 19.56 7.41 19.56Q4.01 19.56 4.01 16.43L4.01 15.05Q4.01 14.05 5.01 14.05ZM10.81 15.24L13.19 15.24M14.19 14.05L18.99 14.05Q19.99 14.05 19.99 15.05L19.99 16.43Q19.99 19.56 16.59 19.56Q13.19 19.56 13.19 16.43L13.19 15.05Q13.19 14.05 14.19 14.05Z"/></svg>
-      <span class="row-title" data-i18n="menu.newPrivateTab">New private tab</span><span class="sc surface-kbd" id="sc-private-tab"></span>
+      <span class="row-title"></span><span class="sc surface-kbd"></span>
     </button>
-    <button class="surface-row menu-row" id="btn-new-private">
+    <button class="surface-row menu-row" id="btn-new-private" data-command="newPrivateWindow">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M7.68 8.33L7.68 6.82A3.24 3.24 0 0 1 10.92 3.58L13.08 3.58A3.24 3.24 0 0 1 16.32 6.82L16.32 8.33Q16.32 9.84 14.81 9.84L9.19 9.84Q7.68 9.84 7.68 8.33ZM5.2 14.05L9.62 14.05Q10.81 14.05 10.81 15.24L10.81 16.43Q10.81 19.56 7.41 19.56Q4.01 19.56 4.01 16.43L4.01 15.24Q4.01 14.05 5.2 14.05ZM14.38 14.05L18.8 14.05Q19.99 14.05 19.99 15.24L19.99 16.43Q19.99 19.56 16.59 19.56Q13.19 19.56 13.19 16.43L13.19 15.24Q13.19 14.05 14.38 14.05Z"/><path d="M7.68 8.84L7.68 6.82A3.24 3.24 0 0 1 10.92 3.58L13.08 3.58A3.24 3.24 0 0 1 16.32 6.82L16.32 8.84Q16.32 9.84 15.32 9.84L8.68 9.84Q7.68 9.84 7.68 8.84ZM2.71 9.84L21.29 9.84M5.01 14.05L9.81 14.05Q10.81 14.05 10.81 15.05L10.81 16.43Q10.81 19.56 7.41 19.56Q4.01 19.56 4.01 16.43L4.01 15.05Q4.01 14.05 5.01 14.05ZM10.81 15.24L13.19 15.24M14.19 14.05L18.99 14.05Q19.99 14.05 19.99 15.05L19.99 16.43Q19.99 19.56 16.59 19.56Q13.19 19.56 13.19 16.43L13.19 15.05Q13.19 14.05 14.19 14.05Z"/></svg>
-      <span class="row-title" data-i18n="menu.newPrivateWindow">New private window</span><span class="sc surface-kbd" data-sc="⇧N"></span>
+      <span class="row-title"></span><span class="sc surface-kbd"></span>
     </button>
 
     <div class="surface-sep"></div>
@@ -45,51 +45,51 @@
 
     <div class="surface-sep"></div>
 
-    <button class="surface-row menu-row" id="btn-find">
+    <button class="surface-row menu-row" id="btn-find" data-command="find">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M10.38 3.25A7.13 7.13 0 1 0 10.38 17.51A7.13 7.13 0 0 0 10.38 3.25Z"/><path d="M10.38 3.25A7.13 7.13 0 1 0 10.38 17.51A7.13 7.13 0 0 0 10.38 3.25ZM15.56 15.56L21.18 21.18"/></svg>
-      <span class="row-title" data-i18n="menu.find">Find in page</span><span class="sc surface-kbd" data-sc="F"></span>
+      <span class="row-title"></span><span class="sc surface-kbd"></span>
     </button>
-    <button class="surface-row menu-row" id="btn-save-page">
+    <button class="surface-row menu-row" id="btn-save-page" data-command="savePage">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M3.36 5.36Q3.36 3.36 5.36 3.36L14.32 3.36Q16.32 3.36 17.73 4.77L19.23 6.27Q20.64 7.68 20.64 9.68L20.64 18.64Q20.64 20.64 18.64 20.64L5.36 20.64Q3.36 20.64 3.36 18.64ZM9.14 13.62L14.86 13.62A2 2 0 0 1 16.86 15.62L16.86 20.64L7.14 20.64L7.14 15.62A2 2 0 0 1 9.14 13.62ZM9.68 3.36L13.24 3.36A2 2 0 0 1 15.24 5.36L15.24 8.22L7.68 8.22L7.68 5.36A2 2 0 0 1 9.68 3.36Z"/><path d="M3.36 5.36Q3.36 3.36 5.36 3.36L14.32 3.36Q16.32 3.36 17.73 4.77L19.23 6.27Q20.64 7.68 20.64 9.68L20.64 18.64Q20.64 20.64 18.64 20.64L5.36 20.64Q3.36 20.64 3.36 18.64ZM7.14 20.64L7.14 15.62Q7.14 13.62 9.14 13.62L14.86 13.62Q16.86 13.62 16.86 15.62L16.86 20.64M7.68 3.36L7.68 6.22Q7.68 8.22 9.68 8.22L13.24 8.22Q15.24 8.22 15.24 6.22L15.24 3.43"/></svg>
-      <span class="row-title" data-i18n="menu.savePage">Save page as…</span><span class="sc surface-kbd" data-sc="S"></span>
+      <span class="row-title"></span><span class="sc surface-kbd"></span>
     </button>
-    <button class="surface-row menu-row" id="btn-print">
+    <button class="surface-row menu-row" id="btn-print" data-command="print">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M2.05 10.86Q2.05 8.86 4.05 8.86L19.95 8.86Q21.95 8.86 21.95 10.86L21.95 15.24Q21.95 17.24 19.95 17.24L17.76 17.24Q17.76 17.24 17.76 17.24L17.76 19.42Q17.76 21.42 15.76 21.42L8.24 21.42Q6.24 21.42 6.24 19.42L6.24 17.24Q6.24 17.24 6.24 17.24L4.05 17.24Q2.05 17.24 2.05 15.24ZM8.24 14.09L15.76 14.09A2 2 0 0 1 17.76 16.09L17.76 21.42L6.24 21.42L6.24 16.09A2 2 0 0 1 8.24 14.09Z"/><path d="M2.05 10.86Q2.05 8.86 4.05 8.86L19.95 8.86Q21.95 8.86 21.95 10.86L21.95 15.24Q21.95 17.24 19.95 17.24L17.76 17.24Q17.76 17.24 17.76 17.24L17.76 19.42Q17.76 21.42 15.76 21.42L8.24 21.42Q6.24 21.42 6.24 19.42L6.24 17.24Q6.24 17.24 6.24 17.24L4.05 17.24Q2.05 17.24 2.05 15.24ZM6.24 17.24L6.24 15.67Q6.24 14.09 7.82 14.09L16.19 14.09Q17.76 14.09 17.76 15.67L17.76 17.24M6.24 8.86L6.24 5.62Q6.24 3.62 8.24 3.62L15.76 3.62Q17.76 3.62 17.76 5.62L17.76 8.86"/></svg>
-      <span class="row-title" data-i18n="menu.print">Print…</span><span class="sc surface-kbd" data-sc="P"></span>
+      <span class="row-title"></span><span class="sc surface-kbd"></span>
     </button>
 
     <div class="surface-sep"></div>
 
-    <button class="surface-row menu-row" id="btn-history">
+    <button class="surface-row menu-row" id="btn-history" data-command="history">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M2.61 12a9.67 9.67 0 1 0 19.34 0a9.67 9.67 0 1 0 -19.34 0"/><path d="M2.6 12A9.67 9.67 0 1 0 5.29 5.23M2.07 2.86L2.07 7.24Q2.07 8.24 3.07 8.24L7.44 8.24M11.74 6.63L11.74 11Q11.74 12 12.6 12.51L15.18 14.04"/></svg>
-      <span class="row-title" data-i18n="menu.history">History</span><span class="sc surface-kbd" id="sc-history"></span>
+      <span class="row-title"></span><span class="sc surface-kbd"></span>
     </button>
     <button class="surface-row menu-row" id="btn-recently-closed" aria-haspopup="menu">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.82 12A9.18 9.18 0 1 0 5.09 5.95L3.07 7.65M2.82 2.93L2.82 6.9Q2.82 7.9 3.82 7.9L7.79 7.9"/></svg>
       <span class="row-title" data-i18n="closed.title">Recently closed</span><span class="sc surface-kbd" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8.22 5.52L15.02 11.35Q15.78 12 15.02 12.65L8.22 18.48"/></svg></span>
     </button>
-    <button class="surface-row menu-row" id="btn-bookmarks">
+    <button class="surface-row menu-row" id="btn-bookmarks" data-command="bookmarksPage">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M6.06 5.36Q6.06 3.36 8.06 3.36L15.94 3.36Q17.94 3.36 17.94 5.36L17.94 19.18Q17.94 21.18 16.39 19.91L13.55 17.59Q12 16.32 10.45 17.59L7.61 19.91Q6.06 21.18 6.06 19.18Z"/><path d="M6.06 5.36Q6.06 3.36 8.06 3.36L15.94 3.36Q17.94 3.36 17.94 5.36L17.94 19.18Q17.94 21.18 16.39 19.91L13.55 17.59Q12 16.32 10.45 17.59L7.61 19.91Q6.06 21.18 6.06 19.18Z"/></svg>
-      <span class="row-title" data-i18n="menu.bookmarks">Bookmarks</span><span class="sc surface-kbd" data-sc="⇧O"></span>
+      <span class="row-title"></span><span class="sc surface-kbd"></span>
     </button>
-    <button class="surface-row menu-row" id="btn-passwords">
+    <button class="surface-row menu-row" id="btn-passwords" data-command="passwords">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M10.7 9.52A5.4 5.4 0 1 1 13.62 12.63L13.22 12.99Q12.81 13.35 12.81 13.89L12.81 14.7Q12.81 16.05 11.46 16.05L11.46 16.05Q10.11 16.05 10.11 17.4L10.11 17.4Q10.11 18.75 8.76 18.75L8.76 18.75Q7.41 18.75 6.46 19.7L5.74 20.42Q4.98 21.18 3.9 21.18L3.9 21.18Q2.82 21.18 2.82 20.1L2.82 19.29Q2.82 17.4 4.16 16.06L10.7 9.52Z"/><path d="M10.7 9.52A5.4 5.4 0 1 1 13.62 12.63L13.22 12.99Q12.81 13.35 12.81 13.89L12.81 14.7Q12.81 16.05 11.46 16.05L11.46 16.05Q10.11 16.05 10.11 17.4L10.11 17.4Q10.11 18.75 8.76 18.75L8.76 18.75Q7.41 18.75 6.46 19.7L5.74 20.42Q4.98 21.18 3.9 21.18L3.9 21.18Q2.82 21.18 2.82 20.1L2.82 19.29Q2.82 17.4 4.16 16.06L10.7 9.52ZM16.75 6.71L16.76 6.71"/></svg>
-      <span class="row-title" data-i18n="menu.passwords">Passwords</span><span class="sc surface-kbd"></span>
+      <span class="row-title"></span><span class="sc surface-kbd"></span>
     </button>
-    <button class="surface-row menu-row" id="btn-extensions">
+    <button class="surface-row menu-row" id="btn-extensions" data-command="extensions">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M5.52 6.33L7.41 6.33A2.7 2.7 0 0 1 12.81 6.33L15.78 6.33Q17.67 6.33 17.67 8.22L17.67 10.11A2.7 2.7 0 0 1 17.67 15.51L17.67 18.37Q17.67 20.37 15.67 20.37L5.63 20.37Q3.63 20.37 3.63 18.37L3.63 8.22Q3.63 6.33 5.52 6.33Z"/><path d="M5.52 6.33L7.41 6.33A2.7 2.7 0 0 1 12.81 6.33L15.78 6.33Q17.67 6.33 17.67 8.22L17.67 10.11A2.7 2.7 0 0 1 17.67 15.51L17.67 18.37Q17.67 20.37 15.67 20.37L5.63 20.37Q3.63 20.37 3.63 18.37L3.63 8.22Q3.63 6.33 5.52 6.33Z"/></svg>
-      <span class="row-title" data-i18n="chrome.extensions">Extensions</span><span class="sc surface-kbd"></span>
+      <span class="row-title"></span><span class="sc surface-kbd"></span>
     </button>
-    <button class="surface-row menu-row" id="btn-bookmark-bar">
+    <button class="surface-row menu-row" id="btn-bookmark-bar" data-command="toggleBookmarkBar">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M4.44 8.6Q4.44 6.6 6.44 6.6L12.7 6.6Q14.7 6.6 14.7 8.6L14.7 19.72Q14.7 21.72 13.14 20.47L11.13 18.87Q9.57 17.62 8.01 18.87L6 20.47Q4.44 21.72 4.44 19.72Z"/><path d="M4.44 8.6Q4.44 6.6 6.44 6.6L12.7 6.6Q14.7 6.6 14.7 8.6L14.7 19.72Q14.7 21.72 13.14 20.47L11.13 18.87Q9.57 17.62 8.01 18.87L6 20.47Q4.44 21.72 4.44 19.72ZM8.76 6.6L8.76 4.71Q8.76 2.82 10.65 2.82L17.02 2.82Q19.02 2.82 19.02 4.82L19.02 15.94Q19.02 17.94 17.46 16.69L14.7 14.48"/></svg>
-      <span class="row-title" data-i18n="menu.bookmarkBar">Bookmark bar</span><span id="bookmark-bar-check" class="check" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3.9 12.54L8.59 17.23Q9.3 17.94 9.97 17.2L20.1 6.06"/></svg></span>
+      <span class="row-title"></span><span id="bookmark-bar-check" class="check" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3.9 12.54L8.59 17.23Q9.3 17.94 9.97 17.2L20.1 6.06"/></svg></span>
     </button>
 
     <div class="surface-sep"></div>
 
-    <button class="surface-row menu-row" id="btn-settings">
+    <button class="surface-row menu-row" id="btn-settings" data-command="settings">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M5.52 7.68a2.16 2.16 0 1 0 4.32 0a2.16 2.16 0 1 0 -4.32 0M14.16 16.32a2.16 2.16 0 1 0 4.32 0a2.16 2.16 0 1 0 -4.32 0"/><path d="M2.28 7.68L5.52 7.68M9.84 7.68L21.72 7.68M5.52 7.68a2.16 2.16 0 1 0 4.32 0a2.16 2.16 0 1 0 -4.32 0zM2.28 16.32L14.16 16.32M18.48 16.32L21.72 16.32M14.16 16.32a2.16 2.16 0 1 0 4.32 0a2.16 2.16 0 1 0 -4.32 0z"/></svg>
-      <span class="row-title" data-i18n="chrome.settings">Settings</span><span class="sc surface-kbd" data-sc=","></span>
+      <span class="row-title"></span><span class="sc surface-kbd"></span>
     </button>
   </div>
   <script src="../lib/i18n.js"></script>

@@ -67,12 +67,14 @@ async function replaceAsync(tmp, target) {
     finally { await fs.promises.unlink(tmp).catch((e) => log.debug('atomic-write', 'temp cleanup', e)); }
 }
 
+let asyncWrites = 0; // names each temp file: two writes at once must not share one
+
 /** Async form of atomicWriteFileSync, for writes off the hot path.
  *  `stillWanted()` is asked just before the rename: a newer synchronous write
  *  (a quit flush) may have landed meanwhile, and this older copy must not
  *  replace it. */
 async function atomicWriteFile(target, data, { stillWanted } = {}) {
-    const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+    const tmp = `${target}.${process.pid}.${++asyncWrites}.tmp`;
     const fh = await fs.promises.open(tmp, 'w');
     try {
         await fh.writeFile(data);
@@ -119,6 +121,24 @@ function rescueUnreadable(file, parse, scope, err) {
     }
 }
 
+/**
+ * Something was deleted for good from `file`: its older copies must not keep
+ * it. The backup goes; with `all`, so does every rescued unreadable copy.
+ */
+function dropCopies(file, { all = false } = {}) {
+    const path = require('path');
+    const base = path.basename(file);
+    let names = [];
+    try { names = fs.readdirSync(path.dirname(file)); }
+    catch (e) { log.warn('atomic-write', 'list older copies', e); }
+    for (const n of names) {
+        if (n !== `${base}.bak` && !(all && n.startsWith(`${base}.unreadable-`)))
+            continue;
+        try { fs.unlinkSync(path.join(path.dirname(file), n)); }
+        catch (e) { log.warn('atomic-write', 'older copy could not be deleted', e); }
+    }
+}
+
 /** Remove temp files a killed process left behind in `dir` (another pid's
  *  `<name>.<pid>[.<time>].tmp`). Called once at startup. */
 function cleanStaleTemps(dir) {
@@ -134,4 +154,4 @@ function cleanStaleTemps(dir) {
     }
 }
 
-module.exports = { atomicWriteFileSync, atomicWriteFile, rescueUnreadable, cleanStaleTemps };
+module.exports = { atomicWriteFileSync, atomicWriteFile, rescueUnreadable, dropCopies, cleanStaleTemps };

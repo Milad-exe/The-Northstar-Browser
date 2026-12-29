@@ -9,14 +9,25 @@
  * panel on the window that owns the requesting tab and resolves with the user's
  * choice. Only one panel shows at a time per window; extra requests queue.
  *
- * The panel is a WebContentsView overlay (same technique as the site-info panel)
- * so it draws above the tab's WebContentsView.
+ * The panel's opening and closing are features/panel.js's; this module is the
+ * queue behind it. Pressing it away parks the request behind its chip.
  */
 const log = require('./log');
-const { panelBounds, withShadow, W_MD } = require('./overlay-bounds');
-const { createOverlayView } = require('./overlay-view');
-const popupDismiss = require('./popup-dismiss');
-const PANEL_W = W_MD;
+const { W_MD } = require('./overlay-bounds');
+const { definePanel } = require('./panel');
+const panel = definePanel({
+    name: 'permission-prompt',
+    field: 'permView',
+    preload: 'permission-prompt-preload.js',
+    page: 'renderer/PermissionPrompt/index.html',
+    // Hangs from the address field, like the site-info panel it sits beside.
+    align: 'left',
+    width: W_MD,
+    height: 150, // a first guess; its page measures itself (permission-ui-resize)
+    unasked: true,
+    keys: true,
+    onDismiss: (wd) => decide(wd.permShowing, false, false, true),
+});
 let wmRef = null;
 let seq = 0;
 const pending = new Map(); // id → { resolve, wd }
@@ -30,7 +41,7 @@ function init(wm) { wmRef = wm; }
      clear    — nothing to show */
 function tabIndexOf(wd, wc) {
     try {
-        for (const [i, t] of wd.tabs?.tabMap || [])
+        for (const [i, { view: t }] of wd.tabs?.records || [])
             if (t.webContents === wc) return i;
     }
     catch (e) { log.debug('permission-ui', 'tabIndexOf', e); }
@@ -50,15 +61,6 @@ const ANCHOR_JS = `(() => {
     const r = el.getBoundingClientRect();
     return { x: Math.round(r.left), y: Math.round(r.bottom) };
 })()`;
-function findWdByOverlay(wc) {
-    if (!wmRef)
-        return null;
-    for (const wd of [...wmRef.getAllWindows(), ...(wmRef.satellites || [])]) {
-        if (wd.permView && wd.permView.webContents === wc)
-            return wd;
-    }
-    return null;
-}
 /**
  * Show a permission doorhanger for the tab that owns `wc`.
  * data: { origin, action, iconType, checkbox }
@@ -71,11 +73,25 @@ function request(wc, data) {
     }
     return new Promise((resolve) => {
         const id = ++seq;
+        const item = { id, data, wc, tab: tabIndexOf(wd, wc) };
         pending.set(id, { resolve, wd });
-        wd.permQueue = wd.permQueue || [];
-        wd.permQueue.push({ id, data, wc, tab: tabIndexOf(wd, wc) });
+        wd.permQueue = [...(wd.permQueue || []), item];
+        watchPage(item);
         showNext(wd);
     });
+}
+/** Its page leaving (or its tab closing) answers a request: denied, nothing
+ *  recorded. `item.unhook` stops watching. */
+function watchPage(item) {
+    const { wc } = item;
+    const onNav = (_e, _url, isInPlace, isMainFrame) => { if (isMainFrame && !isInPlace) withdraw(item); };
+    const onGone = () => withdraw(item);
+    item.unhook = () => {
+        wc.removeListener('did-start-navigation', onNav);
+        wc.removeListener('destroyed', onGone);
+    };
+    wc.on('did-start-navigation', onNav);
+    wc.once('destroyed', onGone);
 }
 async function showNext(wd) {
     if (!wd || wd.window.isDestroyed())
@@ -97,71 +113,16 @@ async function showNext(wd) {
         }
         catch (e) { log.debug('permission-ui', 'item', e); }
     }
-    if (wd.window.isDestroyed())
-        return;
-    let view = wd.permView;
-    if (!view || view.webContents.isDestroyed()) {
-        view = createOverlayView(wd.window, {
-            preload: 'permission-prompt-preload.js',
-            page: 'renderer/PermissionPrompt/index.html',
-            shadow: true,
-            logTag: 'permission-ui',
-        });
-        wd.permView = view;
-        await new Promise(res => view.webContents.once('did-finish-load', res));
-        if (wd.window.isDestroyed())
-            return;
-        // Dismiss (deny THIS request, record nothing — the site may re-ask)
-        // when the panel or window loses focus — clicking the page or chrome
-        // cancels the request.
-        const onBlur = () => {
-            if (Date.now() - (wd.permShownAt || 0) < 250)
-                return; // ignore focus churn at open
-            if (wd.permShowing)
-                decide(wd.permShowing, false, false, true);
-        };
-        view.webContents.on('blur', onBlur);
-        // If the view was recreated (webContents crashed), drop the previous
-        // window-blur hook so listeners don't pile up on the BrowserWindow.
-        if (wd.permWindowBlur) {
-            try {
-                wd.window.removeListener('blur', wd.permWindowBlur);
-            }
-            catch (e) { log.debug('permission-ui', 'onBlur', e); }
-        }
-        wd.permWindowBlur = onBlur;
-        wd.window.on('blur', onBlur);
-    }
-    else {
-        // Raise above the (possibly newer) tab view.
-        try {
-            wd.window.contentView.removeChildView(view);
-            wd.window.contentView.addChildView(view);
-        }
-        catch (e) { log.debug('permission-ui', 'onBlur', e); }
-    }
-    // Hangs from the address field, like the site-info panel it sits beside.
-    wd.permAnchor = { left: Math.round(anchor.x), bottom: Math.round(anchor.y) };
-    // A first guess only; the page measures itself and calls back below.
-    view.setBounds(withShadow(panelBounds(wd.window, { anchor: wd.permAnchor, align: 'left', width: PANEL_W, height: 150 })));
-    view.setVisible(true);
-    wd.permShownAt = Date.now();
-    try { popupDismiss.arm(wd); } // a press outside parks it
-    catch (e) { log.debug('permission-ui', 'arm', e); }
-    view.webContents.send('permission-data', { id: item.id, ...item.data });
-    chip(wd, { tab: item.tab, state: 'pending', iconType: item.data.iconType || 'generic' });
-    try {
-        view.webContents.focus();
-    }
-    catch (e) { log.debug('permission-ui', 'onBlur', e); }
-}
-function hide(wd) {
-    if (wd && wd.permView && !wd.permView.webContents.isDestroyed()) {
-        try {
-            wd.permView.setVisible(false);
-        }
-        catch (e) { log.debug('permission-ui', 'hide', e); }
-    }
+    if (wd.window.isDestroyed() || wd.permShowing !== item.id)
+        return; // gone meanwhile: the window, or the tab to another one (follow)
+    const up = await panel.open(wd, {
+        anchor: { left: Math.round(anchor.x), bottom: Math.round(anchor.y) },
+        show: (wc) => wc.send('permission-data', { id: item.id, ...item.data }),
+    });
+    if (up)
+        chip(wd, { tab: item.tab, state: 'pending', iconType: item.data.iconType || 'generic' });
+    else if (wd.permShowing === item.id)
+        withdraw(item); // it could not be shown
 }
 // dismissed=true → the doorhanger was clicked away / Esc'd: the request is
 // denied but nothing is recorded, so the site may ask again.
@@ -175,7 +136,7 @@ function decide(id, allowed, remember, dismissed) {
         wd.permQueue = (wd.permQueue || []).filter(q => q.id !== id);
         if (wd.permShowing === id) {
             wd.permShowing = null;
-            hide(wd);
+            panel.close(wd);
         }
     }
     // Dismissed (Esc / click-away): Chrome's quiet path. The request is NOT
@@ -188,6 +149,7 @@ function decide(id, allowed, remember, dismissed) {
         return;
     }
     pending.delete(id);
+    item?.unhook();
     entry.resolve({ allowed: !!allowed, remember: !!remember, dismissed: !!dismissed });
     if (item && item.tab != null)
         chip(wd, dismissed ? { tab: item.tab, state: 'clear' }
@@ -199,29 +161,29 @@ function park(wd, item) {
     wd.permParked = wd.permParked || new Map();
     const prev = wd.permParked.get(item.tab);
     if (prev && prev.id !== item.id)
-        settleParked(wd, prev); // one parked request per tab; the older one is denied
+        withdraw(prev); // one parked request per tab; the older one is denied
     wd.permParked.set(item.tab, item);
-    // Leaving the page (or closing the tab) answers it: denied, nothing recorded.
-    const onNav = (_e, _url, isInPlace, isMainFrame) => { if (isMainFrame && !isInPlace) settleParked(wd, item); };
-    const onGone = () => settleParked(wd, item);
-    item.unhook = () => {
-        try { item.wc.removeListener('did-start-navigation', onNav); item.wc.removeListener('destroyed', onGone); }
-        catch (e) { log.debug('permission-ui', 'unhook', e); }
-    };
-    item.wc.on('did-start-navigation', onNav);
-    item.wc.once('destroyed', onGone);
     chip(wd, { tab: item.tab, state: 'parked', iconType: item.data.iconType || 'generic' });
 }
-function settleParked(wd, item) {
-    if (wd.permParked?.get(item.tab) === item)
-        wd.permParked.delete(item.tab);
-    item.unhook?.();
+/** A request nobody will answer any more: denied, nothing recorded. */
+function withdraw(item) {
+    item.unhook();
     const entry = pending.get(item.id);
     if (!entry)
         return;
+    const { wd } = entry;
     pending.delete(item.id);
     entry.resolve({ allowed: false, remember: false, dismissed: true });
-    chip(wd, { tab: item.tab, state: 'clear' });
+    if (wd.permParked?.get(item.tab) === item)
+        wd.permParked.delete(item.tab);
+    wd.permQueue = (wd.permQueue || []).filter(q => q !== item);
+    if (item.tab != null)
+        chip(wd, { tab: item.tab, state: 'clear' });
+    if (wd.permShowing === item.id) {
+        wd.permShowing = null;
+        panel.close(wd);
+        setTimeout(() => showNext(wd), 0);
+    }
 }
 /** The chip was clicked: bring a parked request's doorhanger back. */
 function reopen(wd, tab) {
@@ -229,7 +191,6 @@ function reopen(wd, tab) {
     if (!item)
         return false;
     wd.permParked.delete(tab);
-    item.unhook?.();
     wd.permQueue = wd.permQueue || [];
     wd.permQueue.unshift(item);
     showNext(wd);
@@ -248,27 +209,41 @@ function register(ipcMain, { wm }) {
     });
     // Panel reports its content height so we can size the overlay snugly.
     ipcMain.handle('permission-ui-resize', (e, height) => {
-        const wd = findWdByOverlay(e.sender);
-        if (wd && wd.permView && !wd.permView.webContents.isDestroyed()) {
-            try {
-                /* The reported height is the CARD's. It used to be clamped to
-                   320, so a prompt with a long host or a longer translation was
-                   simply cut off and grew a scrollbar; panelBounds already trims
-                   to the window, which is the only ceiling that means anything. */
-                wd.permView.setBounds(withShadow(panelBounds(wd.window, {
-                    anchor: wd.permAnchor, align: 'left', width: PANEL_W,
-                    height: Math.max(70, Math.round(height)),
-                })));
-            }
-            catch (e) { log.debug('permission-ui', 'permission-ui-resize', e); }
-        }
+        /* The reported height is the CARD's; panelBounds trims it to the
+           window, the only ceiling that means anything. */
+        panel.resize(wm.getWindowByWebContents(e.sender), { height: Math.max(70, Math.round(height)) });
         return true;
     });
 }
 
-/** Click-away from features/popup-dismiss.js: park the showing request. */
-function dismiss(wd) {
-    if (wd?.permShowing)
-        decide(wd.permShowing, false, false, true);
+/** Tab `tab` of `wd` came from another window with its page still running:
+ *  what that page asked for, and nobody has answered, is asked here. */
+function follow(wd, tab, wc) {
+    const mine = (q) => q.wc === wc;
+    for (const from of wmRef?.getAllWindows() || []) {
+        if (from === wd)
+            continue;
+        const asked = (from.permQueue || []).filter(mine);
+        const parked = [...(from.permParked?.values() || [])].filter(mine);
+        for (const item of parked) {
+            from.permParked.delete(item.tab);
+        }
+        for (const item of [...asked, ...parked]) {
+            item.tab = tab;
+            pending.get(item.id).wd = wd;
+        }
+        parked.forEach(item => park(wd, item));
+        if (!asked.length)
+            continue;
+        from.permQueue = from.permQueue.filter(q => !mine(q));
+        if (asked.some(q => q.id === from.permShowing)) {
+            from.permShowing = null;
+            panel.close(from);
+            showNext(from);
+        }
+        wd.permQueue = [...(wd.permQueue || []), ...asked];
+        showNext(wd);
+    }
 }
-module.exports = { init, request, register, dismiss };
+
+module.exports = { init, request, register, follow };

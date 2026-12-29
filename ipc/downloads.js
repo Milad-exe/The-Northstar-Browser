@@ -1,19 +1,14 @@
 /**
  * IPC handlers — download manager panel + item actions.
  *
- * The panel is a WebContentsView overlay anchored under the downloads toolbar
- * button (same pattern as the suggestions overlay: created once per window,
- * then shown/hidden). Item updates are pushed both to the chrome renderer
+ * The panel (features/panel.js) hangs from the downloads button. Item updates are pushed both to the chrome renderer
  * (toolbar button state) and to the open panel (list rows).
  */
 const log = require('../features/log');
 const { shell, app } = require('electron');
-const { createOverlayView } = require('../features/overlay-view');
-const popupDismiss = require('../features/popup-dismiss');
+const { definePanel } = require('../features/panel');
 const downloadManager = require('../features/download-manager');
-const { signalEnter, playOutThenHide } = require('../features/overlay-anim');
-const { panelBounds, withShadow, W_MD } = require('../features/overlay-bounds');
-const PANEL_WIDTH = W_MD;
+const { W_MD } = require('../features/overlay-bounds');
 // Mirrors renderer/Downloads/styles.css + the shared panel anatomy: a
 // --bar-h head, a --row-h foot over its divider, and rows that are two lines
 // tall. The empty state needs more than one row's worth of room to read as a
@@ -23,51 +18,19 @@ const FOOT_H = 41;   // --row-h + its divider
 const ITEM_H = 58;   // two lines at the new type scale
 const EMPTY_H = 108;
 const MAX_PANEL_H = 500;
-function boundsFor(win, anchor, count) {
-    const body = count > 0 ? count * ITEM_H + 8 : EMPTY_H;
-    return withShadow(panelBounds(win, {
-        anchor,
-        width: PANEL_WIDTH,
-        height: Math.min(MAX_PANEL_H, HEAD_H + FOOT_H + body),
-    }));
-}
-async function ensurePanel(wd) {
-    if (wd.downloadsPanel) {
-        if (wd.downloadsPanelReady)
-            await wd.downloadsPanelReady;
-        return wd.downloadsPanel;
-    }
-    const view = createOverlayView(wd.window, {
-        preload: 'downloads-preload.js',
-        page: 'renderer/Downloads/index.html',
-        shadow: true,
-        hidden: true,
-        logTag: 'downloads',
-    });
-    wd.downloadsPanel = view;
-    wd.downloadsPanelReady = new Promise(res => view.webContents.once('did-finish-load', () => res()));
-    await wd.downloadsPanelReady;
-    return view;
-}
-function hidePanel(wd) {
-    if (!wd?.downloadsPanel)
-        return false;
-    // Play the close fade inside the page, then hide the view (P1-6). The flag
-    // flips now so a re-click reopens cleanly; the chrome is told once hidden.
-    wd.downloadsPanelOpen = false;
-    const view = wd.downloadsPanel;
-    playOutThenHide(view, () => {
-        try { wd.window.webContents.send('downloads-panel-closed'); }
-        catch (e) { log.debug('downloads', 'hidePanel', e); }
-        // A hidden view keeps the keyboard (Esc closed it, and every key
-        // after went nowhere): hand it back, as the native build does.
-        require('../features/focus-return').handBack(wd, view);
-    });
-    return true;
-}
+const heightFor = (count) => Math.min(MAX_PANEL_H, HEAD_H + FOOT_H + (count > 0 ? count * ITEM_H + 8 : EMPTY_H));
+const panel = definePanel({
+    name: 'downloads',
+    field: 'downloadsPanel',
+    preload: 'downloads-preload.js',
+    page: 'renderer/Downloads/index.html',
+    width: W_MD,
+    height: heightFor(0),
+    onClose: (wd) => wd.window.webContents.send('downloads-panel-closed'),
+});
 // Private means silent: a window lists private downloads only if it has
 // something private open (a private window, or a private tab).
-const seesPrivate = (wd) => !!(wd && wd.tabs && (wd.tabs.isPrivateWindow || wd.tabs.privateTabs?.size > 0));
+const seesPrivate = (wd) => !!(wd && wd.tabs && (wd.tabs.isPrivateWindow || [...wd.tabs.records?.values() || []].some(r => r.private)));
 const listFor = (wd) => downloadManager.getAll({ includePrivate: seesPrivate(wd) });
 function register(ipcMain, { wm }) {
     // Push every item change to all windows: chrome button + open panels.
@@ -79,12 +42,7 @@ function register(ipcMain, { wm }) {
                 wd.window.webContents.send('downloads-changed', record);
             }
             catch (e) { log.debug('downloads', 'register', e); }
-            if (wd.downloadsPanel) {
-                try {
-                    wd.downloadsPanel.webContents.send('downloads-data', listFor(wd));
-                }
-                catch (e) { log.debug('downloads', 'register', e); }
-            }
+            panel.send(wd, 'downloads-data', listFor(wd));
         }
     });
     // P1-4: the chrome asks once whether a screen reader is active, so the
@@ -97,13 +55,9 @@ function register(ipcMain, { wm }) {
     // The panel view reports its own hover; forward it to that window's chrome so
     // the auto-close countdown pauses while the pointer is over the panel.
     ipcMain.on('downloads-panel-hover-report', (e, hovered) => {
-        for (const wd of wm.getAllWindows()) {
-            if (wd.downloadsPanel?.webContents === e.sender) {
-                try { wd.window.webContents.send('downloads-panel-hover', !!hovered); }
-                catch (err) { log.debug('downloads', 'panel-hover', err); }
-                break;
-            }
-        }
+        const wd = wm.getWindowByWebContents(e.sender);
+        try { wd?.window.webContents.send('downloads-panel-hover', !!hovered); }
+        catch (err) { log.debug('downloads', 'panel-hover', err); }
     });
     ipcMain.handle('downloads-get', (e) => listFor(wm.getWindowByWebContents(e.sender)));
     // A finished file dragged out of the panel: the OS drag carries the file
@@ -163,44 +117,18 @@ function register(ipcMain, { wm }) {
         return true;
     });
     // Toggle the panel under the toolbar button. Returns the new open state.
-    ipcMain.handle('downloads-panel-toggle', async (_e, anchor) => {
+    // `auto`: a download started and opened it, so it leaves the keyboard where
+    // you are typing. `stay`: open it, or keep it open (Ctrl+J).
+    ipcMain.handle('downloads-panel-toggle', (_e, anchor, { auto = false, stay = false } = {}) => {
         const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
-            return false;
-        if (wd.downloadsPanelOpen) {
-            hidePanel(wd);
-            return false;
-        }
-        try {
-            const view = await ensurePanel(wd);
-            const items = listFor(wd);
-            view.setBounds(boundsFor(wd.window, anchor, items.length));
-            wd.downloadsPanelAnchor = anchor || null; // its toggle button (features/popup-dismiss.js)
-            view.webContents.send('downloads-data', items);
-            view.setVisible(true);
-            wd.downloadsPanelOpen = true;
-            popupDismiss.arm(wd); // watch for a press outside it
-            signalEnter(view); // P1-6 fade-in
-            return true;
-        }
-        catch (err) {
-            console.error('downloads-panel-toggle:', err);
-            return false;
-        }
+        const items = listFor(wd);
+        return (stay ? panel.open : panel.toggle)(wd, {
+            anchor, height: heightFor(items.length), keys: !auto,
+            show: (wc) => wc.send('downloads-data', items),
+        });
     });
-    ipcMain.handle('downloads-panel-close', (_e) => {
-        // Called from the chrome renderer OR from inside the panel itself.
-        let wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd) {
-            for (const w of wm.getAllWindows()) {
-                if (w.downloadsPanel?.webContents === _e.sender) {
-                    wd = w;
-                    break;
-                }
-            }
-        }
-        return hidePanel(wd);
-    });
+    // Called from the chrome renderer OR from inside the panel itself.
+    ipcMain.handle('downloads-panel-close', (_e) => panel.close(wm.getWindowByWebContents(_e.sender)));
 }
 
-module.exports = { register, hidePanel };
+module.exports = { register };

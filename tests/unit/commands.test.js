@@ -4,7 +4,7 @@
 //    registration order (the first match wins) and the hint every menu shows.
 //  - The precompiled matcher (Shortcuts.findShortcut) is checked against a
 //    frozen copy of the original string matcher over a corpus of keystrokes.
-module.exports = ({ test, assert, root, path }) => {
+module.exports = ({ test, assert, root, path, tabsWith }) => {
     const Shortcuts = require(path.join(root, 'features/shortcuts'));
     const commands = require(path.join(root, 'features/commands'));
 
@@ -250,6 +250,26 @@ module.exports = ({ test, assert, root, path }) => {
         assert.strictEqual(prevented, 1, 'only the shortcut that did not return false is consumed');
     });
 
+    // The engine crashes the whole browser when a brand-new tab's load is
+    // cancelled from inside the key press that asked for it.
+    test('Esc and reload act on the tab only after the key press is over', async () => {
+        const calls = [];
+        let loading = true;
+        const wc = { isLoading: () => loading, isDestroyed: () => false, stop: () => calls.push('stop') };
+        const tabs = tabsWith({ 4: { view: { webContents: wc } } }, { activeTabIndex: 4, reload: (i, o) => calls.push(`reload ${i}${o?.ignoreCache ? ' hard' : ''}`) });
+        const sut = new Shortcuts({ on() { } }, tabs, null);
+        const run = sut.commandHandlers();
+        assert.notStrictEqual(run.stop(), false, 'a loading page: Esc is used up');
+        assert.notStrictEqual(run.reload(), false);
+        assert.notStrictEqual(run.hardReload(), false);
+        assert.deepStrictEqual(calls, [], 'nothing runs during the key press');
+        tabs.activeTabIndex = 9; // the tab the key was pressed in, not the one after
+        await new Promise((r) => setTimeout(r, 20));
+        assert.deepStrictEqual(calls, ['stop', 'reload 4', 'reload 4 hard']);
+        loading = false;
+        assert.strictEqual(run.stop(), false, 'nothing loading: Esc goes to the page');
+    });
+
     // ── E3: menus show the same accelerator text, from the command table ─────
     const flatten = (items, out = []) => {
         for (const item of items) {
@@ -272,7 +292,7 @@ module.exports = ({ test, assert, root, path }) => {
     const pageMenuHints = (platform) => onPlatform(platform, () => {
         const TabContextMenu = freshOn(platform, 'features/tab-context-menu');
         const tab = { _readerable: true, webContents: { getURL: () => 'https://example.com/', navigationHistory: { canGoBack: () => false, canGoForward: () => false }, session: {} } };
-        const tabs = { tabMap: new Map([[0, tab]]), readerMode: new Set(), navigationHistory: { canGoBack: () => false, canGoForward: () => false }, persistence: { get: () => 'google' } };
+        const tabs = tabsWith({ 0: { view: tab } }, { navigationHistory: { canGoBack: () => false, canGoForward: () => false }, persistence: { get: () => 'google' } });
         const editable = { isEditable: true, editFlags: {}, selectionText: '', mediaType: 'none', x: 0, y: 0 };
         const selection = { isEditable: false, editFlags: {}, selectionText: 'hello', mediaType: 'none', x: 0, y: 0 };
         // The page rows (Back, Reload, Print…) come only with a click on the
@@ -282,26 +302,26 @@ module.exports = ({ test, assert, root, path }) => {
     });
 
     const APP_MENU_WINDOWS = [
-        'New tab CmdOrCtrl+T', 'New Window CmdOrCtrl+N', 'New Private Window CmdOrCtrl+Shift+N',
-        'Reopen Closed Tab CmdOrCtrl+Shift+T', 'Close Tab CmdOrCtrl+W', 'Print… CmdOrCtrl+P',
+        'New tab CmdOrCtrl+T', 'New window CmdOrCtrl+N', 'New private window CmdOrCtrl+Shift+N',
+        'Reopen closed tab CmdOrCtrl+Shift+T', 'Close tab CmdOrCtrl+W', 'Print… CmdOrCtrl+P',
         'Undo CmdOrCtrl+Z', 'Redo CmdOrCtrl+Y', 'Cut CmdOrCtrl+X', 'Copy CmdOrCtrl+C',
-        'Paste CmdOrCtrl+V', 'Select All CmdOrCtrl+A', 'Find in Page… CmdOrCtrl+F',
-        'Reload CmdOrCtrl+R', 'Zoom In CmdOrCtrl+Plus', 'Zoom Out CmdOrCtrl+-',
-        'Actual Size CmdOrCtrl+0', 'Toggle Full Screen F11', 'Back Alt+Left', 'Forward Alt+Right',
-        'Show Full History CmdOrCtrl+H', 'Show All Bookmarks CmdOrCtrl+Shift+O',
-        'Show Bookmarks Bar CmdOrCtrl+Shift+B', 'Settings CmdOrCtrl+,',
-        'Task Manager Shift+Escape', 'Developer Tools CmdOrCtrl+Shift+I',
+        'Paste CmdOrCtrl+V', 'Select all CmdOrCtrl+A', 'Find in page CmdOrCtrl+F',
+        'Reload CmdOrCtrl+R', 'Zoom in CmdOrCtrl+Plus', 'Zoom out CmdOrCtrl+-',
+        'Reset zoom CmdOrCtrl+0', 'Full screen F11', 'Back Alt+Left', 'Forward Alt+Right',
+        'History CmdOrCtrl+H', 'Bookmarks CmdOrCtrl+Shift+O',
+        'Bookmark bar CmdOrCtrl+Shift+B', 'Settings CmdOrCtrl+,',
+        'Task manager Shift+Escape', 'Developer tools CmdOrCtrl+Shift+I',
     ];
     const APP_MENU_MAC = [
-        'New tab CmdOrCtrl+T', 'New Window CmdOrCtrl+N', 'New Private Window CmdOrCtrl+Shift+N',
-        'Reopen Closed Tab CmdOrCtrl+Shift+T', 'Close Tab CmdOrCtrl+W', 'Print… CmdOrCtrl+P',
-        'Reload CmdOrCtrl+R', 'Zoom In CmdOrCtrl+Plus', 'Zoom Out CmdOrCtrl+-',
-        'Actual Size CmdOrCtrl+0', 'Toggle Full Screen Ctrl+Cmd+F', 'Back Cmd+Left',
-        'Forward Cmd+Right', 'Show Full History Cmd+Y', 'Show All Bookmarks CmdOrCtrl+Shift+O',
-        'Show Bookmarks Bar CmdOrCtrl+Shift+B', 'Tab 1 CmdOrCtrl+1', 'Tab 2 CmdOrCtrl+2',
+        'New tab CmdOrCtrl+T', 'New window CmdOrCtrl+N', 'New private window CmdOrCtrl+Shift+N',
+        'Reopen closed tab CmdOrCtrl+Shift+T', 'Close tab CmdOrCtrl+W', 'Print… CmdOrCtrl+P',
+        'Reload CmdOrCtrl+R', 'Zoom in CmdOrCtrl+Plus', 'Zoom out CmdOrCtrl+-',
+        'Reset zoom CmdOrCtrl+0', 'Full screen Ctrl+Cmd+F', 'Back Cmd+Left',
+        'Forward Cmd+Right', 'History Cmd+Y', 'Bookmarks CmdOrCtrl+Shift+O',
+        'Bookmark bar CmdOrCtrl+Shift+B', 'Tab 1 CmdOrCtrl+1', 'Tab 2 CmdOrCtrl+2',
         'Tab 3 CmdOrCtrl+3', 'Tab 4 CmdOrCtrl+4', 'Tab 5 CmdOrCtrl+5', 'Tab 6 CmdOrCtrl+6',
-        'Tab 7 CmdOrCtrl+7', 'Tab 8 CmdOrCtrl+8', 'Next Tab Ctrl+Tab',
-        'Previous Tab Ctrl+Shift+Tab', 'Settings CmdOrCtrl+,', 'Task Manager Shift+Escape', 'Developer Tools Cmd+Alt+I',
+        'Tab 7 CmdOrCtrl+7', 'Tab 8 CmdOrCtrl+8', 'Next tab Ctrl+Tab',
+        'Previous tab Ctrl+Shift+Tab', 'Settings CmdOrCtrl+,', 'Task manager Shift+Escape', 'Developer tools Cmd+Alt+I',
     ];
     const pageRows = (back, forward) => [
         `Back ${back}`, `Forward ${forward}`, 'Reload CmdOrCtrl+R', 'Save page as… CmdOrCtrl+S',

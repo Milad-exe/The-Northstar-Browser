@@ -17,11 +17,11 @@ const isDevUrl = (url) => !!devHost(url);
 
 /**
  * Count a tab's console errors while it shows a dev page, and tell the chrome.
- * `send(count)` is called on every change (0 after a navigation).
+ * `send(count)` is called on every change (0 after a navigation). The count is
+ * kept in `seen`, for a caller that watches the same page again.
  */
-function watchConsole(wc, getUrl, send) {
-    let count = 0;
-    const emit = () => { try { send(count); } catch (e) { log.debug('dev-mode', 'send', e); } };
+function watchConsole(wc, getUrl, send, seen = { count: 0 }) {
+    const emit = () => { try { send(seen.count); } catch (e) { log.debug('dev-mode', 'send', e); } };
     wc.on('console-message', (e, level) => {
         // Electron 38 passes an event with .level ('error'); older, a number (3).
         const lvl = e && e.level !== undefined ? e.level : level;
@@ -29,14 +29,14 @@ function watchConsole(wc, getUrl, send) {
             return;
         if (!isDevUrl(getUrl()))
             return;
-        count++;
+        seen.count++;
         emit();
     });
     wc.on('did-start-navigation', (d) => {
         const main = d && d.isMainFrame !== undefined ? d.isMainFrame : true;
         if (!main || (d && d.isSameDocument))
             return;
-        if (count) { count = 0; emit(); }
+        if (seen.count) { seen.count = 0; emit(); }
     });
 }
 

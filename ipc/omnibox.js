@@ -9,8 +9,11 @@
  *   omnibox-sites () → hosts sure enough to complete inline, most used first.
  *   omnibox-typed (url) → the visit that follows counts as typed (never from
  *       a private window or tab).
- *   search-suggest (url) → the engine's suggestion text, fetched here; only
- *       the known suggestion services, never for a private window or tab.
+ *   omnibox-searches (query, limit) → your own past searches in this space
+ *       (features/past-searches.js); omnibox-forget-search (text) drops one.
+ *       Nothing is asked of anyone, and a private window or tab gets none.
+ *   search-suggest (url) → the engine's suggestion text, fetched here, without
+ *       cookies; only the known services, never for a private window or tab.
  */
 const log = require('../features/log');
 const { isTrustedInternalSender } = require('../features/ipc-guard');
@@ -20,13 +23,15 @@ const suggest = require('../features/suggest');
 const DAY_MS = 86400000;
 const SUGGEST_TIMEOUT_MS = 3000;
 const SUGGEST_MAX = 64 * 1024;
+/* Only services that publish this address for browsers to use, in their own
+   OpenSearch file (https://duckduckgo.com/opensearch.xml). Google restricts its
+   to approved clients (2015 notice) and Bing offers none, so neither is here:
+   add one only with its permission. */
 const SUGGEST_PREFIXES = [
-    'https://suggestqueries.google.com/complete/search?',
     'https://duckduckgo.com/ac/?',
-    'https://api.bing.com/osjson.aspx?',
 ];
 
-/** The suggestion services the chrome asks (renderer.js getSearchSuggestions). */
+/** The suggestion services the chrome asks (renderer/lib/address-suggestions.js). */
 function isSuggestUrl(url) {
     return typeof url === 'string' && SUGGEST_PREFIXES.some(p => url.startsWith(p));
 }
@@ -117,7 +122,7 @@ function isPrivate(wd) {
     const t = wd?.tabs;
     if (!t)
         return true;
-    return !!(t.isPrivateWindow || t.privateTabs?.has?.(t.activeTabIndex));
+    return !!(t.isPrivateWindow || t.tab(t.activeTabIndex)?.private);
 }
 
 function register(ipcMain, { wm }) {
@@ -136,6 +141,18 @@ function register(ipcMain, { wm }) {
             cands.push(suggest.candidate(suggest.SOURCE.TAB, String(t?.url || ''), String(t?.title || ''), { tab: idx }));
         }
         return suggest.rank(q, cands, n).map(suggest.row);
+    });
+
+    ipcMain.handle('omnibox-searches', (e, query, limit) => {
+        if (!trusted(e) || isPrivate(wm.getWindowByWebContents(e.sender)))
+            return [];
+        const n = Math.min(Number.isInteger(limit) && limit > 0 ? limit : 3, 10);
+        return wm.historyFor(wm.profileOf(e.sender)).pastSearches(String(query || ''), n);
+    });
+
+    ipcMain.handle('omnibox-forget-search', (e, text) => {
+        if (trusted(e))
+            wm.historyFor(wm.profileOf(e.sender)).forgetSearch(String(text || ''));
     });
 
     ipcMain.handle('omnibox-sites', async (e) => {
@@ -166,7 +183,7 @@ function register(ipcMain, { wm }) {
         const timer = setTimeout(() => ctl.abort(), SUGGEST_TIMEOUT_MS);
         try {
             const { net } = require('electron');
-            const res = await net.fetch(url, { signal: ctl.signal, cache: 'no-store' });
+            const res = await net.fetch(url, { signal: ctl.signal, cache: 'no-store', credentials: 'omit' });
             if (!res.ok)
                 return '';
             const buf = Buffer.from(await res.arrayBuffer());

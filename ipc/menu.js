@@ -1,29 +1,29 @@
 /**
  * IPC handlers — hamburger menu overlay and click-outside dismissal.
  *
- * The menu is a transparent WebContentsView that slides in from the top-right.
- * It must be dismissed when the user clicks anywhere outside it.
+ * The menu is a panel (features/panel.js) under the hamburger button.
  */
 const log = require('../features/log');
-const { webContents, app, BrowserWindow } = require('electron');
-const { closeWindowMenu, closeFolderDropdown, closeBookmarkPrompt } = require('./utils');
-const { panelBounds, withShadow, cardRect, W_MD } = require('../features/overlay-bounds');
-const { createOverlayView } = require('../features/overlay-view');
+const { app, BrowserWindow } = require('electron');
+const { cardRect, W_MD } = require('../features/overlay-bounds');
+const { definePanel } = require('../features/panel');
+const folderDropdown = require('./folder-dropdown');
 const popupDismiss = require('../features/popup-dismiss');
-// W_MD (340): at W_SM "New private window" + its Ctrl+Shift+N hint truncated,
-// and a menu label never truncates (U1-3).
-const MENU_WIDTH = W_MD;
-// Rows (12 x --row-h) + the zoom row + four separators + the card's own
-// padding. Measured from the rendered card rather than guessed: an oversized
-// menu window is invisible but still swallows clicks below the card.
-const MENU_HEIGHT = 520; // 12 rows + the zoom row + separators, at --row-h
-// (12 rows + zoom + separators; adding a row without raising this clips the menu)
 
-// The menu VIEW takes the panel box as is; its card sits 4px inside it (the
-// body padding in renderer/Menu/styles.css), exactly where the native build
-// shows it. (It used to be re-anchored by that 4px so the card met the page
-// card's corner, which put it 4px up and right of the native menu.)
-const alignCard = (rect) => rect;
+const panel = definePanel({
+    name: 'menu',
+    field: 'menu',
+    fresh: true,
+    preload: 'menu-preload.js',
+    page: 'renderer/Menu/index.html',
+    // W_MD (340): at W_SM "New private window" + its Ctrl+Shift+N hint
+    // truncated, and a menu label never truncates (U1-3).
+    width: W_MD,
+    // A first guess: 12 rows + the zoom row + separators, at --row-h. The page
+    // measures its card and calls back (menu-report-height).
+    height: 520,
+    onClose: (wd) => wd.window.webContents.send('menu-capture', false),
+});
 
 // Win32: the frameless window's resize borders are hit-tested by Windows. A
 // press there reaches no page and moves no focus, so neither the click-outside
@@ -43,10 +43,8 @@ const DISMISS_EVENTS = ['will-move', 'will-resize', 'maximize', 'unmaximize', 'm
 function dismissMenus(wd) {
     if (!wd)
         return;
-    if (wd.menu)
-        closeWindowMenu(wd);
-    if (wd.folderDropdown)
-        closeFolderDropdown(wd);
+    panel.close(wd);
+    folderDropdown.close(wd);
 }
 
 function watchWindow(win, wm) {
@@ -83,117 +81,30 @@ function register(ipcMain, { wm }) {
         watchWindow(w, wm);
     app.on('browser-window-created', (_e, w) => watchWindow(w, wm));
     // ── Open ─────────────────────────────────────────────────────────────────
-    ipcMain.handle('open', (_e, anchor) => {
+    ipcMain.handle('open', async (_e, anchor) => {
         const wd = wm.getWindowByWebContents(_e.sender);
         if (!wd)
-            return;
-        // Clicking the hamburger while the menu is up TOGGLES it shut. And when
-        // that click closed it via the blur path below, the very same click also
-        // arrives here as 'open' — so ignore an open that lands right after a
-        // close, or the menu would flicker shut and straight back open.
-        if (wd.menu || (Date.now() - (wd._menuClosedAt || 0) < 250)) {
-            closeWindowMenu(wd);
-            return;
-        }
-        // Anchor to the hamburger button so the panel drops from it (a toolbar
-        // anchor still aligns to the page card's right edge — overlay-bounds.js).
-        wd.menuAnchor = anchor || null;
-        wd.menu = createOverlayView(wd.window, {
-            preload: 'menu-preload.js',
-            page: 'renderer/Menu/index.html',
-            shadow: true,
-            logTag: 'menu',
+            return false;
+        const opening = panel.toggle(wd, {
+            // Its space's theme directly (the same id the runtime injects the
+            // sheet for): a page made just now would wear the default palette.
+            anchor, show: (wc) => wc.send('theme-changed', require('../features/theme-runtime').themeFor(wc)),
         });
-        popupDismiss.arm(wd); // watch for a press outside it
         // While it is open, the strip's drag regions stand down (as for the
         // right-click menus, ctxmenu.js): a click there is then a click the
-        // chrome sees, and "click outside" closes the menu.
-        try { wd.window.webContents.send('menu-capture', true); }
-        catch (e) { log.debug('menu', 'menu-capture on', e); }
-        wd.menu.setBounds(alignCard(withShadow(panelBounds(wd.window, { anchor: wd.menuAnchor, width: MENU_WIDTH, height: MENU_HEIGHT }))));
-        const cleanups = [];
-        let fired = false;
-        const closeOnce = () => {
-            if (fired)
-                return;
-            fired = true;
-            closeWindowMenu(wd);
-        };
-        // FOCUS the view once it has loaded: the keyboard (arrows / Enter /
-        // Escape, wired in the renderer) needs it, and a click anywhere else then
-        // BLURS it — the one dismiss signal that fires no matter where the click
-        // lands (a page's native view never reported clicks reliably, so the menu
-        // "wouldn't go away"). A short grace ignores the focus churn of opening.
-        const shownAt = Date.now();
-        const menuView = wd.menu;
-        wd.menu.webContents.once('did-finish-load', () => {
-            if (wd.menu !== menuView)
-                return; // closed (or replaced) while it loaded
-            // The press that opened the menu put focus on the chrome. If focus
-            // is somewhere else by now, the user already clicked on (a page, an
-            // embedded frame) while the menu was still loading — that click was
-            // the dismissal, and focusing the menu here would steal focus back
-            // and leave it open with nothing left to close it.
-            try {
-                const focused = webContents.getFocusedWebContents();
-                if (focused && focused !== wd.window.webContents && focused !== menuView.webContents) {
-                    closeOnce();
-                    return;
-                }
-            }
-            catch (e) { log.debug('menu', 'focus check', e); }
-            // Belt-and-suspenders theme: hand the menu its space's theme directly
-            // (the same id the runtime injects the sheet for), so a freshly built
-            // view is never left wearing the default palette.
-            try {
-                const tr = require('../features/theme-runtime');
-                wd.menu.webContents.send('theme-changed', tr.themeFor(wd.menu.webContents));
-            }
-            catch (e) { log.debug('menu', 'theme', e); }
-            try { wd.menu.webContents.focus(); }
-            catch (e) { log.debug('menu', 'focus', e); }
-        });
-        // A blur inside the opening grace is the focus churn of opening — but it
-        // can also be a real click elsewhere. Look again once the grace is over
-        // instead of dropping it: if the menu still doesn't hold focus, close.
-        let graceCheck = null;
-        const onBlur = () => {
-            const age = Date.now() - shownAt;
-            if (age >= 250) {
-                closeOnce();
-                return;
-            }
-            clearTimeout(graceCheck);
-            graceCheck = setTimeout(() => {
-                try {
-                    if (wd.menu === menuView && !menuView.webContents.isDestroyed() && !menuView.webContents.isFocused())
-                        closeOnce();
-                }
-                catch (e) { log.debug('menu', 'grace check', e); }
-            }, 250 - age + 30);
-        };
-        cleanups.push(() => clearTimeout(graceCheck));
-        wd.menu.webContents.on('blur', onBlur);
-        cleanups.push(() => { try { wd.menu?.webContents.removeListener('blur', onBlur); } catch (e) { log.debug('menu', 'cleanup', e); } });
-        wd.window.once('blur', closeOnce);
-        cleanups.push(() => wd.window.removeListener('blur', closeOnce));
-        wd.menuCleanups = cleanups;
+        // chrome sees, and closes the menu.
+        if (panel.isOpen(wd))
+            wd.window.webContents.send('menu-capture', true);
+        return opening;
     });
     // Size the overlay to the menu card's real height so nothing is clipped into
     // a scroll. panelBounds still trims it to the window, so a short window falls
-    // back to scrolling — but a normal one shows every row. MENU_HEIGHT is just
-    // the first-paint guess before this arrives.
+    // back to scrolling — but a normal one shows every row.
     ipcMain.on('menu-report-height', (_e, h) => {
         const height = Math.max(0, Math.ceil(h || 0)); // up, never down: a lost pixel clips the last row
-        if (!height)
-            return;
-        for (const wd of wm.getAllWindows()) {
-            if (wd.menu?.webContents === _e.sender) {
-                try { wd.menu.setBounds(alignCard(withShadow(panelBounds(wd.window, { anchor: wd.menuAnchor || null, width: MENU_WIDTH, height })))); }
-                catch (e) { log.debug('menu', 'report-height', e); }
-                return;
-            }
-        }
+        const wd = wm.getWindowByWebContents(_e.sender);
+        if (height && wd?.menu?.webContents === _e.sender)
+            panel.resize(wd, { height });
     });
     // ── Recently closed ───────────────────────────────────────────────────────
     // The app menu's "Recently closed" row: close the app menu and open the
@@ -213,18 +124,14 @@ function register(ipcMain, { wm }) {
             y = b.y + (Number.isFinite(top) ? Math.max(0, Math.round(top)) : 0);
         }
         catch (e) { log.debug('menu', 'recently-closed anchor', e); }
-        closeWindowMenu(wd);
+        panel.close(wd);
         const tpl = require('../features/recently-closed').template(wd, wm);
         return require('../features/overlay-menu').popup(wd, tpl, x, y);
     });
     // ── Close ─────────────────────────────────────────────────────────────────
-    ipcMain.handle('close-menu', (_e) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        closeWindowMenu(wd);
-    });
+    ipcMain.handle('close-menu', (_e) => panel.close(wm.getWindowByWebContents(_e.sender)));
     // ── Click-outside detection ───────────────────────────────────────────────
-    // Any mousedown in a tab or floating WebContentsView sends this.
-    // Close the menu, dismiss the bookmark prompt, and close the folder dropdown.
+    // Any mousedown in the chrome or a tab sends this.
     ipcMain.on('content-view-click', (_e, x, y) => {
         const wd = wm.getWindowByWebContents(_e.sender);
         if (!wd)
@@ -237,31 +144,12 @@ function register(ipcMain, { wm }) {
                 _e.sender.focus();
         }
         catch (e) { log.debug('menu', 'content-view-click focus', e); }
-        if (wd.menu)
-            closeWindowMenu(wd);
-        if (wd.bookmarkPrompt)
-            closeBookmarkPrompt(wd);
-        // A press on the button that opened the list is that button's toggle:
-        // its click closes the list. Closed here, the click opened it again.
-        const a = _e.sender === wd.window.webContents ? wd.folderDropdownAnchor : null;
-        const onOpener = !!a && x >= a.left && x <= a.right && y >= a.top && y <= a.bottom;
-        if (wd.folderDropdown && !onOpener)
-            closeFolderDropdown(wd);
+        popupDismiss.pressed(wd, _e.sender, { x, y });
         // Forward click to chrome renderer only when it came from a child view
         // (e.g. a tab), not from the chrome renderer itself.
         if (_e.sender !== wd.window.webContents) {
             wd.window.webContents.send('content-clicked');
         }
-    });
-    // Click coordinates from the chrome renderer — close floating panels
-    // if the click landed outside their bounds.
-    // The overflow menu's New Tab opens the new-tab page, like every other
-    // user-facing new-tab entry point.
-    ipcMain.handle('menu-new-tab', (_e) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        // New tab → the new-tab page (P2 pivot: replaces the Palette).
-        try { return wd.tabs ? wd.tabs.openInternalPage('home') : false; }
-        catch { return false; }
     });
     // ── In-chrome menu bar (the Firefox-style Alt bar on frameless Windows) ─────
     // The bar's labels and every dropdown come from features/menu-bar.js, which
@@ -281,36 +169,6 @@ function register(ipcMain, { wm }) {
     ipcMain.on('menubar:state', (_e, open) => {
         const wd = wm.getWindowByWebContents(_e.sender);
         if (wd) wd.menuBarOpen = !!open;
-    });
-    ipcMain.on('window-click', (_e, pos) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
-            return;
-        if (wd.menu) {
-            try {
-                const b = cardRect(wd.menu.getBounds());
-                const outside = pos.x < b.x || pos.x > b.x + b.width ||
-                    pos.y < b.y || pos.y > b.y + b.height;
-                if (outside)
-                    closeWindowMenu(wd);
-            }
-            catch {
-                closeWindowMenu(wd);
-            }
-        }
-        if (wd.bookmarkPrompt) {
-            try {
-                const b = cardRect(wd.bookmarkPrompt.getBounds());
-                const outside = pos.x < b.x || pos.x > b.x + b.width ||
-                    pos.y < b.y || pos.y > b.y + b.height;
-                if (outside)
-                    closeBookmarkPrompt(wd);
-            }
-            catch (e) {
-                log.debug('menu', 'window-click prompt bounds', e);
-                closeBookmarkPrompt(wd);
-            }
-        }
     });
 }
 

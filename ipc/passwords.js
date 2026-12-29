@@ -9,11 +9,24 @@
 const log = require('../features/log');
 const store = require('../features/password-store');
 const { isTrustedInternalSender } = require('../features/ipc-guard');
-const { panelBounds, withShadow, W_MD } = require('../features/overlay-bounds');
-const { createOverlayView } = require('../features/overlay-view');
-const popupDismiss = require('../features/popup-dismiss');
-const PROMPT_W = W_MD;
-const PROMPT_H = 150;
+const { W_MD } = require('../features/overlay-bounds');
+const { definePanel } = require('../features/panel');
+
+const prompt = definePanel({
+    name: 'password-prompt',
+    field: 'passwordPrompt',
+    preload: 'password-prompt-preload.js',
+    page: 'renderer/PasswordPrompt/index.html',
+    width: W_MD,
+    height: 150,
+    // It comes while you are signing in, and the page it came from moves on:
+    // the offer (the password you just typed) stays until you answer it or
+    // press on the page.
+    unasked: true,
+    stays: true,
+    onClose: (wd) => { wd.pendingPassword = null; },
+});
+
 function senderOrigin(sender) {
     try {
         const u = new URL(sender.getURL());
@@ -57,33 +70,25 @@ function register(ipcMain, { wm }) {
         if (!wd)
             return false;
         wd.pendingPassword = { origin, username, password };
-        showPrompt(wd, { origin, username, mode: state });
+        prompt.open(wd, { show: (wc) => wc.send('password-prompt-data', { origin, username, mode: state }) });
         return true;
     });
     ipcMain.handle('passwords-save-confirmed', (_e) => {
-        const wd = ownerWindow(_e.sender);
-        if (wd?.pendingPassword) {
+        const wd = wm.getWindowByWebContents(_e.sender);
+        if (wd?.pendingPassword)
             store.upsert(wd.pendingPassword);
-            wd.pendingPassword = null;
-        }
-        closePrompt(wd);
+        prompt.close(wd);
         return true;
     });
     ipcMain.handle('passwords-never', (_e) => {
-        const wd = ownerWindow(_e.sender);
-        if (wd?.pendingPassword) {
+        const wd = wm.getWindowByWebContents(_e.sender);
+        if (wd?.pendingPassword)
             store.addNever(wd.pendingPassword.origin);
-            wd.pendingPassword = null;
-        }
-        closePrompt(wd);
+        prompt.close(wd);
         return true;
     });
     ipcMain.handle('passwords-prompt-close', (_e) => {
-        const wd = ownerWindow(_e.sender);
-        if (wd) {
-            wd.pendingPassword = null;
-            closePrompt(wd);
-        }
+        prompt.close(wm.getWindowByWebContents(_e.sender));
         return true;
     });
     // ── Management (settings page) ────────────────────────────────────────────
@@ -102,49 +107,6 @@ function register(ipcMain, { wm }) {
         if (!isTrustedInternalSender(_e.sender)) { deny('passwords-delete'); return false; }
         return store.delete(id);
     });
-    // ── Prompt overlay helpers ────────────────────────────────────────────────
-    function ownerWindow(sender) {
-        return wm.getWindowByWebContents(sender)
-            || wm.getAllWindows().find(w => w.passwordPrompt?.webContents === sender);
-    }
-    async function showPrompt(wd, data) {
-        try {
-            if (!wd.passwordPrompt) {
-                const view = createOverlayView(wd.window, {
-                    preload: 'password-prompt-preload.js',
-                    page: 'renderer/PasswordPrompt/index.html',
-                    shadow: true,
-                    logTag: 'passwords',
-                });
-                wd.passwordPrompt = view;
-                await new Promise(res => view.webContents.once('did-finish-load', () => res()));
-            }
-            const b = wd.window.getContentBounds();
-            wd.passwordPrompt.setBounds(withShadow(panelBounds(wd.window, { width: PROMPT_W, height: PROMPT_H })));
-            try {
-                wd.window.contentView.removeChildView(wd.passwordPrompt);
-                wd.window.contentView.addChildView(wd.passwordPrompt);
-            }
-            catch (e) { log.debug('passwords', 'showPrompt', e); }
-            wd.passwordPrompt.setVisible(true);
-            popupDismiss.arm(wd); // a press outside closes it
-            wd.passwordPrompt.webContents.send('password-prompt-data', data);
-        }
-        catch (err) {
-            console.error('password prompt:', err);
-        }
-    }
-    function closePrompt(wd) {
-        if (wd?.passwordPrompt) {
-            try {
-                wd.passwordPrompt.setVisible(false);
-            }
-            catch (e) { log.debug('passwords', 'closePrompt', e); }
-            // A hidden view keeps the keyboard: hand it back, or the next
-            // Ctrl+T and everything typed after it went nowhere.
-            require('../features/focus-return').handBack(wd, wd.passwordPrompt);
-        }
-    }
 }
 
 module.exports = { register };

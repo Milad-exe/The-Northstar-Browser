@@ -125,7 +125,7 @@ function attach(wc) {
 /** After an edit: re-apply on every open tab of that host, in every window. */
 function applyToHost(wm, host) {
     for (const wd of wm?.getAllWindows?.() || []) {
-        for (const tab of wd.tabs?.tabMap?.values?.() || []) {
+        for (const { view: tab } of wd.tabs?.records?.values() || []) {
             const wc = tab?.webContents;
             try {
                 if (wc && !wc.isDestroyed() && hostOf(wc.getURL()) === host)

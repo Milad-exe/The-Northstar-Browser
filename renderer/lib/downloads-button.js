@@ -82,8 +82,8 @@
                         window.downloads.closePanel();
                 }, AUTO_CLOSE_MS);
             }
-            async function togglePanel({ auto = false } = {}) {
-                const open = await window.downloads.togglePanel(panelAnchor());
+            async function togglePanel({ auto = false, stay = false } = {}) {
+                const open = await window.downloads.togglePanel(panelAnchor(), { auto, stay });
                 panelOpen = open;
                 for (const b of btns) {
                     b.classList.toggle('active', open);
@@ -101,9 +101,7 @@
             // Ctrl+J opens it even before the first download — the panel says
             // "No downloads yet" — rather than the key silently doing nothing.
             async function openManual() {
-                if (panelOpen && !autoCloseArmed)
-                    return; // already up in full mode → the click is a toggle-close handled below
-                await togglePanel({ auto: false });
+                await togglePanel({ stay: true });
             }
             // A new download pops the partial panel and starts the 5 s countdown.
             async function openPartial() {
@@ -152,15 +150,6 @@
                     openPartial();
                 }
             });
-            // Close the panel on clicks outside either button (chrome or page).
-            window.addEventListener('click', (e) => {
-                if (panelOpen && !btns.some(b => b.contains(e.target)))
-                    window.downloads.closePanel();
-            });
-            if (window.contentInteraction) {
-                window.contentInteraction.onClicked(() => { if (panelOpen)
-                    window.downloads.closePanel(); });
-            }
             // Restore button state for downloads started earlier in the session.
             window.downloads.getAll().then((items) => {
                 for (const it of items) seen.add(it.id); // don't auto-open on restore

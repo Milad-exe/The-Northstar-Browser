@@ -8,8 +8,11 @@
  *     license (declared in the constructor); distributing this build therefore
  *     makes the browser GPL-3.0 unless a separate patron license is obtained.
  *
- * Extensions load into the default session only (not private tabs), matching
- * Chrome's "not allowed in incognito by default" behavior.
+ * Every session a normal tab can have (the default one, and each profile's own)
+ * holds the same extensions, each with its own storage.
+ * Private tabs get none.
+ *
+ * The library that implements chrome.* is reached through ext-library.js.
  */
 'use strict';
 const log = require('./log');
@@ -17,6 +20,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { app } = require('electron');
+const extLibrary = require('./ext-library');
 
 // A .crx is a ZIP archive behind a signing header. crx-verify checks that
 // signature and says where the ZIP starts; slicing in pure JS (vs. shelling out
@@ -84,39 +88,12 @@ function loadLibs() {
         webStore = require('electron-chrome-web-store');
     }
 }
-// Serve crx://extension-icon/... (the toolbar <browser-action-list> icons) like
-// the library's handleCRXProtocol, plus one fallback: the library drops an MV3
-// action.setIcon({ imageData }) yet still stores the empty per-tab icon, which
-// then 400s and the button shows a grey letter (AdBlock does this on every
-// tab). A failed per-tab icon falls back to the manifest's default_icon.
-function handleCrx(session) {
-    const { session: electronSession } = require('electron');
-    if (session.protocol.isProtocolHandled('crx'))
-        session.protocol.unhandle('crx');
-    session.protocol.handle('crx', async (request) => {
-        let url;
-        try { url = new URL(request.url); }
-        catch { return new Response('Invalid URL', { status: 404 }); }
-        const partition = url.searchParams.get('partition') || '_self';
-        const target = partition === '_self' ? session : electronSession.fromPartition(partition);
-        const host = ElectronChromeExtensions.fromSession(target);
-        if (!host)
-            return new Response(null, { status: 404 });
-        const action = host.api.browserAction;
-        const res = await action.handleCRXRequest(request);
-        if (res.status === 200 || !url.searchParams.has('tabId'))
-            return res;
-        log.debug('extensions', 'crx: per-tab icon missing, using default', url.pathname);
-        url.searchParams.delete('tabId');
-        return action.handleCRXRequest(new Request(url.href));
-    });
-}
 // Session's extension API surface moved to session.extensions in newer Electron.
 const extApi = (session) => session.extensions || session;
+const loadedIn = (session) => extApi(session).getAllExtensions?.() || [];
 class Extensions {
     session; // Electron session extensions are loaded into
     wm; // WindowManager — to resolve windows for popups
-    instance; // ElectronChromeExtensions (for tab wiring)
     popups; // live browser-action PopupViews (closed on tab switch/clicks)
     listeners; // subscribers to extension-list changes
     disabled;
@@ -125,11 +102,12 @@ class Extensions {
     constructor() {
         this.session = null;
         this.wm = null;
-        this.instance = null; // default-session ElectronChromeExtensions
-        // A host is per SESSION, so every space (and container) needs its own or
-        // its tabs are invisible to chrome.* — which is why extensions only ever
-        // worked in the default space.
-        this.hosts = new Map(); // Electron session → ElectronChromeExtensions
+        // One library per SESSION: every space and profile needs its own or its
+        // tabs are invisible to chrome.* there.
+        this.hosts = new Map(); // Electron session → its library (ext-library.js)
+        this.ready = new Set(); // sessions whose installed extensions are all in
+        this.loads = new Map(); // session → paths being loaded into it
+        this.settled = new Promise(r => { this._settle = r; }); // setup() is done
         this.unpackedFile = null;
         this.disabledFile = null;
         this.disabled = {}; // id → { path, name, version, description, optionsUrl } for disabled extensions
@@ -165,31 +143,34 @@ class Extensions {
             catch (e) { log.debug('extensions', 'popup listener', e); }
         }
     }
+    /** The popups open over `window`. */
+    popupsOf(window) {
+        return [...this.popups].filter(p => {
+            try { return !p.isDestroyed?.() && p.parent === window; }
+            catch { return false; }
+        });
+    }
     /** Build a chrome.* host bound to one session. */
     _makeHost(session) {
-        const host = new ElectronChromeExtensions({
-            license: 'GPL-3.0',
-            session,
-            createTab: (details) => this._createTab(details),
+        const host = extLibrary.attach(session, {
+            openTab: (details, from) => this._createTab(details, from),
             selectTab: (wc) => this._selectTab(wc),
-            removeTab: (wc) => this._removeTab(wc),
-            createWindow: async () => {
-                const wd = this.wm.createWindow();
-                return wd.window;
-            },
-            removeWindow: (win) => { try {
-                win.close();
-            }
-            catch (e) { log.debug('extensions', '_makeHost', e); } },
-        });
-        host.on?.('browser-action-popup-created', (popup) => this._trackPopup(popup));
-        this._trackActionClicks(host);
-        // No worker wake-ups during quit, one start per worker at a time — the
-        // two places Electron crashed on (features/ext-worker-guard.js).
-        try { require('./ext-worker-guard').guard(host); }
+            closeTab: (wc) => this._removeTab(wc),
+            openWindow: () => this.wm.createWindow().window,
+            closeWindow: (win) => { try { win.close(); }
+                catch (e) { log.debug('extensions', '_makeHost', e); } },
+            popupOpened: (popup) => this._trackPopup(popup),
+            // A press on the toolbar button, not the extension's own
+            // chrome.action.openPopup(): the grant chrome.tabCapture needs.
+            clicked: (id, page) => require('./ext-permissions').grantActionClick(id, page),
+            target: (chromePage) => this._buttonTarget(chromePage),
+        }, (options) => new ElectronChromeExtensions(options));
+        // No quit in the middle of a load (features/ext-worker-guard.js).
+        try { require('./ext-worker-guard').guardLoads(session); }
         catch (e) { log.warn('extensions', 'worker guard', e); }
-        try { handleCrx(session); }
-        catch (e) { log.debug('extensions', '_makeHost', e); }
+        // The toolbar's icons (crx://extension-icon/…).
+        try { extLibrary.serveIcons(session); }
+        catch (e) { log.error('extensions', 'serveIcons', e); }
         this._registerPolyfill(session);
         this._wireDnr(session);
         // An extension that is disabled, removed or reloaded stops steering
@@ -199,6 +180,15 @@ class Extensions {
                 return;
             require('./ext-proxy').clear(ext.id, session)
                 .catch((e) => log.debug('extensions', 'proxy cleanup', e));
+        });
+        // Installed or updated here: every other session gets the same copy.
+        extApi(session).on?.('extension-loaded', (_e, ext) => {
+            if (!this.ready.has(session))
+                return;
+            for (const other of this.ready) {
+                if (other !== session)
+                    this._loadInto(other, ext);
+            }
         });
         return host;
     }
@@ -233,35 +223,20 @@ class Extensions {
         }
     }
 
-    /**
-     * Record "the user clicked this extension's toolbar button on this tab" —
-     * the grant chrome.tabCapture needs (features/ext-permissions.js).
-     *
-     * The library funnels both a real click and the extension's own
-     * chrome.action.openPopup() through activateClick; only the click comes
-     * from the <browser-action-list> element, which always sends an
-     * `alignment` key. openPopup never does, so it grants nothing.
-     */
-    _trackActionClicks(host) {
-        const ba = host?.api?.browserAction;
-        if (!ba || typeof ba.activateClick !== 'function')
-            return;
-        const original = ba.activateClick;
-        ba.activateClick = (details = {}) => {
-            if (details && 'alignment' in details && details.extensionId) {
-                try {
-                    const { webContents } = require('electron');
-                    let tab = details.tabId >= 0 ? webContents.fromId(Number(details.tabId)) : null;
-                    if (!tab) {
-                        const wd = this._activeWindow();
-                        tab = wd?.tabs?.tabMap?.get(wd.tabs.activeTabIndex)?.webContents || null;
-                    }
-                    require('./ext-permissions').grantActionClick(details.extensionId, tab);
-                }
-                catch (e) { log.debug('extensions', '_trackActionClicks', e); }
-            }
-            return original.call(ba, details);
-        };
+    /** What a press on a toolbar button in this window is about: the page shown
+     *  there and the library it belongs to. No page over Settings or a private
+     *  tab; nothing at all in a private window. */
+    _buttonTarget(chromePage) {
+        const wd = this.wm.getAllWindows().find(w => w.window.webContents === chromePage);
+        if (!wd?.tabs || wd.tabs.isPrivateWindow)
+            return null;
+        const page = this._pageForExtensions(wd.tabs.tab(wd.tabs.activeTabIndex));
+        return { window: wd.window, page, library: (page && this.hosts.get(page.session)) || this.hosts.get(this.session) };
+    }
+    /** The page of a tab extensions may know about, else null: never a private
+     *  tab, never one of the browser's own pages (Settings, History). */
+    _pageForExtensions(tab) {
+        return tab?.view && !tab.private && !tab.view.pageType ? tab.view.webContents : null;
     }
     /**
      * Feed extension rulesets to the declarativeNetRequest engine. Rules are
@@ -345,7 +320,7 @@ class Extensions {
      * own storage — the way Chrome profiles work.
      */
     ensureForSession(session) {
-        if (!session || !this.instance)
+        if (!session || !this.hosts.has(this.session))
             return null; // setup() has not run yet; nothing to attach to
         const existing = this.hosts.get(session);
         if (existing)
@@ -355,29 +330,46 @@ class Extensions {
             loadLibs();
             host = this._makeHost(session);
             this.hosts.set(session, host);
-            // Load the same installed set into this session, and keep it updated.
+            // The store's page works here too; what is installed comes from the
+            // default session, unpacked ones and all.
             webStore.installChromeWebStore({
                 session,
-                loadExtensions: true,
-                allowUnpackedExtensions: true,
+                loadExtensions: false,
                 autoUpdate: false, // the default session's host owns updating
                 beforeInstall: (d) => this._confirmInstall(d),
-            }).then(() => {
-                // The loader enables everything on disk; take back out what
-                // the user has disabled or is removing.
-                for (const id of [...Object.keys(this.disabled), ...this._readPendingRemoval()]) {
-                    try {
-                        if ((extApi(session).getAllExtensions?.() || []).some(e => e.id === id))
-                            extApi(session).removeExtension(id);
-                    }
-                    catch (e) { log.debug('extensions', 'ensureForSession unload', e); }
-                }
+            }).catch((e) => log.error('extensions', 'web store for session', e));
+            this.settled.then(async () => {
+                await Promise.all(loadedIn(this.session).map(ext => this._loadInto(session, ext)));
+                this.ready.add(session);
+                // Installed while those were loading.
+                for (const ext of loadedIn(this.session))
+                    this._loadInto(session, ext);
             }).catch((e) => log.error('extensions', 'extensions for session', e));
         }
         catch (e) {
             console.error('ensureForSession:', e.message);
         }
         return host;
+    }
+    /** The copy of an installed extension in `session`, replacing another
+     *  version of it. Not one that is turned off or on its way out. */
+    async _loadInto(session, ext) {
+        if (this.disabled[ext.id] || this._readPendingRemoval().includes(ext.id))
+            return;
+        if (!this.loads.has(session))
+            this.loads.set(session, new Set());
+        const loads = this.loads.get(session);
+        const have = loadedIn(session).find(e => e.id === ext.id);
+        if (have?.path === ext.path || loads.has(ext.path))
+            return;
+        loads.add(ext.path);
+        try {
+            if (have)
+                extApi(session).removeExtension(ext.id);
+            await extApi(session).loadExtension(ext.path, LOAD_OPTIONS);
+        }
+        catch (e) { log.warn('extensions', `could not load ${ext.id} into a session`, e); }
+        finally { loads.delete(ext.path); }
     }
     /** Every session extensions are loaded into: the default one and each
      *  space/container session that has a host. */
@@ -391,9 +383,8 @@ class Extensions {
     _unloadEverywhere(id) {
         for (const s of this._sessions()) {
             try {
-                const api = extApi(s);
-                if ((api.getAllExtensions?.() || []).some(e => e.id === id))
-                    api.removeExtension(id);
+                if (loadedIn(s).some(e => e.id === id))
+                    extApi(s).removeExtension(id);
             }
             catch (e) { log.warn('extensions', `could not unload ${id} from a session`, e); }
         }
@@ -423,24 +414,9 @@ class Extensions {
         catch {
             this.disabled = {};
         }
-        // chrome.* API implementation + browser-action UI plumbing.
-        // MUST be constructed BEFORE installChromeWebStore loads persisted
-        // extensions: the browser-action API only registers extensions from
-        // 'extension-loaded' events, so anything loaded earlier would never
-        // get a toolbar action button.
-        this.instance = this._makeHost(session);
-        this.hosts.set(session, this.instance);
-        // (Live action popups are tracked by _makeHost for every host, so the
-        // browser can close them the way browsers do: tab switch, clicking
-        // elsewhere, switching apps — ipc/popup-dismiss.js.)
-        // Serve extension icons (crx://extension-icon/...) so the toolbar
-        // <browser-action-list> buttons actually render their icons.
-        try {
-            handleCrx(session);
-        }
-        catch (e) {
-            log.error('extensions', 'handleCrx', e);
-        }
+        // MUST come BEFORE installChromeWebStore loads persisted extensions:
+        // the library only gives a toolbar button to an extension it saw load.
+        this.hosts.set(session, this._makeHost(session));
         // A removal whose files were locked last time finishes now, before
         // the store loader would load the extension again.
         this._finishPendingRemovals();
@@ -466,7 +442,7 @@ class Extensions {
         // unload the ones the user had disabled (keeping their record to re-enable).
         const api = extApi(session);
         for (const id of Object.keys(this.disabled)) {
-            const ext = (api.getAllExtensions?.() || []).find(e => e.id === id);
+            const ext = loadedIn(session).find(e => e.id === id);
             if (ext) {
                 this.disabled[id] = this._disabledRecord(ext);
                 try {
@@ -484,24 +460,47 @@ class Extensions {
         // since it uses that id to connect its backend. Discovery is lazy
         // instead (ipc/extensions.js 'devtools-panels-list'), by which point
         // there is a real tab to inspect.
+        this.ready.add(session);
+        this._settle();
+        // Tabs from before the library was there.
+        for (const wd of wm.getAllWindows())
+            this._introduce(wd);
         this._emit();
     }
     // ── Tab wiring (called from Tabs) ──────────────────────────────────────────
+    _introduce(wd) {
+        if (!wd.tabs)
+            return;
+        for (const [, tab] of wd.tabs.records) {
+            const page = this._pageForExtensions(tab);
+            if (page)
+                this.addTab(page, wd.window);
+        }
+        this.tabShown(wd.tabs);
+    }
     addTab(webContents, browserWindow) {
         try {
-            // Route to the host owning this tab's session — a tab registered with
-            // the wrong host is invisible to chrome.tabs, which is what broke
-            // tab-specific extensions outside the default space.
+            // The library of this tab's own session: any other cannot see it.
             this._hostFor(webContents)?.addTab(webContents, browserWindow);
         }
-        catch (e) { log.debug('extensions', 'addTab', e); }
+        catch (e) { log.warn('extensions', 'addTab', e); }
     }
-    selectTab(webContents) {
+    /** The tab is in another window now. */
+    moveTab(webContents, browserWindow) {
+        try { this._hostFor(webContents)?.moveTab(webContents, browserWindow); }
+        catch (e) { log.warn('extensions', 'moveTab', e); }
+    }
+    /** `tabs` shows another tab. Every session hears it: for the ones the page
+     *  does not belong to, that window has no active tab now. */
+    tabShown(tabs) {
         this.closePopups(); // switching tabs dismisses an open action popup
-        try {
-            this._hostFor(webContents)?.selectTab(webContents);
+        if (tabs.isPrivateWindow)
+            return;
+        const page = this._pageForExtensions(tabs.tab(tabs.activeTabIndex));
+        for (const [session, library] of this.hosts) {
+            try { library.show(tabs.mainWindow, page?.session === session ? page : null); }
+            catch (e) { log.warn('extensions', 'tabShown', e); }
         }
-        catch (e) { log.debug('extensions', 'selectTab', e); }
     }
     /** Close any open browser-action popups. */
     closePopups() {
@@ -513,39 +512,55 @@ class Extensions {
             this.popups.delete(popup);
         }
     }
-    getContextMenuItems(webContents, params) {
-        try {
-            return this.instance?.getContextMenuItems(webContents, params) || [];
-        }
-        catch {
+    /** Extensions' rows for the menu of a page (chrome.contextMenus). */
+    pageMenuItems(webContents, params) {
+        try { return this.hosts.get(webContents.session)?.menuItems(webContents, params) || []; }
+        catch (e) {
+            log.warn('extensions', 'pageMenuItems', e);
             return [];
         }
     }
     // ── chrome.tabs.* callbacks ────────────────────────────────────────────────
+    /** The window an extension means when it names none. Never a private one:
+     *  extensions do not run there and must not put a page in it. */
     _activeWindow() {
-        return this.wm.getMostRecentlyFocusedWindow() || this.wm.getPrimaryWindow() || this.wm.getAllWindows()[0] || null;
+        const normal = this.wm.getAllWindows().filter(wd => wd.tabs && !wd.tabs.isPrivateWindow);
+        const recent = [this.wm.getMostRecentlyFocusedWindow(), this.wm.getPrimaryWindow()];
+        return recent.find(wd => normal.includes(wd)) || normal[0] || null;
     }
     _findTab(wc) {
         for (const wd of this.wm.getAllWindows()) {
-            for (const [idx, tab] of wd.tabs.tabMap) {
+            for (const [idx, { view: tab }] of wd.tabs.records) {
                 if (tab?.webContents === wc)
                     return { wd, idx };
             }
         }
         return null;
     }
-    async _createTab(details) {
-        const wd = this._activeWindow();
+    async _createTab(details, session) {
+        const wd = this.wm.getAllWindows().find(w => w.window.id === details.windowId && !w.tabs?.isPrivateWindow)
+            || this._activeWindow();
         if (!wd)
-            throw new Error('no window');
-        const idx = wd.tabs.createTab(null, details.active !== false);
+            throw new Error('No current window');
+        const idx = wd.tabs.createTab(null, details.active !== false, false, this._profileFor(wd.tabs, session));
         if (details.url)
             wd.tabs.loadUrl(idx, details.url);
-        return [wd.tabs.tabMap.get(idx).webContents, wd.window];
+        return [wd.tabs.tab(idx)?.view.webContents, wd.window];
+    }
+    /** The profile a new tab in `tabs` needs to be signed in as the extension
+     *  asking for it is; null when the space's own is that one. */
+    _profileFor(tabs, session) {
+        if (require('./profiles').sessionFor(tabs.profileId) === session)
+            return null;
+        for (const [, { view, container }] of tabs.records) {
+            if (container && view?.webContents?.session === session)
+                return container;
+        }
+        return null;
     }
     _selectTab(wc) {
         const hit = this._findTab(wc);
-        if (hit)
+        if (hit && hit.wd.tabs.activeTabIndex !== hit.idx)
             hit.wd.tabs.showTab(hit.idx);
     }
     _removeTab(wc) {
@@ -570,9 +585,17 @@ class Extensions {
             optionsUrl: this._optionsUrl(ext),
         };
     }
+    /** An installed extension that is on, as loaded in any session. */
+    find(id) {
+        for (const s of this._sessions()) {
+            const ext = loadedIn(s).find(e => e.id === id);
+            if (ext)
+                return ext;
+        }
+        return null;
+    }
     list() {
-        const loaded = extApi(this.session).getAllExtensions?.() || [];
-        const rows = loaded.map(e => ({
+        const rows = loadedIn(this.session).map(e => ({
             id: e.id,
             name: e.name,
             version: e.manifest?.version || '',
@@ -594,19 +617,14 @@ class Extensions {
         return rows;
     }
     async setEnabled(id, enabled) {
-        const api = extApi(this.session);
         if (enabled) {
             const rec = this.disabled[id];
-            if (rec?.path) {
-                for (const s of this._sessions()) {
-                    try { await extApi(s).loadExtension(rec.path, LOAD_OPTIONS); }
-                    catch (e) { log.warn('extensions', `could not enable ${id} in a session`, e); }
-                }
-            }
             delete this.disabled[id];
+            if (rec?.path)
+                await Promise.all(this._sessions().map(s => this._loadInto(s, { id, path: rec.path })));
         }
         else {
-            const ext = (api.getAllExtensions?.() || []).find(e => e.id === id);
+            const ext = loadedIn(this.session).find(e => e.id === id);
             if (ext) {
                 this.disabled[id] = this._disabledRecord(ext);
                 // Every session: a space on its own session kept running a
@@ -619,7 +637,7 @@ class Extensions {
         return true;
     }
     openOptions(id) {
-        const ext = (extApi(this.session).getAllExtensions?.() || []).find(e => e.id === id);
+        const ext = this.find(id);
         const url = ext ? this._optionsUrl(ext) : null;
         if (!url)
             return false;
@@ -693,11 +711,7 @@ class Extensions {
     }
     async remove(id) {
         // Note where it lives first: once unloaded, the path is gone with it.
-        let extPath = this.disabled[id]?.path || null;
-        for (const s of this._sessions()) {
-            const loaded = (extApi(s).getAllExtensions?.() || []).find(e => e.id === id);
-            if (loaded?.path) { extPath = loaded.path; break; }
-        }
+        const extPath = this.find(id)?.path || this.disabled[id]?.path || null;
         try { require('./ext-proxy').clear(id); }
         catch (e) { log.debug('extensions', 'remove', e); }
         require('./ext-permissions').revokeAll(id);

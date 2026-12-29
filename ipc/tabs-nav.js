@@ -11,7 +11,7 @@ const log = require('../features/log');
 const overlayMenu = require('../features/overlay-menu');
 const { Menu } = require('electron');
 const { sanitizeUrl } = require('../features/url-security');
-const zoom = require('../features/zoom');
+const commands = require('../features/commands');
 const focusReturn = require('../features/focus-return');
 const faviconStore = require('../features/favicon-store');
 const { senderLookup } = require('./sender');
@@ -63,7 +63,7 @@ function register(ipcMain, { wm }) {
     ipcMain.on('page:tab-out', (_e, reverse) => {
         try {
             const wd = windowOf(_e);
-            const active = wd?.tabs?.tabMap.get(wd.tabs.activeTabIndex);
+            const active = wd?.tabs?.tab(wd.tabs.activeTabIndex)?.view;
             if (!wd || active?.webContents !== _e.sender || wd.window.isDestroyed())
                 return;
             const chrome = wd.window.webContents;
@@ -79,7 +79,7 @@ function register(ipcMain, { wm }) {
     });
     ipcMain.handle('stopTab', (_e, index) => {
         const wd = windowOf(_e);
-        const tab = wd?.tabs?.tabMap.get(index);
+        const tab = wd?.tabs?.tab(index)?.view;
         if (tab) {
             try {
                 tab.webContents.stop();
@@ -149,7 +149,7 @@ function register(ipcMain, { wm }) {
         const wd = windowOf(_e);
         if (!wd?.tabs)
             return null;
-        for (const [idx, tab] of wd.tabs.tabMap) {
+        for (const [idx, { view: tab }] of wd.tabs.records) {
             if (tab?.webContents === _e.sender)
                 return wd.tabs.getReaderArticle(idx);
         }
@@ -161,8 +161,8 @@ function register(ipcMain, { wm }) {
         const wd = windowOf(_e);
         if (!wd?.tabs)
             return false;
-        for (const [idx, tab] of wd.tabs.tabMap) {
-            if (tab?.webContents === _e.sender && wd.tabs.readerMode.has(idx)) {
+        for (const [idx, { view: tab }] of wd.tabs.records) {
+            if (tab?.webContents === _e.sender && wd.tabs.tab(idx)?.reading) {
                 wd.tabs.toggleReader(idx);
                 return true;
             }
@@ -178,57 +178,7 @@ function register(ipcMain, { wm }) {
         return true;
     });
     // ── Menu actions (find / print / zoom on the active tab) ──────────────────
-    const activeTabOf = (wd) => wd?.tabs ? (wd.tabs.tabMap.get(wd.tabs.activeTabIndex) || null) : null;
-    ipcMain.handle('menu-find', (_e) => {
-        const wd = windowOf(_e);
-        const tab = activeTabOf(wd);
-        if (tab && wd.tabs.findDialog) {
-            try {
-                wd.tabs.findDialog.show(tab);
-            }
-            catch (e) { log.debug('tabs', 'menu-find', e); }
-            return true;
-        }
-        return false;
-    });
-    ipcMain.handle('menu-print', (_e) => {
-        const tab = activeTabOf(windowOf(_e));
-        if (tab) {
-            try {
-                tab.webContents.print();
-            }
-            catch (e) { log.debug('tabs', 'menu-print', e); }
-        }
-        return true;
-    });
-    /* Save the page you are on, as a complete document (the html plus the
-       resources it needs) so it opens offline. Electron asks for the path
-       itself, so there is no dialog to build here. */
-    ipcMain.handle('menu-save-page', async (_e) => {
-        const wd = windowOf(_e);
-        const tab = activeTabOf(wd);
-        if (!tab)
-            return false;
-        const { dialog } = require('electron');
-        let name = 'page';
-        try { name = (new URL(tab.webContents.getURL()).hostname || 'page').replace(/^www\./, ''); }
-        catch (e) { log.debug('tabs', 'menu-save-page name', e); }
-        try {
-            const r = await dialog.showSaveDialog(wd.window, {
-                title: 'Save page as',
-                defaultPath: name + '.html',
-                filters: [{ name: 'Web page, complete', extensions: ['html'] }],
-            });
-            if (r.canceled || !r.filePath)
-                return false;
-            await tab.webContents.savePage(r.filePath, 'HTMLComplete');
-            return true;
-        }
-        catch (e) {
-            log.warn('tabs', 'could not save the page', e);
-            return false;
-        }
-    });
+    const activeTabOf = (wd) => wd?.tabs ? (wd.tabs.tab(wd.tabs.activeTabIndex)?.view || null) : null;
     ipcMain.handle('menu-zoom', (_e, dir) => {
         const wd = windowOf(_e);
         const tab = activeTabOf(wd);
@@ -236,15 +186,9 @@ function register(ipcMain, { wm }) {
             return 100;
         const wc = tab.webContents;
         try {
-            if (dir !== 'get') {
-                // Chrome's preset steps (features/zoom.js); anything else resets.
-                const level = zoom.stepLevel(wc.getZoomLevel(), dir);
-                wc.setZoomLevel(level);
-                // Remember it for this site (never for private tabs).
-                const idx = wd.tabs.activeTabIndex;
-                zoom.remember(wd.tabs.tabUrls.get(idx) || '', level,
-                    !wd.tabs.privateTabs.has(idx) && !wd.tabs.isPrivateWindow);
-            }
+            const id = { in: 'zoomIn', out: 'zoomOut', reset: 'zoomReset' }[dir]; // 'get' only asks
+            if (id)
+                commands.run(id, { tabs: wd.tabs });
             return Math.round(wc.getZoomFactor() * 100);
         }
         catch (e) {

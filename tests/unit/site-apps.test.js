@@ -27,7 +27,7 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
         const t = sa._menuTemplate({}, wc, { isEditable: true, editFlags: { canCut: false, canCopy: true, canPaste: true }, linkURL: 'https://example.com/a' });
         for (const item of t) {
             assert.ok(!item.role, 'no role rows');
-            if (item.type !== 'separator') assert.ok(item.label && typeof item.click === 'function', item.label);
+            if (item.type !== 'separator') assert.ok(item.label && (item.submenu || typeof item.click === 'function'), item.label);
         }
         assert.strictEqual(t.find((i) => i.label === 'Back').enabled, false);
         assert.strictEqual(t.find((i) => i.label === 'Cut').enabled, false);

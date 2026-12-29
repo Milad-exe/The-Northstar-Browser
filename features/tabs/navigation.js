@@ -13,7 +13,9 @@
 const log = require('../log');
 const { pathToFileURL } = require('url');
 const { resolveAppFile } = require('../../app-paths');
+const { sanitizeUrl } = require('../url-security');
 const { internalHistoryEntry } = require('./internal-page');
+const tabRecord = require('./tab-record');
 
 /* When the custom history tree and Chromium's own session history agree on the
    adjacent entry, move through it with the NATIVE navigation — that restores the
@@ -73,13 +75,17 @@ function loadHistoryEntry(self, index, tab, url, dir = 0) {
         tab.webContents.navigationHistory.goForward();
     else
         tab.webContents.loadURL(target);
-    self.tabUrls.set(index, url);
+    self.updateTab(index, { url });
 }
 
 module.exports = {
+    /** Load a history entry (an address or an internal token) into tab `index`. */
+    loadEntry(index, url) {
+        loadHistoryEntry(this, index, this.tab(index)?.view, url);
+    },
     goBack(index) {
-        if (this.tabMap.has(index)) {
-            const tab = this.tabMap.get(index);
+        if (this.records.has(index)) {
+            const tab = this.tab(index)?.view;
             const previousUrl = this.navigationHistory.goBack(index);
             // Only navigate to a REAL previous page. The blank tab ('newtab') is
             // the history root, not a destination — going "back" to it is never
@@ -93,17 +99,17 @@ module.exports = {
         }
     },
     goForward(index) {
-        if (this.tabMap.has(index)) {
-            const tab = this.tabMap.get(index);
+        if (this.records.has(index)) {
+            const tab = this.tab(index)?.view;
             const nextUrl = this.navigationHistory.goForward(index);
-            const isPriv = this.privateTabs.has(index);
+            const isPriv = this.tab(index)?.private;
             if (nextUrl && nextUrl !== 'newtab') {
                 loadHistoryEntry(this, index, tab, nextUrl, 1);
             }
             else if (nextUrl === 'newtab') {
                 tab.setNavigatingProgrammatically(true);
                 this._loadBlank(tab);
-                this.tabUrls.set(index, 'newtab');
+                this.updateTab(index, { url: 'newtab' });
             }
             this.sendNavigationUpdate(index);
         }
@@ -116,7 +122,7 @@ module.exports = {
      * 'forward' or a history index. This tab does not move.
      */
     openHistoryInNewTab(index, which) {
-        if (!this.tabMap.has(index))
+        if (!this.records.has(index))
             return null;
         const h = this.navigationHistory.getHistory(index);
         if (!h || !Array.isArray(h.entries) || !h.entries.length)
@@ -130,28 +136,17 @@ module.exports = {
         // The blank-tab root is not a place (canGoBack refuses it too).
         if (pos < 0 || !target || !target.data || target.data === 'newtab')
             return null;
-        const container = this.tabContainers.get(index) || null;
-        const idx = this.createTab(index, false, this.privateTabs.has(index), container);
-        this.navigationHistory.restoreTab(idx, h.entries.map(e => ({ url: e.data, title: e.title })), at);
-        const tab = this.tabMap.get(idx);
-        // A web page loads the ordinary way (its own navigation events record
-        // the address; the tree already stands on it, so nothing is added). An
-        // internal entry needs the history loader.
-        if (/^(https?|file):/i.test(target.data))
-            this.loadUrl(idx, target.data);
-        else
-            loadHistoryEntry(this, idx, tab, target.data);
-        if (target.title) {
-            tab.lazyTitle = target.title;
-            this.sendTabUpdate(idx, tab, target.data, target.title);
-        }
-        this.sendNavigationUpdate(idx);
-        return idx;
+        const record = tabRecord.capture(this, index);
+        const here = at === pos;
+        return tabRecord.open(this, {
+            ...record, url: target.data, title: target.title || (here ? record.title : ''),
+            historyIndex: at, scroll: here ? record.scroll : 0, page: here ? record.page : null,
+        }, { as: 'duplicate', after: index, activate: false });
     },
     /**
      * Duplicate a tab the way other browsers do: right after it, with its
-     * Back/Forward history, and shown. It used to be a fresh tab at the end of
-     * the strip with only the current address.
+     * Back/Forward history and reading position, and shown. The pin, custom
+     * name and icon stay with the original.
      */
     duplicateTab(index) {
         const idx = this.openHistoryInNewTab(index, 'current');
@@ -159,11 +154,23 @@ module.exports = {
             this.showTab(idx);
         return idx;
     },
+    /** A web page's source, in front, in a new tab beside the one you are on. */
+    openSource(view) {
+        const url = view?.webContents.getURL();
+        if (/^https?:/i.test(url || ''))
+            this.showTab(this.openFromPage(view, 'view-source:' + url, new URL(url).hostname));
+    },
+    /** Open `url` in a tab behind the page `view` it was picked on, and as that
+     *  page is: from a private page privately, from a profile signed in to it (what
+     *  a click on a link does). Returns the new tab's index. */
+    openFromPage(view, url, title = null) {
+        return this.createLazyTab(sanitizeUrl(url), title, false, !!view?.isPrivate, true, true, view?.containerId || null);
+    },
     // Jump straight to a history entry (back/forward long-press dropdown)
     goToHistoryIndex(index, historyIndex) {
-        if (!this.tabMap.has(index))
+        if (!this.records.has(index))
             return;
-        const tab = this.tabMap.get(index);
+        const tab = this.tab(index)?.view;
         const url = this.navigationHistory.goToIndex(index, historyIndex);
         if (url === null)
             return;
@@ -172,16 +179,16 @@ module.exports = {
             loadHistoryEntry(this, index, tab, url);
         }
         else {
-            const isPriv = this.privateTabs.has(index);
+            const isPriv = this.tab(index)?.private;
             this._loadBlank(tab);
-            this.tabUrls.set(index, 'newtab');
+            this.updateTab(index, { url: 'newtab' });
         }
-        this.sendTabUpdate(index, tab, this.tabUrls.get(index));
+        this.sendTabUpdate(index, tab, this.tab(index)?.url);
         this.sendNavigationUpdate(index);
     },
     reload(index, { ignoreCache = false } = {}) {
-        if (this.tabMap.has(index)) {
-            const tab = this.tabMap.get(index);
+        if (this.records.has(index)) {
+            const tab = this.tab(index)?.view;
             // On the crash or error page, Reload means "try the site again":
             // reloading the stand-in page itself just showed it again.
             const failed = this._standInFor?.(tab);
@@ -199,14 +206,14 @@ module.exports = {
         }
     },
     canGoBack(index) {
-        if (this.tabMap.has(index)) {
+        if (this.records.has(index)) {
             const canGoBack = this.navigationHistory.canGoBack(index);
             return canGoBack;
         }
         return false;
     },
     canGoForward(index) {
-        if (this.tabMap.has(index)) {
+        if (this.records.has(index)) {
             const canGoForward = this.navigationHistory.canGoForward(index);
             return canGoForward;
         }

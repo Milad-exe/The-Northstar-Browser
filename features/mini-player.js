@@ -116,7 +116,7 @@ function isEnabled(wd) {
     }
 }
 function liveTab(wd, index) {
-    const tab = index == null ? null : wd.tabs?.tabMap.get(index);
+    const tab = index == null ? null : wd.tabs?.tab(index)?.view;
     return tab && tab.webContents && !tab.webContents.isDestroyed() ? tab : null;
 }
 function show(wd, tabIndex) {
@@ -149,7 +149,7 @@ function show(wd, tabIndex) {
             // On first appearance, back to exactly what had focus; after a click
             // on the panel, to the page you are looking at (the tab that had
             // focus back then may be a background tab by now).
-            const active = wd.tabs?.tabMap?.get(wd.tabs.activeTabIndex)?.webContents;
+            const active = wd.tabs?.tab(wd.tabs.activeTabIndex)?.view?.webContents;
             const target = (toBefore && before && !before.isDestroyed() && before !== view.webContents) ? before : active;
             if (target && !target.isDestroyed() && view.webContents.isFocused())
                 target.focus();
@@ -246,7 +246,7 @@ function showIfAudible(wd, index) {
 async function pushState(wd) {
     if (!wd || !wd.miniPlayer || wd.miniPlayerTab == null)
         return;
-    const tab = wd.tabs?.tabMap.get(wd.miniPlayerTab);
+    const tab = wd.tabs?.tab(wd.miniPlayerTab)?.view;
     if (!tab || !tab.webContents || tab.webContents.isDestroyed()) {
         hide(wd);
         return;
@@ -328,7 +328,7 @@ function onTabClosed(wd, index) {
 async function action(wd, act, value) {
     if (!wd || wd.miniPlayerTab == null)
         return;
-    const tab = wd.tabs?.tabMap.get(wd.miniPlayerTab);
+    const tab = wd.tabs?.tab(wd.miniPlayerTab)?.view;
     if (!tab)
         return;
     if (act === 'toggle') {

@@ -1,7 +1,7 @@
 'use strict';
 // The tab shelf (features/tab-shelf.js), auto-archive (features/tabs/archive.js)
 // and the rows tab search shows for them (renderer/lib/util.js shelfRows).
-module.exports = ({ test, assert, root, path, fs, electronStub }) => {
+module.exports = ({ test, assert, root, path, fs, electronStub, tabsWith }) => {
     const os = require('os');
     const util = require(path.join(root, 'renderer/lib/util'));
     const { TabArchiver, HOURS } = require(path.join(root, 'features/tabs/archive'));
@@ -40,36 +40,33 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
     test('shelf: spaceTabs lists the active space\'s web tabs, skipping private ones', () => {
         const wd = {
             shortcuts: { _orderedTabIndexes: () => [3, 1, 2] },
-            tabs: {
-                privateTabs: new Set([2]),
-                tabUrls: new Map([[1, 'https://one/'], [2, 'https://secret/'], [3, 'home']]),
-                tabMap: new Map([[1, { lazyTitle: 'One' }], [2, {}], [3, {}]]),
-            },
+            tabs: tabsWith({
+                1: { url: 'https://one/', view: { lazyTitle: 'One' } },
+                2: { url: 'https://secret/', private: true },
+                3: { url: 'home' },
+            }),
         };
         assert.deepStrictEqual(shelf.spaceTabs(wd), [{ url: 'https://one/', title: 'One' }]);
     });
 
     // A stub Tabs for the archiver: tab 1 is idle and eligible unless a test
-    // says otherwise.
-    const stubTabs = (over = {}) => {
+    // says otherwise (`one`: its record's details).
+    const stubTabs = (over = {}, one = {}) => {
         const removed = [];
-        const t = {
+        const t = tabsWith({
+            1: { url: 'https://old.com/', lastActive: 0, view: { lazyTitle: 'Old' }, ...one },
+            9: { url: 'https://active.com/', lastActive: 0 },
+        }, {
             mainWindow: { isDestroyed: () => false },
             persistence: { get: (k) => (k === 'tabArchiveHours' ? 12 : undefined) },
             activeTabIndex: 9,
             profileId: '1',
-            privateTabs: new Set(),
-            pinnedTabs: new Set(),
-            tabProfiles: new Map([[1, '1']]),
             splitPair: null,
             essentialKeyOfTab: () => null,
-            tabUrls: new Map([[1, 'https://old.com/'], [9, 'https://active.com/']]),
-            tabLastActive: new Map([[1, 0], [9, 0]]),
-            tabMap: new Map([[1, { lazyTitle: 'Old' }], [9, {}]]),
-            removeTab(i) { removed.push(i); this.tabMap.delete(i); },
+            removeTab(i) { removed.push(i); this.records.delete(i); },
             removed,
             ...over,
-        };
+        });
         return t;
     };
     const fakeShelf = () => {
@@ -91,19 +88,19 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
     test('auto-archive: never takes pinned, essential, private, split, recent, noisy or dirty tabs', () => {
         const now = 100 * 3600_000;
         const cases = {
-            pinned: { pinnedTabs: new Set([1]) },
-            essential: { essentialKeyOfTab: (i) => (i === 1 ? 'k' : null) },
-            private: { privateTabs: new Set([1]) },
-            privateWindow: { isPrivateWindow: true },
-            split: { splitPair: [1, 9] },
-            recent: { tabLastActive: new Map([[1, now - 3600_000]]) },
-            internal: { tabUrls: new Map([[1, 'settings']]) },
-            audible: { tabMap: new Map([[1, { lastAudibleAt: now - 60_000 }]]) },
-            dirty: { tabMap: new Map([[1, { dirty: true }]]) },
-            erroring: { essentialKeyOfTab: () => { throw new Error('x'); } },
+            pinned: [{}, { pinned: true }],
+            essential: [{ essentialKeyOfTab: (i) => (i === 1 ? 'k' : null) }],
+            private: [{}, { private: true }],
+            privateWindow: [{ isPrivateWindow: true }],
+            split: [{ splitPair: [1, 9] }],
+            recent: [{}, { lastActive: now - 3600_000 }],
+            internal: [{}, { url: 'settings' }],
+            audible: [{}, { view: { lastAudibleAt: now - 60_000 } }],
+            dirty: [{}, { view: { dirty: true } }],
+            erroring: [{ essentialKeyOfTab: () => { throw new Error('x'); } }],
         };
         for (const [name, over] of Object.entries(cases))
-            assert.deepStrictEqual(new TabArchiver(stubTabs(over), fakeShelf()).scan(now), [], name);
+            assert.deepStrictEqual(new TabArchiver(stubTabs(...over), fakeShelf()).scan(now), [], name);
     });
 
     test('shelfRows: sessions and archived tabs once you type; "session" lists sessions', () => {

@@ -108,15 +108,15 @@ function spaceTabs(wd) {
     try { idxs = wd.shortcuts?._orderedTabIndexes?.(); }
     catch { idxs = null; }
     if (!Array.isArray(idxs))
-        idxs = t.tabsInWorkspace ? t.tabsInWorkspace(t.profileId) : [...t.tabMap.keys()];
+        idxs = t.tabsInWorkspace ? t.tabsInWorkspace(t.profileId) : [...t.records.keys()];
     const out = [];
     for (const i of idxs) {
-        if (t.privateTabs?.has(i))
+        if (t.tab(i)?.private)
             continue;
-        const url = String(t.tabUrls.get(i) || '');
+        const url = String(t.tab(i)?.url || '');
         if (!isWeb(url))
             continue;
-        const tab = t.tabMap.get(i);
+        const tab = t.tab(i)?.view;
         let title = tab?.lazyTitle || '';
         try { title = tab?.webContents?.getTitle?.() || title; }
         catch { /* keep the lazy title */ }

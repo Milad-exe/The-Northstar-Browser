@@ -222,6 +222,18 @@ function sessionFor(id) {
     return sess;
 }
 
+/** Every cookie jar kept on this computer, each once: the default one, the
+ *  named and per-site ones, and any a space still has to itself. */
+function allSessions() {
+    const containers = require('./containers');
+    const { session } = require('electron');
+    return [...new Set([
+        session.defaultSession,
+        ...containers.list().map(c => containers.get(c.id)),
+        ...load().list.map(p => sessionFor(p.id)),
+    ])];
+}
+
 /**
  * Delete a space and wipe its cookie jar. Refuses the last remaining space, and
  * refuses profile 1 outright — it IS the default session, so removing it would
@@ -404,4 +416,4 @@ function removeEssential(_id, url, profile = null) {
     return true;
 }
 
-module.exports = { list, meta, create, remove, reorder, rename, update, sessionFor, jarOf, essentials, addEssential, removeEssential, setEssentialIcon, setEssentialHome, renameEssential, COLORS, EMOJIS };
+module.exports = { list, meta, create, remove, reorder, rename, update, sessionFor, allSessions, jarOf, essentials, addEssential, removeEssential, setEssentialIcon, setEssentialHome, renameEssential, COLORS, EMOJIS };

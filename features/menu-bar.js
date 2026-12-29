@@ -1,7 +1,7 @@
 'use strict';
 /**
  * The Firefox-style menu bar — File / Edit / View / History / Bookmarks /
- * Profiles / Tools / Help — that drops from the very top of the window when Alt
+ * Spaces / Tools / Help — that drops from the very top of the window when Alt
  * is tapped.
  *
  * WHY THIS EXISTS ONLY ON WINDOWS. A native menu bar is drawn by the OS from the

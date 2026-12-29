@@ -11,8 +11,7 @@
         const SVG_BKMK = ICONS.bkmk;
         const SVG_HIST = ICONS.hist;
         const SVG_TAB = ICONS.tab;
-        const ENGINE_NAME = { google: 'Google', duckduckgo: 'DuckDuckGo', bing: 'Bing' };
-        const isSearchType = (t) => t === 'action' || t === 'google' || t === 'duckduckgo' || t === 'bing';
+        const isSearchType = (t) => t === 'action' || t === 'duckduckgo' || t === 'past-search';
         /**
          * Bold what matters (renderer/lib/display-url.js emphasis): on a search
          * row, what the suggestion adds to your text; on a page row, the
@@ -45,7 +44,7 @@
             return '';
         }
         function render(payload) {
-            const { items = [], activeIndex = -1, query = '', engine = 'google' } = payload || {};
+            const { items = [], activeIndex = -1, query = '', engine = '' } = payload || {};
             listEl.innerHTML = '';
             items.forEach((item, idx) => {
                 const el = document.createElement('div');
@@ -58,17 +57,18 @@
                 icon.className = 'fav';
                 icon.alt = '';
                 let fallback = SVG_GLOBE;
-                if (search)
-                    fallback = SVG_SEARCH;
-                else if (item.type === 'history')
+                // A clock on what you did before, be it a page or a search.
+                if (item.type === 'history' || item.type === 'past-search')
                     fallback = SVG_HIST;
+                else if (search)
+                    fallback = SVG_SEARCH;
                 else if (item.type === 'bookmark')
                     fallback = SVG_BKMK;
                 else if (item.type === 'switch-tab')
                     fallback = SVG_TAB;
                 // Placeholder first, then fill from the local favicon cache (visited
                 // sites) — no network fetch here, so typing can't ping every domain.
-                icon.src = search ? SVG_SEARCH : fallback;
+                icon.src = fallback;
                 if (!search) {
                     if (item.favicon && /^data:/.test(item.favicon)) {
                         icon.src = item.favicon;
@@ -77,15 +77,7 @@
                         const host = hostOf(item);
                         if (host && window.overlaySuggestions.cachedFavicon) {
                             window.overlaySuggestions.cachedFavicon(host)
-                                .then(d => {
-                                    if (d) { icon.src = d; return; }
-                                    // Not visited before — pull the domain's favicon from the
-                                    // engine's service (Chrome/Firefox-style), if allowed.
-                                    if (window.overlaySuggestions.remoteFavicon)
-                                        window.overlaySuggestions.remoteFavicon(host)
-                                            .then(rd => { if (rd) icon.src = rd; })
-                                            .catch(() => { });
-                                })
+                                .then(d => { if (d) icon.src = d; })
                                 .catch(() => { });
                         }
                     }
@@ -117,7 +109,7 @@
                     primary.appendChild(highlight(shownQuery, forced ? shownQuery : query, '', 'completion'));
                     main.appendChild(primary);
                     if (item.type === 'action')
-                        addSecondary('Search with ' + (ENGINE_NAME[engine] || 'Google'));
+                        addSecondary(engine ? 'Search with ' + engine : 'Search');
                 }
                 else if (item.type === 'navigate') {
                     primary.appendChild(highlight(item.query || '', query));

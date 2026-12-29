@@ -11,7 +11,8 @@
  * Building the view is all this does. The caller still stores it on the
  * window record under a field listed in features/overlay-registry.js
  * (CLAUDE.md invariant 4); otherwise it sinks behind the page and cannot
- * resolve its window. Teardown is ipc/utils.destroyOverlayView.
+ * resolve its window. A panel you press away is features/panel.js, which
+ * builds on this.
  */
 const path = require('path');
 const { WebContentsView } = require('electron');
@@ -65,4 +66,21 @@ function createOverlayView(win, {
     return view;
 }
 
-module.exports = { createOverlayView };
+/**
+ * Take an overlay view out of its window AND end its renderer. Removing a
+ * WebContentsView does not destroy its webContents — the renderer process lives
+ * on, unreachable, so a view built per open leaked a process every time.
+ */
+function destroyOverlayView(win, view, where) {
+    if (!view)
+        return;
+    try { win.contentView.removeChildView(view); }
+    catch (e) { log.debug('overlay-view', `${where} remove`, e); }
+    try {
+        if (!view.webContents.isDestroyed())
+            view.webContents.close();
+    }
+    catch (e) { log.debug('overlay-view', `${where} close`, e); }
+}
+
+module.exports = { createOverlayView, destroyOverlayView };

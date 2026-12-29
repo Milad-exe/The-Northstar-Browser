@@ -88,6 +88,44 @@ function buildUrl(engine, query) {
     return engine.url.replace(/%s/g, encodeURIComponent(query));
 }
 
+const bareHost = (host) => host.toLowerCase().replace(/^www\./, '');
+const folder = (pathname) => pathname.replace(/\/$/, '');
+// Google sends you to your country's site: google.ca, google.co.uk.
+const GOOGLE = /^google\.[a-z]{2,3}(\.[a-z]{2})?$/;
+const MARK = 'northstarquery';
+
+/** What was searched for on this result page, or null: buildUrl in reverse. */
+function queryOf(rawUrl) {
+    let page;
+    try { page = new URL(rawUrl); }
+    catch { return null; }
+    for (const engine of all()) {
+        const query = queryFrom(engine, page);
+        if (query)
+            return query;
+    }
+    return null;
+}
+
+function queryFrom(engine, page) {
+    let shape;
+    try { shape = new URL(engine.url.replace(/%s/g, MARK)); }
+    catch { return null; }
+    const host = bareHost(page.hostname);
+    if (host !== bareHost(shape.hostname) && !(engine.id === 'google' && GOOGLE.test(host)))
+        return null;
+    const param = [...shape.searchParams].find(([, value]) => value === MARK)?.[0];
+    if (param)
+        return folder(page.pathname) === folder(shape.pathname) ? page.searchParams.get(param)?.trim() || null : null;
+    // The words are part of the path: site.example/find/%s
+    const [before, after] = shape.pathname.split(MARK);
+    if (after === undefined || !page.pathname.startsWith(before) || !page.pathname.endsWith(after))
+        return null;
+    const words = page.pathname.slice(before.length, page.pathname.length - after.length);
+    try { return decodeURIComponent(words).trim() || null; }
+    catch { return null; }
+}
+
 /**
  * Turn typed text into a search URL.
  *
@@ -126,4 +164,4 @@ function keywordMatch(input) {
     return all().find(e => e.keyword && e.keyword === head) || null;
 }
 
-module.exports = { init, all, byId, upsert, remove, resolve, keywordMatch, buildUrl, BUILT_INS };
+module.exports = { init, all, byId, upsert, remove, resolve, keywordMatch, buildUrl, queryOf, BUILT_INS };

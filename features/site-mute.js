@@ -45,7 +45,7 @@ function apply(tabs, wc, url) {
         return;
     // Flip the row's speaker icon.
     try {
-        for (const [i, tab] of tabs.tabMap) {
+        for (const [i, { view: tab }] of tabs.records) {
             if (tab.webContents === wc) {
                 tabs.sendMediaIndicators(i, tab);
                 break;
@@ -65,7 +65,7 @@ function set(url, on) {
     for (const wd of wmRef?.getAllWindows?.() || []) {
         if (!wd.tabs)
             continue;
-        for (const tab of wd.tabs.tabMap.values()) {
+        for (const { view: tab } of wd.tabs.records.values()) {
             try {
                 const wc = tab.webContents;
                 if (wc && !wc.isDestroyed() && hostKey(wc.getURL()) === h) {

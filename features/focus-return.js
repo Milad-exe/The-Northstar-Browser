@@ -93,7 +93,7 @@ function activePageWc(wd) {
     if (wd?.appView)
         return wcOf(wd.appView); // a site app's window: its one page
     const t = wd?.tabs;
-    return wcOf(t?.tabMap?.get?.(t.activeTabIndex));
+    return wcOf(t?.tab(t.activeTabIndex)?.view);
 }
 
 /** The keyboard goes to the active page, or the chrome when there is none. */
@@ -133,7 +133,7 @@ function handBack(wd, view) {
                 candidates.push({ kind: 'panel', id: wc.id, wc });
         }
         const page = activePageWc(wd);
-        for (const t of wd.tabs?.tabMap?.values?.() || []) {
+        for (const { view: t } of wd.tabs?.records?.values() || []) {
             const wc = wcOf(t);
             if (wc)
                 candidates.push({ kind: 'page', id: wc.id, wc: page || wc });
@@ -149,4 +149,4 @@ function handBack(wd, view) {
     catch (e) { log.debug('focus-return', 'hand back', e); }
 }
 
-module.exports = { bind, track, pickReturn, refocusPage, handBack, idOf };
+module.exports = { bind, track, pickReturn, refocusPage, handBack, idOf, activePageWc };

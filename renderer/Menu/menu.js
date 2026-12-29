@@ -11,46 +11,33 @@
         const api = window.electronAPI;
         const mac = api.platform === 'darwin';
         // Shortcut hints in the ONE format every menu uses (U1-1):
-        // renderer/lib/keys.js formatAccelerator — Ctrl+Shift+N / ⇧⌘N. The
-        // markup's data-sc is the key after Cmd/Ctrl, with ⇧/⌥ for Shift/Alt.
+        // renderer/lib/keys.js formatAccelerator — Ctrl+Shift+N / ⇧⌘N.
         const fmt = (acc) => window.Northstar.keys.formatAccelerator(acc, mac ? 'darwin' : 'win32');
-        const accOf = (sc) => 'CmdOrCtrl+' + String(sc).replace(/⇧/g, 'Shift+').replace(/⌥/g, 'Alt+');
         const close = async () => { try {
             await api.closeMenu();
         }
         catch (e) { window.northstarLog?.debug('menu', 'close: ' + e); } };
-        const act = (fn) => async () => { try {
-            await fn();
+        // ── Commands ───────────────────────────────────────────────────────────
+        // A row names its command (data-command); its label, keys, tick and
+        // whether it can be used come from features/commands.js, as in every menu.
+        const rows = [...document.querySelectorAll('.menu-row[data-command]')];
+        const found = api.describe(rows.map(r => r.dataset.command)) || {};
+        for (const row of rows) {
+            const c = found[row.dataset.command];
+            if (!c)
+                continue;
+            row.querySelector('.row-title').textContent = c.label;
+            const keys = row.querySelector('.sc');
+            if (keys)
+                keys.textContent = c.accelerator ? fmt(c.accelerator) : '';
+            row.querySelector('.check')?.classList.toggle('visible', !!c.checked);
+            row.disabled = !c.enabled;
+            row.addEventListener('click', async () => {
+                try { await api.run(c.id); }
+                catch (e) { window.northstarLog?.debug('menu', c.id + ': ' + e); }
+                await close();
+            });
         }
-        catch (e) { window.northstarLog?.debug('menu', 'act: ' + e); } await close(); };
-        // Fill keyboard-shortcut hints (platform-aware).
-        document.querySelectorAll('.sc[data-sc]').forEach(el => {
-            el.textContent = fmt(accOf(el.dataset.sc));
-        });
-        const histSc = document.getElementById('sc-history');
-        if (histSc)
-            histSc.textContent = fmt(mac ? 'Cmd+Y' : 'Ctrl+H');
-        const privTabSc = document.getElementById('sc-private-tab');
-        if (privTabSc)
-            privTabSc.textContent = fmt('CmdOrCtrl+Alt+T');
-        // Reflect the bookmark-bar state as a checkmark.
-        try {
-            const settings = await api.getSettings();
-            if (settings && settings.bookmarkBarVisible) {
-                document.getElementById('bookmark-bar-check').classList.add('visible');
-            }
-        }
-        catch (e) { window.northstarLog?.debug('menu', 'act: ' + e); }
-        // ── Actions ────────────────────────────────────────────────────────────
-        document.getElementById('btn-new-tab').addEventListener('click', act(() => api.addTab()));
-        document.getElementById('btn-new-private-tab').addEventListener('click', act(() => api.addPrivateTab()));
-        document.getElementById('btn-new-window').addEventListener('click', act(() => api.newWindow()));
-        document.getElementById('btn-new-private').addEventListener('click', act(() => api.newPrivateWindow()));
-        document.getElementById('btn-find').addEventListener('click', act(() => api.find()));
-        document.getElementById('btn-save-page').addEventListener('click', act(() => api.savePage()));
-        document.getElementById('btn-print').addEventListener('click', act(() => api.print()));
-        document.getElementById('btn-history').addEventListener('click', act(() => api.openHistoryTab()));
-        document.getElementById('btn-bookmarks').addEventListener('click', act(() => api.openBookmarksTab()));
         // Recently closed: the app menu hands over to a list menu beside this
         // row. It has a chevron, so it opens on hover as a submenu does (a
         // short dwell, so a pointer passing over it doesn't fire), or on click.
@@ -67,10 +54,6 @@
         recentRow?.addEventListener('click', openRecent);
         recentRow?.addEventListener('mouseenter', () => { clearTimeout(recentTimer); recentTimer = setTimeout(openRecent, 300); });
         recentRow?.addEventListener('mouseleave', () => clearTimeout(recentTimer));
-        document.getElementById('btn-passwords').addEventListener('click', act(() => api.openSettingsTab('passwords')));
-        document.getElementById('btn-extensions').addEventListener('click', act(() => api.openSettingsTab('extensions')));
-        document.getElementById('btn-bookmark-bar').addEventListener('click', act(() => api.toggleBookmarkBar()));
-        document.getElementById('btn-settings').addEventListener('click', act(() => api.openSettingsTab()));
         // ── Zoom (menu stays open so you can adjust repeatedly) ──────────────────
         const zoomLevel = document.getElementById('zoom-level');
         const setZoom = async (dir) => {

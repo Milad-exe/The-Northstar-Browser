@@ -37,6 +37,8 @@ Module._resolveFilename = function (request, ...rest) {
 require.cache['electron-stub'] = { id: 'electron-stub', filename: 'electron-stub', loaded: true, exports: electronStub };
 
 const root = path.join(__dirname, '..');
+const tabsWith = require('./unit/tabs-with');
+const { add: addTab } = require(path.join(root, 'features/tabs/tab-record'));
 const userData = require(path.join(root, 'features/user-data'));
 const NavigationHistory = require(path.join(root, 'features/navigation-history'));
 const { sanitizeUrl, isSafeExternal } = require(path.join(root, 'features/url-security'));
@@ -271,14 +273,11 @@ function navStub(nativeEntries, nativeActive) {
     history.initializeTab(1, 'https://a.example/');
     history.addEntry(1, 'https://b.example/');
     history.addEntry(1, 'https://c.example/'); // tree now at C
-    const tabs = {
-        tabMap: new Map([[1, tab]]),
-        privateTabs: new Set(),
-        tabUrls: new Map(),
+    const tabs = tabsWith({ 1: { view: tab } }, {
         navigationHistory: history,
         _loadBlank: () => { },
         sendNavigationUpdate: () => { },
-    };
+    });
     return { tabs, tab, calls };
 }
 test('back restores from the native cache when histories agree', () => {
@@ -287,7 +286,7 @@ test('back restores from the native cache when histories agree', () => {
     navMixin.goBack.call(tabs, 1);
     assert.strictEqual(calls.nativeBack, 1, 'used native goBack');
     assert.strictEqual(calls.loadURL, null, 'did not reload');
-    assert.strictEqual(tabs.tabUrls.get(1), 'https://b.example/', 'landed on the right url');
+    assert.strictEqual(tabs.tab(1).url, 'https://b.example/', 'landed on the right url');
 });
 test('back falls back to loadURL when native history diverges', () => {
     // Restored-tab shape: native history holds only the current entry.
@@ -295,14 +294,14 @@ test('back falls back to loadURL when native history diverges', () => {
     navMixin.goBack.call(tabs, 1);
     assert.strictEqual(calls.nativeBack, 0, 'did not use native goBack');
     assert.strictEqual(calls.loadURL, 'https://b.example/', 'reloaded the correct url');
-    assert.strictEqual(tabs.tabUrls.get(1), 'https://b.example/', 'landed on the right url');
+    assert.strictEqual(tabs.tab(1).url, 'https://b.example/', 'landed on the right url');
 });
 test('forward restores from the native cache when histories agree', () => {
     const { tabs, calls } = navStub(['https://a.example/', 'https://b.example/', 'https://c.example/'], 2);
     navMixin.goBack.call(tabs, 1); // → B (native)
     navMixin.goForward.call(tabs, 1); // → C (native)
     assert.strictEqual(calls.nativeForward, 1, 'used native goForward');
-    assert.strictEqual(tabs.tabUrls.get(1), 'https://c.example/', 'landed on the right url');
+    assert.strictEqual(tabs.tab(1).url, 'https://c.example/', 'landed on the right url');
 });
 
 // ── Update version comparison ────────────────────────────────────────────────
@@ -397,35 +396,10 @@ test('dedup key ignores www, scheme and a trailing slash', () => {
     assert.strictEqual(a, chromeUtil.normalizeUrl('http://example.com/path'));
 });
 
-test('suggestion ranking prefers host matches over title matches', () => {
-    const host = { url: 'https://youtube.com/', title: 'Nothing relevant' };
-    const title = { url: 'https://other.example/x', title: 'You Tube fan page' };
-    assert.ok(chromeUtil.linkScore(host, 'you') < chromeUtil.linkScore(title, 'you'));
-});
-
-test('a one-letter query does not match by substring', () => {
-    assert.strictEqual(chromeUtil.linkScore({ url: 'https://gymshark.com/', title: 'Gymshark' }, 'y'), -1);
-    assert.strictEqual(chromeUtil.linkScore({ url: 'https://youtube.com/', title: 'YouTube' }, 'y'), 0);
-});
-
-test('a typed host:port/path address matches the history page it names', () => {
-    const page = { url: 'http://127.0.0.1:8765/app/page?x=1', title: 'App' };
-    for (const q of ['127.0.0.1:8765/app', '127.0.0.1:8765', 'http://127.0.0.1:8765/app'])
-        assert.strictEqual(chromeUtil.linkScore(page, q), 0, q);
-    assert.strictEqual(chromeUtil.linkScore(page, '127.0.0.1:9999'), -1);
-    assert.strictEqual(chromeUtil.linkScore({ url: 'https://www.github.com/electron/electron', title: '' }, 'github.com/electron'), 0);
-});
-
 test('weak matches on login redirects and giant URLs are dropped', () => {
     assert.strictEqual(chromeUtil.isLowValueMatch('https://accounts.example.com/signin?continue=x', 2), true);
     assert.strictEqual(chromeUtil.isLowValueMatch('https://example.com/' + 'a'.repeat(120), 2), true);
     assert.strictEqual(chromeUtil.isLowValueMatch('https://accounts.example.com/signin', 0), false, 'a strong host match is always kept');
-});
-
-test('cleanliness sorts short titled URLs ahead of long untitled ones', () => {
-    const titled = { url: 'https://a.example/x', title: 'A page' };
-    const untitled = { url: 'https://a.example/x', title: 'https://a.example/x' };
-    assert.ok(chromeUtil.cleanliness(titled) < chromeUtil.cleanliness(untitled));
 });
 
 test('resting URL display splits scheme, host and path', () => {
@@ -474,8 +448,7 @@ test('preconnect targets the right origin per row type', () => {
 });
 
 test('toNavigableUrl resolves typed text the same way the omnibox commits it', () => {
-    // Lifted from renderer formatToUrl so the new-tab page and the omnibox can't
-    // drift. Real URLs pass through; a bare domain gets https; a northstar:// or
+    // One rule, so the new-tab page and the omnibox can't drift. Real URLs pass through; a bare domain gets https; a northstar:// or
     // file:// scheme passes; anything else becomes a search.
     const E = [{ id: 'google', url: 'https://www.google.com/search?q=%s' }];
     const nav = (t) => chromeUtil.toNavigableUrl(t, E, 'google');
@@ -599,18 +572,6 @@ test('omnibox and main process agree on keyword search', () => {
     assert.strictEqual(chromeUtil.searchUrl('w electron', engines, 'google'), 'https://en.wikipedia.org/w/index.php?search=electron');
     assert.strictEqual(chromeUtil.searchUrl('electron', engines, 'google'), 'https://www.google.com/search?q=electron');
     assert.strictEqual(chromeUtil.keywordEngine('w', engines), null, 'a bare keyword is a search for that word');
-});
-
-test('debounce fires once and can be cancelled', async () => {
-    let calls = 0;
-    const fn = chromeUtil.debounce(() => calls++, 5);
-    fn(); fn(); fn();
-    await new Promise(r => setTimeout(r, 25));
-    assert.strictEqual(calls, 1);
-    fn();
-    fn.cancel();
-    await new Promise(r => setTimeout(r, 25));
-    assert.strictEqual(calls, 1);
 });
 
 test('throttle fires on the leading edge and suppresses the immediate follow-up', () => {
@@ -818,7 +779,7 @@ test('every view that casts a shadow loads a page that pads for it', () => {
     const files = [...fs.readdirSync(path.join(root, 'ipc')).map(f => 'ipc/' + f), 'features/permission-ui.js'].filter(f => f.endsWith('.js'));
     const pages = files.flatMap(f => {
         const src = fs.readFileSync(path.join(root, f), 'utf8');
-        return /shadow: true/.test(src) ? [...new Set(src.match(/renderer\/(?!Browser)\w+\/index\.html/g))] : [];
+        return /shadow: true|definePanel\(/.test(src) ? [...new Set(src.match(/renderer\/(?!Browser)\w+\/index\.html/g))] : [];
     });
     assert.ok(pages.length >= 10, pages.join());
     for (const p of pages)
@@ -1139,21 +1100,22 @@ test('recently closed lists tabs and windows newest first, and skips private', (
         { url: 'https://a.com/', title: 'A', closedAt: 100 },
         { url: 'https://b.com/', title: 'B', closedAt: 300 },
     ] } };
+    // A window's saved state never holds its private tabs (tab-record.test.js).
     const fakeTabs = (rows, opts = {}) => ({
-        isPrivateWindow: !!opts.privateWindow, privateTabs: new Set(opts.privateIdx || []),
-        visualOrder: rows.map((_, i) => i), tabMap: new Map(rows.map((r, i) => [i, { webContents: { getTitle: () => r.title } }])),
-        tabUrls: new Map(rows.map((r, i) => [i, r.url])),
+        isPrivateWindow: !!opts.privateWindow,
+        buildSerializableState: () => ({ tabs: rows, activeIndex: rows.length - 1, profile: opts.space || '1', folders: [] }),
     });
     const realNow = Date.now;
     try {
         Date.now = () => 200;
-        rc.recordWindow(fakeTabs([{ url: 'https://w1.com/', title: 'W1' }, { url: 'northstar://home', title: 'Home' }, { url: 'https://w2.com/', title: 'W2' }], { privateIdx: [] }));
+        rc.recordWindow(fakeTabs([{ url: 'https://w1.com/', title: 'W1' }, { url: 'northstar://home', title: 'Home' }, { url: 'https://w2.com/', title: 'W2' }]));
         rc.recordWindow(fakeTabs([{ url: 'https://p.com/', title: 'P' }], { privateWindow: true }));
-        rc.recordWindow(fakeTabs([{ url: 'https://x.com/', title: 'X' }], { privateIdx: [0] }));
+        rc.recordWindow(fakeTabs([{ url: 'northstar://home', title: 'Home' }]));
     } finally { Date.now = realNow; }
     const e = rc.entries(wd);
     assert.deepStrictEqual(e.map(x => x.kind === 'tab' ? x.item.title : 'window:' + x.item.tabs.map(t => t.title).join('+')),
-        ['B', 'window:W1+W2', 'A'], 'newest first; internal pages, private windows and private tabs are left out');
+        ['B', 'window:W1+W2', 'A'], 'newest first; internal pages and private windows are left out');
+    assert.strictEqual(e[1].item.activeIndex, 1, 'the tab you were on, among those kept');
     const tpl = rc.template(wd, null);
     assert.strictEqual(tpl[0].accelerator, 'CmdOrCtrl+Shift+T');
     assert.ok(/W1 and 1 more/.test(tpl[3].label), tpl[3].label);
@@ -1303,9 +1265,9 @@ for (const [name, selector] of Object.entries(THEMES)) {
 // every tint, choose() and nearestAccent() over a 512-colour cube, migrate()
 // and appearance round-trips), so any drift in the tables, the OKLCH maths or
 // the string formatting is caught. A deliberate palette change updates it
-// (last: the calmer dark accents, blue default and glow off by default).
+// (last: the toggle knob, --accent-knob).
 const halo = require(path.join(root, 'features/theme-derive'));
-const HALO_SHA256 = '0710cffd584a6edf2faf6b72008794011393a00f58cfdb69a927b77ad91a73ef';
+const HALO_SHA256 = '61b66cf12e1308ec98195cc624c4ba26c2917bdde00a685c9188b02e69156859';
 
 function haloDump() {
     const out = [];
@@ -1346,17 +1308,27 @@ test('Halo tokens match their pinned snapshot', () => {
     assert.strictEqual(sha, HALO_SHA256, 'theme-derive.js output changed');
 });
 
+test('a switched-on toggle\'s knob stands out on every accent', () => {
+    for (const a of [...halo.ACCENTS.map(x => halo.choose(x.id)), halo.choose('#ffffff'), halo.choose('#ffff00')]) {
+        for (const mode of ['dark', 'light']) {
+            const t = Object.fromEntries(halo.tokens(mode, a, 'off', halo.TINTS[0]));
+            const r = contrast(t['--accent-knob'], t['--accent']);
+            assert.ok(r >= 1.6, `${a.id} ${mode}: the knob is ${r.toFixed(2)}:1 on its track`);
+        }
+    }
+});
+
 test('the default look is exactly the stylesheet\'s own Halo', () => {
     const a = halo.defaultAppearance();
     // Blue, and nothing glows unless asked to.
     assert.deepStrictEqual(halo.appearanceToJson(a), { mode: 'dark', accent: 'blue', glow: 'off', tint: 'neutral' });
     const s = halo.css('dark', a.accent, a.glow, a.tint);
     assert.ok(s.startsWith(halo.SELECTOR + '{'));
-    assert.ok(s.includes('--accent:#71adfb;'));
-    assert.ok(s.includes('--glow:rgba(113,173,251,0);'));
-    assert.ok(s.includes('--glow-wash:rgba(113,173,251,0);'));
+    assert.ok(s.includes('--accent:#4c8df6;'));
+    assert.ok(s.includes('--glow:rgba(76,141,246,0);'));
+    assert.ok(s.includes('--glow-wash:rgba(76,141,246,0);'));
     assert.ok(s.includes('--shell:#0e0e10;'));
-    assert.ok(halo.css('dark', a.accent, 'subtle', a.tint).includes('--glow:rgba(113,173,251,0.6);'));
+    assert.ok(halo.css('dark', a.accent, 'subtle', a.tint).includes('--glow:rgba(76,141,246,0.6);'));
     assert.ok(halo.css('light', a.accent, 'off', a.tint).includes('--glow:rgba(31,104,224,0);'));
     // The stylesheet blocks carry the same defaults the rule writes over them.
     for (const f of ['renderer/styles/themes.css', 'renderer/styles/ui.css']) {
@@ -1494,14 +1466,10 @@ let STORED_ESSENTIALS = [];
     };
 }
 function fakeTabs(profileId = '1') {
-    const t = {
+    const t = tabsWith({}, {
         profileId,
         activeTabIndex: -1,
         _next: 1,
-        tabMap: new Map(),
-        tabUrls: new Map(),
-        tabProfiles: new Map(),
-        privateTabs: new Set(),
         tabOrder: [],
         loads: [],
         shown: [],
@@ -1509,9 +1477,7 @@ function fakeTabs(profileId = '1') {
         mainWindow: { webContents: { send: (ch, payload) => t.sent.push({ ch, payload }) } },
         createTab() {
             const i = t._next++;
-            t.tabMap.set(i, {});
-            t.tabUrls.set(i, 'newtab');   // createTab opens a BLANK tab
-            t.tabProfiles.set(i, t.profileId);
+            addTab(t, i, {}, { workspace: t.profileId });   // createTab opens a BLANK tab
             t.tabOrder.push(i);
             t.activeTabIndex = i;
             return i;
@@ -1522,17 +1488,16 @@ function fakeTabs(profileId = '1') {
             t.loadUrl(i, url);
             return i;
         },
-        loadUrl(i, url) { t.loads.push([i, url]); t.tabUrls.set(i, url); },
+        loadUrl(i, url) { t.loads.push([i, url]); t.updateTab(i, { url }); },
         showTab(i) { t.shown.push(i); t.activeTabIndex = i; },
         // A tab that already exists — a restored one, or one the user opened.
         seed(url, space = profileId) {
             const i = t.createTab();
-            t.tabProfiles.set(i, space);
-            t.tabUrls.set(i, url);
+            t.updateTab(i, { workspace: space, url });
             t.loads.length = 0;
             return i;
         },
-    };
+    });
     return Object.assign(t, essentialsMixin);
 }
 const KEY = 'https://mail.example.com/inbox|';
@@ -1549,7 +1514,7 @@ test('clicking an Essential with no tab opens its page, not a blank tab', () => 
 test('clicking the Essential you are already in takes it back to its page', () => {
     const t = fakeTabs();
     const idx = t.openEssential(KEY, HOME);
-    t.tabUrls.set(idx, 'https://mail.example.com/message/9');
+    t.updateTab(idx, { url: 'https://mail.example.com/message/9' });
     t.loads.length = 0;
     t.openEssential(KEY, HOME);
     assert.deepStrictEqual(t.loads, [[idx, HOME]], 'the second click is "take me back"');
@@ -1558,7 +1523,7 @@ test('clicking the Essential you are already in takes it back to its page', () =
 test('clicking an Essential you are not in lands you in it, wherever it got to', () => {
     const t = fakeTabs();
     const idx = t.openEssential(KEY, HOME);
-    t.tabUrls.set(idx, 'https://mail.example.com/message/9');
+    t.updateTab(idx, { url: 'https://mail.example.com/message/9' });
     const other = t.createTab();
     t.loads.length = 0;
     assert.strictEqual(t.openEssential(KEY, HOME), idx);
@@ -1571,7 +1536,7 @@ test('an Essential adopts the tab already on its page instead of opening a secon
     const t = fakeTabs();
     const open = t.seed(HOME);
     assert.strictEqual(t.openEssential(KEY, HOME), open);
-    assert.strictEqual(t.tabMap.size, 1, 'no second copy of a page that was already there');
+    assert.strictEqual(t.records.size, 1, 'no second copy of a page that was already there');
 });
 
 test('an Essential bound to a container opens ITS page in THAT container', () => {
@@ -1595,7 +1560,7 @@ test('an Essential never adopts a tab from another space, or a private one', () 
     const t = fakeTabs('1');
     t.seed(HOME, '2');
     const priv = t.seed(HOME, '1');
-    t.privateTabs.add(priv);
+    t.updateTab(priv, { private: true });
     const idx = t.openEssential(KEY, HOME);
     assert.strictEqual(t.loads.length, 1, 'it opened its own tab');
     assert.strictEqual(idx, t.essentialTabIndex(KEY));
@@ -1604,7 +1569,7 @@ test('an Essential never adopts a tab from another space, or a private one', () 
 test('closing an Essential\'s tab hands the tile back its "no tab" state', () => {
     const t = fakeTabs();
     const idx = t.openEssential(KEY, HOME);
-    t.tabMap.delete(idx);
+    t.records.delete(idx);
     t._forgetEssentialTab(idx);
     assert.strictEqual(t.essentialTabIndex(KEY), null);
 });
@@ -1614,7 +1579,7 @@ test('removing an Essential gives its tab back to the strip', () => {
     const idx = t.openEssential(KEY, HOME);
     assert.strictEqual(t.unbindEssential(KEY), true);
     assert.strictEqual(t.essentialTabIndex(KEY), null, 'nothing claims the tab');
-    assert.ok(t.tabMap.has(idx), 'and the tab itself is left open');
+    assert.ok(t.records.has(idx), 'and the tab itself is left open');
 });
 
 test('a restored tab finds its tile again rather than being left orphaned', () => {
@@ -1635,7 +1600,7 @@ test('an Essential\'s tab is written to the session at its own page', () => {
     try {
         const t = fakeTabs();
         const idx = t.openEssential(KEY, 'https://mail.example.com/');
-        t.tabUrls.set(idx, 'https://mail.example.com/message/9');
+        t.updateTab(idx, { url: 'https://mail.example.com/message/9' });
         // What buildSerializableState() writes instead of the live url.
         assert.strictEqual(t._essentialHomeOfTab(idx), 'https://mail.example.com/');
     }
@@ -1715,16 +1680,12 @@ function stubTabs(overrides = {}) {
         },
         ...props,
     });
-    const tabs = {
+    const tabs = tabsWith({}, {
         mainWindow: { isDestroyed: () => false },
         persistence: { get: (k) => (k === 'tabSleepMinutes' ? 30 : undefined) },
         activeTabIndex: 0,
-        pinnedTabs: new Set(),
-        tabUrls: new Map(),
-        tabLastActive: new Map(),
-        tabMap: new Map(),
         ...overrides,
-    };
+    });
     tabs._mk = tab;
     return tabs;
 }
@@ -1732,9 +1693,7 @@ function stubTabs(overrides = {}) {
 test('the sleeper discards an idle background web tab', () => {
     const t = stubTabs();
     const tab = t._mk({});
-    t.tabMap.set(1, tab);
-    t.tabUrls.set(1, 'https://example.com');
-    t.tabLastActive.set(1, Date.now() - 60 * 60_000); // an hour ago
+    addTab(t, 1, tab, { url: 'https://example.com', lastActive: Date.now() - 60 * 60_000 }); // an hour ago
     new TabSleeper(t).scan();
     assert.strictEqual(tab.slept, true, 'a stale background tab is slept');
 });
@@ -1742,25 +1701,21 @@ test('the sleeper discards an idle background web tab', () => {
 test('the sleeper never sleeps the active tab', () => {
     const t = stubTabs({ activeTabIndex: 1 });
     const tab = t._mk({});
-    t.tabMap.set(1, tab);
-    t.tabUrls.set(1, 'https://example.com');
-    t.tabLastActive.set(1, Date.now() - 60 * 60_000);
+    addTab(t, 1, tab, { url: 'https://example.com', lastActive: Date.now() - 60 * 60_000 });
     new TabSleeper(t).scan();
     assert.strictEqual(tab.slept, false);
 });
 
 test('the sleeper never sleeps a pinned, audible, or recently-active tab', () => {
     for (const setup of [
-        (t, tab) => t.pinnedTabs.add(1),
+        (t, tab) => t.updateTab(1, { pinned: true }),
         (t, tab) => { tab.webContents.isCurrentlyAudible = () => true; },
-        (t, tab) => t.tabLastActive.set(1, Date.now()), // just now
-        (t, tab) => t.tabUrls.set(1, 'northstar://settings'), // not a web page
+        (t, tab) => t.updateTab(1, { lastActive: Date.now() }), // just now
+        (t, tab) => t.updateTab(1, { url: 'northstar://settings' }), // not a web page
     ]) {
         const t = stubTabs();
         const tab = t._mk({});
-        t.tabMap.set(1, tab);
-        t.tabUrls.set(1, 'https://example.com');
-        t.tabLastActive.set(1, Date.now() - 60 * 60_000);
+        addTab(t, 1, tab, { url: 'https://example.com', lastActive: Date.now() - 60 * 60_000 });
         setup(t, tab);
         new TabSleeper(t).scan();
         assert.strictEqual(tab.slept, false, 'protected tab was slept anyway');
@@ -1770,7 +1725,7 @@ test('the sleeper never sleeps a pinned, audible, or recently-active tab', () =>
 test('sleeping is skippable by setting, and stops when the window is gone', () => {
     const off = stubTabs({ persistence: { get: (k) => (k === 'tabSleepEnabled' ? false : 30) } });
     const tab = off._mk({});
-    off.tabMap.set(1, tab); off.tabUrls.set(1, 'https://e.example'); off.tabLastActive.set(1, 0);
+    addTab(off, 1, tab, { url: 'https://e.example', lastActive: 0 });
     new TabSleeper(off).scan();
     assert.strictEqual(tab.slept, false, 'the setting turns sleeping off');
 
@@ -1787,9 +1742,7 @@ test('sleeping is skippable by setting, and stops when the window is gone', () =
 function staleTab(overrides = {}) {
     const t = stubTabs(overrides);
     const tab = t._mk(overrides.tabProps || {});
-    t.tabMap.set(1, tab);
-    t.tabUrls.set(1, overrides.url || 'https://example.com');
-    t.tabLastActive.set(1, Date.now() - 60 * 60_000);
+    addTab(t, 1, tab, { url: overrides.url || 'https://example.com', lastActive: Date.now() - 60 * 60_000 });
     return { t, tab };
 }
 
@@ -1964,28 +1917,26 @@ test('private downloads stay out of normal windows and are forgotten', () => {
 });
 
 // ── Tab cycling stays within the active space ────────────────────────────────
-// The window keeps every space's tabs alive in one tabMap; cycling (Ctrl+Tab,
+// The window keeps every space's tabs alive in one set of records; cycling (Ctrl+Tab,
 // Ctrl+1–9) must never walk into another space's tabs — doing so switched the
 // whole window's context to a space you were not in.
 test('tab cycling never leaves the current space', () => {
     const Shortcuts = require(path.join(root, 'features/shortcuts'));
-    // A fake tab manager with two spaces sharing one tabMap, exposing the SAME
+    // A fake tab manager with two spaces sharing one window, exposing the SAME
     // surface both the correct (tabsInWorkspace) and the old buggy
-    // (tabOrder+tabMap) code read — so a regression to the unscoped filter fails
+    // (tabOrder only) code read — so a regression to the unscoped filter fails
     // this test rather than passing silently.
     const shown = [];
-    const tm = {
+    const tm = tabsWith({ 0: { workspace: '1' }, 1: { workspace: '1' }, 2: { workspace: '2' }, 3: { workspace: '2' } }, {
         profileId: '1',
         activeTabIndex: 0,
         tabOrder: [0, 1, 2, 3],
-        tabMap: new Map([[0, {}], [1, {}], [2, {}], [3, {}]]),
-        tabProfiles: new Map([[0, '1'], [1, '1'], [2, '2'], [3, '2']]),
         tabsInWorkspace(id) {
             const key = String(id);
-            return this.tabOrder.filter(i => this.tabMap.has(i) && (this.tabProfiles.get(i) || '1') === key);
+            return this.tabOrder.filter(i => this.tab(i)?.workspace === key);
         },
         showTab(i) { shown.push(i); this.activeTabIndex = i; },
-    };
+    });
     const sut = Object.create(Shortcuts.prototype);
     sut.tabManager = tm;
 
@@ -2009,19 +1960,17 @@ test('tab cycling never leaves the current space', () => {
 test('tab shortcuts follow the drawn (visual) order', () => {
     const Shortcuts = require(path.join(root, 'features/shortcuts'));
     const shown = [];
-    const tm = {
+    const tm = tabsWith({ 0: { workspace: '1' }, 1: { workspace: '1' }, 2: { workspace: '1' }, 3: { workspace: '2' }, 4: { workspace: '1' } }, {
         profileId: '1',
         activeTabIndex: 0,
         tabOrder: [0, 1, 2, 3, 4],
-        tabMap: new Map([[0, {}], [1, {}], [2, {}], [3, {}], [4, {}]]),
-        tabProfiles: new Map([[0, '1'], [1, '1'], [2, '1'], [3, '2'], [4, '1']]),
         visualOrder: [2, 3, 1, 0, 99],   // 3 is another space's, 99 is gone, 4 unreported
         tabsInWorkspace(id) {
             const key = String(id);
-            return this.tabOrder.filter(i => this.tabMap.has(i) && (this.tabProfiles.get(i) || '1') === key);
+            return this.tabOrder.filter(i => this.tab(i)?.workspace === key);
         },
         showTab(i) { shown.push(i); this.activeTabIndex = i; },
-    };
+    });
     const sut = Object.create(Shortcuts.prototype);
     sut.tabManager = tm;
     assert.deepStrictEqual(sut._orderedTabIndexes(), [2, 1, 0, 4]);
@@ -2220,51 +2169,84 @@ test('tab history: a #fragment push is its own entry; a redirect-like change sti
 });
 
 // ── Extension worker guard ───────────────────────────────────────────────────
-test('extension events: a running worker is messaged, starts coalesce, nothing after quit', async () => {
-    const appHandlers = {};
-    const savedOn = electronStub.app.on;
-    electronStub.app.on = (ev, fn) => { (appHandlers[ev] = appHandlers[ev] || []).push(fn); };
+// The engine crashes when the app exits with an extension half loaded, or with
+// one of its messages in flight: the quit unloads them all first.
+test('extensions: quitting lets a load finish, unloads every extension, then exits once', async () => {
+    const { on, exit } = electronStub.app;
     const guardPath = path.join(root, 'features/ext-worker-guard');
-    delete require.cache[require.resolve(guardPath)];
-    const { guard } = require(guardPath);
-    const sent = [], starts = [], frameSends = [];
-    let running = {};
-    const worker = (id) => ({ send: (ch, ...a) => sent.push([id, ch, ...a]) });
-    let release;
-    const session = { serviceWorkers: {
-        getAllRunning: () => running,
-        getWorkerFromVersionID: (v) => worker(running[v].scope),
-        startWorkerForScope: (scope) => { starts.push(scope); return new Promise(r => { release = () => r(worker(scope)); }); },
-    } };
-    const router = {
-        session,
-        listeners: new Map([['tabs.onUpdated', [
-            { type: 'service-worker', extensionId: 'aaa' },
-            { type: 'frame', extensionId: 'bbb', host: { isDestroyed: () => false, send: (ch) => frameSends.push(ch) } },
-        ]]]),
-        sendEvent(target, name) { for (const l of this.listeners.get(name)) if (l.type !== 'service-worker') l.host.send(`crx-${name}`); },
+    const launch = (installed = []) => {
+        const run = { exits: 0, held: 0, next: 0, finish: null, exts: [...installed], unheard: 0, running: {} };
+        electronStub.app.on = (ev, fn) => { if (ev === 'will-quit') run.quit = () => fn({ preventDefault: () => { run.held++; } }); };
+        electronStub.app.exit = () => { run.exits++; };
+        delete require.cache[require.resolve(guardPath)];
+        const session = {
+            extensions: {
+                loadExtension: () => new Promise(r => { run.finish = () => { run.exts.push('aaa'); r({ id: 'aaa' }); }; }),
+                getAllExtensions: () => run.exts.map(id => ({ id })),
+                removeExtension: (id) => { run.exts = run.exts.filter(x => x !== id); },
+                removeAllListeners: (ev) => { if (ev === 'extension-unloaded') run.unheard++; },
+            },
+            serviceWorkers: { getAllRunning: () => run.running },
+        };
+        const { guardLoads } = require(guardPath);
+        guardLoads(session);
+        guardLoads(session); // each window's host asks again
+        electronStub.app.on = on; // other async tests run in between
+        run.load = () => { session.extensions.loadExtension('dir').then(() => { run.next++; }); };
+        return run;
     };
-    guard({ ctx: { router } }); // registers its quit listeners on the stub
-    electronStub.app.on = savedOn;
-    // asleep: two events → ONE start, both delivered when it resolves
-    router.sendEvent(undefined, 'tabs.onUpdated', 1);
-    router.sendEvent(undefined, 'tabs.onUpdated', 2);
-    assert.deepStrictEqual(starts, ['chrome-extension://aaa/']);
-    assert.strictEqual(frameSends.length, 2, 'extension pages still get the event');
-    release();
-    await new Promise(r => setTimeout(r, 0));
-    assert.deepStrictEqual(sent.map(s => s[2]), [1, 2]);
-    // running: sent directly, no new start
-    running = { 7: { scope: 'chrome-extension://aaa/' } };
-    router.sendEvent(undefined, 'tabs.onUpdated', 3);
-    assert.strictEqual(starts.length, 1);
-    assert.strictEqual(sent[sent.length - 1][2], 3);
-    // quitting: nothing at all
-    running = {};
-    for (const fn of appHandlers['before-quit'] || []) fn();
-    router.sendEvent(undefined, 'tabs.onUpdated', 4);
-    assert.strictEqual(starts.length, 1);
-    assert.strictEqual(frameSends.length, 3, 'nothing is delivered once quitting');
+    const settle = (ms = 0) => new Promise(r => setTimeout(r, ms));
+    try {
+        const none = launch();
+        none.quit(); await settle();
+        assert.deepStrictEqual([none.held, none.exits], [0, 0], 'no extensions: the quit goes straight through');
+
+        const busy = launch();
+        busy.load(); busy.quit(); await settle();
+        assert.deepStrictEqual([busy.held, busy.exits], [1, 0], 'held while the load runs');
+        busy.finish(); await settle(20);
+        assert.deepStrictEqual([busy.held, busy.exits, busy.next], [1, 1, 0], 'then out, and the loader goes no further');
+        assert.deepStrictEqual(busy.exts, [], 'the late one is unloaded too');
+
+        const idle = launch(['bbb', 'ccc']);
+        idle.load(); idle.finish(); await settle();
+        assert.strictEqual(idle.next, 1, 'a normal load is untouched');
+        idle.running = { 7: { scope: 'chrome-extension://bbb/' }, 8: { scope: 'https://site.example/' } };
+        idle.quit(); await settle(60);
+        assert.deepStrictEqual([idle.held, idle.exits, idle.exts.length], [1, 0, 0], 'unloaded, waiting for the worker to stop');
+        assert.strictEqual(idle.unheard, 1, 'not reported as the user turning them off');
+        idle.running = { 8: { scope: 'https://site.example/' } };
+        await settle(60);
+        assert.strictEqual(idle.exits, 1, 'a site\'s own worker does not hold it');
+    }
+    finally { electronStub.app.exit = exit; delete require.cache[require.resolve(guardPath)]; }
+});
+
+// An error out of a listener in a worker's preload ends the whole process.
+test('extensions: a listener that throws stays contained in the worker', () => {
+    const src = fs.readFileSync(path.join(root, 'preload/ext-polyfill.js'), 'utf8');
+    const start = (globals) => {
+        const ipc = Object.assign(new (require('events'))(), { sent: [], send(...a) { this.sent.push(a); }, invoke: async () => {} });
+        const own = ipc.emit;
+        const electron = { ipcRenderer: ipc, contextBridge: { exposeInMainWorld() {}, executeInMainWorld() {} } };
+        const errors = [];
+        const ctx = require('vm').createContext({ console: { ...console, error: (e) => errors.push(e), warn() {} }, URL, ...globals });
+        require('vm').runInContext(`(function (require, process) {${src}\n})`, ctx)(() => electron, { contextIsolated: true });
+        return { ipc, errors, wrapped: ipc.emit !== own };
+    };
+    const { ipc, errors } = start({ location: { protocol: 'chrome-extension:' } });
+    const got = [];
+    ipc.on('crx-tabs.onUpdated', () => { throw new TypeError('boom https://private.example/'); });
+    ipc.on('crx-tabs.onUpdated', (_e, id) => got.push(id));
+    ipc.once('crx-tabs.onUpdated', () => got.push('once'));
+    assert.strictEqual(ipc.emit('crx-tabs.onUpdated', {}, 4), true);
+    ipc.emit('crx-tabs.onUpdated', {}, 5);
+    assert.deepStrictEqual(got, [4, 'once', 5], 'the listeners after it still run, and once means once');
+    assert.strictEqual(errors.length, 2, 'the extension\'s own console shows it');
+    assert.deepStrictEqual({ ...ipc.sent[0][1] }, { channel: 'crx-tabs.onUpdated', name: 'TypeError' }, 'reported without its message');
+    assert.strictEqual(ipc.emit('nobody'), false);
+    assert.ok(!start({ location: { protocol: 'chrome-extension:' }, document: {} }).wrapped, 'an extension page is left alone');
+    assert.ok(!start({ location: { protocol: 'https:' }, document: {} }).wrapped, 'so is a web page');
 });
 
 // ── Address-bar suggestion engine (features/suggest.js) ─────────────────────
@@ -2340,7 +2322,10 @@ test('extension events: a running worker is messaged, starts coalesce, nothing a
         assert.ok(isSuggestUrl('https://duckduckgo.com/ac/?q=rust&type=list'));
         assert.ok(!isSuggestUrl('https://duckduckgo.com/html/?q=rust'));
         assert.ok(!isSuggestUrl('https://evil.example/complete/search?q=x'));
-        assert.ok(!isSuggestUrl('http://suggestqueries.google.com/complete/search?q=x'));
+        assert.ok(!isSuggestUrl('http://duckduckgo.com/ac/?q=x'));
+        // Not offered to other browsers: asked of nobody without permission.
+        assert.ok(!isSuggestUrl('https://suggestqueries.google.com/complete/search?q=x'));
+        assert.ok(!isSuggestUrl('https://api.bing.com/osjson.aspx?query=x'));
     });
     test('history counts visits and typed visits', async () => {
         const History = require(path.join(root, 'features/history'));
@@ -2453,7 +2438,7 @@ test('extension events: a running worker is messaged, starts coalesce, nothing a
     const dir = path.join(__dirname, 'unit');
     const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.test.js')).sort() : [];
     for (const f of files) {
-        try { require(path.join(dir, f))({ test, assert, root, path, fs, electronStub, stubTabs }); }
+        try { require(path.join(dir, f))({ test, assert, root, path, fs, electronStub, stubTabs, tabsWith }); }
         catch (err) { failures.push({ name: `load ${f}`, err }); }
     }
 }

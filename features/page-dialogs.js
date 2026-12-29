@@ -99,9 +99,9 @@ function tabOf(wc) {
     let wd = null;
     try { wd = wm.getWindowByWebContents(wc); }
     catch (e) { log.debug('page-dialogs', 'window of', e); }
-    if (!wd?.tabs?.tabMap)
+    if (!wd?.tabs?.records)
         return null;
-    for (const [i, v] of wd.tabs.tabMap) {
+    for (const [i, { view: v }] of wd.tabs.records) {
         if (wcOfView(v) === wc)
             return { wd, index: i };
     }
@@ -109,7 +109,7 @@ function tabOf(wc) {
 }
 
 function isPrivateTab(wd, index) {
-    try { return !!(wd.tabs.isPrivateWindow || wd.tabs.privateTabs?.has(index)); }
+    try { return !!(wd.tabs.isPrivateWindow || wd.tabs.tab(index)?.private); }
     catch { return true; }
 }
 
@@ -167,7 +167,7 @@ function isWaiting(wc) {
 function boundsFor(wd) {
     let area = null;
     try {
-        const pv = wd.tabs?.tabMap?.get(wd.tabs.activeTabIndex);
+        const pv = wd.tabs?.tab(wd.tabs.activeTabIndex)?.view;
         const r = pv?.getBounds?.();
         if (r && r.width)
             area = r;
@@ -229,7 +229,7 @@ function refresh(wd) {
     if (!wd?.window || wd.window.isDestroyed())
         return;
     let activeWc = null;
-    try { activeWc = wcOfView(wd.tabs?.tabMap?.get(wd.tabs.activeTabIndex)); }
+    try { activeWc = wcOfView(wd.tabs?.tab(wd.tabs.activeTabIndex)?.view); }
     catch (e) { log.debug('page-dialogs', 'active tab', e); }
     const want = activeWc ? oldestFor(pending, activeWc.id) : null;
     const view = wd.pageDialog;

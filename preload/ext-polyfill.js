@@ -136,6 +136,20 @@ function mainWorldScript() {
         };
     }
 
+    // ── chrome.contextMenus.update ───────────────────────────────────────────
+    // electron-chrome-extensions implements the rest of contextMenus and leaves
+    // this one doing nothing.
+    if (current.contextMenus) {
+        const menus = current.contextMenus;
+        add.contextMenus = {
+            ...menus,
+            update: dual((id, props) => {
+                const { onclick, ...changes } = props || {};
+                return api.invoke('ext:contextMenus.update', { id, changes });
+            }),
+        };
+    }
+
     // ── chrome.declarativeNetRequest ─────────────────────────────────────────
     // The API every MV3 content blocker is built on.
     //
@@ -453,6 +467,32 @@ function isExtensionContext() {
     return true; // unknown context (service worker startup) — let it through
 }
 
+/**
+ * A worker's chrome.* events reach the extension's listeners from here (theirs
+ * are called by electron-chrome-extensions' preload, ours by bridge.on). An
+ * error one of them throws must not get out: the engine has no context to report
+ * it against in a worker's preload realm, and ends the whole process on a CHECK
+ * (0x80000003, V8Initializer::MessageHandlerInWorker). So each listener is
+ * called on its own: the error goes to the worker's console and
+ * the next listener still runs. A page's preload has a context; it is left alone.
+ */
+function containListenerErrors(ipc) {
+    ipc.emit = function (channel, ...args) {
+        const listeners = ipc.rawListeners(channel);
+        for (const listener of listeners) {
+            try { Reflect.apply(listener, ipc, args); }
+            catch (e) {
+                try {
+                    console.error(e);
+                    ipc.send('ext:listener-error', { channel: String(channel), name: String(e && e.name || 'Error') });
+                }
+                catch { }
+            }
+        }
+        return listeners.length > 0;
+    };
+}
+
 // Only a devtools page pays for the synchronous tabId lookup.
 function isDevtoolsPage() {
     try { return typeof location !== 'undefined' && /(?:\?|&)__inkDevtools=1(?:&|$)/.test(location.search); }
@@ -462,6 +502,8 @@ function isDevtoolsPage() {
 try {
     if (!isExtensionContext())
         return; // ordinary web page — nothing to install
+    if (typeof document === 'undefined')
+        containListenerErrors(ipcRenderer);
     if (isDevtoolsPage()) {
         try { bridge.devtoolsTabId = ipcRenderer.sendSync('ext:devtools.tabIdSync') ?? -1; }
         catch { }

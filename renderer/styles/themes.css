@@ -328,7 +328,7 @@ html[data-private-tab="true"] {
     transition: transform var(--dur-2) var(--ease), background var(--dur-2) var(--ease);
   }
   .toggle input:checked + .switch-track { background: var(--accent); box-shadow: none; }
-  .toggle input:checked + .switch-track::after { transform: translateX(16px); background: #fff; }
+  .toggle input:checked + .switch-track::after { transform: translateX(16px); background: var(--accent-knob, #fff); }
   .toggle input:focus-visible + .switch-track { box-shadow: var(--focus-ring); }
   .toggle input:disabled + .switch-track { opacity: 0.5; cursor: default; }
 }
@@ -461,10 +461,10 @@ html[data-theme="halo"]:not([data-private-window="true"]):not([data-private-tab=
   --border-2: rgba(255,255,255,0.11);
   --hover: rgba(255,255,255,0.045);
   --active-bg: rgba(255,255,255,0.07);
-  --accent: #71adfb;
-  --accent-2: #91c1ff;
-  --accent-wash: rgba(113,173,251,0.18);
-  --accent-ink: #091628;
+  --accent: #4c8df6;
+  --accent-2: #6ea5ff;
+  --accent-wash: rgba(76,141,246,0.18);
+  --accent-ink: #06122a;
   --danger: #ff7a59;
 
   --plate: linear-gradient(180deg, #2a2a2f 0%, #212125 100%);

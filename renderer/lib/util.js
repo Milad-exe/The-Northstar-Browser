@@ -94,42 +94,6 @@
     }
 
     /**
-     * Relevance rank for a history/bookmark/tab entry against the query.
-     * Lower is better; -1 means "not relevant enough, hide it".
-     *
-     * This is what stops noise like `gymshark.com` / `spotify.com` showing for
-     * "y" just because the letter appears somewhere inside them — a bare
-     * substring only counts once the query is at least 3 chars long.
-     */
-    function linkScore(item, ql) {
-        let host = '', path = '', hostPort = '';
-        const title = (item.title || '').toLowerCase();
-        try {
-            const u = new URL(item.url);
-            host = u.hostname.replace(/^www\./, '').toLowerCase();
-            hostPort = u.host.replace(/^www\./, '').toLowerCase();
-            path = (u.pathname + u.search).toLowerCase();
-        }
-        catch {
-            host = (item.url || '').toLowerCase();
-        }
-        if (host.startsWith(ql))
-            return 0; // youtube.com for "you"
-        // An address typed out — "localhost:3000/app", "http://192.168.1.4/x",
-        // "github.com/electron" — matches the page it names.
-        const typed = ql.replace(/^[a-z][a-z0-9+.-]*:\/\//, '').replace(/^www\./, '');
-        if (typed && /[:/]/.test(typed) && (hostPort + path).startsWith(typed))
-            return 0;
-        if (host.split('.').some(l => l.startsWith(ql)))
-            return 1; // sub-label: m.youtube.com
-        if (title.split(/[\s\-–—_/|:.()]+/).some(w => w.startsWith(ql)))
-            return 2; // title word start
-        if (ql.length >= 3 && (host.includes(ql) || title.includes(ql) || path.includes(ql)))
-            return 3;
-        return -1;
-    }
-
-    /**
      * we surface clean, high-frecency pages — not OAuth/sign-in redirects
      * or giant tracking URLs. We lack visit counts, so approximate: a weak match
      * (title/substring only, score ≥ 2) that lands on a login redirect or a long
@@ -147,12 +111,6 @@
         if (/\/(signin|oauth2?|auth|login|challenge)\b/i.test(u))
             return true;
         return false;
-    }
-
-    /** Lower = cleaner: short URLs with a real title sort ahead of long/untitled ones. */
-    function cleanliness(item) {
-        const hasTitle = item.title && item.title !== item.url;
-        return (item.url || '').length + (hasTitle ? 0 : 40);
     }
 
     /**
@@ -234,11 +192,17 @@
         return String(engine.url).replace(/%s/g, encodeURIComponent(query));
     }
 
+    /** Search the default engine for exactly `query`: its first word is a word,
+     *  not another engine's keyword. For searches already made once. */
+    function exactSearchUrl(query, engines, defaultId) {
+        return searchUrl(query, (engines || []).map(e => ({ ...e, keyword: '' })), defaultId);
+    }
+
     /**
      * Turn typed omnibox / new-tab-page input into a loadable URL: pass real
      * URLs through, http-ify a bare domain, keep internal/file schemes, and send
-     * anything else to the search engine. Lifted out of renderer formatToUrl so
-     * the new-tab page (renderer/NewTab) and the omnibox resolve identically.
+     * anything else to the search engine. Kept here so the new-tab page
+     * (renderer/NewTab) and the omnibox resolve identically.
      */
     function toNavigableUrl(text, engines, defaultId) {
         const t = String(text || '').trim();
@@ -339,7 +303,7 @@
      * The origin to pre-connect for a highlighted suggestion row, or null when
      * there is nothing safe to warm. A `url` row → its http(s) origin; a
      * `navigate` row → the origin its typed query resolves to (https); an
-     * `action` (search) row → the engine's origin, passed in. A tab switch, a
+     * search row (`action`, `past-search`) → the engine's origin, passed in. A tab switch, a
      * container-scoped row, or a non-web scheme warms nothing — only the ORIGIN
      * ever leaves the machine, never a path or query.
      */
@@ -358,7 +322,7 @@
             try { return new URL(/^https?:\/\//i.test(q) ? q : 'https://' + q).origin; }
             catch { return null; }
         }
-        if (item.type === 'action')
+        if (item.type === 'action' || item.type === 'past-search')
             return engineOrigin || null;
         return null;
     }
@@ -696,8 +660,8 @@
 
     return {
         devHost, inkOn, brandColor,
-        debounce, throttle, looksLikeUrl, normalizeUrl, linkScore, isLowValueMatch,
-        cleanliness, urlDisplayParts, keywordEngine, searchUrl, toNavigableUrl,
+        throttle, looksLikeUrl, normalizeUrl, isLowValueMatch,
+        urlDisplayParts, keywordEngine, searchUrl, exactSearchUrl, toNavigableUrl,
         sidebarLimits, clampSidebarWidth, suggestionKey, reindexActive, preconnectOrigin,
         ntpSuggestions, mostVisited, tabSearchRows, commandRows, shelfRows, timeAgo, ntpTiles, tileUrl, mergeOrder, errorCopy,
     };

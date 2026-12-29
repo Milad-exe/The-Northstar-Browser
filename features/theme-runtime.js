@@ -294,10 +294,10 @@ function groundOf(wd) {
 }
 /**
  * Windows draws the caption buttons itself (titleBarOverlay), which is what
- * gives Snap Layouts on the maximize button. They sit on the look's shell
- * colour with a symbol of its quiet text tone, and are as tall as the bar they
- * end: the utility bar (side tabs) or the tab strip (top tabs), each plus the
- * --shell-top air above it.
+ * gives Snap Layouts on the maximize button. They rest on the window's frame in
+ * both layouts (Browser/styles.css ends the toolbar before them), so no page's
+ * colour reaches them. They are as tall as the bar beside them: the utility bar
+ * (side tabs) or the tab strip (top tabs), each plus the --shell-top air above it.
  */
 function captionOverlay(wd, side) {
     const Tabs = require('./tabs');
@@ -305,16 +305,25 @@ function captionOverlay(wd, side) {
     try { look = lookFor(wd || null); }
     catch (e) { log.debug('theme-runtime', 'caption look', e); }
     const tabBar = side || persistence()?.get('tabBarSide') || 'side';
+    // A private window or tab brings its own dark ground in either mode (ui.css).
+    const tabs = wd?.tabs;
+    const isPrivate = tabs?.isPrivateWindow || tabs?.tab(tabs.activeTabIndex)?.view?.isPrivate;
     return {
-        color: look?.shell || '#0e0e10',
-        symbolColor: look?.mode === 'light' ? '#3c3c43' : '#d4d4da',
+        color: '#00000000',
+        symbolColor: look?.mode === 'light' && !isPrivate ? '#3c3c43' : '#d4d4da',
         height: Tabs.SHELL_TOP + (tabBar === 'top' ? Tabs.TAB_BAR_H : Tabs.UTILITY_BAR_H),
     };
 }
 function paintCaption(wd, side) {
     if (process.platform !== 'win32' || !wd?.window || wd.window.isDestroyed())
         return;
-    try { wd.window.setTitleBarOverlay(captionOverlay(wd, side)); }
+    try {
+        const next = captionOverlay(wd, side), key = JSON.stringify(next);
+        if (wd._captionShown === key)
+            return; // runs on every tab switch
+        wd.window.setTitleBarOverlay(next);
+        wd._captionShown = key;
+    }
     catch (e) { log.debug('theme-runtime', 'caption overlay', e); }
 }
 function paintWindowGround(wd) {

@@ -5,32 +5,40 @@
  * so every view (bookmark bar, bookmarks page, history) stays in sync.
  */
 const log = require('../features/log');
+const commands = require('../features/commands');
 const overlayMenu = require('../features/overlay-menu');
-const { resolveAppFile } = require('../app-paths');
 const { Menu } = require('electron');
-const { createOverlayView } = require('../features/overlay-view');
-const popupDismiss = require('../features/popup-dismiss');
-const { broadcastBookmarksChanged, closeBookmarkPrompt } = require('./utils');
+const { definePanel } = require('../features/panel');
+const { broadcastBookmarksChanged } = require('./utils');
 const { sanitizeUrl } = require('../features/url-security');
-// Bookmark-prompt popup dimensions
-const { panelBounds, withShadow, W_MD } = require('../features/overlay-bounds');
-const PROMPT_W = W_MD;
-const PROMPT_H = 260;
+const { W_MD } = require('../features/overlay-bounds');
+
+const prompt = definePanel({
+    name: 'bookmark-prompt',
+    field: 'bookmarkPrompt',
+    fresh: true,
+    preload: 'bookmark-prompt-preload.js',
+    page: 'renderer/BookmarkPrompt/index.html',
+    width: W_MD,
+    height: 260,
+    onClose: (wd) => wd.window.webContents.send('bookmark-prompt-closed'),
+});
+
 function register(ipcMain, { wm, webContents }) {
     const broadcast = () => broadcastBookmarksChanged(webContents);
     // Bookmarks store of the SENDER's window's profile.
     const bmFor = (e) => wm.bookmarksFor(wm.profileOf(e.sender));
     const getSenderTabIndex = (wd, senderWebContents) => {
-        if (!wd?.tabs?.tabMap)
+        if (!wd?.tabs?.records)
             return null;
-        for (const [index, tab] of wd.tabs.tabMap.entries()) {
+        for (const [index, { view: tab }] of wd.tabs.records) {
             if (tab?.webContents === senderWebContents)
                 return index;
         }
         // From the window's own chrome (the bookmarks bar, the address bar):
         // the tab you're on is the one it relates to, so it opens next to it.
         const active = wd.tabs.activeTabIndex;
-        return wd.tabs.tabMap.has(active) ? active : null;
+        return wd.tabs.records.has(active) ? active : null;
     };
     // ── Read ─────────────────────────────────────────────────────────────────
     ipcMain.handle('bookmarks-get', async (_e) => {
@@ -43,7 +51,7 @@ function register(ipcMain, { wm, webContents }) {
     // favourite — a page starred in a profile is that profile's favourite.
     const activeProfileTag = (senderWc) => {
         const wd = wm.getWindowByWebContents(senderWc);
-        return wd?.tabs ? (wd.tabs.tabContainers.get(wd.tabs.activeTabIndex) || null) : null;
+        return wd?.tabs ? (wd.tabs.tab(wd.tabs.activeTabIndex)?.container || null) : null;
     };
     ipcMain.handle('bookmarks-has', async (_e, url) => {
         return bmFor(_e).has(url, activeProfileTag(_e.sender));
@@ -114,86 +122,42 @@ function register(ipcMain, { wm, webContents }) {
         return ok;
     });
     // ── Tab helpers ───────────────────────────────────────────────────────────
-    ipcMain.handle('open-url-in-new-tab', (_e, url, switchToTab = false) => {
+    ipcMain.handle('open-url-in-new-tab', (_e, url, switchToTab = false, asHere = false) => {
         const wd = wm.getWindowByWebContents(_e.sender);
         if (!wd)
             return false;
         const sourceTabIndex = getSenderTabIndex(wd, _e.sender);
         const shouldActivate = !!switchToTab;
-        const idx = wd.tabs.createTab(sourceTabIndex, shouldActivate);
+        const isPrivate = !!asHere && !!wd.tabs.tab(sourceTabIndex)?.private;
+        const idx = wd.tabs.createTab(sourceTabIndex, shouldActivate, isPrivate);
         wd.tabs.loadUrl(idx, sanitizeUrl(url));
         return true;
     });
     // Shift+Enter on an address-bar suggestion: open it in a NEW window, as a
-    // native browser does. From a private window the new one is private too.
+    // native browser does. From a private window or tab the new one is private too.
     ipcMain.handle('open-url-in-new-window', (_e, url) => {
         const wd = wm.getWindowByWebContents(_e.sender);
         const safe = sanitizeUrl(url);
         if (!wd || !safe)
             return false;
-        wm.createWindow(1000, 700, { url: safe, private: !!wd.tabs?.isPrivateWindow });
+        wm.createWindow(1000, 700, { url: safe, private: !!(wd.tabs?.isPrivateWindow || wd.tabs?.tab(wd.tabs.activeTabIndex)?.private) });
         return true;
     });
     ipcMain.handle('open-bookmarks-tab', (_e) => {
         const wd = wm.getWindowByWebContents(_e.sender);
         if (wd?.tabs)
-            wd.tabs.openInternalPage('bookmarks');
+            commands.run('bookmarksPage', { tabs: wd.tabs });
     });
     // ── Bookmark-prompt overlay ───────────────────────────────────────────────
-    ipcMain.handle('bookmark-prompt-open', async (_e, bounds, url, title, hasObj, id, mode) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
-            return false;
-        try {
-            if (!wd.bookmarkPrompt) {
-                // Its page loads on every open, below.
-                wd.bookmarkPrompt = createOverlayView(wd.window, {
-                    preload: 'bookmark-prompt-preload.js',
-                    shadow: true,
-                    logTag: 'bookmarks',
-                });
-                popupDismiss.arm(wd); // watch for a press outside it
-            }
-            wd.bookmarkPrompt.setBounds(withShadow(panelBounds(wd.window, {
-                anchor: { right: Math.floor(bounds.right), bottom: Math.floor(bounds.bottom) },
-                width: PROMPT_W, height: PROMPT_H,
-            })));
-            const view = wd.bookmarkPrompt;
-            view.webContents.loadFile(resolveAppFile('renderer/BookmarkPrompt/index.html'));
-            await new Promise(res => {
-                view.webContents.once('did-finish-load', res);
-                view.webContents.once('destroyed', res);
-            });
-            // Dismissed while it was loading.
-            if (view.webContents.isDestroyed() || wd.bookmarkPrompt !== view)
-                return false;
-            view.webContents.focus();
-            view.webContents.send('init-prompt', { url, title, hasObj, id, mode });
-            return true;
-        }
-        catch (err) {
-            log.error('bookmarks', 'bookmark-prompt-open', err);
-            return false;
-        }
+    const showPrompt = (how) => (_e, anchor, url, title, hasObj, id, mode) => prompt[how](wm.getWindowByWebContents(_e.sender), {
+        anchor, show: (wc) => wc.send('init-prompt', { url, title, hasObj, id, mode }),
     });
-    ipcMain.handle('bookmark-prompt-close', (_e) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd || !wd.bookmarkPrompt)
-            return false;
-        try {
-            closeBookmarkPrompt(wd);
-            // The keyboard goes back to the page, not the chrome: left in the
-            // chrome, the address field kept it after a save, so Page Down
-            // and the like went nowhere (the native build's refocus_page).
-            require('../features/focus-return').refocusPage(wd);
-            wd.window.webContents.send('bookmark-prompt-closed');
-            return true;
-        }
-        catch (err) {
-            log.error('bookmarks', 'bookmark-prompt-close', err);
-            return false;
-        }
-    });
+    ipcMain.handle('bookmark-prompt-open', showPrompt('open'));
+    ipcMain.handle('bookmark-prompt-toggle', showPrompt('toggle')); // the star button
+    // The keyboard goes back to the page, not the chrome: left in the chrome,
+    // the address field kept it after a save, so Page Down and the like went
+    // nowhere (the native build's refocus_page).
+    ipcMain.handle('bookmark-prompt-close', (_e) => prompt.close(wm.getWindowByWebContents(_e.sender), { to: 'page' }));
     // ── Bar context menu ──────────────────────────────────────────────────────
     ipcMain.on('show-bookmark-bar-context-menu', (_e, item) => {
         const wd = wm.getWindowByWebContents(_e.sender);
@@ -224,7 +188,7 @@ function register(ipcMain, { wm, webContents }) {
 }
 // ── showBookmarkBarContextMenu ────────────────────────────────────────────────
 function showBookmarkBarContextMenu(wd, item, wm, webContents) {
-    const { type, id, url, title, bookmarkBarVisible: barVisible } = item || {};
+    const { type, id, url, title } = item || {};
     const broadcast = () => broadcastBookmarksChanged(webContents);
     const addItems = [
         { type: 'separator' },
@@ -232,7 +196,7 @@ function showBookmarkBarContextMenu(wd, item, wm, webContents) {
         { label: 'Add folder…', click: () => wd.window.webContents.send('bookmark-new-folder-prompt') },
         { label: 'Add divider', click: async () => { await wm.bookmarksFor(wd.profileId || "1").addDivider(); broadcast(); } },
         { type: 'separator' },
-        { label: 'Open bookmarks manager', accelerator: 'CmdOrCtrl+Shift+O', click: () => wd.tabs.openInternalPage('bookmarks') },
+        commands.menuItem('bookmarksPage', { tabs: wd.tabs }),
     ];
     // A Northstar window — normal or private — showing these addresses.
     const openInWindow = (urls, makePrivate) => {
@@ -294,9 +258,8 @@ function showBookmarkBarContextMenu(wd, item, wm, webContents) {
             { label: 'Add folder…', click: () => wd.window.webContents.send('bookmark-new-folder-prompt') },
             { label: 'Add divider', click: async () => { await wm.bookmarksFor(wd.profileId || "1").addDivider(); broadcast(); } },
             { type: 'separator' },
-            { label: 'Open bookmarks manager', accelerator: 'CmdOrCtrl+Shift+O', click: () => wd.tabs.openInternalPage('bookmarks') },
-            { label: 'Show bookmarks bar', type: 'checkbox', checked: !!barVisible, accelerator: 'CmdOrCtrl+Shift+B',
-                click: () => wd.window.webContents.send('toggle-bookmark-bar') },
+            commands.menuItem('bookmarksPage', { tabs: wd.tabs }),
+            commands.menuItem('toggleBookmarkBar', { tabs: wd.tabs }),
         ];
     }
     if (!overlayMenu.popup(wd, template, 0, 0))

@@ -30,6 +30,9 @@ function bad(name, why)    { failed++; fails.push(`${name} — ${why}`); console
 function skip(name, why)   { skipped++; console.log(`  – ${name} (skipped: ${why})`); }
 function section(t)        { console.log(`\n── ${t} ${'─'.repeat(Math.max(0, 60 - t.length))}`); }
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+// A check fails by throwing or returning false. A returned string is only the
+// note printed beside the tick, so `cond ? note : problem` always passes: use must().
+function must(cond, why) { if (!cond) throw new Error(why); }
 async function check(name, fn) {
     try { const r = await fn(); if (r === false) bad(name, 'assertion false'); else ok(name, typeof r === 'string' ? r : ''); }
     catch (e) { bad(name, (e && e.message) || String(e)); }
@@ -61,7 +64,7 @@ function m_navMeasure(el, { url, timeoutMs, fresh }) {
     let idx;
     if (fresh) idx = tabs.createTab(undefined, true, false);
     else idx = tabs.activeTabIndex;
-    const tab = tabs.tabMap.get(idx);
+    const tab = tabs.tab(idx)?.view;
     const wc = tab.webContents;
     return new Promise((resolve) => {
         const t0 = Date.now();
@@ -91,20 +94,20 @@ function m_state(el) {
         windows: BrowserWindow.getAllWindows().length,
         tabCount: tabs.getTotalTabs(),
         active: tabs.activeTabIndex,
-        activeUrl: (() => { try { return tabs.tabMap.get(tabs.activeTabIndex).webContents.getURL(); } catch { return ''; } })(),
+        activeUrl: (() => { try { return tabs.tab(tabs.activeTabIndex).view.webContents.getURL(); } catch { return ''; } })(),
     };
 }
 
 function m_activeUrl(el) {
     const tabs = global.__northstarTest.wm.getPrimaryWindow().tabs;
-    try { return tabs.tabMap.get(tabs.activeTabIndex).webContents.getURL(); } catch { return ''; }
+    try { return tabs.tab(tabs.activeTabIndex).view.webContents.getURL(); } catch { return ''; }
 }
 
 // Arm a one-shot watcher for the next navigation START on the active tab, so a
 // search URL is captured even if the target page later times out.
 function m_armNavWatch(el) {
     const tabs = global.__northstarTest.wm.getPrimaryWindow().tabs;
-    const wc = tabs.tabMap.get(tabs.activeTabIndex).webContents;
+    const wc = tabs.tab(tabs.activeTabIndex).view.webContents;
     global.__navWatch = '';
     const onNav = (_e, url, _inPlace, isMainFrame) => {
         if (isMainFrame && url && url !== 'about:blank' && !global.__navWatch) global.__navWatch = url;
@@ -117,7 +120,7 @@ function m_getNavWatch(el) { return global.__navWatch || ''; }
 // Run arbitrary JS in the active tab's page, return result.
 async function m_evalInActive(el, { code, gesture }) {
     const tabs = global.__northstarTest.wm.getPrimaryWindow().tabs;
-    const wc = tabs.tabMap.get(tabs.activeTabIndex).webContents;
+    const wc = tabs.tab(tabs.activeTabIndex).view.webContents;
     return await wc.executeJavaScript(code, !!gesture);
 }
 
@@ -223,6 +226,68 @@ async function omniboxNavigate(page, text) {
             await new Promise(r => setTimeout(r, 200));
         }
         return false;
+    });
+
+    await check('that search is remembered and offered again, but not in private', async () => {
+        // The check above stops when the search starts; it is kept once its page is there.
+        let kept = [];
+        for (let i = 0; i < 40 && !kept.length; i++) {
+            kept = await app.evaluate(() => global.__northstarTest.wm.historyFor('1').pastSearches('hello', 3));
+            await sleep(100);
+        }
+        must(kept.includes('hello wonderful world'), 'the search was not remembered: ' + JSON.stringify(kept));
+        // The rows as the dropdown draws them, for "hello w" typed on this tab.
+        const rowsHere = async () => {
+            await page.click('#searchBar');
+            await page.fill('#searchBar', '');
+            await page.type('#searchBar', 'hello w', { delay: 8 });
+            await sleep(700);
+            const rows = await app.evaluate(() => {
+                const wd = global.__northstarTest.wm.getPrimaryWindow();
+                return wd.suggestions.webContents.executeJavaScript('[...document.querySelectorAll("#list .item .primary")].map(e => e.textContent)');
+            });
+            await page.keyboard.press('Escape');
+            return rows;
+        };
+        const offered = await rowsHere();
+        must(offered.includes('hello wonderful world'), 'not offered: ' + JSON.stringify(offered));
+        const [home, secret] = await app.evaluate(() => { const t = global.__northstarTest.wm.getPrimaryWindow().tabs; const from = t.activeTabIndex; return [from, t.createTab(undefined, true, true)]; });
+        await sleep(600);
+        const inPrivate = await rowsHere();
+        await app.evaluate((_e, [from, tab]) => { const t = global.__northstarTest.wm.getPrimaryWindow().tabs; t.showTab(from); t.removeTab(tab); }, [home, secret]);
+        await sleep(300);
+        must(!inPrivate.includes('hello wonderful world'), 'offered in a private tab');
+        return `${offered.length} rows`;
+    });
+
+    await check('typed text stays with its tab', async () => {
+        const home = await app.evaluate(() => { const t = global.__northstarTest.wm.getPrimaryWindow().tabs; const from = t.activeTabIndex; const other = t.createTab(undefined, false, false); return { from, other }; });
+        await page.click('#searchBar');
+        await page.fill('#searchBar', '');
+        await page.type('#searchBar', 'half typed', { delay: 8 });
+        const typed = await page.inputValue('#searchBar');
+        await app.evaluate((_el, i) => { global.__northstarTest.wm.getPrimaryWindow().tabs.showTab(i); }, home.other);
+        await new Promise(r => setTimeout(r, 600));
+        const after = await page.inputValue('#searchBar');
+        await app.evaluate((_el, { from, other }) => { const t = global.__northstarTest.wm.getPrimaryWindow().tabs; t.showTab(from); t.removeTab(other); }, home);
+        return typed === 'half typed' && after !== typed ? `now "${after}"` : false;
+    });
+    await check('Alt+Enter in a private tab opens a private tab', async () => {
+        const from = await app.evaluate(() => { const t = global.__northstarTest.wm.getPrimaryWindow().tabs; const from = t.activeTabIndex; const i = t.createTab(undefined, true, true); return { from, i }; });
+        await new Promise(r => setTimeout(r, 600));
+        await page.click('#searchBar');
+        await page.fill('#searchBar', '');
+        await page.type('#searchBar', 'example.com', { delay: 8 });
+        await page.keyboard.press('Alt+Enter');
+        await new Promise(r => setTimeout(r, 800));
+        return app.evaluate((_el, { from, i }) => {
+            const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+            const opened = t.activeTabIndex, isPrivate = opened !== i && !!t.tab(opened)?.private;
+            if (opened !== i) t.removeTab(opened);
+            t.removeTab(i);
+            t.showTab(from);
+            return isPrivate;
+        }, from);
     });
 
     // ── Tab lifecycle ─────────────────────────────────────────────────────────
@@ -338,6 +403,76 @@ async function omniboxNavigate(page, text) {
             // U1-2: the tab menu's close row is "Close" (its hint, Ctrl+W, sits in the trailing column).
             return rows.includes('Close') ? `${rows.length} items` : false;
         });
+        await check('right-clicking a tab\'s × opens that same menu', async () => {
+            const row = '.tab-button.active';
+            const usual = await ctxRows(row);
+            await chrome.hover(row);
+            await chrome.click(row + ' .tab-close', { button: 'right' });
+            await sleep(700);
+            const menu = app.windows().find(p => { try { return p.url().includes('CtxMenu/index.html'); } catch { return false; } });
+            const rows = await menu.evaluate(() => [...document.querySelectorAll('.ctx-menu-item')].map(b => (b.querySelector('.row-title') || b).textContent.replace(/\s+/g, ' ').trim()));
+            await menu.keyboard.press('Escape').catch(() => {});
+            await sleep(300);
+            if (!rows.length || rows.join() !== usual.join())
+                throw new Error(JSON.stringify({ usual, rows }));
+            return `${rows.length} items`;
+        });
+        await check('a new folder on the bookmarks bar is named by typing', async () => {
+            const got = await app.evaluate(async () => {
+                const { wm } = global.__northstarTest, wd = wm.getPrimaryWindow(), chromeWc = wd.window.webContents;
+                const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+                const store = wm.bookmarksFor(wd.profileId || '1');
+                const shown = wd.tabs.persistence.get('bookmarkBarVisible');
+                if (!shown) chromeWc.send('toggle-bookmark-bar');
+                await pause(300);
+                wd.tabs.tab(wd.tabs.activeTabIndex)?.view.webContents.focus(); // where a menu leaves it
+                chromeWc.send('bookmark-new-folder-prompt');
+                await pause(700);
+                const keyboard = chromeWc.isFocused();
+                chromeWc.insertText('Typed name');
+                await pause(150);
+                for (const type of ['keyDown', 'keyUp']) chromeWc.sendInputEvent({ type, keyCode: 'Enter' });
+                await pause(500);
+                const made = (await store.getAll()).find((b) => b.type === 'folder' && /Typed name|New Folder/.test(b.title));
+                if (made) await store.removeById(made.id);
+                chromeWc.send('bookmarks-changed');
+                if (!shown) chromeWc.send('toggle-bookmark-bar');
+                await pause(200);
+                return { keyboard, name: made?.title };
+            });
+            if (!got.keyboard || got.name !== 'Typed name')
+                throw new Error(JSON.stringify(got));
+            return got.name;
+        });
+        await check('the main menu shows your own keys, and a row runs its command', async () => {
+            const own = (keys) => app.evaluate((_e, k) => global.__northstarTest.wm.getPrimaryWindow().window.webContents
+                .executeJavaScript(`window.northstarSettings.set('customShortcuts', ${JSON.stringify(k)})`), keys);
+            const open = async () => {
+                await chrome.click('#menu-btn');
+                await sleep(700);
+                return app.windows().find(p => { try { return p.url().includes('renderer/Menu/index.html'); } catch { return false; } });
+            };
+            await own({ history: ['Alt+Shift+H'] });
+            let menu = await open();
+            const keys = await menu.evaluate(() => document.querySelector('[data-command="history"] .sc').textContent);
+            for (let again = 0; again < 2; again++) {
+                menu = menu || await open();
+                await menu.click('[data-command="history"]').catch(() => {}); // the menu closes under the click
+                await sleep(700);
+                menu = null;
+            }
+            const tabs = await app.evaluate(() => {
+                const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+                const found = [...t.records.keys()].filter(i => t.tab(i).view.pageType === 'history');
+                for (const i of found) t.removeTab(i);
+                return found.length;
+            });
+            await own({});
+            await sleep(300);
+            if (!/H$/.test(keys) || !/Shift|⇧/.test(keys) || tabs !== 1)
+                throw new Error(JSON.stringify({ keys, tabs }));
+            return keys;
+        });
         // The toolbar's pill names the space, so the rail has no header for it.
         await check('the space header is hidden; the toolbar pill opens the space menu', async () => {
             const hidden = await chrome.evaluate(() => getComputedStyle(document.getElementById('space-header')).display === 'none');
@@ -377,14 +512,17 @@ async function omniboxNavigate(page, text) {
             const creator = (await dialogTitle()) === 'New space';
             await chrome.keyboard.press('Escape');
             await sleep(300);
-            return modal && creator ? 'rename + create both open' : `rename:${modal} create:${creator}`;
+            must(modal && creator, `rename:${modal} create:${creator}`);
+            return 'rename + create both open';
         });
 
         await check('menu copy is sentence case', async () => {
             const rows = await ctxRows('.tab-button');
             // A second capital inside a label means Title Case ("Close Tab").
             const titled = rows.filter(r => /^[A-Z][a-z]+ [A-Z][a-z]/.test(r));
-            return titled.length === 0 ? 'no Title Case rows' : `Title Case: ${titled.join(', ')}`;
+            must(rows.length, 'the tab menu did not open');
+            must(!titled.length, `Title Case: ${titled.join(', ')}`);
+            return `${rows.length} rows`;
         });
     }
 
@@ -399,33 +537,56 @@ async function omniboxNavigate(page, text) {
             css: await chrome.evaluate(() => Math.round(document.getElementById('tab-bar').getBoundingClientRect().width)),
             card: (await app.evaluate(() => global.__northstarTest.wm.getPrimaryWindow().tabs.getTabBounds())).x,
         });
+        // Mid-drag, main follows the OS cursor (ipc/tabs-sidebar.js polls it), so
+        // the drag has to move one too: left to the real mouse, the result
+        // depends on where it happens to be parked.
+        const moveCursor = (x) => app.evaluate(({ screen }, x) => {
+            const win = global.__northstarTest.wm.getPrimaryWindow().window;
+            global.__realCursorPoint ??= screen.getCursorScreenPoint;
+            screen.getCursorScreenPoint = () => {
+                const b = win.getContentBounds();
+                return { x: b.x + x, y: b.y + 300 };
+            };
+        }, x);
+        const releaseCursor = () => app.evaluate(({ screen }) => {
+            if (global.__realCursorPoint) screen.getCursorScreenPoint = global.__realCursorPoint;
+            delete global.__realCursorPoint;
+        });
         const dragTo = async (xs) => {
-            await chrome.evaluate(async (list) => {
-                window.tabsUI.startSidebarResize();
-                for (const x of list) {
+            await moveCursor(xs[0]);
+            await chrome.evaluate(() => { window.tabsUI.startSidebarResize(); });
+            let want;
+            for (const x of xs) {
+                await moveCursor(x);
+                want = await chrome.evaluate((x) => {
                     const w = Northstar.util.clampSidebarWidth(x, window.innerWidth);
                     document.documentElement.style.setProperty('--sidebar-w', w + 'px');
                     window.tabsUI.resizeSidebar(w);
-                    await new Promise(r => setTimeout(r, 60));
-                }
-            }, xs);
-            await sleep(500);
-            return widths();
+                    return w;
+                }, x);
+                await sleep(60);
+            }
+            await chrome.evaluate((w) => { window.tabsUI.commitSidebarWidth(w); }, want);
+            await sleep(400);
+            return { want, ...await widths() };
         };
-        const narrow = await dragTo([220, 120, 40, 4]);
-        await check('dragging past the minimum stops the sidebar AND the page together', async () =>
-            narrow.css === narrow.card && narrow.css >= 170
-                ? `both ${narrow.css}` : `chrome ${narrow.css}, page ${narrow.card}`);
-        const wide = await dragTo([600, 1200, 2000]);
-        await check('dragging past the maximum stops them together too', async () =>
-            wide.css === wide.card && wide.css > narrow.css
-                ? `both ${wide.css}` : `chrome ${wide.css}, page ${wide.card}`);
-        await chrome.evaluate(() => {
-            const w = Northstar.util.clampSidebarWidth(256, window.innerWidth);
-            document.documentElement.style.setProperty('--sidebar-w', w + 'px');
-            window.tabsUI.commitSidebarWidth(w);
-        });
-        await sleep(400);
+        const together = (w) => {
+            if (w.css !== w.card || w.css !== w.want)
+                throw new Error(`chrome ${w.css}, page ${w.card}, expected ${w.want}`);
+            return `both ${w.css}`;
+        };
+        try {
+            const narrow = await dragTo([220, 120, 40, 4]);
+            await check('dragging past the minimum stops the sidebar AND the page together', async () => together(narrow));
+            const wide = await dragTo([600, 1200, 2000]);
+            await check('dragging past the maximum stops them together too', async () => {
+                if (wide.css <= narrow.css) throw new Error(`never widened: ${narrow.css} -> ${wide.css}`);
+                return together(wide);
+            });
+            await dragTo([256]); // back to the default for the sections below
+        } finally {
+            await releaseCursor();
+        }
     }
 
     // ── The page card's gutters ───────────────────────────────────────────────
@@ -455,9 +616,17 @@ async function omniboxNavigate(page, text) {
             const css = await chrome.evaluate(() => {
                 const box = (id) => document.getElementById(id).getBoundingClientRect();
                 const bar = box('utility-bar'), row = box('new-tab-btn'), list = box('tabs-container');
-                return { x: Math.round(bar.x), right: Math.round(bar.right), under: row.top >= list.bottom, gap: Math.round(innerHeight - row.bottom) };
+                // Windows: where the system's own min/max/close begin.
+                const buttons = Math.round(navigator.windowControlsOverlay?.getTitlebarAreaRect().right || 0);
+                return { x: Math.round(bar.x), right: Math.round(bar.right), buttons, under: row.top >= list.bottom, gap: Math.round(innerHeight - row.bottom) };
             });
-            if (css.x !== page.x || css.right !== page.x + page.width || !css.under || css.gap > 8)
+            // There the toolbar stops short of them, by the frame's own gap, so
+            // they rest on the window and never on a page's colour.
+            const win32 = process.platform === 'win32';
+            const right = win32 ? css.buttons - 6 : page.x + page.width;
+            if (win32 && !(css.buttons > page.x && css.buttons < page.x + page.width))
+                throw new Error(`no window buttons over the page's corner: ${JSON.stringify({ css, page })}`);
+            if (css.x !== page.x || Math.abs(css.right - right) > 1 || !css.under || css.gap > 8)
                 throw new Error(JSON.stringify({ css, page }));
             return `toolbar ${css.x}–${css.right}`;
         });
@@ -529,8 +698,9 @@ async function omniboxNavigate(page, text) {
         const st = () => app.evaluate(() => {
             const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
             return {
-                tabs: t.tabMap.size,
-                activeUrl: String(t.tabUrls.get(t.activeTabIndex) || ''),
+                tabs: t.records.size,
+                active: t.activeTabIndex,
+                activeUrl: String(t.tab(t.activeTabIndex)?.url || ''),
                 bound: [...(t.essentialTabs || new Map()).keys()],
             };
         });
@@ -542,28 +712,41 @@ async function omniboxNavigate(page, text) {
         await chrome.click('.essential-tile');
         await sleep(3000);
         const opened = await st();
-        await check('clicking an Essential opens exactly one tab, bound to it', async () =>
-            opened.tabs === before.tabs + 1 && opened.bound.length === 1
-                ? `${before.tabs} -> ${opened.tabs}` : `tabs ${before.tabs}->${opened.tabs}, bound ${opened.bound.length}`);
+        await check('clicking an Essential opens exactly one tab, bound to it', async () => {
+            must(opened.tabs === before.tabs + 1 && opened.bound.length === 1, `tabs ${before.tabs}->${opened.tabs}, bound ${opened.bound.length}`);
+            return `${before.tabs} -> ${opened.tabs}`;
+        });
 
         await app.evaluate((el) => {
             const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
             t.loadUrl(t.activeTabIndex, 'https://www.wikipedia.org');
         });
         await sleep(3000);
+        // From another tab: clicking the Essential you are already in is the
+        // "take me back" gesture, which sends it home instead.
+        await app.evaluate(() => {
+            const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+            t.showTab(t.tabOrder.find(i => i !== t.activeTabIndex && t.records.has(i)));
+        });
+        await sleep(500);
+        const away = await st();
         await chrome.click('.essential-tile');
         await sleep(1500);
         const again = await st();
-        await check('clicking it again returns to its tab instead of opening another', async () =>
-            again.tabs === opened.tabs && /wikipedia/.test(again.activeUrl)
-                ? `still ${again.tabs} tab, on ${again.activeUrl}` : `tabs ${again.tabs}, url ${again.activeUrl}`);
+        await check('clicking it again returns to its tab instead of opening another', async () => {
+            must(away.active !== opened.active, 'never left the Essential\'s tab');
+            must(again.tabs === opened.tabs && again.active === opened.active && /wikipedia/.test(again.activeUrl),
+                `tabs ${again.tabs}, tab ${again.active} (its own is ${opened.active}), url ${again.activeUrl}`);
+            return `still ${again.tabs} tabs, on ${again.activeUrl}`;
+        });
 
         await chrome.evaluate((u) => window.essentials.goHome(u, null), KEY);
         await sleep(2500);
         const home = await st();
-        await check('"go back to its page" returns its tab home', async () =>
-            home.activeUrl.includes('example.com/deep/page') && home.tabs === opened.tabs
-                ? home.activeUrl : `url ${home.activeUrl}, tabs ${home.tabs}`);
+        await check('"go back to its page" returns its tab home', async () => {
+            must(home.activeUrl.includes('example.com/deep/page') && home.tabs === opened.tabs, `url ${home.activeUrl}, tabs ${home.tabs}`);
+            return home.activeUrl;
+        });
 
         await check('its tile stays marked, and keeps its tab, when the grid is redrawn', async () => {
             await chrome.evaluate((u) => window.essentials.rename(u, null, 'Renamed'), KEY);
@@ -601,7 +784,8 @@ async function omniboxNavigate(page, text) {
         await sleep(700);
         await check('the page it goes back to is editable', async () => {
             const list = await chrome.evaluate(() => window.essentials.list());
-            return list[0]?.home === 'https://example.com/' ? list[0].home : JSON.stringify(list[0]);
+            must(list[0]?.home === 'https://example.com/', JSON.stringify(list[0]));
+            return list[0].home;
         });
 
         await app.evaluate(() => {
@@ -679,6 +863,138 @@ async function omniboxNavigate(page, text) {
                 throw new Error(JSON.stringify({ found, missed, active, idx }));
         });
 
+        // ── Moving tabs between windows ───────────────────────────────────────────
+        section('Moving tabs');
+        await check('a torn-off tab keeps its name, pin and history; a private one gets a private window', async () => {
+            const got = await app.evaluate(async ({ ipcMain }) => {
+                const nap = (ms) => new Promise(r => setTimeout(r, ms));
+                const { wm } = global.__northstarTest;
+                const main = wm.getPrimaryWindow(), t = main.tabs;
+                const tear = async (i) => {
+                    const had = new Set(wm.getAllWindows().map(w => w.id));
+                    const wc = main.window.webContents;
+                    await ipcMain._invokeHandlers.get('detach-to-new-window')({ sender: wc, senderFrame: wc.mainFrame }, i, 300, 300);
+                    let w = null;
+                    for (let n = 0; n < 40 && !(w && w.tabs.records.size); n++) { await nap(200); w = wm.getAllWindows().find(x => !had.has(x.id)); }
+                    await nap(400);
+                    return w;
+                };
+                const shut = (w) => { w.tabs.allowClose = true; w.window.close(); };
+                const i = t.createLazyTab('data:text/html,<title>two</title>', 'two', false);
+                t.navigationHistory.restoreTab(i, [{ url: 'data:text/html,one' }, { url: 'data:text/html,<title>two</title>' }], 1);
+                t.setTabLabel(i, 'Mine'); t.pinTab(i);
+                const closed = t.closedTabHistory.length;
+                const w = await tear(i);
+                const k = w.tabs.activeTabIndex;
+                const row = await w.window.webContents.executeJavaScript(`(() => { const b = document.querySelector('.tab-button[data-index="${k}"]'); return [b.classList.contains('pinned'), b.querySelector('.tab-title').textContent, document.querySelectorAll('.tab-button').length]; })()`);
+                const out = { row, back: w.tabs.navigationHistory.canGoBack(k), gone: !t.records.has(i), listedClosed: t.closedTabHistory.length - closed };
+                shut(w);
+                const p = await tear(t.createTab(null, true, true));
+                out.privateWindow = p.tabs.isPrivateWindow;
+                shut(p);
+                await nap(300);
+                main.window.focus();
+                return out;
+            });
+            const want = { row: [true, 'Mine', 1], back: true, gone: true, listedClosed: 0, privateWindow: true };
+            if (JSON.stringify(got) !== JSON.stringify(want))
+                throw new Error(JSON.stringify(got));
+        });
+
+        await check('a page keeps running when its tab goes to another window and back', async () => {
+            const got = await app.evaluate(async () => {
+                const nap = (ms) => new Promise(r => setTimeout(r, ms));
+                const { wm, tabMove: move } = global.__northstarTest;
+                const main = wm.getPrimaryWindow(), t = main.tabs;
+                const i = t.createTab(null, true);
+                t.loadUrl(i, 'data:text/html,<title>live</title><input id=f><body style="height:4000px"><script>window.n=0;setInterval(()=>n++,20)</script>');
+                await nap(700);
+                const page = t.tab(i).view.webContents;
+                const run = (js) => page.executeJavaScript(js, true);
+                await run('f.value="half written"; scrollTo(0, 500); window.mark = 1');
+                let loads = 0;
+                page.on('did-start-navigation', () => loads++);
+                const w = move.tearOff(wm, main, i, { x: 100, y: 100, width: 900, height: 600 });
+                for (let n = 0; n < 40 && !w.tabs.records.size; n++) await nap(100);
+                await nap(300);
+                const there = await run('[f.value, scrollY, window.mark]');
+                const n1 = await run('n');
+                await run('document.title = "renamed"');
+                await nap(300);
+                const k = w.tabs.activeTabIndex;
+                const row = await w.window.webContents.executeJavaScript(`document.querySelector('.tab-button[data-index="${k}"] .tab-title').textContent`);
+                move.moveTab(wm, w, k, main);
+                await nap(600);
+                const out = { there, row, back: await run('[f.value, scrollY, window.mark]'), running: await run('n') > n1, loads,
+                    here: t.tab(t.activeTabIndex).view.webContents === page, emptyWindowClosed: w.window.isDestroyed() };
+                t.removeTab(t.activeTabIndex);
+                return out;
+            });
+            const kept = ['half written', 500, 1];
+            const want = { there: kept, row: 'renamed', back: kept, running: true, loads: 0, here: true, emptyWindowClosed: true };
+            if (JSON.stringify(got) !== JSON.stringify(want))
+                throw new Error(JSON.stringify(got));
+        });
+
+        await check('an unloaded tab keeps its address and place, and loads again when shown', async () => {
+            const got = await app.evaluate(async () => {
+                const nap = (ms) => new Promise(r => setTimeout(r, ms));
+                const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+                const srv = process.getBuiltinModule('http').createServer((_q, s) => s.end('<title>kept</title><body style="height:5000px">'));
+                await new Promise(r => srv.listen(0, '127.0.0.1', r));
+                const url = `http://127.0.0.1:${srv.address().port}/`;
+                const i = t.createTab(null, true);
+                t.loadUrl(i, url);
+                await nap(500);
+                await t.tab(i).view.webContents.executeJavaScript('scrollTo(0, 600)', true);
+                await nap(700);
+                const j = t.createTab(null, true);
+                t.unloadTab(i);
+                await nap(1200);
+                const kept = t.tab(i).url === url;
+                t.showTab(i);
+                await nap(1000);
+                const loaded = t.tab(i).view.webContents.getURL() === url;
+                const y = await t.tab(i).view.webContents.executeJavaScript('scrollY', true);
+                t.removeTab(j); t.removeTab(i);
+                srv.close();
+                return { kept, loaded, y };
+            });
+            if (!got.kept || !got.loaded || got.y !== 600)
+                throw new Error(JSON.stringify(got));
+        });
+
+        await check('shortcuts work in a page expanded from a glance', async () => {
+            const got = await app.evaluate(async () => {
+                const nap = (ms) => new Promise(r => setTimeout(r, ms));
+                const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+                const srv = process.getBuiltinModule('http').createServer((_q, s) => s.end('<title>peek</title>'));
+                await new Promise(r => srv.listen(0, '127.0.0.1', r));
+                const url = `http://127.0.0.1:${srv.address().port}/`;
+                const i = t.createTab(null, true);
+                t.loadUrl(i, url);
+                await nap(400);
+                t.openGlance(url + 'peek');
+                await nap(900);
+                t.promoteGlance();
+                await nap(500);
+                const page = t.tab(i).view.webContents, had = new Set(t.records.keys());
+                const press = (keyCode, modifiers = []) => page.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
+                press('Escape'); // closed the glance; a tab has nothing to close
+                await nap(300);
+                const stays = t.records.has(i) && !page.isDestroyed() && page.getURL() === url + 'peek';
+                page.focus();
+                press('T', ['control']);
+                await nap(500);
+                const opened = [...t.records.keys()].filter(k => !had.has(k));
+                for (const k of [...opened, i]) t.removeTab(k);
+                srv.close();
+                return { stays, opened: opened.length };
+            });
+            if (!got.stays || got.opened !== 1)
+                throw new Error(JSON.stringify(got));
+        });
+
         // ── Tidy ──────────────────────────────────────────────────────────────────
         section('Tidy');
         await check('the sidebar heading closes duplicates and undo puts them back in place', async () => {
@@ -701,8 +1017,8 @@ async function omniboxNavigate(page, text) {
             const undone = await drawn();
             const main = await app.evaluate((_el, us) => {
                 const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
-                const mine = t.tabOrder.filter(i => us.includes(t.tabUrls.get(i)));
-                const got = mine.map(i => t.tabUrls.get(i));
+                const mine = t.tabOrder.filter(i => us.includes(t.tab(i)?.url));
+                const got = mine.map(i => t.tab(i)?.url);
                 mine.forEach(i => t.removeTab(i));
                 return got;
             }, urls);
@@ -723,11 +1039,11 @@ async function omniboxNavigate(page, text) {
         const template = (params) => app.evaluate((_el, p) => {
             const wd = global.__northstarTest.wm.getPrimaryWindow();
             let idx = wd.tabs.activeTabIndex;
-            for (const [i] of wd.tabs.tabMap) {
-                if (/^https?:/i.test(String(wd.tabs.tabUrls.get(i) || ''))) { idx = i; break; }
+            for (const [i] of wd.tabs.records) {
+                if (/^https?:/i.test(String(wd.tabs.tab(i)?.url || ''))) { idx = i; break; }
             }
             const Ctor = global.__northstarTest.tabContextMenu;
-            const menu = new Ctor(wd.tabs.tabMap.get(idx), p, wd.tabs);
+            const menu = new Ctor(wd.tabs.tab(idx).view, p, wd.tabs);
             global.__ctxTemplate = menu.getTemplate();
             return global.__ctxTemplate.map(r => r.label || (r.type === 'separator' ? '—' : '?'));
         }, params);
@@ -747,7 +1063,57 @@ async function omniboxNavigate(page, text) {
             const want = ['Open link in new tab', 'Open link in new window', 'Open link in new private window',
                 'Open link beside this page', 'Copy link address', 'Copy clean link', 'Bookmark link'];
             const missing = want.filter(w => !rows.includes(w));
-            return missing.length === 0 ? `${rows.length} items` : `missing: ${missing.join(', ')}`;
+            must(!missing.length, `missing: ${missing.join(', ')}`);
+            return `${rows.length} items`;
+        });
+
+        await check('from a private tab a link opens privately, and behind keeps the keyboard', async () => {
+            const got = await app.evaluate(async () => {
+                const { wm, tabContextMenu } = global.__northstarTest;
+                const t = wm.getPrimaryWindow().tabs, before = t.activeTabIndex;
+                const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+                const here = t.createTab(null, true, true);
+                t.loadUrl(here, 'https://example.org/');
+                await pause(1500);
+                const page = t.tab(here).view.webContents;
+                page.focus();
+                const rows = new tabContextMenu(t.tab(here).view, { linkURL: 'https://example.org/a', editFlags: {} }, t).getTemplate();
+                const had = new Set(t.records.keys());
+                rows.find((r) => r.label === 'Open link in new tab').click();
+                await pause(1200);
+                const made = [...t.records.keys()].find((i) => !had.has(i));
+                const r = { isPrivate: t.tab(made)?.private, front: t.activeTabIndex === here, keyboard: page.isFocused() };
+                for (const i of [made, here]) t.removeTab(i);
+                if (t.records.has(before)) t.showTab(before);
+                return r;
+            });
+            must(got.isPrivate && got.front && got.keyboard, JSON.stringify(got));
+            return 'private';
+        });
+
+        await check('each half of a split opens its menu under the pointer', async () => {
+            const got = await app.evaluate(async () => {
+                const wd = global.__northstarTest.wm.getPrimaryWindow(), t = wd.tabs, before = t.activeTabIndex;
+                const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+                const pair = [t.createTab(null, true), t.createTab(null, true)];
+                t.splitWithActive(pair[0]);
+                await pause(600);
+                const off = [];
+                for (const i of pair) {
+                    const { view } = t.tab(i), at = view.getBounds();
+                    view.webContents.emit('context-menu', {}, { x: 50, y: 60, editFlags: {} });
+                    await pause(500);
+                    off.push([wd.ctxMenuPending?.x - at.x, wd.ctxMenuPending?.y - at.y].join());
+                    wd.ctxMenu?.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+                    await pause(300);
+                }
+                t._clearSplit();
+                for (const i of pair) t.removeTab(i);
+                if (t.records.has(before)) t.showTab(before);
+                return off;
+            });
+            must(got.join(' ') === '50,60 50,60', got.join(' '));
+            return got.join(' ');
         });
 
         await check('"Search …" names the configured engine, not always Google', async () => {
@@ -755,7 +1121,8 @@ async function omniboxNavigate(page, text) {
             const rows = await template({ ...BASE, selectionText: 'electron' });
             const hit = rows.find(r => r.startsWith('Search '));
             await app.evaluate(() => global.__northstarTest.wm.getPrimaryWindow().tabs.persistence.set('searchEngine', 'google'));
-            return /DuckDuckGo/.test(hit || '') ? hit : `said: ${hit}`;
+            must(/DuckDuckGo/.test(hit || ''), `said: ${hit}`);
+            return hit;
         });
 
         await check('"Open link in new window" opens OUR window, not the default browser', async () => {
@@ -764,7 +1131,8 @@ async function omniboxNavigate(page, text) {
             await invoke('Open link in new window');
             await sleep(2500);
             const after = await app.evaluate((el) => el.BrowserWindow.getAllWindows().length);
-            return after === before + 1 ? `windows ${before}->${after}` : `windows ${before}->${after}`;
+            must(after === before + 1, `windows ${before}->${after}`);
+            return `windows ${before}->${after}`;
         });
 
         await check('"Open link beside this page" makes a split', async () => {
@@ -775,17 +1143,21 @@ async function omniboxNavigate(page, text) {
         });
 
         await check('"Bookmark link" stores it', async () => {
-            const wm = () => app.evaluate(async (el) => {
-                const w = global.__northstarTest.wm;
-                const list = await w.bookmarksFor('1').getAll();
-                return Array.isArray(list) ? list.length : 0;
-            });
-            const before = await wm();
-            await template({ ...BASE, linkURL: 'https://example.net/bookmark-me', linkText: 'Mark' });
-            await invoke('Bookmark link');
+            const URL = 'https://example.net/bookmark-me';
+            const store = (op) => app.evaluate((_el, [op, url]) => {
+                const wd = global.__northstarTest.wm.getPrimaryWindow();
+                const space = String(wd.tabs.profileId || '1');
+                return global.__northstarTest.wm.bookmarksFor(space)[op](url, space);
+            }, [op, URL]);
+            // This profile outlives a run, and a link already stored is not added twice.
+            await store('remove');
+            must(!await store('has'), 'could not clear the last run\'s bookmark');
+            await template({ ...BASE, linkURL: URL, linkText: 'Mark' });
+            must(await invoke('Bookmark link'), 'no such menu row');
             await sleep(1200);
-            const after = await wm();
-            return after === before + 1 ? `${before} -> ${after}` : `${before} -> ${after}`;
+            const stored = await store('has');
+            await store('remove');
+            must(stored, 'not in the space\'s bookmarks');
         });
     }
 
@@ -803,6 +1175,35 @@ async function omniboxNavigate(page, text) {
         await app.evaluate(m_evalInActive, { code: `(()=>{const a=document.createElement('a');a.href='https://example.com/blanktest';a.target='_blank';a.textContent='x';document.body.appendChild(a);a.click();})()`, gesture: true });
         for (let i = 0; i < 25; i++) { const s = await app.evaluate(m_state); if (s.tabCount > s0.tabCount && s.windows === s0.windows) return `tabs ${s0.tabCount}->${s.tabCount}`; await new Promise(r => setTimeout(r, 200)); }
         return false;
+    });
+
+    // ── Prefetching pages ─────────────────────────────────────────────────────
+    // The spare process the engine starts beside a prefetch ended the browser once
+    // an extension's worker was given it (main.js, PrefetchUseContentRefactor).
+    section('Prefetching pages');
+    await check('a prefetched link is fetched without a spare process', async () => {
+        const asked = [];
+        const server = require('http').createServer((req, res) => {
+            asked.push(req.url);
+            res.setHeader('content-type', 'text/html');
+            res.end('<!doctype html><title>prefetch</title>');
+        });
+        await new Promise(r => server.listen(0, '127.0.0.1', r));
+        try {
+            const base = `http://127.0.0.1:${server.address().port}/`;
+            const pages = () => app.evaluate(({ app: a }) => a.getAppMetrics().filter(m => m.type === 'Tab').map(m => m.pid));
+            await app.evaluate(m_navMeasure, { url: base + 'page', timeoutMs: 8000, fresh: true });
+            await sleep(600);
+            const before = await pages();
+            await app.evaluate(m_evalInActive, { code: `(()=>{const s=document.createElement('script');s.type='speculationrules';s.textContent=JSON.stringify({prefetch:[{urls:['${base}next'],eagerness:'immediate'}]});document.head.append(s);})()` });
+            for (let i = 0; i < 25 && !asked.includes('/next'); i++) await sleep(100);
+            must(asked.includes('/next'), 'the link was not prefetched, so this proves nothing');
+            await sleep(700);
+            const extra = (await pages()).filter(pid => !before.includes(pid));
+            must(!extra.length, `${extra.length} new page process(es)`);
+            return 'fetched, no new process';
+        }
+        finally { server.closeAllConnections?.(); server.close(); }
     });
 
     // ── Privacy: HTTPS upgrade + tracker blocking ─────────────────────────────
@@ -833,13 +1234,15 @@ async function omniboxNavigate(page, text) {
         const r = await app.evaluate(m_evalInActive, { code:
             `Promise.race([Notification.requestPermission(), new Promise(res=>setTimeout(()=>res('pending'),2500))])`,
             gesture: true });
-        return r !== 'granted' ? r : false;
+        must(r === 'pending', `answered ${r} without a prompt`);
+        return r;
     });
     await check('geolocation not auto-granted (prompted/blocked)', async () => {
         const r = await app.evaluate(m_evalInActive, { code:
             `new Promise(res=>{let s=false;navigator.geolocation.getCurrentPosition(()=>{s=true;res('granted')},()=>res('denied'),{timeout:2000});setTimeout(()=>res(s?'granted':'pending'),2500)})`,
             gesture: false });
-        return r !== 'granted' ? r : false;
+        must(r === 'pending' || r === 'denied', `answered ${r}`);
+        return r;
     });
 
     // ── Private session isolation ─────────────────────────────────────────────
@@ -848,7 +1251,7 @@ async function omniboxNavigate(page, text) {
         const r = await app.evaluate((el) => {
             const tabs = global.__northstarTest.wm.getPrimaryWindow().tabs;
             const i = tabs.createLazyTab('https://example.com', 'x', false, true, false, true);
-            const tab = tabs.tabMap.get(i);
+            const tab = tabs.tab(i)?.view;
             const def = el.session.defaultSession;
             const same = tab.webContents.session === def;
             const isPriv = !!tab.privateSession;
@@ -870,7 +1273,9 @@ async function omniboxNavigate(page, text) {
             child.on('error', () => { clearTimeout(to); res('spawn-error'); });
         });
         // The rival must exit on its own (lock denied). 'HUNG' = it kept running = lock broken.
-        return code !== 'HUNG' ? `exited(${code})` : false;
+        // A crash or a failed spawn is not a rejection, so only a clean exit counts.
+        must(code === 0, `ended with ${code}`);
+        return `exited(${code})`;
     });
 
     // ── Profile health (cache / service-worker locks) ─────────────────────────
@@ -878,7 +1283,7 @@ async function omniboxNavigate(page, text) {
     await check('no disk-cache / service-worker lock errors', async () => {
         const blob = stderr.join('');
         const hits = (blob.match(/Unable to (?:move|create) the cache|Unable to create cache|Gpu Cache Creation failed|Failed to delete the database|Access is denied \(0x5\)/g) || []);
-        return hits.length === 0 ? true : `${hits.length} error(s): ${hits.slice(0, 2).join('; ')}`;
+        must(!hits.length, `${hits.length} error(s): ${hits.slice(0, 2).join('; ')}`);
     });
 
     // ── summary ───────────────────────────────────────────────────────────────

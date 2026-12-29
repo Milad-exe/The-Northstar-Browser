@@ -12,7 +12,7 @@
  * form input, and anything that isn't a web page.
  *
  * "Unused" counts from the last time the tab was shown in this run
- * (tabLastActive), so a restart gives every tab a fresh clock.
+ * (its record's lastActive), so a restart gives every tab a fresh clock.
  */
 const log = require('../log');
 
@@ -50,7 +50,7 @@ class TabArchiver {
 
     /** May tab `i` be archived now? Closable, and unused since `cutoff`. */
     eligible(i, cutoff, now = Date.now()) {
-        const at = this.tabs.tabLastActive.get(i);
+        const at = this.tabs.tab(i)?.lastActive;
         return at != null && at <= cutoff && this.closable(i, now); // unknown counts as just used
     }
 
@@ -58,18 +58,18 @@ class TabArchiver {
      *  fails safe. Tidy asks this too: features/tabs/tidy.js.) */
     closable(i, now = Date.now()) {
         const t = this.tabs;
-        const tab = t.tabMap.get(i);
+        const tab = t.tab(i)?.view;
         if (!tab || i === t.activeTabIndex)
             return false;
-        if (t.isPrivateWindow || t.privateTabs?.has(i) || tab.isPrivate)
+        if (t.isPrivateWindow || t.tab(i)?.private || tab.isPrivate)
             return false;
-        if (t.pinnedTabs?.has(i))
+        if (t.tab(i)?.pinned)
             return false;
         try { if (t.essentialKeyOfTab?.(i) != null) return false; }
         catch { return false; }
         if (t.splitPair && t.splitPair.includes(i))
             return false;
-        const url = t.tabUrls.get(i) || '';
+        const url = t.tab(i)?.url || '';
         if (!/^https?:/i.test(url))
             return false;
         if (require('../dev-mode').isDevUrl(url))
@@ -99,14 +99,14 @@ class TabArchiver {
             return [];
         const cutoff = now - h * 3600_000;
         const done = [];
-        for (const i of [...t.tabMap.keys()]) {
+        for (const i of [...t.records.keys()]) {
             if (!this.eligible(i, cutoff, now))
                 continue;
-            const tab = t.tabMap.get(i);
+            const tab = t.tab(i)?.view;
             let title = tab.lazyTitle || '';
             try { title = tab.webContents?.getTitle?.() || title; }
             catch (e) { log.debug('tab-archive', 'title', e); }
-            const entry = this.shelf.archive({ url: t.tabUrls.get(i), title, space: t.tabProfiles?.get(i) ?? t.profileId });
+            const entry = this.shelf.archive({ url: t.tab(i)?.url, title, space: t.tab(i)?.workspace ?? t.profileId });
             if (!entry)
                 continue;
             try {

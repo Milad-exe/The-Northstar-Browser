@@ -2,6 +2,7 @@
 // IIFE: compiled as a classic <script>; the wrapper keeps this page's
 // top-level names out of the shared global scope.
 (() => {
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.electronAPI.closePrompt(); });
     window.electronAPI.onInitPrompt((event, { url, title, hasObj, id, mode }) => {
         const heading = document.getElementById('prompt-heading');
         const titleInput = document.getElementById('bookmark-title');
@@ -29,8 +30,6 @@
             titleInput.addEventListener('keydown', (e) => {
                 if (e.key === 'Enter')
                     document.getElementById('btn-create')?.click();
-                if (e.key === 'Escape')
-                    window.electronAPI.closePrompt();
             });
             return;
         }
@@ -56,8 +55,6 @@
             titleInput.addEventListener('keydown', (e) => {
                 if (e.key === 'Enter')
                     document.getElementById('btn-save')?.click();
-                if (e.key === 'Escape')
-                    window.electronAPI.closePrompt();
             });
             return;
         }
@@ -106,8 +103,6 @@
             if (e.key === 'Enter') {
                 (document.getElementById('btn-save') || document.getElementById('btn-done'))?.click();
             }
-            if (e.key === 'Escape')
-                window.electronAPI.closePrompt();
         });
     });
 })();

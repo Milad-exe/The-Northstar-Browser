@@ -74,6 +74,16 @@ function modifiersMatch(parsed, input) {
 function parsedMatches(parsed, input) {
     return inputKeys(input).has(parsed.key) && modifiersMatch(parsed, input);
 }
+/* Run `fn` once the key press in hand is over. Cancelling a load from INSIDE
+   'before-input-event' (stop, or a reload replacing it) while a new tab has
+   shown nothing yet takes the whole browser down: an access violation in
+   the engine, with no dialog and no crash report. One turn later it is safe. */
+function afterKeyPress(fn) {
+    setTimeout(() => {
+        try { fn(); }
+        catch (e) { log.warn('shortcuts', 'after key press', e); }
+    }, 0);
+}
 class Shortcuts {
     mainWindow; // BrowserWindow this shortcut set is bound to
     tabManager; // Tabs instance for that window
@@ -244,28 +254,42 @@ class Shortcuts {
     }
     // ── Helpers ────────────────────────────────────────────────────────────────
     activeTab() {
-        return this.tabManager.tabMap.get(this.tabManager.activeTabIndex) ?? null;
+        return this.tabManager.tab(this.tabManager.activeTabIndex)?.view ?? null;
     }
     getWindowData() {
         return this.windowManager
             ? this.windowManager.getWindowByWebContents(this.mainWindow.webContents)
             : null;
     }
-    openInternalPage(filePath, type, title) {
-        // Settings/History/Bookmarks always arrive as their own tab — they are
-        // destinations, not a navigation of whatever you were reading.
-        // (filePath/title kept for call-site compatibility.)
-        // One open already in this space is brought forward, not doubled.
+    /** Settings, History or Bookmarks (a `section` of Settings, if given) in a
+     *  tab of its own — a destination, not a navigation of whatever you were
+     *  reading. One open already in this space is brought forward, not doubled. */
+    openPage(type, section = null) {
+        const tm = this.tabManager;
         try {
-            const tm = this.tabManager;
-            const open = this._orderedTabIndexes().find(i => tm.tabMap.get(i)?.pageType === type);
+            const open = this._orderedTabIndexes().find(i => tm.tab(i)?.view?.pageType === type);
             if (open != null) {
                 tm.showTab(open);
+                if (section) // the page follows its address (Settings/settings.js)
+                    tm.tab(open).view.webContents.executeJavaScript(`location.hash = ${JSON.stringify(section)}`)
+                        .catch((e) => log.warn('shortcuts', 'open page section', e));
                 return;
             }
         }
         catch (e) { log.debug('shortcuts', 'find open page', e); }
-        this.tabManager.openInternalPage(type);
+        tm.openInternalPage(type, section);
+    }
+    /** Run a command by name, as its key would (features/commands.js `run`), on
+     *  tab `index` or the active one. False when there is no such command here. */
+    run(id, index) {
+        const handler = this.commandHandlers()[id];
+        if (!handler) {
+            log.warn('shortcuts', 'no handler for command', id);
+            return false;
+        }
+        try { handler(index); }
+        catch (e) { log.error('shortcuts', 'command ' + id, e); return false; }
+        return true;
     }
     reopenClosedTab() {
         // One implementation (features/tabs/organize.js): history, place and
@@ -274,9 +298,22 @@ class Shortcuts {
     }
     // ── Tab commands ───────────────────────────────────────────────────────────
     tabCommandHandlers() {
+        // The tab a command is for: the one named (a menu on that tab), else the
+        // active one (a key press).
+        const at = (index) => index ?? this.tabManager.activeTabIndex;
         // Close tab (Ctrl+W, and Ctrl+F4 off macOS).
-        const closeTab = () => {
-            const currentTabIndex = this.tabManager.activeTabIndex;
+        const closeTab = (index) => {
+            const currentTabIndex = at(index);
+            // A pinned tab closes its page and keeps its place, as its × does.
+            if (this.tabManager.tab(currentTabIndex)?.pinned) {
+                this.tabManager.closePinnedPage(currentTabIndex);
+                return;
+            }
+            // A tab you aren't on just goes: nothing to switch or refocus.
+            if (currentTabIndex !== this.tabManager.activeTabIndex) {
+                this.tabManager.askToClose(currentTabIndex, () => this.tabManager.removeTab(currentTabIndex));
+                return;
+            }
             // The page may ask "Leave site?" first (askToClose).
             this.tabManager.askToClose(currentTabIndex, () => {
             // Let the tab manager pick the next tab (visually-adjacent, via
@@ -286,7 +323,7 @@ class Shortcuts {
                 if (!this.mainWindow.isDestroyed() && this.mainWindow.isVisible()) {
                     this.mainWindow.focus();
                     this.mainWindow.show();
-                    const activeTab = this.tabManager.tabMap.get(this.tabManager.activeTabIndex);
+                    const activeTab = this.tabManager.tab(this.tabManager.activeTabIndex)?.view;
                     if (activeTab?.webContents)
                         activeTab.webContents.focus();
                     else // the space is empty: the chrome keeps the keyboard
@@ -319,7 +356,7 @@ class Shortcuts {
             // quick, keyboard path to the "Open Isolated Instance" action. Blank tab
             // if the current one isn't a real page.
             openIsolatedInstance: () => {
-                const url = this.tabManager.tabUrls.get(this.tabManager.activeTabIndex);
+                const url = this.tabManager.tab(this.tabManager.activeTabIndex)?.url;
                 const httpUrl = (typeof url === 'string' && /^https?:/i.test(url)) ? url : null;
                 this.tabManager.openIsolatedInstance(httpUrl);
             },
@@ -335,6 +372,16 @@ class Shortcuts {
                     this.windowManager.createWindow(800, 600, { private: true });
             },
             closeTab,
+            // This space's other tabs, but no pinned tab or Essential.
+            closeOtherTabs: (index) => {
+                const tm = this.tabManager, keep = at(index);
+                const others = tm.otherTabs(keep);
+                // First, so closing them never opens one on its way out.
+                if (others.includes(tm.activeTabIndex))
+                    tm.showTab(keep);
+                for (const i of others)
+                    tm.askToClose(i, () => tm.removeTab(i));
+            },
             // Alt+Home: the home page, which here is the new-tab page.
             home: () => {
                 try { this.tabManager?.openInternalPage?.('home'); }
@@ -344,11 +391,11 @@ class Shortcuts {
                 this.reopenClosedTab();
             },
             // Duplicate active tab (opens in background)
-            duplicateTab: () => {
-                // Same as the tab menu's Duplicate: after this tab, with history.
-                if (this.tabManager.duplicateTab?.(this.tabManager.activeTabIndex) != null)
+            duplicateTab: (index) => {
+                // After this tab, with its history.
+                if (this.tabManager.duplicateTab?.(at(index)) != null)
                     return;
-                const url = this.tabManager.tabUrls.get(this.tabManager.activeTabIndex);
+                const url = this.tabManager.tab(at(index))?.url;
                 if (url && url !== 'newtab' && !require('../app-paths').isAppFileUrl(url)) {
                     let title = url;
                     try {
@@ -384,15 +431,17 @@ class Shortcuts {
             },
             // Clear browsing data (P2-7): Settings, opened to the privacy section.
             clearBrowsingData: () => {
-                try { this.tabManager?.openInternalPage?.('settings', 'privacy'); }
-                catch (e) { log.debug('shortcuts', 'clear data', e); }
+                this.openPage('settings', 'privacy');
             },
             // Split view toggles the active tab against the last one you were on.
             toggleSplit: () => {
                 this.tabManager.toggleSplit();
             },
-            togglePin: () => {
-                this.tabManager.pinTab(this.tabManager.activeTabIndex);
+            togglePin: (index) => {
+                this.tabManager.pinTab(at(index));
+            },
+            toggleMute: (index) => {
+                this.tabManager.muteTab(at(index));
             },
         };
     }
@@ -404,18 +453,18 @@ class Shortcuts {
         // inputs. macOS additionally gets Cmd+[ / Cmd+] and Cmd+Left / Cmd+Right,
         // where those ARE the platform's back/forward.
         return {
-            back: () => {
-                this.tabManager.goBack(this.tabManager.activeTabIndex);
+            back: (index = this.tabManager.activeTabIndex) => {
+                this.tabManager.goBack(index);
             },
-            forward: () => {
-                this.tabManager.goForward(this.tabManager.activeTabIndex);
+            forward: (index = this.tabManager.activeTabIndex) => {
+                this.tabManager.goForward(index);
             },
-            reload: () => {
-                this.tabManager.reload(this.tabManager.activeTabIndex);
+            reload: (index = this.tabManager.activeTabIndex) => {
+                afterKeyPress(() => this.tabManager.reload(index));
             },
             // Hard reload (ignore cache)
-            hardReload: () => {
-                this.tabManager.reload(this.tabManager.activeTabIndex, { ignoreCache: true });
+            hardReload: (index = this.tabManager.activeTabIndex) => {
+                afterKeyPress(() => this.tabManager.reload(index, { ignoreCache: true }));
             },
             // Stop loading — only intercepts when the page is actually loading;
             // returns false otherwise so Escape reaches the web page normally.
@@ -454,9 +503,9 @@ class Shortcuts {
                 force();
             return false;
         }
-        const tab = this.activeTab();
-        if (tab && tab.webContents.isLoading()) {
-            tab.webContents.stop();
+        const wc = this.activeTab()?.webContents;
+        if (wc?.isLoading()) {
+            afterKeyPress(() => { if (!wc.isDestroyed()) wc.stop(); });
             return; // preventDefault
         }
         return false; // pass through to page
@@ -535,9 +584,10 @@ class Shortcuts {
     }
     // ── Page commands ──────────────────────────────────────────────────────────
     pageCommandHandlers() {
+        const viewOf = (index) => (index === undefined ? this.activeTab() : this.tabManager.tab(index)?.view);
         return {
-            find: () => {
-                const tab = this.activeTab();
+            find: (index) => {
+                const tab = viewOf(index);
                 if (tab && this.tabManager.findDialog) {
                     this.tabManager.findDialog.show(tab);
                 }
@@ -554,38 +604,17 @@ class Shortcuts {
                 try { this.mainWindow.webContents.send('downloads:shortcut-open'); }
                 catch (e) { log.debug('shortcuts', 'downloads:shortcut-open', e); }
             },
-            print: () => {
-                const tab = this.activeTab();
+            print: (index) => {
+                viewOf(index)?.webContents.print();
+            },
+            // View page source — in front, in a new tab beside this one.
+            viewSource: (index) => {
+                this.tabManager.openSource(viewOf(index));
+            },
+            savePage: (index) => {
+                const tab = viewOf(index);
                 if (tab)
-                    tab.webContents.print();
-            },
-            // View page source — a new tab beside this one, as the page menu's
-            // "View page source" opens it.
-            viewSource: () => {
-                const tab = this.activeTab();
-                const url = tab?.webContents.getURL() || '';
-                if (!/^https?:/i.test(url))
-                    return;
-                try {
-                    const { sanitizeUrl } = require('./url-security');
-                    let title = url;
-                    try { title = new URL(url).hostname; }
-                    catch (e) { log.debug('shortcuts', 'view-source title', e); }
-                    const idx = this.tabManager.createLazyTab(sanitizeUrl('view-source:' + url), title, false, false, true, true);
-                    this.tabManager.showTab(idx); // foreground, as Ctrl+U opens it
-                }
-                catch (e) { log.warn('shortcuts', 'view-source', e); }
-            },
-            savePage: () => {
-                const tab = this.activeTab();
-                if (tab) {
-                    const url = tab.webContents.getURL();
-                    // The Save dialog, as the page menu's "Save page as…" opens it.
-                    // downloadURL fetched the address again and filed it straight
-                    // into Downloads with no choice of where or what.
-                    if (url && url.startsWith('http'))
-                        require('./download-manager').saveAs(tab.webContents, url);
-                }
+                    require('./download-manager').savePage(this.mainWindow, tab.webContents);
             },
             // Undo / Redo are NOT bound. Every text field already undoes on its
             // own, and this route sees keys from every surface: binding them here
@@ -598,25 +627,24 @@ class Shortcuts {
     }
     // ── Browser UI commands ────────────────────────────────────────────────────
     browserCommandHandlers() {
-        const toggleReader = () => {
+        const toggleReader = (index) => {
             if (this.tabManager)
-                this.tabManager.toggleReader(this.tabManager.activeTabIndex);
+                this.tabManager.toggleReader(index ?? this.tabManager.activeTabIndex);
         };
         return {
             settings: () => {
-                this.openInternalPage('renderer/Settings/index.html', 'settings', 'Settings');
+                this.openPage('settings');
             },
+            passwords: () => this.openPage('settings', 'passwords'),
+            extensions: () => this.openPage('settings', 'extensions'),
             // Settings › Shortcuts — the searchable, editable list. No key of its own.
-            shortcutSheet: () => {
-                try { this.tabManager.openInternalPage('settings', 'shortcuts'); }
-                catch (e) { log.error('shortcuts', 'shortcut sheet', e); }
-            },
+            shortcutSheet: () => this.openPage('settings', 'shortcuts'),
             // History — Cmd+Y (macOS, Chrome convention) or Ctrl+H (Windows/Linux)
             history: () => {
-                this.openInternalPage('renderer/History/index.html', 'history', 'History');
+                this.openPage('history');
             },
             bookmarksPage: () => {
-                this.openInternalPage('renderer/Bookmarks/index.html', 'bookmarks', 'Bookmarks');
+                this.openPage('bookmarks');
             },
             // Add bookmark (triggers the bookmark prompt in the renderer)
             bookmarkPage: () => {
@@ -857,8 +885,8 @@ class Shortcuts {
     }
     _orderedTabIndexes() {
         // Visual (tab-bar) order, restricted to the CURRENT SPACE's live tabs.
-        // The window keeps EVERY space's tabs alive in tabMap (see
-        // features/tabs/organize.js), so filtering only by tabMap let Ctrl+Tab /
+        // The window keeps EVERY space's tabs alive in its records (see
+        // features/tabs/organize.js), so filtering only by those let Ctrl+Tab /
         // Ctrl+Shift+Tab and Ctrl+1–9 walk straight into another space's tabs —
         // switching the whole window's context to a space you are not in. Cycling
         // must stay within the active space, exactly like the sidebar shows.
@@ -887,8 +915,8 @@ class Shortcuts {
         const clamped = Math.max(lo, Math.min(hi, level));
         tab.webContents.setZoomLevel(clamped);
         const idx = this.tabManager?.activeTabIndex;
-        const url = this.tabManager?.tabUrls?.get(idx) || '';
-        zoom.remember(url, clamped, !this.tabManager?.privateTabs?.has(idx) && !this.tabManager?.isPrivateWindow);
+        const url = this.tabManager?.tab(idx)?.url || '';
+        zoom.remember(url, clamped, !this.tabManager?.tab(idx)?.private && !this.tabManager?.isPrivateWindow);
     }
     zoomIn() {
         const tab = this.activeTab();
@@ -929,6 +957,7 @@ class Shortcuts {
 }
 
 Shortcuts.parseAccelerator = parseAccelerator;
+Shortcuts.afterKeyPress = afterKeyPress;
 /** webContents id of a Settings page recording a new key, or 0. */
 Shortcuts.recordingFrom = 0;
 module.exports = Shortcuts;

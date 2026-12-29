@@ -5,7 +5,8 @@
  * Favicons are fetched ONLY when you actually visit a site (remember(), driven by
  * page-favicon-updated in tabs.js) — a request to a site you're already connected
  * to. Everything else (omnibox suggestions, bookmark bar, bookmarks/history lists)
- * reads from this cache via getForHost() and makes NO network request: a host we
+ * reads from this cache via getForHost() and makes NO network request, to the site
+ * or to an icon service (Google's and DuckDuckGo's are for their own use): a host we
  * haven't visited simply shows a letter placeholder. This keeps typing in the
  * omnibox from firing a favicon request to every suggested (and possibly never-
  * visited) domain — which, besides the privacy win, avoids hammering sites like
@@ -64,53 +65,6 @@ function getForHost(host) {
     return (key && store.get(key)) || '';
 }
 
-// Domain-favicon services, keyed by search engine so the party that sees your
-// typed domains is the same one you already send your queries to. Chrome uses
-// Google's; DuckDuckGo's is the privacy-leaning default for anything else.
-const FAVICON_SERVICE = {
-    google: (d) => `https://www.google.com/s2/favicons?domain=${encodeURIComponent(d)}&sz=64`,
-    duckduckgo: (d) => `https://icons.duckduckgo.com/ip3/${encodeURIComponent(d)}.ico`,
-    bing: (d) => `https://www.google.com/s2/favicons?domain=${encodeURIComponent(d)}&sz=64`,
-};
-// Hosts whose remote lookup returned nothing this session — so typing doesn't
-// re-request them on every keystroke. Not persisted (a site may gain an icon).
-const remoteMisses = new Set();
-
-/**
- * Cached favicon, else fetch it from the engine's favicon service (for domains
- * you haven't visited — omnibox suggestions). The result is cached like any
- * other. Caller decides when this is allowed (never for private windows).
- */
-async function getForHostRemote(host, engine = 'duckduckgo') {
-    load();
-    const key = keyFor(host);
-    if (!key)
-        return '';
-    const cached = store.get(key);
-    if (cached)
-        return cached;
-    if (remoteMisses.has(key) || inflight.has(key))
-        return '';
-    inflight.add(key);
-    try {
-        const build = FAVICON_SERVICE[engine] || FAVICON_SERVICE.duckduckgo;
-        const data = await fetchDataUrl(build(key));
-        if (data) {
-            store.set(key, data);
-            while (store.size > MAX_HOSTS) {
-                const oldest = store.keys().next().value;
-                store.delete(oldest);
-            }
-            save();
-            return data;
-        }
-        remoteMisses.add(key);
-        return '';
-    }
-    finally {
-        inflight.delete(key);
-    }
-}
 /** Fetch one URL over Electron's net stack → data: URL (or '' on any failure). */
 function fetchDataUrl(url) {
     return new Promise((resolve) => {
@@ -195,4 +149,4 @@ async function remember(pageUrl, faviconUrl) {
     }
 }
 
-module.exports = { getForHost, getForHostRemote, remember };
+module.exports = { getForHost, remember };

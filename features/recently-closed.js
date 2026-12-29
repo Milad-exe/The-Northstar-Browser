@@ -9,17 +9,22 @@
  * while others stay open is recorded here with its tabs, in order. Closing the
  * last window ends the session instead (session restore brings that back), and
  * private windows are never recorded — private means nothing to bring back.
+ * Windows lost in a crash and not reopened land here too (session-recovery.js).
  * In memory only: this is "since you started the browser", like the native
  * browsers' list.
  */
 const i18n = require('./i18n');
+const commands = require('./commands');
 const favicons = require('./favicon-store');
 const log = require('./log');
+const spaceLock = require('./space-lock');
 
 const MAX_WINDOWS = 10;
 const MAX_ROWS = 10;
-const closedWindows = []; // oldest first: { tabs: [{url, title}], closedAt }
+const closedWindows = []; // oldest first: a window's saved state (Tabs.buildSerializableState) + closedAt
 
+// A locked space keeps its tabs' names to itself until it is opened.
+const shown = (space) => spaceLock.isOpen(space || '1');
 const isWeb = (u) => typeof u === 'string' && /^https?:/i.test(u);
 const T = (key, fallback, vars) => {
     const v = i18n.t(key, vars);
@@ -42,31 +47,24 @@ const clip = (s, n = 48) => {
 function recordWindow(tabs) {
     if (!tabs || tabs.isPrivateWindow)
         return;
-    try {
-        // Strip order, not the drawn one: reopening creates the tabs again in
-        // this order, and the layout then draws them exactly as they were.
-        const order = (Array.isArray(tabs.tabOrder) && tabs.tabOrder.length)
-            ? tabs.tabOrder.filter(i => tabs.tabMap.has(i)) : [...tabs.tabMap.keys()];
-        const list = [];
-        for (const i of order) {
-            if (tabs.privateTabs?.has?.(i))
-                continue;
-            const url = tabs.tabUrls.get(i);
-            if (!isWeb(url))
-                continue;
-            let title = url;
-            try { title = tabs.tabMap.get(i)?.webContents?.getTitle() || url; }
-            catch (e) { log.debug('recently-closed', 'title', e); }
-            list.push({ url, title });
-        }
-        if (!list.length)
-            return;
-        closedWindows.push({ tabs: list, closedAt: Date.now() });
-        while (closedWindows.length > MAX_WINDOWS)
-            closedWindows.shift();
-    }
+    // Its web tabs (never its private ones), with everything a restart keeps.
+    try { addWindow(tabs.buildSerializableState({ all: true })); }
     catch (e) { log.warn('recently-closed', 'could not record a closed window', e); }
 }
+
+/** Add a window by its saved state ({ tabs, folders, activeIndex, … }). */
+function addWindow(state) {
+    const all = state?.tabs || [];
+    const tabs = all.filter(t => isWeb(t?.url));
+    if (!tabs.length)
+        return;
+    closedWindows.push({ ...state, tabs, activeIndex: Math.max(0, tabs.indexOf(all[state.activeIndex])), closedAt: Date.now() });
+    while (closedWindows.length > MAX_WINDOWS)
+        closedWindows.shift();
+}
+
+/** The tabs of a closed window that may be named right now. */
+const nameable = (w) => w.tabs.filter(t => shown(t.workspace));
 
 /** Newest-first entries for `wd`: its closed tabs and every closed window. */
 function entries(wd) {
@@ -76,10 +74,11 @@ function entries(wd) {
         return [];
     const out = [];
     for (const t of (wd?.tabs?.closedTabHistory || []))
-        if (t && isWeb(t.url))
+        if (t && isWeb(t.url) && shown(t.workspace))
             out.push({ kind: 'tab', item: t, at: t.closedAt || 0 });
     for (const w of closedWindows)
-        out.push({ kind: 'window', item: w, at: w.closedAt || 0 });
+        if (shown(w.profile) && nameable(w).length)
+            out.push({ kind: 'window', item: w, at: w.closedAt || 0 });
     // Stable: equal timestamps keep their stack order (newest last → reversed).
     return out.map((e, i) => ({ ...e, i })).sort((a, b) => (b.at - a.at) || (b.i - a.i)).slice(0, MAX_ROWS);
 }
@@ -97,7 +96,13 @@ function reopenWindow(wm, entry) {
     const at = closedWindows.indexOf(entry);
     if (at >= 0)
         closedWindows.splice(at, 1);
-    try { wm.createWindow(1000, 700, { urls: entry.tabs.map(t => t.url) }); }
+    const { closedAt, ...state } = entry;
+    // Tabs of a space deleted since come back in the first one.
+    const { meta } = require('./profiles');
+    const home = (space) => (meta(space || '1') ? String(space || '1') : '1');
+    state.profile = state.activeWorkspace = home(state.profile);
+    state.tabs = state.tabs.map(t => ({ ...t, workspace: home(t.workspace) }));
+    try { wm.createWindow(1000, 700, { profile: state.profile, restoreState: state }); }
     catch (e) { log.warn('recently-closed', 'could not reopen the window', e); }
 }
 
@@ -107,13 +112,7 @@ function reopenWindow(wm, entry) {
  */
 function template(wd, wm) {
     const rows = entries(wd);
-    const lastTab = (wd?.tabs?.closedTabHistory || []).slice().reverse().find(t => t && isWeb(t.url));
-    const out = [{
-        label: T('closed.reopenTab', 'Reopen closed tab'),
-        accelerator: 'CmdOrCtrl+Shift+T',
-        enabled: !!lastTab,
-        click: () => lastTab && reopenTab(wd, lastTab),
-    }];
+    const out = [commands.menuItem('reopenClosedTab', { tabs: wd?.tabs })];
     if (!rows.length) {
         out.push({ type: 'separator' }, { label: T('closed.empty', 'Nothing closed yet'), enabled: false });
         return out;
@@ -124,14 +123,14 @@ function template(wd, wm) {
             out.push({ label: clip(e.item.title || e.item.url), iconUrl: iconFor(e.item.url), click: () => reopenTab(wd, e.item) });
         }
         else {
-            const n = e.item.tabs.length;
+            const named = nameable(e.item), n = named.length;
             const label = n === 1
-                ? T('closed.window1', 'Window: {title}', { title: clip(e.item.tabs[0].title, 44) })
-                : T('closed.windowN', 'Window: {title} and {more} more', { title: clip(e.item.tabs[0].title, 36), more: n - 1 });
-            out.push({ label, iconUrl: iconFor(e.item.tabs[0].url), click: () => reopenWindow(wm, e.item) });
+                ? T('closed.window1', 'Window: {title}', { title: clip(named[0].title, 44) })
+                : T('closed.windowN', 'Window: {title} and {more} more', { title: clip(named[0].title, 36), more: n - 1 });
+            out.push({ label, iconUrl: iconFor(named[0].url), click: () => reopenWindow(wm, e.item) });
         }
     }
     return out;
 }
 
-module.exports = { recordWindow, entries, template, reopenTab, reopenWindow, _closedWindows: closedWindows };
+module.exports = { recordWindow, addWindow, entries, template, reopenTab, reopenWindow, _closedWindows: closedWindows };

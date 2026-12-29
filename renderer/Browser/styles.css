@@ -560,11 +560,9 @@ html[data-platform="darwin"][data-tabbar="side"] #window-controls { display: non
 /* Windows/Linux side mode: the controls sit flush in the top-right of the top
    bar. .wc-win already carries order:999 + margin-left:auto to pin them right. */
 #utility-bar > #window-controls.wc-win { align-self: stretch; }
-html[data-platform="win32"][data-tabbar="side"] #utility-bar,
 html[data-platform="linux"][data-tabbar="side"] #utility-bar { padding-right: 0; }
 /* Keep the hamburger (last of the trailing icons) clear of the min/max/close
    cluster, so it isn't crammed against the minimize button. */
-html[data-platform="win32"][data-tabbar="side"] #utility-bar .trailing-icons,
 html[data-platform="linux"][data-tabbar="side"] #utility-bar .trailing-icons { margin-right: 10px; }
 html[data-tabbar="side"] #tabs-container {
   padding-inline: 0;
@@ -2309,6 +2307,13 @@ html[data-tabbar] :is(#utility-bar, #bookmark-bar, #notice-bar) {
   color: var(--text); background: var(--tint); box-shadow: inset 0 -1px 0 var(--border);
   transition: background-color var(--dur-2) var(--ease);
 }
+/* Its button too: the theme's fixed plate under the tint's ink could be black on
+   black, or white on white. */
+html[data-tabbar] #notice-bar {
+  --plate: color-mix(in srgb, var(--tint-ink) 8%, var(--tint));
+  --plate-edge: color-mix(in srgb, var(--tint-ink) 14%, transparent);
+  --plate-hi: 0 0 transparent;
+}
 html[data-tabbar] #utility-bar {
   border-radius: var(--frame-radius) var(--frame-radius) 0 0;
   padding: 0 var(--sp-3);
@@ -2441,6 +2446,27 @@ html[data-tabbar="side"] #utility-bar { grid-column: 2; grid-row: 1; }
 html[data-tabbar="side"]:not([data-compact="on"]) :is(#utility-bar, #bookmark-bar, #notice-bar, #content-area) { margin-left: 0; }
 html[data-tabbar="side"] #content-area { border-radius: 0 0 var(--frame-radius) var(--frame-radius); }
 html[data-tabbar="side"] #tab-bar { grid-row: 1 / -1; position: relative; padding: 0 var(--frame-pad); gap: 0; min-height: 0; }
+
+/* Windows: the system's caption buttons belong to the window, so they rest on
+   its frame. The toolbar ends before them, and the first bar under it turns the
+   corner instead. --caption-w is the system overlay's own width. */
+html[data-platform="win32"][data-tabbar="side"] {
+  --caption-w: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 46px * 3)));
+}
+html[data-platform="win32"][data-tabbar="side"] #utility-bar {
+  margin-right: calc(var(--caption-w) + var(--frame-pad)); box-shadow: none;
+}
+html[data-platform="win32"][data-tabbar="side"] #utility-bar > #window-controls { display: none; }
+html[data-platform="win32"][data-tabbar="side"] #utility-bar::after {
+  content: ''; position: absolute; left: 100%; bottom: 0; pointer-events: none;
+  width: var(--frame-radius); height: var(--frame-radius); background: inherit;
+  mask: radial-gradient(circle at 100% 0, transparent calc(var(--frame-radius) - 0.5px), #000 var(--frame-radius));
+}
+html[data-platform="win32"][data-tabbar="side"] #notice-bar,
+html[data-platform="win32"][data-tabbar="side"] #bookmark-bar:not(:has(~ #notice-bar:not(.hidden))),
+html[data-platform="win32"][data-tabbar="side"] :is(#bookmark-bar, #notice-bar).hidden ~ #notice-bar.hidden ~ #content-area {
+  border-top-right-radius: var(--frame-radius);
+}
 
 /* The head: one toolbar tall. The spacer is what drags the window, so it starts
    after the toggle (drag regions follow DOM order, and the toggle comes first). */

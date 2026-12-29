@@ -36,6 +36,35 @@ class DownloadManager {
         try { webContents.downloadURL(url); }
         catch { this._promptNext = false; }
     }
+    /**
+     * "Save page as…": the page as it is now, with the pictures and styles it
+     * needs, so it opens offline. A tab showing a file (a PDF, an image) saves
+     * that file instead.
+     */
+    async savePage(window, webContents) {
+        const url = webContents.getURL();
+        if (!/^https?:/i.test(url))
+            return;
+        // A page too busy to answer is a page, not a file.
+        const type = await Promise.race([
+            webContents.mainFrame.executeJavaScript('document.contentType').catch((e) => { log.debug('download-manager', 'page type', e); return ''; }),
+            new Promise((resolve) => setTimeout(resolve, 500, '')),
+        ]);
+        if (type && !/html|xml/i.test(type)) {
+            this.saveAs(webContents, url);
+            return;
+        }
+        try {
+            const { canceled, filePath } = await require('electron').dialog.showSaveDialog(window, {
+                title: 'Save page as',
+                defaultPath: new URL(url).hostname.replace(/^www\./, '') + '.html',
+                filters: [{ name: 'Web page, complete', extensions: ['html'] }],
+            });
+            if (!canceled && filePath && !webContents.isDestroyed())
+                await webContents.savePage(filePath, 'HTMLComplete');
+        }
+        catch (e) { log.warn('download-manager', 'could not save the page', e); }
+    }
     /** Subscribe to item changes. fn(record|null) — null means "list changed, refetch". */
     onChanged(fn) { this.listeners.add(fn); }
     _emit(record) {

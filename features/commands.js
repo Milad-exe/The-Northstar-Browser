@@ -1,23 +1,31 @@
 'use strict';
 /**
- * The command table: every browser command that has a keyboard shortcut, and
- * the one place its keys are written down.
+ * The command list: what every browser command is called, which keys it has,
+ * when it can be used and how to run it. A menu names a command and gets the
+ * finished row, so a command reads and acts the same wherever you pick it.
+ *
+ *   menuItem(id, { tabs, tab, surface }) — the row for an Electron template
+ *   describe(id, …)                      — the same without the click (IPC)
+ *   run(id, { tabs, tab })               — do it, on `tab` or the active tab
+ *
+ * What a command DOES is its handler in features/shortcuts.js, one per window;
+ * a key press and a menu row both end there.
  *
  * Two tables, as Chrome keeps them:
  *  - KEY_BINDINGS — ordered rows of [accelerator, commandId, platforms?].
  *    features/shortcuts.js binds them in THIS order, and the first row that
  *    matches a keystroke wins, so the order is behaviour: keep it.
- *  - COMMANDS — per command, the hint a menu shows beside it. With no explicit
- *    hint, a menu shows the command's first bound key on that platform.
- *
- * Menus (features/app-menu.js, features/tab-context-menu.js) read their hints
- * from accelerator(); they never bind keys themselves (shortcuts.js owns every
- * key through the central before-input-event route).
+ *  - COMMANDS — per command, its name, state and the hint a menu shows beside
+ *    it. With no explicit hint, a menu shows the command's first bound key on
+ *    that platform. Menus never bind keys themselves (shortcuts.js owns every
+ *    key through the central before-input-event route).
  *
  * Some hints differ from the bound key on purpose, to keep the menus exactly
  * as they were: macOS shows Cmd+Left for Back in the menu bar but Cmd+[ in
  * the page menu, and Developer Tools shows Cmd+Alt+I there.
  */
+const i18n = require('./i18n');
+const log = require('./log');
 
 /** Row filters: a row without one is bound on every platform. */
 const MAC = 'darwin';
@@ -122,31 +130,143 @@ const KEY_BINDINGS = Object.freeze([
     ['CmdOrCtrl+Shift+Q', 'closeAllWindows', MAC],
 ].map(Object.freeze));
 
+// ── State: each takes the window's Tabs and the tab the command is for ─────
+const hasTab = (tabs, i) => tabs.records.has(i);
+const onSite = (tabs, i) => /^https?:/i.test(tabs.tab(i)?.url || '');
+const canInspect = (tabs, i) => onSite(tabs, i) || (hasTab(tabs, i) && process.argv.includes('--dev'));
+const isMuted = (tabs, i) => !!tabs?.tab(i)?.view?.webContents?.isAudioMuted?.();
+const isPinned = (tabs, i) => !!tabs?.tab(i)?.pinned;
+
 /**
- * Menu hints. A string applies everywhere; an object is keyed by platform
- * with `default` for the rest. `pageMenuHint` overrides `hint` in the page's
- * context menu. Commands with no keys of their own (the editing rows) are
- * display-only: the field or the OS handles the key.
+ * What each command is.
+ *  label    its name in a menu, or (tabs, tab) => name when that depends on state
+ *  key      the name's translation (locales/)
+ *  short    its name in a tab's own menu, where "tab" goes without saying
+ *  listed   its name where no tab is in view (the command bar, Settings ›
+ *           Shortcuts), when that can't be the menu name
+ *  enabled  (tabs, tab) => can it be used now (absent: always)
+ *  checked  (tabs, tab) => is it on, for a command that is an on/off choice
+ *  glyph    its icon, where the name alone doesn't pick one (menu-glyphs.js)
+ *  hint     the keys shown, when not its first bound key: a string, or per
+ *           platform with `default` for the rest. pageMenuHint overrides it in
+ *           the page's context menu.
+ * The editing rows and Inspect have no handler: the field, the OS or the menu
+ * that shows them does the work.
  */
 const COMMANDS = Object.freeze({
-    back: { hint: { darwin: 'Cmd+Left' }, pageMenuHint: { darwin: 'Cmd+[' } },
-    forward: { hint: { darwin: 'Cmd+Right' }, pageMenuHint: { darwin: 'Cmd+]' } },
-    history: { hint: { darwin: 'Cmd+Y' } },
-    fullScreen: { hint: { darwin: 'Ctrl+Cmd+F' } },
-    devTools: { hint: { darwin: 'Cmd+Alt+I', default: 'CmdOrCtrl+Shift+I' } },
+    // Tabs and windows
+    newTab: { label: 'New tab', key: 'chrome.newTab', glyph: 'plus' },
+    newPrivateTab: { label: 'New private tab', key: 'menu.newPrivateTab' },
+    openIsolatedInstance: { label: 'New isolated window' },
+    newWindow: { label: 'New window', key: 'menu.newWindow' },
+    newPrivateWindow: { label: 'New private window', key: 'menu.newPrivateWindow' },
+    closeTab: { label: 'Close tab', short: 'Close', glyph: 'close', enabled: hasTab },
+    closeOtherTabs: { label: 'Close other tabs', short: 'Close all but this', enabled: (tabs, i) => tabs.otherTabs(i).length > 0 },
+    home: { label: 'Home page' },
+    reopenClosedTab: {
+        label: 'Reopen closed tab', key: 'closed.reopenTab',
+        enabled: (tabs) => (tabs.closedTabHistory || []).some((t) => t?.url && t.url !== 'newtab'),
+    },
+    duplicateTab: { label: 'Duplicate tab', short: 'Duplicate', glyph: 'duplicate', enabled: hasTab },
+    togglePin: {
+        label: (tabs, i) => (isPinned(tabs, i) ? 'Unpin tab' : 'Pin tab'),
+        short: (tabs, i) => (isPinned(tabs, i) ? 'Unpin' : 'Pin'),
+        listed: 'Pin or unpin tab',
+        glyph: (tabs, i) => (isPinned(tabs, i) ? 'unpin' : 'pin'),
+        enabled: hasTab,
+    },
+    toggleMute: {
+        label: (tabs, i) => (isMuted(tabs, i) ? 'Unmute tab' : 'Mute tab'),
+        listed: 'Mute or unmute tab',
+        glyph: (tabs, i) => (isMuted(tabs, i) ? 'unmute' : 'mute'),
+        enabled: hasTab,
+    },
+    toggleSplit: { label: 'Split view' },
     // The native macOS Tabs menu registers these, as Ctrl+Tab (Cmd+Tab is the OS's).
-    nextTab: { hint: { darwin: 'Ctrl+Tab' } },
-    previousTab: { hint: { darwin: 'Ctrl+Shift+Tab' } },
-    // Display-only
-    inspectElement: { hint: 'CmdOrCtrl+Shift+I' },
-    undo: { hint: 'CmdOrCtrl+Z' },
-    redo: { hint: { darwin: 'CmdOrCtrl+Shift+Z', default: 'CmdOrCtrl+Y' } },
-    cut: { hint: 'CmdOrCtrl+X' },
-    copy: { hint: 'CmdOrCtrl+C' },
-    paste: { hint: 'CmdOrCtrl+V' },
-    pasteAsPlainText: { hint: 'CmdOrCtrl+Shift+V' },
-    selectAll: { hint: 'CmdOrCtrl+A' },
-    emoji: { hint: { darwin: 'Ctrl+Cmd+Space', default: 'Super+.' } },
+    nextTab: { label: 'Next tab', hint: { darwin: 'Ctrl+Tab' } },
+    previousTab: { label: 'Previous tab', hint: { darwin: 'Ctrl+Shift+Tab' } },
+    ...Object.fromEntries(range(1, 8).map((n) => [`selectTab${n}`, { label: `Tab ${n}` }])),
+    selectLastTab: { label: 'Last tab' },
+    ...Object.fromEntries(range(1, 9).map((n) => [`selectSpace${n}`, { label: `Space ${n}` }])),
+    previousSpace: { label: 'Previous space' },
+    nextSpace: { label: 'Next space' },
+    spaceSwitcher: { label: 'Switch space' },
+    tabSearch: { label: 'Search tabs and commands' },
+    saveSession: { label: 'Save tabs as session' },
+    installApp: { label: 'Open site as app' },
+    minimize: { label: 'Minimize window' },
+    fullScreen: { label: 'Full screen', hint: { darwin: 'Ctrl+Cmd+F' } },
+    closeWindow: { label: 'Close window' },
+    // Navigation
+    back: {
+        label: 'Back', key: 'chrome.back', enabled: (tabs, i) => !!tabs.navigationHistory.canGoBack(i),
+        hint: { darwin: 'Cmd+Left' }, pageMenuHint: { darwin: 'Cmd+[' },
+    },
+    forward: {
+        label: 'Forward', key: 'chrome.forward', enabled: (tabs, i) => !!tabs.navigationHistory.canGoForward(i),
+        hint: { darwin: 'Cmd+Right' }, pageMenuHint: { darwin: 'Cmd+]' },
+    },
+    reload: { label: 'Reload', key: 'chrome.reload', glyph: 'reload', enabled: hasTab },
+    hardReload: { label: 'Reload without cache', enabled: hasTab },
+    stop: { label: 'Stop loading' },
+    focusAddressBar: { label: 'Focus address bar' },
+    searchInAddressBar: { label: 'Search in address bar' },
+    cycleFocus: { label: 'Move focus between bars' },
+    cycleFocusBack: { label: 'Move focus between bars, backwards' },
+    // Page
+    find: { label: 'Find in page', key: 'menu.find', enabled: hasTab },
+    findNext: { label: 'Find next' },
+    findPrevious: { label: 'Find previous' },
+    print: { label: 'Print…', key: 'menu.print', enabled: hasTab },
+    savePage: { label: 'Save page as…', key: 'menu.savePage', enabled: onSite },
+    viewSource: { label: 'View page source', enabled: onSite },
+    toggleReader: {
+        label: (tabs, i) => (tabs?.tab(i)?.reading ? 'Exit reader view' : 'Open in reader view'),
+        listed: 'Reader view', enabled: hasTab,
+    },
+    pictureInPicture: { label: 'Picture in picture' },
+    zoomIn: { label: 'Zoom in', key: 'menu.zoomIn', enabled: hasTab },
+    zoomOut: { label: 'Zoom out', key: 'menu.zoomOut', enabled: hasTab },
+    zoomReset: { label: 'Reset zoom', key: 'menu.zoomReset', enabled: hasTab },
+    bookmarkPage: { label: 'Bookmark tab…', listed: 'Bookmark this page', enabled: onSite },
+    bookmarkAllTabs: { label: 'Bookmark all tabs' },
+    // Browser
+    settings: { label: 'Settings', key: 'chrome.settings' },
+    passwords: { label: 'Passwords', key: 'menu.passwords' },
+    extensions: { label: 'Extensions', key: 'chrome.extensions' },
+    shortcutSheet: { label: 'Keyboard shortcuts' },
+    history: { label: 'History', key: 'menu.history', hint: { darwin: 'Cmd+Y' } },
+    downloads: { label: 'Downloads', key: 'chrome.downloads' },
+    bookmarksPage: { label: 'Bookmarks', key: 'menu.bookmarks' },
+    clearBrowsingData: { label: 'Clear browsing data' },
+    toggleBookmarkBar: {
+        label: 'Bookmark bar', key: 'menu.bookmarkBar', listed: 'Show or hide bookmark bar',
+        checked: (tabs) => !!tabs.persistence?.get('bookmarkBarVisible'),
+    },
+    toggleCompact: { label: 'Compact sidebar', listed: 'Compact mode', checked: (tabs) => !!tabs.sidebarCompact },
+    toggleTabBarSide: {
+        label: (tabs) => ((tabs?.persistence?.get('tabBarSide') ?? 'side') === 'top' ? 'Tabs on side' : 'Tabs on top'),
+        listed: 'Move tabs to side or top',
+    },
+    toggleFocusMode: { label: 'Focus mode', key: 'chrome.focusMode' },
+    menuBar: { label: 'Menu bar' },
+    appMenu: { label: 'App menu' },
+    quit: { label: 'Quit' },
+    closeAllWindows: { label: 'Close all windows' },
+    // Developer
+    devTools: { label: 'Developer tools', enabled: canInspect, hint: { darwin: 'Cmd+Alt+I', default: 'CmdOrCtrl+Shift+I' } },
+    chromeDevTools: { label: 'Developer tools for the browser' },
+    taskManager: { label: 'Task manager' },
+    // No handler of their own
+    inspectElement: { label: 'Inspect element', hint: 'CmdOrCtrl+Shift+I' },
+    undo: { label: 'Undo', hint: 'CmdOrCtrl+Z' },
+    redo: { label: 'Redo', hint: { darwin: 'CmdOrCtrl+Shift+Z', default: 'CmdOrCtrl+Y' } },
+    cut: { label: 'Cut', hint: 'CmdOrCtrl+X' },
+    copy: { label: 'Copy', hint: 'CmdOrCtrl+C' },
+    paste: { label: 'Paste', hint: 'CmdOrCtrl+V' },
+    pasteAsPlainText: { label: 'Paste as plain text', hint: 'CmdOrCtrl+Shift+V' },
+    selectAll: { label: 'Select all', hint: 'CmdOrCtrl+A' },
+    emoji: { label: 'Emoji', hint: { darwin: 'Ctrl+Cmd+Space', default: 'Super+.' } },
 });
 
 const appliesTo = (filter, platform) => {
@@ -241,67 +361,114 @@ const accelerator = (id, { platform = process.platform, surface } = {}) => {
     return bindingsFor(platform).find((b) => b.command === id)?.accelerator ?? null;
 };
 
-/** Every command id the tables know of: the hinted ones and the bound ones. */
-const commandIds = () => [...new Set([...Object.keys(COMMANDS), ...KEY_BINDINGS.map(([, id]) => id)])];
+/** Every command id there is. */
+const commandIds = () => Object.keys(COMMANDS);
 
+// ── A command in a menu ────────────────────────────────────────────────────
+/**
+ * A command as a menu row: { id, label, accelerator?, glyph?, enabled, checked? }.
+ * @param {string} id
+ * @param {{ tabs?: object, tab?: number, surface?: 'pageMenu'|'tabMenu', platform?: string }} [at]
+ *   `tabs` is the window's Tabs and `tab` the tab the command is for (default:
+ *   the active one). Without `tabs` the row is stateless: always enabled.
+ */
+const describe = (id, { tabs = null, tab = null, surface, platform = process.platform } = {}) => {
+    const c = COMMANDS[id];
+    if (!c)
+        throw new Error(`no such command: ${id}`);
+    const i = tabs ? tab ?? tabs.activeTabIndex : null;
+    /* State is asked of live pages, and one can be closing under the menu. A
+       row that can't tell is left usable: its handler checks again. */
+    const ask = (part, otherwise) => {
+        if (typeof part !== 'function')
+            return part ?? otherwise;
+        try { return part(tabs, i); }
+        catch (e) { log.debug('commands', id, e); return otherwise; }
+    };
+    const own = surface === 'tabMenu' ? c.short ?? c.label : c.label;
+    const translated = c.key && own === c.label ? i18n.t(c.key) : null;
+    const row = {
+        id,
+        label: translated && translated !== c.key ? translated : ask(own, c.listed || id),
+        enabled: tabs ? !!ask(c.enabled, true) : true,
+    };
+    const keys = accelerator(id, { platform, surface });
+    if (keys)
+        row.accelerator = keys;
+    const glyph = ask(c.glyph, null);
+    if (glyph)
+        row.glyph = glyph;
+    if (c.checked && tabs)
+        row.checked = !!ask(c.checked, false);
+    return row;
+};
+
+/** Run a command in `tabs`' window, on `tab` or its active tab. False when it
+ *  couldn't: no window, or a tab that has gone since the menu opened. */
+const run = (id, { tabs = null, tab = null } = {}) => {
+    if (!tabs?.shortcuts || (tab != null && !tabs.records.has(tab)))
+        return false;
+    return tabs.shortcuts.run(id, tab ?? undefined);
+};
+
+/** A command as an Electron menu item that runs it. Takes what describe takes. */
+const menuItem = (id, at = {}) => {
+    const { label, accelerator: keys, glyph, enabled, checked } = describe(id, at);
+    return {
+        label, enabled,
+        ...(keys ? { accelerator: keys } : {}),
+        registerAccelerator: false, // the hint only: shortcuts.js owns the key
+        ...(glyph ? { glyph } : {}),
+        ...(checked === undefined ? {} : { type: 'checkbox', checked }),
+        click: () => { run(id, at); },
+    };
+};
 
 /**
  * The command bar: the commands tab search (Ctrl+Shift+A) offers as rows once
- * you type, so every feature is reachable from the keyboard. [id, label,
- * extra search words]. Only commands that act on the window or its active tab
- * belong here — tab search runs them after returning to the tab it was opened
- * from.
+ * you type, so every feature is reachable from the keyboard. [id, extra search
+ * words]. Only commands that act on the window or its active tab belong here —
+ * tab search runs them after returning to the tab it was opened from.
  */
 const PALETTE = Object.freeze([
-    ['newPrivateTab', 'New private tab', 'incognito'],
-    ['newWindow', 'New window', ''],
-    ['newPrivateWindow', 'New private window', 'incognito'],
-    ['reopenClosedTab', 'Reopen closed tab', 'undo restore'],
-    ['duplicateTab', 'Duplicate tab', 'copy clone'],
-    ['togglePin', 'Pin or unpin tab', 'essential'],
-    ['toggleSplit', 'Split view', 'side by side tile'],
-    ['spaceSwitcher', 'Switch space', 'spaces profile'],
-    ['toggleReader', 'Reader mode', 'reading article'],
-    ['toggleCompact', 'Compact mode', 'hide sidebar toolbar'],
-    ['toggleFocusMode', 'Focus mode', 'distraction timer'],
-    ['toggleTabBarSide', 'Move tabs to side or top', 'sidebar vertical horizontal layout'],
-    ['toggleBookmarkBar', 'Show or hide bookmarks bar', ''],
-    ['bookmarkPage', 'Bookmark this page', 'star save'],
-    ['bookmarkAllTabs', 'Bookmark all tabs', 'save'],
-    ['saveSession', 'Save tabs as session', 'workspace project later'],
-    ['shortcutSheet', 'Keyboard shortcuts', 'keys hotkeys rebind change'],
-    ['installApp', 'Open site as app', 'install pwa window taskbar pin shortcut'],
-    ['bookmarksPage', 'Bookmarks', 'manager'],
-    ['history', 'History', ''],
-    ['downloads', 'Downloads', ''],
-    ['settings', 'Settings', 'preferences options'],
-    ['clearBrowsingData', 'Clear browsing data', 'delete cookies cache'],
-    ['taskManager', 'Task manager', 'memory cpu performance process'],
-    ['find', 'Find in page', 'search'],
-    ['print', 'Print', ''],
-    ['savePage', 'Save page as', 'download'],
-    ['viewSource', 'View page source', 'html'],
-    ['pictureInPicture', 'Picture in picture', 'pip video'],
-    ['zoomIn', 'Zoom in', 'bigger'],
-    ['zoomOut', 'Zoom out', 'smaller'],
-    ['zoomReset', 'Reset zoom', 'actual size'],
-    ['fullScreen', 'Full screen', ''],
-    ['devTools', 'Developer tools', 'inspect console devtools'],
+    ['newPrivateTab', 'incognito'],
+    ['newWindow', ''],
+    ['newPrivateWindow', 'incognito'],
+    ['reopenClosedTab', 'undo restore'],
+    ['duplicateTab', 'copy clone'],
+    ['togglePin', 'essential'],
+    ['toggleSplit', 'side by side tile'],
+    ['spaceSwitcher', 'spaces profile'],
+    ['toggleReader', 'reading mode article'],
+    ['toggleCompact', 'hide sidebar toolbar'],
+    ['toggleFocusMode', 'distraction timer'],
+    ['toggleTabBarSide', 'sidebar vertical horizontal layout'],
+    ['toggleBookmarkBar', 'bookmarks'],
+    ['bookmarkPage', 'star save'],
+    ['bookmarkAllTabs', 'save'],
+    ['saveSession', 'workspace project later'],
+    ['shortcutSheet', 'keys hotkeys rebind change'],
+    ['installApp', 'install pwa window taskbar pin shortcut'],
+    ['bookmarksPage', 'manager'],
+    ['history', ''],
+    ['downloads', ''],
+    ['settings', 'preferences options'],
+    ['clearBrowsingData', 'delete cookies cache'],
+    ['taskManager', 'memory cpu performance process'],
+    ['find', 'search'],
+    ['print', ''],
+    ['savePage', 'download'],
+    ['viewSource', 'html'],
+    ['pictureInPicture', 'pip video'],
+    ['zoomIn', 'bigger'],
+    ['zoomOut', 'smaller'],
+    ['zoomReset', 'actual size'],
+    ['fullScreen', ''],
+    ['devTools', 'inspect console devtools'],
 ].map(Object.freeze));
 
-/** Labels for the bound commands the command bar doesn't list. */
-const LABELS = Object.freeze({
-    newTab: 'New tab', openIsolatedInstance: 'New isolated window', closeTab: 'Close tab', home: 'Home page',
-    nextTab: 'Next tab', previousTab: 'Previous tab', selectLastTab: 'Last tab',
-    previousSpace: 'Previous space', nextSpace: 'Next space', tabSearch: 'Search tabs and commands',
-    back: 'Back', forward: 'Forward', reload: 'Reload', hardReload: 'Reload without cache', stop: 'Stop loading',
-    focusAddressBar: 'Focus address bar', searchInAddressBar: 'Search in address bar', cycleFocus: 'Move focus between bars', cycleFocusBack: 'Move focus between bars, backwards',
-    findNext: 'Find next', findPrevious: 'Find previous', menuBar: 'Menu bar', appMenu: 'App menu',
-    minimize: 'Minimise window', closeWindow: 'Close window', chromeDevTools: 'Developer tools for the browser',
-    quit: 'Quit', closeAllWindows: 'Close all windows',
-    ...Object.fromEntries(range(1, 8).map((n) => [`selectTab${n}`, `Tab ${n}`])),
-    ...Object.fromEntries(range(1, 9).map((n) => [`selectSpace${n}`, `Space ${n}`])),
-});
+/** A command's name in a list, where no tab is in view. */
+const listed = (id) => COMMANDS[id]?.listed || COMMANDS[id]?.label || id;
 const GROUPS = [
     ['Tabs and windows', /^(new|close|reopen|duplicate|select|next|previous|tabSearch|togglePin|toggleSplit|spaceSwitcher|saveSession|installApp|minimize|fullScreen|openIsolated|home|quit)/],
     ['Navigation', /^(back|forward|reload|hardReload|stop|focusAddressBar|searchInAddressBar|cycleFocus|cycleFocusBack)$/],
@@ -314,11 +481,10 @@ const GROUPS = [
  * place in the command bar, its label, group, current keys and built-in keys.
  */
 const shortcutSheet = (platform = process.platform) => {
-    const label = Object.fromEntries(PALETTE.map(([id, l]) => [id, l]));
     const ids = [...new Set([...KEY_BINDINGS.filter(([, , f]) => appliesTo(f, platform)).map(([, id]) => id), ...PALETTE.map(([id]) => id)])];
     const all = bindingsFor(platform);
     return ids.map((id) => ({
-        id, label: label[id] || LABELS[id] || id,
+        id, label: listed(id),
         group: (GROUPS.find(([, re]) => re.test(id)) || ['Other'])[0],
         keys: all.filter((b) => b.command === id).map((b) => b.accelerator),
         defaults: defaultKeys(id, platform),
@@ -327,11 +493,12 @@ const shortcutSheet = (platform = process.platform) => {
 };
 
 /** The command bar's rows: { id, label, keywords, accelerator }. */
-const paletteActions = (platform = process.platform) => PALETTE.map(([id, label, keywords]) => ({
-    id, label, keywords, accelerator: accelerator(id, { platform }),
+const paletteActions = (platform = process.platform) => PALETTE.map(([id, keywords]) => ({
+    id, label: listed(id), keywords, accelerator: accelerator(id, { platform }),
 }));
 
 module.exports = {
+    describe, menuItem, run,
     KEY_BINDINGS, COMMANDS, PALETTE, bindingsFor, accelerator, commandIds, paletteActions,
     setOverrides, getOverrides, validAccelerator, accelKey, defaultKeys, shortcutSheet,
 };

@@ -3,12 +3,13 @@
  * The colour a page lends the chrome: with tabs on top, the toolbar and the
  * active tab continue the page's own surface (html --tint, Browser/styles.css).
  *
- * A COLLABORATOR like tabs/sleep.js: it reads tabMap and mainWindow off Tabs
+ * A COLLABORATOR like tabs/sleep.js: it reads the tab records and mainWindow off Tabs
  * and keeps its answer on the tab. The site's declared theme-color wins; with
  * none, the colour at the top of the page is sampled. Only a parsed #rrggbb
  * ever leaves here, so a page cannot put anything else in the chrome's CSS.
  */
 const log = require('../log');
+const { hooksOf } = require('./live-page');
 
 const WORLD = 1107;       // isolated: the page can't stub what the sample calls
 const IN_PAGE_MS = 400;   // a single-page app repaints after its URL changes
@@ -55,25 +56,33 @@ class PageTint {
 
     attach(index, tab) {
         const wc = tab.webContents;
-        tab._tint = { theme: null, ground: null, sent: null };
-        wc.on('did-change-theme-color', (_e, color) => {
+        const page = hooksOf(tab);
+        tab._tint ||= { theme: null, ground: null, sent: null };
+        page.on('did-change-theme-color', (_e, color) => {
             tab._tint.theme = parseColor(color);
             this._report(index, tab);
         });
-        wc.on('did-navigate', () => {
+        page.on('did-navigate', () => {
             if (!this._isWeb(wc)) {
                 tab._tint.ground = null;
                 this._report(index, tab);
             }
         });
-        wc.on('dom-ready', () => this._sample(index, tab));
-        wc.on('did-stop-loading', () => this._sample(index, tab));
-        wc.on('did-navigate-in-page', (_e, _url, isMainFrame) => {
+        page.on('dom-ready', () => this._sample(index, tab));
+        page.on('did-stop-loading', () => this._sample(index, tab));
+        page.on('did-navigate-in-page', (_e, _url, isMainFrame) => {
             if (!isMainFrame)
                 return;
             clearTimeout(tab._tintTimer);
             tab._tintTimer = setTimeout(() => this._sample(index, tab), IN_PAGE_MS);
         });
+        page.onRelease(() => clearTimeout(tab._tintTimer));
+    }
+
+    /** Tell a window that has just been given the page. */
+    resend(index, tab) {
+        tab._tint.sent = null;
+        this._report(index, tab);
     }
 
     _isWeb(wc) {
@@ -93,7 +102,7 @@ class PageTint {
     _report(index, tab) {
         const wc = tab.webContents;
         const win = this.tabs.mainWindow;
-        if (!wc || wc.isDestroyed() || !win || win.isDestroyed() || this.tabs.tabMap.get(index) !== tab)
+        if (!wc || wc.isDestroyed() || !win || win.isDestroyed() || this.tabs.tab(index)?.view !== tab)
             return;
         const color = this._isWeb(wc) ? (tab._tint.theme || tab._tint.ground) : null;
         if (color === tab._tint.sent)
