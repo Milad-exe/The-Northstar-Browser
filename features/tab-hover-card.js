@@ -1,47 +1,26 @@
 'use strict';
-/**
- * Tab hover card — the small card a tab shows when you rest the pointer on it:
- * the page's full title, its site, and anything worth knowing about the tab
- * (sleeping, crashed, playing audio, using the camera, private).
- *
- * It is its own WebContentsView (registered in overlay-registry.js, CLAUDE.md
- * invariant 4) because it has to be able to sit over the page card, which a
- * label drawn in the chrome document cannot do. One view per window, created
- * lazily and reused. The view is sized to the card exactly — a transparent
- * margin would still swallow clicks meant for the page underneath.
- *
- * Flow: the chrome sends the tab's rect and text (hovercard:show). The card
- * page lays itself out and reports its size; only then is the view placed and
- * shown, so it never flashes at the wrong size. Moving from tab to tab while a
- * card is up updates it in place, without replaying the entrance.
- */
+// the card you get when resting on a tab: title, site and status
+// it's its own view, the chrome page can't draw over the page
+// sized exactly to the card because a see-through margin would swallow clicks
+// the page reports its size first and then gets shown, so it doesn't flash at the wrong size
 const path = require('path');
 const log = require('./log');
 const focusReturn = require('./focus-return');
 const { createOverlayView } = require('./overlay-view');
 const { signalEnter, playOutThenHide } = require('./overlay-anim');
 
-const GAP = 6;   // between the tab and the card
-const EDGE = 8;  // keep this far from the window edges
-const PREVIEW_W = 600;      // px: the card shows it at 300 CSS px, so 2x for HiDPI
-const PREVIEW_FRESH = 4000; // ms a capture is reused while you move along the strip
-const RECAPTURE_MS = 10000; // ms: leaving a tab again this soon keeps its last picture
+const GAP = 6;   // between tab and card
+const EDGE = 8;  // min distance to the window edge
+const PREVIEW_W = 600;      // shown at 300 px, so 2x for HiDPI
+const PREVIEW_FRESH = 4000; // ms, reuse a capture while you move along the tabs
+const RECAPTURE_MS = 10000; // ms, don't capture again if you leave a tab this soon
 
-/* Pictures of tabs, the way a native browser keeps them (Chromium's
-   ThumbnailTabHelper):
-   - taken the moment you switch AWAY from a tab (captureOnBackground), so a
-     background tab always has the page as you left it;
-   - KEPT when the tab sleeps or crashes. A slept tab has no renderer to
-     capture, and it used to show no picture at all, which with tab sleep on
-     by default meant most background tabs had none;
-   - never bought by waking a tab: a slept tab is not reloaded for a preview;
-   - saved, encrypted, on quit and read back on start, so the tabs a restored
-     session brings back unloaded still show what they were (Chromium does not
-     do this; it reloads them instead, which we never do).
-   Private windows and private tabs are never captured or saved. */
-const THUMB_MAX = 60;       // pictures kept per window, newest first
-const SAVED_MAX = 60;       // pictures written to disk on quit
-let saved = null;           // url → data URL, read once from disk
+// screenshots of tabs, taken when you leave one
+// kept when the tab sleeps or crashes, a sleeping tab isn't woken up for this
+// saved encrypted on quit, so restored tabs have one too. never for private tabs
+const THUMB_MAX = 60;       // per window
+const SAVED_MAX = 60;       // saved on quit
+let saved = null;           // url -> data url, read once
 const thumbFile = () => path.join(require('electron').app.getPath('userData'), 'northstar', 'tab-thumbs.enc');
 function savedThumbs() {
     if (saved) return saved;
@@ -61,7 +40,7 @@ function savedThumbs() {
 const isPrivate = (windowRecord, index) => !!(windowRecord?.tabs?.isPrivateWindow || windowRecord?.tabs?.tab(index)?.private);
 function remember(windowRecord, index, url, data) {
     windowRecord.hoverCardThumbs = windowRecord.hoverCardThumbs || new Map();
-    windowRecord.hoverCardThumbs.delete(index); // re-insert: Map order is the recency order
+    windowRecord.hoverCardThumbs.delete(index); // delete it first so it moves to the end, oldest go first
     windowRecord.hoverCardThumbs.set(index, { url, at: Date.now(), data });
     for (const k of [...windowRecord.hoverCardThumbs.keys()]) {
         if (windowRecord.hoverCardThumbs.size <= THUMB_MAX) break;
@@ -85,21 +64,17 @@ async function capture(windowRecord, index) {
     remember(windowRecord, index, url, data);
     return data;
 }
-/** Picture the tab you just left (called on every tab switch). */
 function captureOnBackground(windowRecord, index) {
     if (!windowRecord || !Number.isInteger(index) || index < 0)
         return;
-    // Flicking through tabs: a picture of this page taken moments ago is still
-    // right, and each capture costs the main process a resize and an encode.
+    // don't capture again when flicking through tabs, each one takes a resize and an encode
     const prev = windowRecord.hoverCardThumbs?.get(index);
     if (prev && prev.url === (windowRecord.tabs?.tab(index)?.url || '') && Date.now() - prev.at < RECAPTURE_MS)
         return;
     capture(windowRecord, index).catch((e) => log.debug('tab-hover-card', 'capture on background', e));
 }
-/* The picture for a BACKGROUND tab's card. The active tab is the page you are
-   looking at, so it gets none. A live background tab is re-captured when its
-   picture is more than a few seconds old (pages change while hidden); a slept,
-   crashed or not-yet-loaded tab shows the last picture it had. */
+// null for the active tab, you're looking at it
+// recaptures if it's a few seconds old, a tab that isn't running uses its last one
 async function previewFor(windowRecord, index) {
     if (isPrivate(windowRecord, index))
         return null;
@@ -118,7 +93,7 @@ async function previewFor(windowRecord, index) {
         return last;
     }
 }
-/** On quit: keep the pictures of the tabs a restored session will bring back. */
+// on quit
 function saveThumbs(windowManager) {
     try {
         const out = new Map();
@@ -130,7 +105,7 @@ function saveThumbs(windowManager) {
                 out.set(t.url, t.data);
             }
         }
-        // Tabs that never loaded this session keep the picture they came in with.
+        // tabs that never loaded keep the one they came with
         for (const windowRecord of windowManager.getAllWindows()) {
             if (windowRecord.tabs?.isPrivateWindow) continue;
             for (const [index] of windowRecord.tabs?.records || []) {
@@ -146,9 +121,7 @@ function saveThumbs(windowManager) {
     catch (e) { log.warn('tab-hover-card', 'could not save tab previews', e); }
 }
 
-/* The hidden card must still lay out and answer at once while a hover is
-   being prepared, so throttling is lifted only for that span and restored as
-   soon as the card is hidden (or a show is abandoned). */
+// the hidden card has to lay out right away, so only unthrottle it while that's going on
 function throttle(view, on) {
     try {
         if (view && !view.webContents.isDestroyed())
@@ -167,36 +140,33 @@ async function ensureView(windowRecord) {
         preload: 'tab-hover-card-preload.js',
         page: 'renderer/TabHoverCard/index.html',
         hidden: true,
-        // Throttled between hovers (see throttle()). backgroundThrottling:
-        // false here would hold for the view's whole life — and one
-        // unthrottled view keeps its WHOLE window's compositor running at
-        // full rate while minimised or behind a fullscreen game.
+        // don't set backgroundThrottling: false, it keeps the whole window rendering at full rate
+        // even when it's minimised
         webPreferences: { sandbox: true },
         logTag: 'tab-hover-card',
     });
     windowRecord.hoverCard = view;
-    // Its page takes the keyboard as it loads, hidden or not, and every key you
-    // typed after the first hover went nowhere. Whoever had it keeps it.
+    // its page takes the focus when it loads, even hidden, so give it back
     const keepKeyboard = () => setImmediate(() => focusReturn.handBack(windowRecord, view));
     view.webContents.on('focus', keepKeyboard);
-    keepKeyboard(); // it took it while being made, before this listened
+    keepKeyboard(); // it may have it already
     windowRecord.hoverCardReady = new Promise(res => view.webContents.once('did-finish-load', () => res()));
     await windowRecord.hoverCardReady;
     return view;
 }
 
-/** Where the card goes for a tab at `rect` (chrome coordinates), `size` big. */
+// `rect` is the tab, in chrome coordinates
 function place(windowRecord, rect, size, side, label) {
     const area = windowRecord.window.getContentBounds();
     const w = Math.ceil(size.width), h = Math.ceil(size.height);
     let x, y;
     if (side) {
-        // Sidebar: to the right of the row, top-aligned with it.
+        // sidebar: right of the row
         x = rect.right + GAP;
         y = rect.top;
     }
     else {
-        // Top strip: under the tab, left-aligned with it.
+        // top tabs: under the tab
         x = label ? (rect.left + rect.right - w) / 2 : rect.left;
         y = rect.bottom + GAP;
     }
@@ -208,7 +178,7 @@ function place(windowRecord, rect, size, side, label) {
 async function show(windowRecord, data) {
     if (!windowRecord || !data || !data.rect)
         return;
-    // Never over an open menu: the card would cover the thing you are using.
+    // would cover the menu
     if (windowRecord.ctxMenuOpen || windowRecord.menuBarOpen)
         return;
     const seq = (windowRecord.hoverCardSeq || 0) + 1;
@@ -218,7 +188,7 @@ async function show(windowRecord, data) {
         view = await ensureView(windowRecord);
         throttle(view, false);
         if (windowRecord.hoverCardSeq !== seq)
-            return; // superseded while the view was loading
+            return; // another hover took over
         if (!data.active && Number.isInteger(data.index)) {
             data = { ...data, preview: await previewFor(windowRecord, data.index) };
             if (windowRecord.hoverCardSeq !== seq)
@@ -238,10 +208,9 @@ async function show(windowRecord, data) {
             return;
         view.setBounds(place(windowRecord, data.rect, size, !!data.side, !!data.label));
         const wasOpen = windowRecord.hoverCardOpen;
-        // Back within the fade-out: cancel the pending hide.
         if (windowRecord.hoverCardCancelHide) { windowRecord.hoverCardCancelHide(); windowRecord.hoverCardCancelHide = null; }
         if (!wasOpen) {
-            // Raise above the page views (they are re-added on tab switches).
+            // tab views get added again on every switch, so it can end up behind them
             try {
                 windowRecord.window.contentView.removeChildView(view);
                 windowRecord.window.contentView.addChildView(view);
@@ -254,8 +223,7 @@ async function show(windowRecord, data) {
     }
     catch (e) { log.warn('tab-hover-card', 'show', e); }
     finally {
-        // Abandoned (superseded, no size, error) while not on screen: throttle
-        // again. A newer show in flight lifts it again for itself.
+        // gave up before showing it, so throttle again
         if (view && !windowRecord.hoverCardOpen && windowRecord.hoverCardSeq === seq)
             throttle(view, true);
     }
@@ -264,7 +232,7 @@ async function show(windowRecord, data) {
 function hide(windowRecord) {
     if (!windowRecord)
         return;
-    windowRecord.hoverCardSeq = (windowRecord.hoverCardSeq || 0) + 1; // cancel a show in flight
+    windowRecord.hoverCardSeq = (windowRecord.hoverCardSeq || 0) + 1; // cancels one that's still being prepared
     if (!windowRecord.hoverCard || !windowRecord.hoverCardOpen)
         return;
     windowRecord.hoverCardOpen = false;

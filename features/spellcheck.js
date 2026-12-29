@@ -1,28 +1,12 @@
 'use strict';
-/**
- * Spell check — one setting for every session the browser makes.
- *
- * It used to be switched on for the default session only, with its languages
- * fixed to the OS locale + English. Every space's profile session, every
- * container and every private tab is a session of its own, so none of them got
- * those languages, and there was no way to change any of it.
- *
- * Now `spellcheck` in persistence ({ enabled, languages }) is applied to the
- * default session at startup and to every session as it is created
- * (app 'session-created'), and re-applied to the live persistent ones when the
- * setting changes. An empty language list means "automatic": the OS locale
- * plus English. On macOS the system spell checker decides the language, so
- * only on/off applies there.
- *
- * The custom dictionary is per session in Electron. Settings shows the default
- * session's words; adding or removing a word applies to every live persistent
- * session so a word you taught the browser is known in all your spaces.
- */
+// applies the spellcheck setting to every session, including new ones
+// no languages set = OS language + English. on macOS the system picks the language
+// the dictionary is per session in Electron, so add words to all of them
 const { app, session } = require('electron');
 const log = require('./log');
 
 let persistence = null;
-const live = new Set(); // persistent sessions only — private ones are throwaway
+const live = new Set(); // not private ones, they're gone soon anyway
 
 const IS_MAC = process.platform === 'darwin';
 
@@ -50,8 +34,7 @@ function apply(sess) {
     }
     catch (e) { log.debug('spellcheck', 'isPersistent', e); }
     const c = config();
-    // Languages FIRST: setting them switches the checker back on, so the
-    // on/off choice has to be the last word.
+    // languages first, setting them turns the spellchecker back on
     if (!IS_MAC) {
         try {
             const available = sess.availableSpellCheckerLanguages || [];
@@ -85,7 +68,7 @@ function state() {
     };
 }
 
-/** Save `patch` ({ enabled?, languages? }) and apply it everywhere. */
+// `patch` is { enabled?, languages? }
 function set(patch) {
     if (!persistence)
         return state();
@@ -123,7 +106,7 @@ function addWord(word, extra) {
     if (!w || /\s/.test(w))
         return false;
     forEachSession(s => s.addWordToSpellCheckerDictionary(w));
-    // The session the word came from (a private tab's, say) learns it too.
+    // a private tab's session isn't in `live`, so pass it in
     if (extra) {
         try { extra.addWordToSpellCheckerDictionary(w); }
         catch (e) { log.debug('spellcheck', 'addWord extra', e); }

@@ -1,25 +1,8 @@
-/**
- * Northstar's one look, Halo, and the few things a person may tune in it.
- *
- * A faithful port of the Rust build's `ns-theme` crate (lib.rs + oklch.rs):
- * the same tables, the same arithmetic, the same strings out, so every surface
- * wears byte-identical tokens in either build (tests/unit.js pins this against
- * values printed by the Rust).
- *
- * Halo's tokens and components live in the stylesheets
- * (`renderer/styles/ui.css`, mirrored in `themes.css`) under
- * `html[data-theme="halo"]` and `html[data-theme="halo-light"]`. What a person
- * picks — mode, accent, glow and base tint — is written over those as one
- * injected rule (css()), so nothing here derives a palette: every choice is a
- * hand-tuned row of ACCENTS or TINTS, or an accent made from a wheel colour.
- *
- * Before Halo, themes were picked from a list or made on a colour wheel.
- * migrate() turns one of those stored choices into the nearest Halo look.
- */
+// the Halo theme: modes, accents, glow and tint
+// the base tokens are in ui.css and themes.css, css() makes one rule that goes on top of them
+// migrate() turns a theme from an older version into the closest match
 
-// ── OKLCH: just enough colour science to compare hues (oklch.rs) ────────────
-
-/** `#rgb` / `#rrggbb` (the `#` optional) → [r, g, b] 8-bit, or null. */
+// the # is optional, null if it isn't a hex colour
 function hexRgb(hex) {
     if (typeof hex !== 'string')
         return null;
@@ -36,16 +19,16 @@ function srgbToLinear(c) {
     return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
 }
 
-// Rust's f64::rem_euclid.
+// like %, but never negative
 function remEuclid(a, b) {
     const r = a % b;
     return r < 0 ? r + Math.abs(b) : r;
 }
 
-const TO_DEG = 180 / Math.PI;   // f64::to_degrees
-const TO_RAD = Math.PI / 180;   // f64::to_radians
+const TO_DEG = 180 / Math.PI;
+const TO_RAD = Math.PI / 180;
 
-/** OKLCH [chroma, hue°] of a hex colour, or null. */
+// null if it isn't a hex colour
 function chromaHue(hex) {
     const rgb = hexRgb(hex);
     if (!rgb)
@@ -63,9 +46,9 @@ function encode(c) {
     return c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
 }
 
-const cube = x => x * x * x;   // f64::powi(3)
+const cube = x => x * x * x;
 
-/** OKLCH → gamma-encoded sRGB in 0..1, null when out of gamut. */
+// null = not in sRGB
 function lchRgb(L, C, h) {
     const a = C * Math.cos(h * TO_RAD), b = C * Math.sin(h * TO_RAD);
     const l_ = cube(L + 0.3963377774 * a + 0.2158037573 * b);
@@ -81,7 +64,7 @@ function lchRgb(L, C, h) {
     return rgb.map(v => encode(Math.min(1, Math.max(0, v))));
 }
 
-/** OKLCH → `#rrggbb`, lowering chroma (keeping L and h) until it fits sRGB. */
+// lowers the chroma until it fits sRGB
 function lchHex(L, C, h) {
     let rgb = lchRgb(L, C, h);
     if (!rgb) {
@@ -99,15 +82,10 @@ function lchHex(L, C, h) {
     return '#' + rgb.map(v => toHexByte(v).toString(16).padStart(2, '0')).join('');
 }
 
-// ── Modes ───────────────────────────────────────────────────────────────────
-
-/** Light or dark. Anything other than "light" reads as dark. */
 const parseMode = s => (s === 'light' ? 'light' : 'dark');
-/** The `data-theme` id that carries a mode's Halo tokens. */
 const themeId = mode => (mode === 'light' ? 'halo-light' : 'halo');
-/** Light, dark, or the system's ("system"). Anything else reads as dark. */
+// anything unknown is dark
 const parseModePref = s => (s === 'light' || s === 'system' ? s : 'dark');
-/** The mode shown for a preference, given whether the system is light. */
 function resolveMode(pref, systemLight) {
     if (pref === 'light')
         return 'light';
@@ -116,15 +94,11 @@ function resolveMode(pref, systemLight) {
     return 'dark';
 }
 
-// ── Accents ─────────────────────────────────────────────────────────────────
-
 const accentTone = (accent, accent2, on) => ({ accent, accent2, on });
 
-/** The accents, in picker order. Dark-mode accents sit at a calm chroma
-    (about 0.13 at L 0.74, the rule `custom()` uses), so a selection reads as
-    colour without turning neon on graphite. Blue sits deeper than the rest:
-    at that lightness it washed out to a pastel. Light-mode ones are deep enough to
-    hold white text at 4.5:1 or better. */
+// in the order the picker shows them
+// dark ones sit around chroma 0.13 at L 0.74, brighter looks neon. blue is darker, it washed out
+// light ones have at least 4.5:1 with white text
 const ACCENTS = Object.freeze([
     { id: 'magenta', name: 'Magenta', dark: accentTone('#ed86a4', '#ff9bb8', '#250e15'), light: accentTone('#d81b6a', '#b8155a', '#ffffff') },
     { id: 'coral', name: 'Coral', dark: accentTone('#f18b73', '#ffa28c', '#250f09'), light: accentTone('#ae3f2b', '#963523', '#ffffff') },
@@ -135,23 +109,15 @@ const ACCENTS = Object.freeze([
     { id: 'violet', name: 'Violet', dark: accentTone('#af9af5', '#c1b0ff', '#171226'), light: accentTone('#6d4ae0', '#5b3bc4', '#ffffff') },
     { id: 'graphite', name: 'Graphite', dark: accentTone('#e4e4e7', '#ffffff', '#111113'), light: accentTone('#3f3f46', '#27272a', '#ffffff') },
 ]);
-/** The accent a new profile starts with (and the fallback for an unknown
-    one). Blue: a colour that reads as "selected" everywhere without being
-    the loudest thing on screen. */
 const DEFAULT_ACCENT = 'blue';
 
 const accentById = id => ACCENTS.find(a => a.id === id) || null;
 const defaultAccent = () => accentById(DEFAULT_ACCENT) || ACCENTS[0];
 
-/** A curated accent as an owned choice: { id, name, dark, light }. */
 const choiceOf = a => ({ id: a.id, name: a.name, dark: { ...a.dark }, light: { ...a.light } });
 const isCustomChoice = c => String(c?.id || '').startsWith('#');
 
-/**
- * An accent from any colour: its hue and colourfulness are kept, its
- * lightness set per mode the way the curated ones are, and the ink on it is
- * near-black in dark mode, white in light.
- */
+// keeps the hue, sets the lightness per mode like the ones above
 function customAccent(hex) {
     const rgb = hexRgb(hex);
     if (!rgb)
@@ -170,21 +136,17 @@ function customAccent(hex) {
     };
 }
 
-/** A stored accent value: a curated id, or a `#rrggbb` from the wheel. */
+// an id from ACCENTS or a #rrggbb
 function accentFromStored(v) {
     const s = typeof v === 'string' ? v.trim() : '';
     const a = accentById(s);
     return a ? choiceOf(a) : customAccent(s);
 }
 
-/** `{ id, name, dark, light, custom }`: an accent's colour in each mode. */
 const accentColors = c => ({ id: c.id, name: c.name, dark: c.dark.accent, light: c.light.accent, custom: isCustomChoice(c) });
 
-// ── Glow ────────────────────────────────────────────────────────────────────
-
-/** Glow is opt-in: unless asked for, nothing on screen glows. */
 const parseGlow = s => (s === 'subtle' || s === 'full' ? s : 'off');
-/** [glow, glow wash] alphas for a glow in a mode. */
+// alphas for the glow and its wash
 function glowAlphas(glow, mode) {
     const [g, w] = mode === 'light' ? [0.45, 0.07] : [0.6, 0.11];
     if (glow === 'off')
@@ -194,12 +156,9 @@ function glowAlphas(glow, mode) {
     return [g, w];
 }
 
-// ── Base tints ──────────────────────────────────────────────────────────────
-
 const ground = (shell, page, bg, surface, surface2, plate, track) => ({ shell, page, bg, surface, surface2, plate, track });
 
-/** The stylesheet's own values for neutral, a few degrees warmer or cooler
-    for the others. Never saturated: the accent is the only colour on screen. */
+// only slightly warmer or cooler, never a real colour
 const TINTS = Object.freeze([
     {
         id: 'neutral', name: 'Neutral',
@@ -220,10 +179,7 @@ const TINTS = Object.freeze([
 const DEFAULT_TINT = 'neutral';
 const tintById = id => TINTS.find(t => t.id === id) || null;
 
-// ── The stored `appearance` setting ─────────────────────────────────────────
-
-/** `{ mode, accent, glow, tint }` → the resolved appearance (choice + tint
-    objects). Unknown or missing values read as the defaults. */
+// missing or unknown values get the default
 function appearanceFromJson(v) {
     const s = k => (v && typeof v === 'object' && typeof v[k] === 'string' ? v[k] : '');
     return {
@@ -236,29 +192,23 @@ function appearanceFromJson(v) {
 const appearanceToJson = a => ({ mode: a.mode, accent: a.accent.id, glow: a.glow, tint: a.tint.id });
 const defaultAppearance = () => appearanceFromJson({});
 
-// ── The injected rule ───────────────────────────────────────────────────────
-
-/** `#rrggbb` → `rgba(r,g,b,a)`, alpha rounded to 3 places. */
 function rgba(hex, a) {
     const [r, g, b] = hexRgb(hex) || [0, 0, 0];
     const x = Math.round(a * 1000) / 1000;
     return `rgba(${r},${g},${b},${x})`;
 }
 
-/** A switched-on toggle's knob: white, unless the accent is itself so pale
-    (Graphite in dark mode) that white would vanish on it. */
+// white, unless the accent is so pale you couldn't see it
 function toggleKnobColor(i) {
     const [r, g, b] = (hexRgb(i.accent) || [0, 0, 0]).map(srgbToLinear);
     const contrast = 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05);
     return contrast < 1.6 ? i.on : '#ffffff';
 }
 
-/** One step more specific than the stylesheet's Halo blocks, and never over
-    a private window's own ground. */
+// has to beat the Halo blocks in the stylesheet, but not a private window's background
 const SELECTOR = 'html[data-theme][data-theme^="halo"]:not([data-private-window="true"]):not([data-private-tab="true"])';
 
-/** The tokens a look sets over the stylesheet's Halo block for `mode`:
-    an ordered list of [name, value]. */
+// [name, value] pairs, the order matters
 function tokens(mode, accent, glow, tint) {
     const light = mode === 'light';
     const i = light ? accent.light : accent.dark;
@@ -283,19 +233,16 @@ function tokens(mode, accent, glow, tint) {
     ];
 }
 
-/** The one rule a look injects on every app surface. */
 function css(mode, accent, glow, tint) {
     return `${SELECTOR}{${tokens(mode, accent, glow, tint).map(([k, v]) => `${k}:${v};`).join('')}}`;
 }
-
-// ── Migration from the old themes ───────────────────────────────────────────
 
 const hueDist = (a, b) => {
     const d = remEuclid(a - b, 360);
     return Math.min(d, 360 - d);
 };
 
-/** The accent nearest a colour by hue; a near-grey is Graphite. */
+// almost grey = Graphite
 function nearestAccent(hex) {
     const graphite = accentById('graphite') || ACCENTS[0];
     const ch = chromaHue(hex);
@@ -309,7 +256,7 @@ function nearestAccent(hex) {
         if (a.id === 'graphite')
             continue;
         const d = hueDist(hueOf(a), ch[1]);
-        if (d < bestD) { best = a; bestD = d; }   // min_by keeps the first of equals
+        if (d < bestD) { best = a; bestD = d; }   // first one wins a tie
     }
     return best || defaultAccent();
 }
@@ -329,11 +276,8 @@ const BUILTIN_MIGRATION = {
     'bare-paper': ['light', 'coral'], 'gauge-light': ['light', 'coral'],
 };
 
-/**
- * What an old theme becomes: [mode, accent id]. `customs` is the stored
- * `customThemes` list (each `{ id, seed: { mode, accent? | colors? } }`).
- * null for an id that meant nothing, or the old default (which takes Halo's).
- */
+// returns [mode, accent id], null if the id is unknown or was the old default
+// `customs` is the stored customThemes list
 function migrate(id, customs) {
     const s = typeof id === 'string' ? id : '';
     if (s === '' || s === 'default')
@@ -348,12 +292,11 @@ function migrate(id, customs) {
         return null;
     const mode = parseMode(typeof seed.mode === 'string' ? seed.mode : '');
     const chroma = h => (chromaHue(h) || [0])[0];
-    // A role theme names its accent; on a wheel theme the most colourful dot
-    // became the accent.
+    // wheel themes have no accent, their most colourful dot was used as one
     let pick = typeof seed.accent === 'string' ? seed.accent : null;
     if (pick === null && Array.isArray(seed.colors)) {
         for (const c of seed.colors.filter(x => typeof x === 'string')) {
-            if (pick === null || chroma(c) >= chroma(pick))   // max_by keeps the last of equals
+            if (pick === null || chroma(c) >= chroma(pick))   // last one wins a tie
                 pick = c;
         }
     }
@@ -361,18 +304,12 @@ function migrate(id, customs) {
 }
 
 module.exports = {
-    // oklch
     hexRgb, chromaHue, lchHex,
-    // modes
     parseMode, parseModePref, resolveMode, themeId,
-    // accents, glow, tints
     ACCENTS, DEFAULT_ACCENT, accentById, accentFromStored, custom: customAccent, accentColors, isCustomChoice,
     parseGlow, glowAlphas,
     TINTS, DEFAULT_TINT, tintById,
-    // appearance
     appearanceFromJson, appearanceToJson, defaultAppearance,
-    // injection
     SELECTOR, tokens, css, rgba,
-    // migration
     nearestAccent, migrate,
 };

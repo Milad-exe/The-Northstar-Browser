@@ -1,36 +1,25 @@
-/**
- * Tabs — workspaces, folders and per-tab metadata (mixed into Tabs.prototype).
- *
- * A space IS a profile: the window keeps every space's tabs alive in
- * its records and only the active one is shown, so switching swaps the visible set
- * rather than reloading anything. Folders are tab groups WITHIN a space.
- * User-set labels/icons override whatever the page reports, and keep doing so
- * as it navigates.
- */
+// spaces, folders, and the user's own names and icons for tabs
+// all spaces' tabs stay in the window, only the active space's are shown
 'use strict';
 const log = require('../log');
 const tabRecord = require('./tab-record');
 const { enterSpace } = require('../tab-move');
 
 module.exports = {
-    // ── Workspaces (a space IS a profile, switched in place) ───────────────
-    // The window keeps tabs of every space alive in its records; only the active
-    // space's tabs are shown/counted. Switching swaps the visible set.
     tabsInSpace(id) {
         const key = String(id);
         return this.tabOrder.filter(i => this.records.has(i) && (this.tab(i)?.workspace || '1') === key);
     },
-    // ── Folders (tab groups within a space) ────────────────────────────────
     foldersForSpace(id) {
         const key = String(id);
         return this.folders.filter(f => String(f.workspace) === key);
     },
-    /** Folder `id` and every folder inside it, however deep. */
+    // `id` and everything inside it
     folderTree(id) {
         const inside = this.folders.filter(f => f.parent === id && f.id !== id);
         return [id, ...inside.flatMap(f => this.folderTree(f.id))];
     },
-    /** [tabIndex, folderId] of every tab in one of the folders `ids` (a Set). */
+    // [tab index, folder id] pairs, `ids` is a Set
     folderAssignments(ids) {
         return [...this.records].filter(([, r]) => ids.has(r.folder)).map(([idx, r]) => [idx, r.folder]);
     },
@@ -43,7 +32,6 @@ module.exports = {
         }
         catch (e) { log.debug('organize', 'broadcastFolders', e); }
     },
-    // Folders nest up to MAX_FOLDER_DEPTH levels, matching the reference.
     _folderDepth(id) {
         let d = 0, cur = this.folders.find(f => f.id === id);
         while (cur?.parent && d < 10) { cur = this.folders.find(f => f.id === cur.parent); d++; }
@@ -52,7 +40,7 @@ module.exports = {
     createFolder(name, space, parent) {
         const id = 'f' + (this._folderSeq++);
         let parentId = parent ? String(parent) : null;
-        // Refuse to nest past the cap — the folder is created at the root instead.
+        // too deep, so put it at the root
         if (parentId && this._folderDepth(parentId) >= 4)
             parentId = null;
         this.folders.push({ id, name: (name || 'New Folder').slice(0, 40), collapsed: false, workspace: String(space || this.spaceId), ...(parentId ? { parent: parentId } : {}) });
@@ -72,11 +60,7 @@ module.exports = {
         const f = this.folders.find(x => x.id === id);
         if (f) { f.collapsed = (collapsed == null) ? !f.collapsed : !!collapsed; this.broadcastFolders(); this.saveStateDebounced?.(); }
     },
-    // Reorder folders within the current space. `ids` is the new order for
-    // this space only — folders in other workspaces keep their relative
-    // positions, so a reorder here can't disturb them.
-    // Rename a tab. Passing a blank label clears the override so the page title
-    // takes over again (the reference's "reset" behaviour).
+    // blank goes back to the page's title
     setTabLabel(index, label) {
         const i = Number(index);
         const tab = this.tab(i)?.view;
@@ -87,7 +71,7 @@ module.exports = {
         this.sendTabUpdate(i, tab, this.tab(i)?.url || '', clean || tab.lazyTitle);
         this.saveStateDebounced?.();
     },
-    // A pinned icon replaces the favicon and survives navigation; blank resets.
+    // blank goes back to the favicon
     setTabIcon(index, icon) {
         const i = Number(index);
         if (!this.records.has(i))
@@ -98,13 +82,7 @@ module.exports = {
         catch (e) { log.debug('organize', 'clean', e); }
         this.saveStateDebounced?.();
     },
-    /**
-     * Discard a tab's page while keeping its row. Rather than destroying the
-     * view (which would disturb bounds/z-order bookkeeping), this reuses the
-     * lazy-tab path: blank the contents and clear lazyLoaded, so showTab reloads
-     * the stored URL when you come back to it. The active tab is never unloaded.
-     */
-    // The url a pinned tab returns to. Blank clears it back to the current page.
+    // blank = the current page
     setPinnedHome(index, url) {
         const i = Number(index);
         if (!this.tab(i)?.pinned)
@@ -122,11 +100,7 @@ module.exports = {
         this.loadUrl(i, home);
         return true;
     },
-    /* ✕ on a pinned tab: close the PAGE, keep the PIN. The tab goes back to its
-       home and unloads, so the row stays where you put it and opens fresh the
-       next time you click it (Arc's model). Removing the pin is Unpin, in its
-       menu. Closing the tab you are on first moves you to the one you
-       used before it, as closing any tab would. */
+    // the x on a pinned tab: unloads the page and goes back to its home, but keeps the tab
     closePinnedPage(index) {
         const i = Number(index);
         if (!this.tab(i)?.pinned || !this.records.has(i))
@@ -141,8 +115,7 @@ module.exports = {
         const home = this.tab(i)?.home;
         if (home && /^https?:/i.test(home))
             this.updateTab(i, { url: home });
-        // Fresh, so from the top. And the last tab to fall back on: closing the
-        // next one must not bring back the page you just closed.
+        // so it isn't the next tab to go to when you close another one
         this.updateTab(i, { scroll: 0, lastActive: 0 });
         return this.unloadTab(i);
     },
@@ -150,20 +123,19 @@ module.exports = {
         const i = Number(index);
         const tab = this.tab(i)?.view;
         const url = this.tab(i)?.url;
-        // On screen: the tab you are on, or the other half of its split.
+        // the active tab, or the other half of the split
         const shown = i === this.activeTabIndex
             || (this.splitPair?.includes(i) && this.splitPair.includes(this.activeTabIndex));
         if (!tab || shown || !url || url === 'newtab')
             return false;
         if (tab.lazyLoaded === false)
-            return false; // already unloaded
-        // Capture the title first — blanking the page would otherwise lose it.
+            return false; // unloaded already
+        // loading a blank page loses it
         const keep = this.tab(i)?.label || this.computeDisplayTitleFor(i) || tab.lazyTitle || 'New Tab';
-        // Blanking navigates, which would drive the normal title/url handlers and
-        // leave the row reading "about:blank" with its stored url replaced — so
-        // flag it, then put the real url and title back once the blank settles.
+        // the listeners would store about:blank as its url, so ignore them until that's done
+        // and then put the url and title back
         tab._unloading = true;
-        tab._restoreScroll = 'wake'; // it opens again where it was (./sleep.js)
+        tab._restoreScroll = 'wake'; // scroll back down when it loads again
         try {
             tab.webContents.stop();
             tab.webContents.loadURL('about:blank');
@@ -179,17 +151,15 @@ module.exports = {
             this.updateTab(i, { url });
             tab.lazyTitle = keep;
             this.sendTabUpdate(i, tab, url, keep);
-            // The row shows it is unloaded (dotted ring), like an automatically
-            // slept tab (P1-8). After the blank load, which would clear it.
+            // has to be after the blank page, loading it clears the mark
             try { this.mainWindow.webContents.send('tab-slept', { index: i }); }
             catch (e) { log.debug('organize', 'tab-slept', e); }
         };
         try { tab.webContents.once('did-finish-load', restore); }
         catch (e) { log.debug('organize', 'restore', e); }
-        setTimeout(restore, 900); // in case the blank load reports nothing
+        setTimeout(restore, 900); // in case the blank page never reports back
         return true;
     },
-    // Unload every tab in a space except the active one.
     unloadSpace(space) {
         let n = 0;
         for (const idx of this.tabsInSpace(space || this.spaceId))
@@ -202,16 +172,14 @@ module.exports = {
         const mine = this.folders.filter(f => String(f.workspace) === space);
         const byId = new Map(mine.map(f => [f.id, f]));
         const ordered = wanted.map(id => byId.get(id)).filter(Boolean);
-        if (ordered.length !== mine.length) return; // stale list — ignore
+        if (ordered.length !== mine.length) return; // out of date, ignore
         let i = 0;
         this.folders = this.folders.map(f => String(f.workspace) === space ? ordered[i++] : f);
         this.broadcastFolders();
         this.saveStateDebounced?.();
     },
-    // Nest one folder under another (drag-into-folder). `parent` null un-nests to
-    // the root. Refuses to make a folder its own descendant (a cycle), to cross
-    // workspaces, or to nest past the depth cap — in any of those cases the folder
-    // is left where it was.
+    // null = move to the root
+    // ignored if it would end up inside itself, in another space or too deep
     reparentFolder(id, parent) {
         const f = this.folders.find(x => x.id === id);
         if (!f) return;
@@ -223,7 +191,7 @@ module.exports = {
         }
         const p = this.folders.find(x => x.id === parentId);
         if (!p || String(p.workspace) !== String(f.workspace)) return;
-        // Walk up from the intended parent: hitting `id` would make a loop.
+        // going up from the parent, if we find `id` it's a loop
         for (let cur = p, d = 0; cur && d < 20; d++) {
             if (cur.id === id) return;
             cur = cur.parent ? this.folders.find(x => x.id === cur.parent) : null;
@@ -233,8 +201,7 @@ module.exports = {
         this.broadcastFolders();
         this.saveStateDebounced?.();
     },
-    // Move a folder to another space, with its tabs and the folders inside
-    // it: left behind they would hang from a folder their space doesn't have.
+    // with its tabs and subfolders
     moveFolderToSpace(id, spaceId) {
         const f = this.folders.find(x => x.id === id);
         if (!f) return;
@@ -243,7 +210,7 @@ module.exports = {
         const tree = new Set(this.folderTree(id));
         for (const x of this.folders)
             if (tree.has(x.id)) x.workspace = space;
-        delete f.parent; // the folder it was in stays
+        delete f.parent; // its old parent stays behind
         const moved = [];
         for (const [idx, record] of this.records) {
             if (!tree.has(record.folder)) continue;
@@ -253,7 +220,7 @@ module.exports = {
         if (moved.length) {
             try { this.mainWindow.webContents.send('tabs-workspace-changed', { indices: moved, workspace: space }); }
             catch (e) { log.debug('organize', 'moveFolderToSpace', e); }
-            // A moved-away tab must not stay on screen in the old space.
+            // don't keep showing a tab that isn't in this space anymore
             if (moved.includes(this.activeTabIndex)) {
                 const stay = this.tabsInSpace(this.spaceId)[0];
                 if (stay !== undefined) this.showTab(stay);
@@ -264,9 +231,9 @@ module.exports = {
         this.saveStateDebounced?.();
     },
     deleteFolder(id) {
-        // "Unpack": tabs survive, just leave the folder.
+        // the tabs stay
         for (const record of this.records.values()) if (record.folder === id) record.folder = null;
-        // Children would otherwise point at a folder that no longer exists.
+        // so subfolders don't point to a folder that's gone
         const gone = this.folders.find(f => f.id === id);
         for (const f of this.folders)
             if (f.parent === id) {
@@ -277,26 +244,20 @@ module.exports = {
         this.broadcastFolders();
         this.saveStateDebounced?.();
     },
-    /**
-     * Reopen a closed tab — the newest, or `entry` from closedTabHistory — the
-     * way it was, in its own space: the window goes there if it is showing
-     * another. A locked space asks first; until it is opened the tab stays in
-     * the list. Returns the tab's index, or null when nothing opened (yet).
-     */
+    // the newest, or `entry`. switches to the tab's space first
+    // null if nothing opened, or if the space is locked and still asking
     reopenClosedTab(entry = null) {
         const stack = this.closedTabHistory;
         const last = entry || stack.at(-1);
-        // Nothing to reopen means nothing happens — a blank tab is not a
-        // reopened one. An entry no longer listed is already open again.
+        // not in the list anymore = open already
         if (!last || !stack.includes(last) || !last.url || last.url === 'newtab')
             return null;
         const windowRecord = this.getWindowRecord();
         const visit = windowRecord ? enterSpace(this.windowManager, windowRecord, last.workspace, () => this.reopenClosedTab(last)) : {};
         if (!visit)
-            return null; // asking to unlock; comes back here if it opens
+            return null; // it's asking, and comes back here if it gets unlocked
         stack.splice(stack.lastIndexOf(last), 1);
-        // Back after the tab it sat after, if that is still in this space's
-        // strip. -1: it was the space's first tab, so it goes back to the front.
+        // after the tab it used to follow, if that's still there. -1 = it was the first
         const inSpace = new Set(this.tabsInSpace(this.spaceId));
         const after = last.after === -1 ? -1
             : (last.after != null && inSpace.has(last.after) ? last.after : null);
@@ -304,8 +265,6 @@ module.exports = {
         visit.done?.();
         return i;
     },
-    /** Ctrl+Shift+D: every web tab of this space into a new bookmarks folder
-     *  on the bar, the way Chrome's "Bookmark all tabs" does. */
     async bookmarkAllTabs() {
         const items = [];
         for (const i of this.tabsInSpace(this.spaceId)) {
@@ -325,8 +284,7 @@ module.exports = {
             return null;
         const name = 'Tabs ' + new Date().toLocaleDateString();
         const id = await store.addFolderOfLinks(name, items);
-        // Every surface redraws its bookmarks (the bar, the manager, panels);
-        // extensions hear chrome.bookmarks events from the same diff.
+        // extensions hear about it too
         for (const wc of require('electron').webContents.getAllWebContents()) {
             try { wc.send('bookmarks-changed'); }
             catch (e) { log.debug('organize', 'bookmark all broadcast', e); }
@@ -335,14 +293,12 @@ module.exports = {
         catch (e) { log.debug('organize', 'bookmark all ext events', e); }
         return id;
     },
-    /** What "close other tabs" closes, seen from tab `index`: the rest of the
-     *  space on show, but never a pinned tab or an Essential. */
+    // not pinned tabs or Essentials
     otherTabs(index) {
         return this.tabsInSpace(this.spaceId)
             .filter(i => i !== index && !this.tab(i)?.pinned && this.essentialKeyOfTab(i) == null);
     },
     toggleCompact() {
-        // A peek is compact mode's; it goes with it (the relayout is below).
         if (this._peek)
             this.endSidebarPeek('compact toggled', { relayout: false });
         this.sidebarCompact = !this.sidebarCompact;
@@ -356,30 +312,21 @@ module.exports = {
         this.broadcastFolders();
         this.saveStateDebounced?.();
     },
-    // Focus the active space after a switch: show its most-recent tab, or
-    // open a fresh one if it has none. (this.spaceId already points at it.)
+    // call it after spaceId has changed
     applySpace() {
         const mine = this.tabsInSpace(this.spaceId);
         if (!mine.length) {
-            /* An empty space shows an EMPTY space. Hide EVERY tab view first —
-               otherwise the space you came from keeps its active tab painted over
-               the empty one (the "new space brought my current tab with it" bug).
-               A window with no tabs is a supported state (CLAUDE.md): empty rail,
-               card in the theme's colour. */
+            // hide everything first, or the last space's tab stays on screen
             this.records.forEach(({ view: tab }) => { try { tab.setVisible(false); } catch (e) { log.debug('organize', 'applySpace hide', e); } });
             this.activeTabIndex = -1;
             try { this.mainWindow.webContents.send('tab-switched', { index: -1 }); }
             catch (e) { log.debug('organize', 'applySpace', e); }
-            // A space with no tab opens on a new-tab page, as a new window does
-            // (an empty card had nothing to type into). Same as the native
-            // build's switch; the hide above still runs first.
             try {
                 if (this.openInternalPage('home') != null)
                     return;
             }
             catch (e) { log.warn('organize', 'applySpace new-tab page', e); }
-            // Its tab views are all hidden now, focused one included — without
-            // this the keyboard went nowhere and Ctrl+Alt+1–9 stopped working.
+            // all its tabs are hidden, so nothing has the focus
             this._focusChromeWhenEmpty();
             return;
         }

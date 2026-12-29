@@ -1,12 +1,5 @@
-/**
- * Tabs — glance (mixed into Tabs.prototype by features/tabs.js).
- *
- * A floating preview of a page over the current tab: Alt+click a link, or click
- * a pinned tile. Expanding ADOPTS the preview's view as the tab's own view
- * rather than loading the URL again — the page is already rendered, so the
- * expand is instant — and appends to the tab's navigation tree so Back still
- * returns to the page the glance was launched from.
- */
+// the preview of a page that floats over the tab
+// expanding it reuses the same view, so nothing loads again and Back still works
 'use strict';
 const log = require('../log');
 const path = require('path');
@@ -17,25 +10,21 @@ const extensions = require('../extensions');
 const preloadForPage = require('./preload-for-page');
 const { hooksOf } = require('./live-page');
 
-const GLANCE_BAR_H = 34; // header strip above the glance card
+const GLANCE_BAR_H = 34; // title bar above the card
 const GLANCE_BAR_GAP = 6;
 
 module.exports = {
-    // ── Glance (floating page preview over the current tab) ────────────────────
     _layoutGlance() {
         if (!this.glanceView)
             return;
         const b = this.getTabBounds();
-        // Dim backdrop fills the page region so the glance reads as a floating card.
         try { this.glanceBackdrop?.setBounds(b); }
         catch (e) { log.debug('glance', '_layoutGlance', e); }
         const w = Math.min(Math.floor(b.width * 0.66), 900);
         const total = Math.min(Math.floor(b.height * 0.80), 720);
         const x = b.x + Math.floor((b.width - w) / 2);
         const y = b.y + Math.floor((b.height - total) / 2);
-        // The card carries no chrome of its own, so Esc / Cmd+Enter were the
-        // only ways to act on it and neither is visible. A header strip above
-        // it names the site and offers the two actions.
+        // room for the bar
         const barH = this.glanceBar ? GLANCE_BAR_H : 0;
         const gap = this.glanceBar ? GLANCE_BAR_GAP : 0;
         try { this.glanceBar?.setBounds({ x, y, width: Math.max(0, w), height: barH }); }
@@ -54,8 +43,7 @@ module.exports = {
             return;
         this.closeGlance();
         const active = this.tab(this.activeTabIndex)?.view;
-        // Dim backdrop over the page so the glance reads as a floating card; a click
-        // on it blurs the glance, which dismisses it (see the blur handler below).
+        // dims the page. clicking it takes the focus from the glance, which closes it
         try {
             const backdrop = new WebContentsView({ webPreferences: { contextIsolation: true, nodeIntegration: false } });
             try { backdrop.setBorderRadius(this._pageRadius()); } catch (e) { log.debug('glance', 'openGlance', e); }
@@ -65,8 +53,7 @@ module.exports = {
             this.glanceBackdrop = backdrop;
         }
         catch (e) { log.debug('glance', 'openGlance', e); }
-        // Same session as the current tab, so a glance from a profile/profile tab
-        // stays in that isolated session.
+        // same session as the tab, so it has the same logins
         const sess = active?.webContents?.session;
         const view = new WebContentsView({
             webPreferences: {
@@ -77,7 +64,6 @@ module.exports = {
             },
         });
         try { view.setBorderRadius(14); } catch (e) { log.debug('glance', 'openGlance', e); }
-        // What it opens stays as private, and in the same profile, as it is.
         view.isPrivate = !!active?.isPrivate;
         view.containerId = active?.containerId || null;
         view.setBackgroundColor('#00000000');
@@ -87,12 +73,7 @@ module.exports = {
         try {
             const bar = new WebContentsView({
                 webPreferences: {
-                    /* resolveAppFile, NOT __dirname: this file lives in
-                       features/tabs/, so '../preload' resolved to
-                       features/preload — a directory that does not exist. The
-                       preload silently did not load, window.glanceBar was
-                       undefined, and both buttons on the glance header did
-                       nothing. split.js had the same bug twice. */
+                    // not '../preload', that's relative to features/tabs and fails silently
                     preload: resolveAppFile('preload/glance-bar-preload.js'),
                     contextIsolation: true,
                     nodeIntegration: false,
@@ -106,7 +87,6 @@ module.exports = {
         catch (e) { log.debug('glance', 'openGlance', e); }
         this._glanceOpenedAt = Date.now();
         UserAgent.setupTab(view);
-        // A link opened from within the glance promotes to a real tab.
         view.webContents.setWindowOpenHandler(({ url: u }) => {
             setImmediate(() => {
                 try {
@@ -121,8 +101,7 @@ module.exports = {
         this._watchPageMenu(view);
         this._layoutGlance();
         view.webContents.loadURL(url);
-        // Esc closes; Cmd/Ctrl+Enter promotes the glance to a real tab.
-        // These are the glance's alone: they come off when it becomes a tab.
+        // only while it's a glance, removed when it becomes a tab
         const glance = hooksOf(view);
         glance.on('before-input-event', (e, input) => {
             if (input.type !== 'keyDown')
@@ -130,20 +109,15 @@ module.exports = {
             if (input.key === 'Escape') { e.preventDefault(); this.closeGlance(); }
             else if (input.key === 'Enter' && (input.meta || input.control)) { e.preventDefault(); this.promoteGlance(); }
         });
-        // Click-away closes the glance — but only once it has actually held focus
-        // (armed on its first 'focus'), so the launching click's focus churn or a
-        // slow first paint can't dismiss it the instant it opens.
+        // wait until it has had the focus, or the click that opened it closes it again
         let armed = false;
         glance.on('focus', () => { armed = true; });
         glance.on('blur', () => {
             if (!armed || Date.now() - (this._glanceOpenedAt || 0) < 350)
                 return;
-            // Clicking the header strip blurs the card, so closing immediately
-            // would tear the header down before its button click registered.
-            // Defer briefly and stand down if the header took the focus.
+            // clicking the bar takes the focus too, so wait a bit and check if that's what happened
             setTimeout(() => {
-                // Its own right-click menu has the keyboard and gives it back, or
-                // already has (a tab it opened behind had it for a moment).
+                // its own right-click menu has the focus, or it has it back already
                 if (this.getWindowRecord()?.ctxMenuOpen
                     || (!view.webContents.isDestroyed() && view.webContents.isFocused()))
                     return;
@@ -156,7 +130,7 @@ module.exports = {
                 this.closeGlance();
             }, 130);
         });
-        // Focus on the next tick so the launching click has fully settled first.
+        // wait until the click is done
         setTimeout(() => { try { this.glanceView === view && view.webContents.focus(); } catch (e) { log.debug('glance', 'openGlance', e); } }, 60);
     },
     closeGlance() {
@@ -181,17 +155,11 @@ module.exports = {
         try { v.webContents.close?.(); } catch (e) { log.debug('glance', 'closeGlance', e); }
         try { this.tab(this.activeTabIndex)?.view?.webContents.focus(); } catch (e) { log.debug('glance', 'closeGlance', e); }
     },
-    // Expand: the glanced page takes over the tab it was opened from, so the
-    // preview grows into the page card instead of spawning a second tab.
-    //
-    // The glance's view is ADOPTED as that tab's view rather than the URL being
-    // loaded again — the page is already rendered, so expanding is instant and
-    // costs no second fetch. The old view is torn down in its place.
+    // becomes the tab it was opened from. keeps the view, so it's instant
     promoteGlance() {
         const view = this.glanceView;
         const target = this.activeTabIndex;
-        // Whatever the preview actually ended up on (it may have redirected),
-        // not the URL it was opened with.
+        // it may have redirected
         let url = this.glanceUrl;
         try {
             const live = view?.webContents.getURL();
@@ -204,9 +172,9 @@ module.exports = {
             return;
         }
         if (view && this.records.has(target)) {
-            this.glanceView = null; // closeGlance must not tear down the view we keep
+            this.glanceView = null; // so closeGlance leaves the view alone
             this.glanceUrl = null;
-            this.closeGlance(); // bar + backdrop only
+            this.closeGlance(); // only the bar and the backdrop are left
             try {
                 this._adoptViewAsTab(target, view, url);
                 return;
@@ -226,16 +194,13 @@ module.exports = {
             this.loadUrl(idx, url);
         }
     },
-    /** Make an already-loaded overlay view the view backing tab `index`. */
     _adoptViewAsTab(index, view, url) {
         const old = this.tab(index)?.view;
-        // Drop the glance-only behaviours (Esc to close, click-away, promote),
-        // and only those: the browser's own shortcuts listen here too.
+        // only the ones made for the glance, shortcuts listen here too
         hooksOf(view).release();
         view.isPrivate = old ? old.isPrivate : this.tab(index)?.private;
         view.containerId = old ? old.containerId : (this.tab(index)?.container || null);
-        // The private session belongs to the tab, not the view — carry it over so
-        // destroying the old view doesn't wipe the session this page is using.
+        // move it to the new view, or destroying the old one wipes the session
         if (old && old.privateSession) {
             view.privateSession = old.privateSession;
             old.privateSession = null;
@@ -247,14 +212,11 @@ module.exports = {
         this.updateTab(index, { view, url });
         if (old)
             this.destroyTab(old);
-        view._groundReady = true; // the glanced page is already on screen
+        view._groundReady = true; // it's on screen already
         this._applyTabBackground(view, url);
         if (!view.isPrivate)
             extensions.addTab(view.webContents, this.mainWindow);
-        // Back/forward run off this tree (goBack loads the entry itself), so the
-        // expanded page is just the next entry after the page it was glanced
-        // from — Back returns there, and the rest of the tab's history survives.
-        // Re-initialising here would throw that away.
+        // add to the history, don't reset it, or Back has nowhere to go
         this.navigationHistory.addEntry(index, url);
         this.setupTabListeners(index, view);
         let title = url;

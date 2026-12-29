@@ -1,28 +1,10 @@
-/**
- * Northstar — import / export of the user's own data
- *
- * Nobody can move to a browser they can't bring their bookmarks to, and nobody
- * should be stuck in one they can't get their passwords out of. Formats are the
- * ones every other browser reads and writes:
- *
- *   bookmarks — Netscape bookmark HTML (most browsers)
- *   passwords — CSV with a url/username/password header (most browsers and password managers)
- *   history   — CSV out only; no browser imports history, and pretending to
- *               parse every dialect would be worse than an honest omission
- *
- * The parsers are deliberately tolerant: real export files from five browsers
- * disagree about attribute order, quoting and column names, and a bookmark file
- * that fails to import is a user who stays where they are.
- *
- * SAFETY: an exported password file is plaintext by definition. The caller is
- * responsible for warning; this module refuses to write one anywhere except a
- * path the user picked in a save dialog.
- */
+// import and export of bookmarks (Netscape html), passwords (csv) and history (csv, export only)
+// real files don't agree on attribute order, quotes or column names, so be tolerant
+// an exported password file is plain text, the caller has to warn about that
 'use strict';
 const fs = require('fs');
 const log = require('./log');
 
-// ── Netscape bookmark HTML ───────────────────────────────────────────────────
 const escapeHtml = (s) => String(s || '')
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -31,10 +13,7 @@ const unescapeHtml = (s) => String(s || '')
     .replace(/&#39;/g, "'").replace(/&apos;/g, "'").replace(/&nbsp;/g, ' ')
     .replace(/&amp;/g, '&');
 
-/**
- * Serialise a bookmark tree to Netscape HTML.
- * @param items [{ type: 'bookmark'|'folder', title, url, children }]
- */
+// items: [{ type: 'bookmark' | 'folder', title, url, children }]
 function bookmarksToHtml(items) {
     const lines = [
         '<!DOCTYPE NETSCAPE-Bookmark-file-1>',
@@ -64,16 +43,11 @@ function bookmarksToHtml(items) {
     return lines.join('\n') + '\n';
 }
 
-/**
- * Parse Netscape bookmark HTML into a flat list of { title, url, folder }.
- * Flat, because ink's folder model is one level deep — nested source folders
- * collapse to their nearest named ancestor rather than being dropped.
- */
+// returns a flat list of { title, url, folder }, nested folders end up in the closest named one
 function parseBookmarksHtml(html) {
     const out = [];
     const stack = []; // folder titles, outermost first
-    // One pass over the tags that matter. A real parser would be overkill: the
-    // format is machine-written and shallow, but attribute order varies.
+    // the files are flat and written by programs, so a regex is enough
     const token = /<\s*(\/?)\s*(DL|H3|A)\b([^>]*)>([^<]*)/gi;
     let m;
     while ((m = token.exec(html)) !== null) {
@@ -93,7 +67,7 @@ function parseBookmarksHtml(html) {
             const href = /href\s*=\s*"([^"]*)"/i.exec(attrs) || /href\s*=\s*'([^']*)'/i.exec(attrs);
             const url = href ? unescapeHtml(href[1]) : '';
             if (!/^https?:|^ftp:|^file:/i.test(url))
-                continue; // skip javascript: bookmarklets and place: entries
+                continue; // skips bookmarklets and place: entries
             const added = /add_date\s*=\s*"(\d+)"/i.exec(attrs);
             out.push({
                 title: text || url,
@@ -106,14 +80,13 @@ function parseBookmarksHtml(html) {
     return out;
 }
 
-// ── CSV ──────────────────────────────────────────────────────────────────────
-/** RFC4180-ish parse: quoted fields, doubled quotes, CRLF or LF. */
+// handles quoted fields, doubled quotes, CRLF and LF
 function parseCsv(text) {
     const rows = [];
     let row = [];
     let field = '';
     let quoted = false;
-    const src = String(text || '').replace(/^﻿/, ''); // strip BOM (Excel exports)
+    const src = String(text || '').replace(/^﻿/, ''); // Excel adds a BOM
     for (let i = 0; i < src.length; i++) {
         const c = src[i];
         if (quoted) {
@@ -142,11 +115,7 @@ function toCsv(header, rows) {
     return [header.map(cell).join(','), ...rows.map(r => r.map(cell).join(','))].join('\n') + '\n';
 }
 
-/**
- * Parse a password CSV from any of the usual exporters. Column names differ
- * (`url`/`origin`/`website`, `username`/`login`…), so match by known aliases
- * rather than position.
- */
+// goes by column name, every exporter uses a different order
 function parsePasswordCsv(text) {
     const rows = parseCsv(text);
     if (rows.length < 2)
@@ -189,7 +158,6 @@ const historyToCsv = (entries) => toCsv(
     (entries || []).map(e => [e.url, e.title || '', e.timestamp ? new Date(e.timestamp).toISOString() : '']),
 );
 
-// ── File helpers ─────────────────────────────────────────────────────────────
 function readText(file) {
     return fs.readFileSync(file, 'utf-8');
 }

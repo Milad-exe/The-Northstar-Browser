@@ -1,29 +1,11 @@
 'use strict';
-/**
- * Passing a live page from one window to another, without loading it again.
- *
- *   tabs.releasePage(index)               the tab leaves this window, its page
- *                                         running; returns the page
- *   tabs.adoptPage(page, record, after)   the page becomes a tab here, shown;
- *                                         returns the tab's index
- *   hooksOf(view)                         a window's listeners on a page
- *
- * A page is a WebContentsView, and a view can change windows while its page
- * plays on. What ties it to a window is the window's own listeners: each one
- * remembers the Tabs and the tab index it was made for, and left behind it
- * would answer for a tab that is gone. So a listener that uses either is added
- * through hooksOf(view), and releasePage takes them all off again:
- *
- *   on / once(event, fn)   as on the webContents
- *   ipc(channel, fn)       as on webContents.ipc
- *   onRelease(fn)          stop a timer, take down a prompt
- *
- * Anything about the page itself (is it playing, what did it last navigate to)
- * belongs on the view, which travels, never in a listener's closure.
- *
- * Use features/tab-move.js to move a tab: it decides whether it may, and takes
- * the tab's record along. Mixed into Tabs.prototype.
- */
+// moves a running page to another window w/o reloading it
+// releasePage(index): takes it out of this window, returns the page
+// adoptPage(page, record, after): makes it a tab here, returns the index
+// hooksOf(view): listeners that belong to a window, removed when the page leaves
+// on(), once(), ipc(), and onRelease(fn) to clean up
+// anything about the page itself goes on the view, so it moves along
+// call tab-move.js for this, it checks if the tab may move
 const containers = require('../containers');
 const extensions = require('../extensions');
 const lifecycle = require('../lifecycle');
@@ -51,7 +33,7 @@ class PageHooks {
     }
 }
 
-const hooks = new WeakMap(); // view → PageHooks
+const hooks = new WeakMap();
 
 function hooksOf(view) {
     if (!hooks.has(view))
@@ -65,22 +47,22 @@ const onTabs = {
         this.removeTab(index, { closed: false, keepPage: true });
         return { view, reading, article, articleUrl };
     },
-    /** This window's hold on `view`, all but its place in the tab list. */
+    // everything except its place in the tab list
     _letGoOfPage(view) {
         if (this.findDialog?.activeTab === view)
             this.findDialog.close(false);
         hooksOf(view).release();
-        // Edit > Copy acts on the page last typed in; that is another window's now.
+        // Edit > Copy goes to the last focused page, it isn't ours anymore
         const windowRecord = this.getWindowRecord();
         if (windowRecord?.lastEditTarget === view.webContents)
             windowRecord.lastEditTarget = null;
         this.mainWindow.contentView.removeChildView(view);
     },
-    /** `after`: the tab it lands after, -1 for the front, null for the end. */
+    // `after`: -1 = front, null = end
     adoptPage(page, record, after = null) {
         const { view } = page;
         const index = this.nextTabIndex++;
-        view.setVisible(false); // until showTab has placed it
+        view.setVisible(false); // showTab places it first
         this.mainWindow.contentView.addChildView(view);
         this.raiseFloatingViews();
         tabRecord.add(this, index, view, {
@@ -121,7 +103,7 @@ const onTabs = {
             workspace: this.spaceId,
         });
         this.showTab(index);
-        // The page said these things to its old window and will not say them again.
+        // the page already told its old window, it won't say it again
         this.sendMediaIndicators(index, view);
         this.pageTint.resend(index, view);
         if (view._devErrors?.count)

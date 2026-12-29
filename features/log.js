@@ -1,40 +1,24 @@
-/**
- * Northstar — logging
- *
- * The codebase leans on `try { … } catch { }` to keep one broken feature from
- * taking the window down. That is the right instinct, but it also means a
- * half-working feature leaves no trace at all. This gives those handlers
- * somewhere to put the error: a rotating file under `userData/logs` plus the
- * console, so a bug report can be more than "it just didn't work".
- *
- * Never log page content, URLs' query strings, credentials or cookies — the log
- * is a diagnostic aid, not a browsing record. Callers pass a short scope and a
- * message; the Error's stack is included, its message is not trusted to be
- * short.
- */
+// logs to userData/logs and the console
+// never log page content, query strings, passwords or cookies
 'use strict';
 const fs = require('fs');
 const path = require('path');
 
-const MAX_BYTES = 512 * 1024; // rotate at half a megabyte
-const KEEP = 2; // current + one previous
+const MAX_BYTES = 512 * 1024;
+const KEEP = 2; // current + one old one
 const LEVELS = { debug: 10, info: 20, warn: 30, error: 40 };
 
 let logDir = null;
 let logPath = null;
-let fd = null;     // the open log file; written synchronously (see rotate)
-let size = 0;      // bytes in the current file, so rotation needs no stat per line
+let fd = null;     // written synchronously, see rotate
+let size = 0;      // so we don't have to stat it for every line
 let minLevel = LEVELS.info;
-let failed = false; // a broken log must never break the browser
-let consoleDead = false; // stdout/stderr pipe went away (parent exited)
-let writing = false; // re-entrancy guard: a log call must never log itself
+let failed = false; // logging must never break the browser
+let consoleDead = false; // the process that launched us is gone
+let writing = false; // stops the logger from logging itself
 
-/* When the process that launched us exits (a dev script, a test runner), our
-   stdout/stderr pipes break and every console write fails with EPIPE —
-   asynchronously, as an 'error' on the stream. Unhandled, that surfaced as an
-   uncaughtException, which main.js logs, which wrote to the console again: a
-   loop that pinned the main process and grew the log by hundreds of MB. An
-   'error' listener turns it into "stop writing to the console". */
+// if the script that launched us exits, console writes fail with EPIPE. main.js logs that,
+// which writes to the console again, and so on. so stop writing to it on the first error
 for (const s of [process.stdout, process.stderr]) {
     try {
         s?.on?.('error', () => { consoleDead = true; });
@@ -63,9 +47,7 @@ function openLog() {
     size = fs.fstatSync(fd).size;
 }
 
-/* The file is held as a plain descriptor and closed synchronously before the
-   rename. With a write stream, end() closes LATER, so on Windows the rename
-   hit a still-open file, failed silently, and the log never rotated. */
+// close it synchronously, Windows can't rename an open file. a stream's end() closes too late
 function rotate() {
     if (size < MAX_BYTES)
         return;
@@ -81,8 +63,8 @@ function rotate() {
                 fs.renameSync(from, to);
         }
     }
-    catch { /* rotation is best-effort */ }
-    // If the rename failed, start the file over rather than let it grow.
+    catch {  }
+    // rename failed, so start over rather than let it grow
     try {
         fd = fs.openSync(logPath, size >= MAX_BYTES * 4 ? 'w' : 'a');
         size = fs.fstatSync(fd).size;
@@ -126,7 +108,7 @@ function writeLine(level, scope, message, err) {
         size += buf.length;
     }
     catch {
-        failed = true; // disk full / read-only profile — stop trying
+        failed = true; // disk full or read-only
     }
 }
 
@@ -135,12 +117,11 @@ const log = {
     info: (scope, message, err) => write('info', scope, message, err),
     warn: (scope, message, err) => write('warn', scope, message, err),
     error: (scope, message, err) => write('error', scope, message, err),
-    /** Path of the current log file, for Settings → "Open log". */
     path() {
         init();
         return logPath;
     },
-    /** Last `n` lines, for the About page's diagnostics box. */
+    // for the About page
     tail(n = 200) {
         init();
         try {

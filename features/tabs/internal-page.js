@@ -1,31 +1,19 @@
 'use strict';
-/**
- * Internal pages addressable via the northstar:// scheme (Settings, History,
- * Bookmarks) and the helpers that translate between a northstar:// URL, the
- * file:// URL it loads, and the short "token" stored/shown for the tab.
- *
- * Lives in its own module because both features/tabs.js and its mixin
- * features/tabs/listeners.js need it: putting it in tabs.js and reaching for it
- * from the mixin threw `internalTokenFor is not defined` on every internal-page
- * navigation. A shared leaf module avoids that and the circular require that
- * requiring tabs.js back would create.
- */
+// our own pages: northstar:// url <-> file:// url <-> token stored for the tab
+// separate file because tabs.js and listeners.js both need it
 const log = require('../log');
 
-// Internal pages addressable via the northstar:// scheme, e.g. northstar://settings
-// or northstar://settings/appearance. Shown in the omnibox and typeable to navigate.
+// e.g. northstar://settings/appearance
 const INTERNAL_PAGES = {
     settings: { file: 'renderer/Settings/index.html', title: 'Settings' },
     history: { file: 'renderer/History/index.html', title: 'History' },
     bookmarks: { file: 'renderer/Bookmarks/index.html', title: 'Bookmarks' },
-    // The new-tab page (P2 pivot: replaces the Palette). Token is `home`, NOT
-    // `newtab` — that string is the long-standing blank-tab sentinel and giving
-    // it a page here would change blank-tab behaviour everywhere at once.
+    // 'home' and not 'newtab', that one means a blank tab
     home: { file: 'renderer/NewTab/index.html', title: 'New tab' },
 };
 const SETTINGS_SECTIONS = ['general', 'appearance', 'focus', 'privacy', 'profiles', 'passwords', 'extensions', 'shortcuts', 'data', 'import', 'about'];
 
-// Parse a northstar:// URL → { type, section } (section only for settings), or null.
+// { type, section }, only Settings has sections. null if it isn't one of ours
 function parseNorthstarUrl(raw) {
     const m = /^northstar:\/\/([a-z]+)(?:\/([a-z]+))?\/?$/i.exec((raw || '').trim());
     if (!m)
@@ -39,11 +27,8 @@ function parseNorthstarUrl(raw) {
     return { type, section };
 }
 
-// Parse a bare stored TOKEN → { type, section }, or null. This is the form kept
-// in a tab record's url and persisted to the session ('history', 'settings/appearance'),
-// as opposed to the typed northstar:// URL. Restore reads tokens back, so every
-// place that loads a tab must recognise them or it tries to fetch e.g. "history"
-// as a web address and gets a 404.
+// same for a stored token, e.g. 'history' or 'settings/appearance'
+// a restore returns these, and loading one as a url gives a 404
 function parseInternalToken(raw) {
     const m = /^([a-z]+)(?:\/([a-z]+))?$/i.exec((raw || '').trim());
     if (!m)
@@ -57,7 +42,7 @@ function parseInternalToken(raw) {
     return { type, section };
 }
 
-// The stored/display "url token" for an internal tab: 'settings', 'settings/appearance', …
+// e.g. 'settings' or 'settings/appearance'
 function internalTokenFor(fileUrl) {
     let type = null;
     if (fileUrl.includes('/Settings/index.html'))
@@ -76,18 +61,15 @@ function internalTokenFor(fileUrl) {
             section = new URL(fileUrl).hash.replace(/^#/, '').toLowerCase();
         }
         catch (e) { log.debug('tabs', 'settings section', e); }
-        // 'general' is the default section — it stays the bare northstar://settings.
+        // general is the default, so leave it out
         if (!SETTINGS_SECTIONS.includes(section) || section === 'general')
             section = '';
     }
     return section ? `${type}/${section}` : type;
 }
 
-// A history entry that is an internal page → { type, section, file, inPlace },
-// else null. The history tree stores the bare token ('home'), which is not a
-// loadable URL. inPlace: the page runs on the general tab preload, so a tab can
-// load it in its own view (Back onto the new-tab page). Settings needs its
-// privileged preload, chosen at tab creation, so it can't.
+// { type, section, file, inPlace }, or null for a normal url
+// inPlace = any tab can load it. Settings can't, its preload is set when the tab is made
 function internalHistoryEntry(raw) {
     const p = parseNorthstarUrl(raw) || parseInternalToken(raw);
     if (!p)

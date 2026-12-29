@@ -1,38 +1,21 @@
 'use strict';
-/**
- * Privacy & tracking protection for the default (normal) Electron session.
- *
- * Electron allows exactly ONE listener per webRequest event per session, so
- * this module is the single owner of the default session's request pipeline.
- * It composes several protections into those handlers, each independently
- * toggleable from Settings → Privacy:
- *
- *   onBeforeRequest      ad/tracker network blocking (via ad-blocker),
- *                        HTTPS upgrade, tracking-parameter stripping
- *   onBeforeSendHeaders  UA client-hint alignment, GPC/DNT signals,
- *                        cross-site Referer trimming, third-party cookie blocking
- *   onHeadersReceived    Referrer-Policy tightening, DNS-prefetch off
- *
- * The private session keeps its own hardened setup (Features/private-session.js);
- * this module targets normal browsing so those protections apply everywhere.
- */
+// request filtering for normal tabs, private ones use private-session.js
+// Electron only allows one listener per webRequest event and session, so it's all in one place
 const log = require('./log');
 const UserAgent = require('./user-agent');
 const adBlocker = require('./ad-blocker');
 const dnr = require('./dnr');
 const sitePermissions = require('./site-permissions');
 const { parse: parseTld } = require('tldts');
-// Live configuration — mirrors the persisted privacy settings. Defaults to the
-// most protective state; ipc/settings.js overrides from disk at startup.
+// ipc/settings.js replaces these with the saved ones at startup
 const config = {
-    adBlockEnabled: true, // block ads + trackers at the network level
-    blockThirdPartyCookies: true, // drop cookies on cross-site requests
-    httpsUpgrade: true, // upgrade http:// navigations to https://
-    stripTrackingParams: true, // remove utm_*, fbclid, gclid, … from URLs
-    privacySignals: true, // send Sec-GPC + DNT
-    trimReferrer: true, // strip Referer across sites, tighten policy
+    adBlockEnabled: true,
+    blockThirdPartyCookies: true, // only on tracking beacons, see BEACON_TYPES
+    httpsUpgrade: true,
+    stripTrackingParams: true, // utm_*, fbclid, gclid etc.
+    privacySignals: true, // Sec-GPC + DNT
+    trimReferrer: true,
 };
-// Known tracking / campaign query parameters, stripped from top-level URLs.
 const TRACKING_PARAMS = new Set([
     'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content',
     'utm_id', 'utm_name', 'utm_cid', 'utm_reader', 'utm_referrer',
@@ -43,12 +26,8 @@ const TRACKING_PARAMS = new Set([
     '_openstat', 'oly_anon_id', 'oly_enc_id', 'mkt_tok', 'hsa_cam', 'hsa_grp',
     'ref_src', 'ref_url', 'spm', 'wickedid',
 ]);
-// Request types where stripping a third-party cookie is safe — pure tracking
-// beacons. XHR/fetch is deliberately NOT included: video APIs and the Widevine
-// DRM license request go over cross-site fetch with credentials, and Chromium
-// has already applied SameSite (so anything sent cross-site is intentional).
+// fetch/XHR isn't in here, stripping cookies breaks video sites and DRM license requests
 const BEACON_TYPES = new Set(['ping', 'cspReport']);
-// Hosts that must never be force-upgraded to HTTPS (local / dev / non-web).
 function isLocalHost(host) {
     return host === 'localhost' ||
         host === '127.0.0.1' ||
@@ -57,8 +36,7 @@ function isLocalHost(host) {
         host.endsWith('.localhost') ||
         host.endsWith('.onion');
 }
-// Memoized host → eTLD+1 — this runs on every network request, and pages fire
-// dozens of requests to the same handful of hosts. Bounded, cleared when full.
+// host -> eTLD+1, runs on every request. cleared when full
 const ETLD_CACHE = new Map();
 function etld1(host) {
     let v = ETLD_CACHE.get(host);
@@ -75,7 +53,7 @@ function etld1(host) {
     ETLD_CACHE.set(host, v);
     return v;
 }
-// Returns a cleaned URL string if any tracking params were removed, else null.
+// null if there was nothing to remove
 function stripTrackingParams(urlStr) {
     try {
         const u = new URL(urlStr);
@@ -105,13 +83,8 @@ function getStats() {
     const s = adBlocker.getStats();
     return { ...s, config: { ...config } };
 }
-/**
- * Register the composed handlers on a session. Call once for the default
- * session INSTEAD OF UserAgent.setupSession + adBlocker.enableBlockingInSession.
- */
-// The eTLD+1 site of the page a request belongs to: the URL itself for
-// top-level navigations, else the referring document. Used for the per-site
-// protections shield (lock-icon panel).
+// call once, instead of UserAgent.setupSession and enableBlockingInSession
+// the url itself for a page load, else the site of the page that asked
 function pageSiteOf(details) {
     const src = details.resourceType === 'mainFrame'
         ? details.url
@@ -125,32 +98,24 @@ function pageSiteOf(details) {
 }
 function setup(sess) {
     sess.setUserAgent(UserAgent.generate());
-    // ── onBeforeRequest: block → upgrade → strip params ───────────────────────
     sess.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (details, cb) => {
         const { url, resourceType } = details;
-        // Extension content blockers (chrome.declarativeNetRequest) run first and
-        // independently of the shield — the shield governs OUR protections, not
-        // what the user's extensions were installed to do.
+        // extension blockers go first, and still work if you turn our protections off
         const ruled = dnr.onBeforeRequest(details);
         if (ruled)
             return cb(ruled);
-        // Per-site shield: user turned protections off for this site. Fast path:
-        // no URL/eTLD parsing at all while the shield list is empty.
+        // checks the list first, so there's no url parsing while it's empty
         const shieldOff = sitePermissions.hasAnyProtectionOff() &&
             sitePermissions.isProtectionOff(pageSiteOf(details));
-        // 1. Ad / tracker network blocking.
         if (!shieldOff && config.adBlockEnabled && adBlocker.shouldBlock(url, resourceType)) {
             adBlocker.recordBlock();
             return cb({ cancel: true });
         }
         if (shieldOff)
             return cb({});
-        // Redirect-based rewrites are only safe on GET — redirecting a POST can
-        // drop the request body and break form submissions.
+        // redirecting a POST can lose its body
         const isGet = !details.method || details.method === 'GET';
-        // 2. HTTPS upgrade — only for page/frame navigations. Sub-resource http
-        //    on an https page is already stopped by Chromium's mixed-content
-        //    policy, and rewriting every asset risks breaking odd endpoints.
+        // pages and frames only, mixed content rules already cover the rest
         if (isGet && config.httpsUpgrade &&
             url.startsWith('http://') &&
             (resourceType === 'mainFrame' || resourceType === 'subFrame')) {
@@ -161,7 +126,6 @@ function setup(sess) {
             }
             catch (e) { log.debug('privacy', 'setup', e); }
         }
-        // 3. Strip tracking params from top-level navigations.
         if (isGet && config.stripTrackingParams && resourceType === 'mainFrame') {
             const cleaned = stripTrackingParams(url);
             if (cleaned && cleaned !== url)
@@ -169,28 +133,23 @@ function setup(sess) {
         }
         cb({});
     });
-    // ── onBeforeSendHeaders: UA hints + signals + referer/cookie hygiene ──────
     sess.webRequest.onBeforeSendHeaders((details, cb) => {
         const headers = { ...details.requestHeaders };
-        // Keep client-hints consistent with the Chrome UA (see user-agent.js).
+        // has to match the user agent, see user-agent.js
         UserAgent.applyClientHintHeaders(headers);
         dnr.modifyHeaders(details, headers, 'request');
         if (details.resourceType === 'mainFrame') {
             headers['Accept-Language'] = 'en-US,en;q=0.9';
         }
-        // Per-site shield: skip signals and cross-site hygiene entirely.
         if (sitePermissions.hasAnyProtectionOff() &&
             sitePermissions.isProtectionOff(pageSiteOf(details))) {
             return cb({ requestHeaders: headers });
         }
-        // Privacy signals — Global Privacy Control (legally meaningful in several
-        // US states) plus legacy Do Not Track.
+        // Global Privacy Control + the old Do Not Track
         if (config.privacySignals) {
             headers['Sec-GPC'] = '1';
             headers['DNT'] = '1';
         }
-        // Cross-site request hygiene: work out whether this sub-resource is going
-        // to a different site than the document that triggered it.
         if (details.resourceType !== 'mainFrame') {
             const referer = headers['Referer'] || headers['referer'] || '';
             const origin = headers['Origin'] || headers['origin'] || '';
@@ -205,11 +164,7 @@ function setup(sess) {
                     crossSite = false;
                 }
                 if (crossSite) {
-                    // Referer: downgrade to origin-only (scheme://host/) rather than
-                    // deleting it. Many image/video CDNs use Referer-based hotlink
-                    // protection and reject requests that carry no Referer at all;
-                    // origin-only still hides the path and matches the
-                    // strict-origin-when-cross-origin policy we set on responses.
+                    // origin only. some CDNs reject requests w/o a Referer
                     if (config.trimReferrer && referer) {
                         try {
                             const originOnly = new URL(referer).origin + '/';
@@ -220,9 +175,7 @@ function setup(sess) {
                         }
                         catch (e) { log.debug('privacy', 'setup', e); }
                     }
-                    // Third-party cookies: strip only on pure tracking beacons.
-                    // Never touch XHR/fetch/media/etc. — doing so breaks cross-site
-                    // authenticated APIs, CDN assets and DRM license requests.
+                    // beacons only, anything else breaks logins, CDNs and DRM
                     if (config.blockThirdPartyCookies && BEACON_TYPES.has(details.resourceType)) {
                         delete headers['Cookie'];
                         delete headers['cookie'];
@@ -232,16 +185,9 @@ function setup(sess) {
         }
         cb({ requestHeaders: headers });
     });
-    // ── onHeadersReceived: tighten referrer policy + kill DNS prefetch ────────
-    // Setting Referer directly in onBeforeSendHeaders is ignored since Electron 7;
-    // injecting a strict Referrer-Policy response header is the supported path.
-    // Both headers only mean anything on DOCUMENTS (they govern the page's own
-    // behaviour) — skip the header copy for the ~95% of requests that are
-    // subresources, where injecting them does nothing.
     sess.webRequest.onHeadersReceived((details, cb) => {
         const isDoc = details.resourceType === 'mainFrame' || details.resourceType === 'subFrame';
-        // Extension header rules apply to every resource type, so they are
-        // checked before the document-only referrer work below.
+        // these apply to every request type, so check them before the document-only part
         if (!config.trimReferrer || !isDoc) {
             const headers = { ...details.responseHeaders };
             return cb(dnr.modifyHeaders(details, headers, 'response') ? { responseHeaders: headers } : {});

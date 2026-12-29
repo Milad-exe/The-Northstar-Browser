@@ -1,27 +1,18 @@
 'use strict';
-/**
- * Periodic reload ("Reload every…" on a tab's right-click menu): reload one
- * tab on a fixed interval — a dashboard, a status page, a ticket queue.
- *
- * A COLLABORATOR like the sleeper (features/tabs/sleep.js): it owns one timer
- * per tab and names what it reads off Tabs (the tab records). It is session-only, like
- * Vivaldi's: a restart starts every tab with it off.
- *
- * A reload never throws work away: a tab with unsaved form input (tab.dirty),
- * asleep, or not yet loaded is skipped that round, and tried again next time.
- */
+// "Reload every..." for a tab. not saved, so it's off after a restart
+// skips a round if the tab has unsaved input or isn't loaded
 const log = require('../log');
 
-/** The intervals the menu offers, in seconds. */
+// seconds
 const CHOICES = Object.freeze([30, 60, 300, 900]);
 
 class AutoReloader {
     constructor(tabs) {
         this.tabs = tabs;
-        this.timers = new Map(); // tab index → { secs, timer, nextAt }
+        this.timers = new Map(); // tab index -> { secs, timer, nextAt }
     }
 
-    /** Tell the chrome when the next reload is, for the row's countdown. */
+    // for the countdown on the tab
     _notify(index) {
         const t = this.timers.get(index);
         try {
@@ -32,12 +23,12 @@ class AutoReloader {
         catch (e) { log.debug('auto-reload', 'notify', e); }
     }
 
-    /** Seconds between reloads for `index`, or 0 when off. */
+    // 0 = off
     get(index) {
         return this.timers.get(index)?.secs || 0;
     }
 
-    /** Reload `index` every `secs` seconds; 0 (or anything not offered) turns it off. */
+    // 0 or anything not in CHOICES turns it off
     set(index, secs) {
         this.clear(index);
         secs = Number(secs);
@@ -72,7 +63,7 @@ class AutoReloader {
     tick(index) {
         const tab = this.tabs.tab(index)?.view;
         if (!tab || this.tabs.mainWindow?.isDestroyed?.()) {
-            this.clear(index); // closed without telling us
+            this.clear(index); // it closed w/o telling us
             return false;
         }
         if (tab.slept || tab.lazyLoaded === false || tab.dirty)

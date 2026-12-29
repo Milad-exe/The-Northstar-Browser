@@ -1,26 +1,14 @@
 'use strict';
-/**
- * Tidy: what could be cleared up in this space's tabs, and doing it.
- *
- *  - duplicates — the same page open twice (and spare empty tabs). The copy you
- *                 used last stays.
- *  - idle       — not looked at for a day. They go on the shelf
- *                 (features/tab-shelf.js), where tab search finds them.
- *  - sites      — loose tabs of a site you have several pages of open, put in a
- *                 folder named for it.
- *
- * Every run can be undone until the next one: tabs come back in their place and
- * folder, with their history, unloaded until you visit them.
- *
- * A COLLABORATOR (see features/tabs/sleep.js). Which tabs may be closed is the
- * archiver's rule (TabArchiver.closable): never a pinned, playing, split,
- * private or half-filled one.
- */
+// finds tabs in this space to clean up, the last run can be undone
+// duplicates: same page twice, or extra blank tabs. keeps the one you used last
+// idle: not looked at for a day, go on the shelf
+// sites: 3+ loose tabs of the same site, go in a folder
+// archive.js decides which tabs can close
 const log = require('../log');
 const tabRecord = require('./tab-record');
 
 const IDLE_MS = 24 * 3600_000;
-const GROUP_MIN = 3; // pages of one site before a folder is worth it
+const GROUP_MIN = 3;
 const isBlank = (u) => !u || u === 'newtab' || u === 'home';
 const isWebUrl = (u) => /^https?:/i.test(u || '');
 const siteOf = (url) => {
@@ -32,17 +20,16 @@ class TabTidier {
     constructor(tabs, shelf = require('../tab-shelf')) {
         this.tabs = tabs;
         this.shelf = shelf;
-        this.seen = new Map(); // restored tab → when it was last looked at, in an earlier run
-        this.last = null;      // how to undo the last run
+        this.seen = new Map(); // restored tab -> when it was last looked at
+        this.last = null;
     }
 
-    /** When tab `i` was last looked at. A restored tab you haven't opened yet
-     *  keeps the time it was saved with, not the moment it was restored. */
+    // for a restored tab you haven't opened, the time it was saved with
     seenAt(i) {
         return this.seen.get(i) ?? this.tabs.tab(i)?.lastActive ?? null;
     }
 
-    /** This space's tabs in strip order, without Essentials or private tabs. */
+    // w/o Essentials and private tabs
     _rows() {
         const tabs = this.tabs;
         if (tabs.isPrivateWindow)
@@ -72,7 +59,7 @@ class TabTidier {
         for (const group of same.values()) {
             if (group.length < 2) continue;
             const spare = group.filter(canClose);
-            if (spare.length === group.length) { // all could go: keep the one used last
+            if (spare.length === group.length) { // all of them could close, so keep the last used one
                 const keep = spare.reduce((a, b) => ((this.seenAt(b) || 0) > (this.seenAt(a) || 0) ? b : a));
                 spare.splice(spare.indexOf(keep), 1);
             }
@@ -90,21 +77,21 @@ class TabTidier {
         let sites = [...bySite].filter(([name, list]) => name
             && (folderOf(name) || new Set(list.map(url)).size >= GROUP_MIN))
             .map(([name, tabs]) => ({ name, tabs, folder: folderOf(name)?.id || null }));
-        // One folder around every tab there is sorts nothing.
+        // one folder with every tab in it is no use
         if (sites.length === 1 && !sites[0].folder && sites[0].tabs.length === loose.length)
             sites = [];
 
         return { count: rows.length, duplicates, idle, sites };
     }
 
-    /** The plan as numbers, for the chrome. */
+    // only the counts, for the chrome
     summary() {
         const p = this.plan();
         return { count: p.count, duplicates: p.duplicates.length, idle: p.idle.length,
             sites: p.sites.reduce((n, s) => n + s.tabs.length, 0) };
     }
 
-    /** Do one part of the plan. Returns how many tabs it touched. */
+    // returns how many tabs it changed
     run(kind) {
         const p = this.plan();
         const undo = { space: this.tabs.spaceId, closed: [], folders: [], moved: [], order: [...this.tabs.tabOrder] };
@@ -140,16 +127,16 @@ class TabTidier {
             try { tabs.removeTab(i); }
             catch (e) {
                 log.warn('tidy', 'close', e);
-                if (entry) this.shelf.take(entry.id); // still open: don't list it twice
+                if (entry) this.shelf.take(entry.id); // it didn't close, so take it off the list again
                 continue;
             }
-            // Undo takes it off the "reopen closed tab" list again.
+            // undo removes it from recently closed again
             const closed = tabs.closedTabHistory.at(-1);
             undo.closed.push({ i, record, shelf: entry?.id || null, closed: closed !== top ? closed : null });
         }
     }
 
-    /** Put the last run back. Returns the strip order to draw, or null. */
+    // returns the new order, or null
     undo() {
         const u = this.last;
         const tabs = this.tabs;
@@ -161,7 +148,7 @@ class TabTidier {
         for (const id of u.folders)
             if (![...tabs.records.values()].some(r => r.folder === id)) tabs.deleteFolder(id);
 
-        const back = new Map(); // closed index → its new one
+        const back = new Map(); // old index -> new index
         for (const c of u.closed) {
             const i = tabRecord.open(tabs, c.record, { as: 'restore' });
             back.set(c.i, i);
@@ -169,8 +156,7 @@ class TabTidier {
             const at = c.closed ? tabs.closedTabHistory.indexOf(c.closed) : -1;
             if (at >= 0) tabs.closedTabHistory.splice(at, 1);
         }
-        // The old order with each tab under its new number; tabs opened since
-        // keep to the end, where they were added.
+        // tabs opened since then go last
         const order = u.order.map(i => back.get(i) ?? i).filter(i => tabs.records.has(i));
         tabs.tabOrder = [...order, ...tabs.tabOrder.filter(i => !order.includes(i))];
         tabs.broadcastFolders();

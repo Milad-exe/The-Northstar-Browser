@@ -2,15 +2,8 @@ const log = require('./log');
 const zoom = require('./zoom');
 const { app } = require('electron');
 const focusMode = require('./focus-mode');
-const spaces = require('./spaces'); // spaces, for P2-6 space-switch shortcuts
+const spaces = require('./spaces'); // for the space shortcuts
 const commands = require('./commands');
-// ── Accelerator parsing and matching ─────────────────────────────────────────
-// An accelerator is parsed ONCE, when it is registered, and filed under its
-// key; a keystroke then checks only the few accelerators filed under the keys
-// it can stand for, in registration order (the first match wins).
-//
-// The keys an input can stand for, by its exact `input.key` (named keys and
-// the characters that stand in for Plus/Minus/Space).
 const KEY_ALIASES = Object.freeze({
     Tab: ['tab'],
     ArrowLeft: ['left'],
@@ -29,7 +22,6 @@ const KEY_ALIASES = Object.freeze({
     Delete: ['delete'],
 });
 const DIGIT_CODE = /^(?:Digit|Numpad)([0-9])$/;
-/** @returns {{ key: string, cmdOrCtrl: boolean, ctrl: boolean, cmd: boolean, shift: boolean, alt: boolean }} */
 function parseAccelerator(accelerator) {
     const parts = accelerator.toLowerCase().split('+');
     const modifiers = parts.slice(0, -1);
@@ -42,21 +34,19 @@ function parseAccelerator(accelerator) {
         alt: modifiers.includes('alt'),
     };
 }
-/** Every accelerator key `input` can match. */
+// every key `input` could match
 function inputKeys(input) {
     const key = String(input.key ?? '');
     const keys = new Set([key.toLowerCase(), ...(KEY_ALIASES[key] || [])]);
-    // A layout whose digit row needs Shift (AZERTY: Ctrl+1 produces '&')
-    // still means Ctrl+1 — match the physical key. Never with Alt held:
-    // Ctrl+Alt is AltGr on Windows, and AltGr+digit types '@', '#', '|'…
+    // on AZERTY Ctrl+1 types '&', so go by the physical key
+    // not with Alt, Ctrl+Alt is AltGr on Windows and types @, # etc.
     const digit = input.alt ? null : DIGIT_CODE.exec(input.code ?? '');
     if (digit)
         keys.add(digit[1]);
     return keys;
 }
-// CmdOrCtrl → Cmd on macOS, Ctrl on Windows/Linux; Ctrl / Cmd are explicit.
-// Every modifier must match exactly, except that Plus ignores Shift (it is
-// Shift+= on most layouts) and so does Minus typed as '_'.
+// modifiers have to match exactly, but Plus ignores Shift (it's Shift+= on most layouts)
+// and so does Minus typed as '_'
 function modifiersMatch(parsed, input) {
     const isMac = process.platform === 'darwin';
     const wantsMeta = (parsed.cmdOrCtrl && isMac) || parsed.cmd;
@@ -74,10 +64,8 @@ function modifiersMatch(parsed, input) {
 function parsedMatches(parsed, input) {
     return inputKeys(input).has(parsed.key) && modifiersMatch(parsed, input);
 }
-/* Run `fn` once the key press in hand is over. Cancelling a load from INSIDE
-   'before-input-event' (stop, or a reload replacing it) while a new tab has
-   shown nothing yet takes the whole browser down: an access violation in
-   the engine, with no dialog and no crash report. One turn later it is safe. */
+// stopping a load inside before-input-event crashes the whole browser if a new tab
+// hasn't painted yet. fine one tick later
 function afterKeyPress(fn) {
     setTimeout(() => {
         try { fn(); }
@@ -85,11 +73,11 @@ function afterKeyPress(fn) {
     }, 0);
 }
 class Shortcuts {
-    mainWindow; // BrowserWindow this shortcut set is bound to
-    tabs; // Tabs instance for that window
-    windowManager; // WindowManager — for new-window shortcuts
-    shortcuts; // accelerator → callback, in registration order
-    _shortcutsByKey; // parsed accelerators filed by key (see registerShortcut)
+    mainWindow;
+    tabs;
+    windowManager;
+    shortcuts; // in the order they were registered
+    _shortcutsByKey; // same ones by key, so a key press doesn't have to check them all
     _nextOrder;
     constructor(mainWindow, tabs, windowManager = null) {
         this.mainWindow = mainWindow;
@@ -100,24 +88,11 @@ class Shortcuts {
         this._nextOrder = 0;
         this.setupEventListeners();
     }
-    // Keyboard shortcuts are delivered by a SINGLE app-level route, installed
-    // once in WindowManager (see WindowManager._routeShortcuts): every
-    // webContents — the chrome, each tab, and every overlay (hamburger menu,
-    // omnibox, panels, prompts) — forwards `before-input-event` to its window's
-    // Shortcuts.handleInput. A key event only ever reaches the ONE webContents
-    // that holds keyboard focus, so routing them ALL through one place is what
-    // makes a shortcut fire regardless of which surface is focused.
-    //
-    // This used to be wired per-webContents from here, and only the chrome and
-    // the tabs got a listener — which is exactly why a shortcut like Ctrl+H or
-    // Ctrl+, worked only while a TAB held focus: open the hamburger menu or click
-    // into the address bar and the focused overlay, having no listener, swallowed
-    // the key. These methods are kept as no-ops for their existing call sites.
+    // does nothing, still called in places
+    // WindowManager._routeShortcuts sends the keys of every view to handleInput
     setupEventListeners() {
-        /* Alt held as the window loses focus is forgotten: Alt+Tab sends the
-           Alt keyDown here and its keyUp to the window switched to, so the
-           Alt keyUp on the way BACK read as a bare tap and opened the menu bar
-           (the native build's menubar forget_alt). */
+        // Alt+Tab sends us the Alt keydown and the other window the keyup,
+        // so on the way back it looked like a tap and opened the menu bar
         try {
             this.mainWindow?.on?.('blur', () => this.forgetAlt());
         }
@@ -128,18 +103,12 @@ class Shortcuts {
         this._altTapValid = false;
     }
     handleInput(event, input) {
-        // A bare Alt tap toggles the in-chrome menu bar (Windows only — mac has
-        // the system bar, Linux the native framed bar). Tracked across the whole
-        // keystroke, so it must run for keyUp too, before the keyDown-only gate.
+        // needs keyup too, so it has to come before the keydown check
         this._trackAltTap(input);
         if (input.type !== 'keyDown')
             return;
-        // While the in-chrome menu bar is open it owns the keyboard: drive its
-        // mnemonics and arrows from HERE, before the shortcut table, because this
-        // handler sees every keystroke (via the central before-input-event route)
-        // no matter which surface holds OS focus — the bar opens over a page whose
-        // native view keeps focus, so a renderer-side key listener would never
-        // receive the letter. preventDefault keeps the key off the page.
+        // the page still has the focus while the menu bar is open, so its keys have to be handled
+        // here
         if (this._routeMenuBarKey(input)) {
             event.preventDefault();
             return;
@@ -152,47 +121,36 @@ class Shortcuts {
         if (result !== false)
             event.preventDefault();
     }
-    // A shortcut firing while the context menu is up dismisses it first — it
-    // should go away when another shortcut takes over, not sit on top of the
-    // state the shortcut just changed. The menu took keyboard focus, so this
-    // keystroke arrived through IT; done before the callback so what the
-    // shortcut opens wins.
+    // before the callback, so whatever the shortcut opens stays on top
     _dismissMenusForShortcut() {
         try {
             const windowRecord = this.getWindowRecord();
             if (windowRecord?.ctxMenuOpen)
                 require('./overlay-menu').hide(windowRecord);
-            // Same for the app menu and a bookmark folder: Ctrl+L
-            // moved focus to the address bar but left the menu open,
-            // because a focus change made from main doesn't blur it.
+            // changing the focus from here doesn't blur them, so close them by hand
             if (windowRecord?.menu || windowRecord?.folderDropdown)
                 require('../ipc/menu').dismissMenus(windowRecord);
-            // The Alt bar too: left up after Ctrl+T it took the next letters
-            // as access keys ("h" opened History) instead of letting you type.
+            // left open it takes the next letters as access keys, "h" opened History after Ctrl+T
             if (windowRecord?.menuBarOpen && !windowRecord.window.isDestroyed())
                 windowRecord.window.webContents.send('menubar-key', { action: 'hide' });
         }
         catch (e) { log.debug('shortcuts', 'handleInput overlay', e); }
     }
-    // A "tap" is Alt pressed and released with nothing in between — no other key,
-    // and no other modifier held with it. Chords like Alt+D or Alt+Left must not
-    // toggle the bar, so any non-Alt keyDown while Alt is down invalidates the tap.
+    // a tap = Alt down and up with nothing else in between, so not Alt+D or Alt+Left
     _trackAltTap(input) {
         if (process.platform !== 'win32')
-            return; // native menu bar owns Alt on mac/Linux
+            return; // the native menu bar handles Alt there
         const isAlt = input.key === 'Alt';
         if (input.type === 'keyDown') {
             if (isAlt && !input.control && !input.meta && !input.shift) {
-                // The START of an Alt press (ignore auto-repeat while held) arms a
-                // fresh tap — unconditionally, so a prior keystroke can't leave it
-                // stuck disarmed (the bug that made Alt need a second press).
+                // always start fresh on keydown, or it can get stuck and need two presses
                 if (!this._altHeld) {
                     this._altHeld = true;
                     this._altTapValid = true;
                 }
             }
             else if (this._altHeld) {
-                this._altTapValid = false; // another key while Alt is held → a chord
+                this._altTapValid = false; // it's a combo
             }
         }
         else if (input.type === 'keyUp' && isAlt) {
@@ -205,16 +163,12 @@ class Shortcuts {
             }
         }
     }
-    // Forward a keystroke to the open in-chrome menu bar. Returns true if it was
-    // consumed (the caller then preventDefaults it). Only active on Windows and
-    // only while the bar reports itself open (ipc/menu.js → windowRecord.menuBarOpen).
+    // true if the menu bar used the key
     _routeMenuBarKey(input) {
         if (process.platform !== 'win32')
             return false;
         const windowRecord = this.getWindowRecord();
-        // Only while the bar is open AND no dropdown is showing. Once a dropdown is
-        // up the overlay itself holds focus and owns the keyboard (its own access
-        // keys drive the submenu chain), so main must not also grab the keys.
+        // an open dropdown has the focus and handles its own keys
         if (!windowRecord || !windowRecord.menuBarOpen || windowRecord.ctxMenuOpen || input.control || input.meta || input.alt)
             return false;
         const send = (msg) => {
@@ -233,7 +187,6 @@ class Shortcuts {
         }
         return false;
     }
-    /** Rebind after your own keys change (Settings › Shortcuts). */
     reloadShortcuts() {
         this.shortcuts.clear();
         this._shortcutsByKey.clear();
@@ -241,8 +194,7 @@ class Shortcuts {
         this.registerAllShortcuts();
     }
     registerAllShortcuts() {
-        // One row per key in features/commands.js, bound in table order (the
-        // first match wins) to the handler for its command.
+        // first match wins, same order as commands.js
         const handlers = this.commandHandlers();
         for (const { accelerator, command } of commands.bindingsFor()) {
             const run = handlers[command];
@@ -252,7 +204,6 @@ class Shortcuts {
                 log.warn('shortcuts', 'no handler for command', command);
         }
     }
-    // ── Helpers ────────────────────────────────────────────────────────────────
     activeTab() {
         return this.tabs.tab(this.tabs.activeTabIndex)?.view ?? null;
     }
@@ -261,16 +212,14 @@ class Shortcuts {
             ? this.windowManager.getWindowByWebContents(this.mainWindow.webContents)
             : null;
     }
-    /** Settings, History or Bookmarks (a `section` of Settings, if given) in a
-     *  tab of its own — a destination, not a navigation of whatever you were
-     *  reading. One open already in this space is brought forward, not doubled. */
+    // in its own tab, or switches to one that's already open in this space
     openPage(type, section = null) {
         const tabs = this.tabs;
         try {
             const open = this._orderedTabIndexes().find(i => tabs.tab(i)?.view?.pageType === type);
             if (open != null) {
                 tabs.showTab(open);
-                if (section) // the page follows its address (Settings/settings.js)
+                if (section) // settings.js follows the address
                     tabs.tab(open).view.webContents.executeJavaScript(`location.hash = ${JSON.stringify(section)}`)
                         .catch((e) => log.warn('shortcuts', 'open page section', e));
                 return;
@@ -279,8 +228,7 @@ class Shortcuts {
         catch (e) { log.debug('shortcuts', 'find open page', e); }
         tabs.openInternalPage(type, section);
     }
-    /** Run a command by name, as its key would (features/commands.js `run`), on
-     *  tab `index` or the active one. False when there is no such command here. */
+    // on tab `index` or the active one, false if there's no such command
     run(id, index) {
         const handler = this.commandHandlers()[id];
         if (!handler) {
@@ -292,32 +240,28 @@ class Shortcuts {
         return true;
     }
     reopenClosedTab() {
-        // One implementation (features/tabs/organize.js): history, place and
-        // folder come back with the tab.
+        // also restores its history, place and folder
         this.tabs.reopenClosedTab();
     }
-    // ── Tab commands ───────────────────────────────────────────────────────────
     tabCommandHandlers() {
-        // The tab a command is for: the one named (a menu on that tab), else the
-        // active one (a key press).
+        // a menu names the tab, a key press means the active one
         const at = (index) => index ?? this.tabs.activeTabIndex;
-        // Close tab (Ctrl+W, and Ctrl+F4 off macOS).
+        // Ctrl+W, and Ctrl+F4 except on macOS
         const closeTab = (index) => {
             const currentTabIndex = at(index);
-            // A pinned tab closes its page and keeps its place, as its × does.
+            // a pinned tab closes its page but keeps its place
             if (this.tabs.tab(currentTabIndex)?.pinned) {
                 this.tabs.closePinnedPage(currentTabIndex);
                 return;
             }
-            // A tab you aren't on just goes: nothing to switch or refocus.
+            // background tab, so nothing to switch to
             if (currentTabIndex !== this.tabs.activeTabIndex) {
                 this.tabs.askToClose(currentTabIndex, () => this.tabs.removeTab(currentTabIndex));
                 return;
             }
-            // The page may ask "Leave site?" first (askToClose).
+            // the page can ask "Leave site?"
             this.tabs.askToClose(currentTabIndex, () => {
-            // Let the tab manager pick the next tab (visually-adjacent, via
-            // tabOrder) — same logic the close button uses, so they're consistent.
+            // let Tabs pick the next one, same as the close button
             this.tabs.removeTabWithTargetFocus(currentTabIndex, null);
             setTimeout(() => {
                 if (!this.mainWindow.isDestroyed() && this.mainWindow.isVisible()) {
@@ -326,35 +270,27 @@ class Shortcuts {
                     const activeTab = this.tabs.tab(this.tabs.activeTabIndex)?.view;
                     if (activeTab?.webContents)
                         activeTab.webContents.focus();
-                    else // the space is empty: the chrome keeps the keyboard
+                    else // nothing left in the space, so the chrome gets the keyboard
                         this.mainWindow.webContents.focus();
                 }
             }, 10);
             });
         };
-        // Switch to tab 1-8 by position; 9 always goes to the last tab (Chrome convention)
+        // 1-8 by position, 9 is always the last tab
         const selectTab = Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8]
             .map(n => [`selectTab${n}`, () => this.switchToTabByNumber(n)]));
-        // Switch SPACE by number / step (P2-6). Ctrl+Alt+1…9 jumps to the Nth
-        // space in the foot order; Ctrl+Alt+↑/↓ steps through them. Distinct from
-        // Ctrl+1…9 (tabs) by the Alt modifier. Main asks the renderer to switch,
-        // the same path the "last tab closed" auto-switch uses.
+        // Ctrl+Alt+1-9 and Ctrl+Alt+Up/Down
         const selectSpace = Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9]
             .map(n => [`selectSpace${n}`, () => this.switchToSpaceByNumber(n)]));
         return {
-            // New tab — opens the new-tab page (P2 pivot: replaces the Palette).
             newTab: () => {
                 try { this.tabs?.openInternalPage?.('home'); }
                 catch (e) { log.debug('shortcuts', 'registerTabShortcuts', e); }
             },
-            // New private tab — fully isolated session, wiped when the tab closes.
-            // It opens on the (private, history-free) new-tab page, like Ctrl+T.
             newPrivateTab: () => {
                 this.tabs.openNewTabPage(true);
             },
-            // Open the current site in a fresh isolated (persistent) session — the
-            // quick, keyboard path to the "Open Isolated Instance" action. Blank tab
-            // if the current one isn't a real page.
+            // the same site with its own logins, or a blank tab if this isn't a web page
             openIsolatedInstance: () => {
                 const url = this.tabs.tab(this.tabs.activeTabIndex)?.url;
                 const httpUrl = (typeof url === 'string' && /^https?:/i.test(url)) ? url : null;
@@ -364,25 +300,21 @@ class Shortcuts {
                 if (this.windowManager)
                     this.windowManager.createWindow();
             },
-            // New private window — Cmd/Ctrl+Shift+N (Chrome) and Cmd/Ctrl+Shift+P
-            // both open one. Every tab inside is private, each with its
-            // own isolated session (see Features/private-session.js).
             newPrivateWindow: () => {
                 if (this.windowManager)
                     this.windowManager.createWindow(800, 600, { private: true });
             },
             closeTab,
-            // This space's other tabs, but no pinned tab or Essential.
+            // not pinned tabs or Essentials
             closeOtherTabs: (index) => {
                 const tabs = this.tabs, keep = at(index);
                 const others = tabs.otherTabs(keep);
-                // First, so closing them never opens one on its way out.
+                // go here first, or closing them switches to one that's about to close
                 if (others.includes(tabs.activeTabIndex))
                     tabs.showTab(keep);
                 for (const i of others)
                     tabs.askToClose(i, () => tabs.removeTab(i));
             },
-            // Alt+Home: the home page, which here is the new-tab page.
             home: () => {
                 try { this.tabs?.openInternalPage?.('home'); }
                 catch (e) { log.debug('shortcuts', 'home', e); }
@@ -390,9 +322,9 @@ class Shortcuts {
             reopenClosedTab: () => {
                 this.reopenClosedTab();
             },
-            // Duplicate active tab (opens in background)
+            // opens in the background
             duplicateTab: (index) => {
-                // After this tab, with its history.
+                // right after this tab, with its history
                 if (this.tabs.duplicateTab?.(at(index)) != null)
                     return;
                 const url = this.tabs.tab(at(index))?.url;
@@ -404,8 +336,6 @@ class Shortcuts {
                     catch (e) { log.debug('shortcuts', 'openPrivateWindow', e); }
                     this.tabs.createLazyTab(url, title, false, false, true, true);
                 }
-                // Nothing to duplicate means nothing happens. It used to open a
-                // blank tab, which is not a duplicate of anything.
             },
             nextTab: () => this.switchToNextTab(),
             previousTab: () => this.switchToPreviousTab(),
@@ -418,22 +348,18 @@ class Shortcuts {
             ...selectSpace,
             previousSpace: () => this.switchSpaceBy(-1),
             nextSpace: () => this.switchSpaceBy(1),
-            // Tab search, as Chrome's Ctrl+Shift+A: the new-tab page in its tab-search
-            // mode — type to filter this space's open tabs, Enter jumps, Esc returns.
             tabSearch: () => {
                 try { this.tabs.openTabSearch(); }
                 catch (e) { log.debug('shortcuts', 'tab search', e); }
             },
-            // Space switcher (P2-7): open the #space-header menu in the renderer.
             spaceSwitcher: () => {
                 try { this.mainWindow.webContents.send('open-space-switcher'); }
                 catch (e) { log.debug('shortcuts', 'space switcher', e); }
             },
-            // Clear browsing data (P2-7): Settings, opened to the privacy section.
             clearBrowsingData: () => {
                 this.openPage('settings', 'privacy');
             },
-            // Split view toggles the active tab against the last one you were on.
+            // with the last tab you were on
             toggleSplit: () => {
                 this.tabs.toggleSplit();
             },
@@ -445,13 +371,8 @@ class Shortcuts {
             },
         };
     }
-    // ── Navigation commands ────────────────────────────────────────────────────
     navigationCommandHandlers() {
-        // Back / Forward — Alt+Left/Right (the Windows & Linux standard). NOT
-        // Ctrl+Left/Right: that is "move by word" in every text field, so binding
-        // it to navigation hijacked cursor movement in the address bar and page
-        // inputs. macOS additionally gets Cmd+[ / Cmd+] and Cmd+Left / Cmd+Right,
-        // where those ARE the platform's back/forward.
+        // not Ctrl+Left/Right, text fields use that to move by word
         return {
             back: (index = this.tabs.activeTabIndex) => {
                 this.tabs.goBack(index);
@@ -462,28 +383,22 @@ class Shortcuts {
             reload: (index = this.tabs.activeTabIndex) => {
                 afterKeyPress(() => this.tabs.reload(index));
             },
-            // Hard reload (ignore cache)
             hardReload: (index = this.tabs.activeTabIndex) => {
                 afterKeyPress(() => this.tabs.reload(index, { ignoreCache: true }));
             },
-            // Stop loading — only intercepts when the page is actually loading;
-            // returns false otherwise so Escape reaches the web page normally.
+            // only while loading, otherwise Esc goes to the page
             stop: () => this.stopOrLeaveFullScreen(),
         };
     }
     stopOrLeaveFullScreen() {
-        // A page dialog is up: Escape is its answer (features/page-dialogs.js).
+        // Esc answers the dialog
         if (this.getWindowRecord?.()?.pageDialogShown != null)
             return false;
-        /* Escape always leaves a page's own full screen (a video's), even
-           when the page keeps the key to itself — YouTube does. Chromium's
-           exclusive-access handler sees the key too (so it still passes
-           through), but exiting from here does not depend on it. */
+        // some pages keep Esc to themselves (YouTube does), so leave full screen from here
         if (this.tabs?.isHtmlFullScreen) {
             const wc = this.activeTab()?.webContents;
             const tabs = this.tabs;
-            // The page never reached its full screen (the request still
-            // pending, or it went away): leave the window's side of it.
+            // the page never got to full screen, so only the window has to leave it
             const force = () => {
                 if (!tabs.isHtmlFullScreen || this.mainWindow.isDestroyed())
                     return;
@@ -506,36 +421,27 @@ class Shortcuts {
         const wc = this.activeTab()?.webContents;
         if (wc?.isLoading()) {
             afterKeyPress(() => { if (!wc.isDestroyed()) wc.stop(); });
-            return; // preventDefault
+            return; // handled, don't pass it on
         }
-        return false; // pass through to page
+        return false; // let the page have it
     }
-    // ── Address bar commands ───────────────────────────────────────────────────
     addressBarCommandHandlers() {
         const focusChrome = () => {
             try { this.mainWindow.webContents.focus(); }
             catch (e) { log.debug('shortcuts', 'focus chrome', e); }
         };
-        /* Field first, keyboard second. When the chrome gains focus with no
-           text field active it hands focus straight back to the page
-           (renderer.js, the alt-tab 'focus' handler). Focusing the chrome
-           first and selecting the bar after lost that race: the bar painted
-           selected while every key went on into the page (measured with real
-           keys). So the bar is made the active element first. */
+        // focus the field before the chrome. if the chrome gets the focus with no field active
+        // it hands it straight back to the page and you'd be typing there
         const inBar = (js, what) => this.mainWindow.webContents.executeJavaScript(js)
             .catch((e) => log.debug('shortcuts', what, e))
             .finally(focusChrome);
         const focusBar = () => inBar('try { const el = document.getElementById("searchBar"); if (el) { el.focus(); el.select(); } } catch {}', 'focus bar');
         return {
-            focusAddressBar: focusBar, // Ctrl+K, Ctrl+L, and Alt+D (Windows / Edge convention)
-            // Ctrl+E: the address bar in SEARCH mode — focused with a leading "?",
-            // which makes whatever follows a search even if it looks like an
-            // address (toNavigableUrl in renderer/lib/util.js).
+            focusAddressBar: focusBar,
+            // the leading ? forces a search, even if it looks like an address
             searchInAddressBar: () => inBar('try { const el = document.getElementById("searchBar"); if (el) { el.focus(); el.value = "?"; el.setSelectionRange(1, 1); el.dispatchEvent(new Event("input", { bubbles: true })); } } catch {}', 'search in bar'),
-            // F6 cycles the three panes, as in other browsers: page → address
-            // bar → tab list (the sidebar, or the strip on top) → page. Shift+F6
-            // goes the other way. The tab list is skipped while it's hidden
-            // (compact mode). Tab then walks within a pane.
+            // page -> address bar -> tab list, Shift+F6 goes back
+            // skips the tab list if it's hidden
             cycleFocus: () => this._cycleFocus(1),
             cycleFocusBack: () => this._cycleFocus(-1),
         };
@@ -549,7 +455,7 @@ class Shortcuts {
         const focusBar = () => chrome.executeJavaScript('(() => { const el = document.getElementById("searchBar"); if (el) { el.focus(); el.select(); } })()')
             .catch((e) => log.debug('shortcuts', 'cycle: bar', e))
             .finally(() => { try { chrome.focus(); } catch (e) { log.debug('shortcuts', 'cycle: chrome', e); } });
-        // The active row, if the tab list is on screen; resolves whether it took focus.
+        // resolves to false if the tab list isn't on screen
         const focusTabs = () => chrome.executeJavaScript(`(() => {
                 const row = document.querySelector('#tab-bar .tab-button.active') || document.querySelector('#tab-bar .tab-button');
                 if (!row) return false;
@@ -564,7 +470,6 @@ class Shortcuts {
         try { chromeFocused = chrome.isFocused(); }
         catch (e) { log.debug('shortcuts', 'cycle: focused', e); }
         if (!chromeFocused) {
-            // From the page: forward to the bar, back to the tab list.
             if (dir > 0)
                 focusBar();
             else
@@ -576,13 +481,11 @@ class Shortcuts {
             .then((inTabs) => {
                 if (inTabs)
                     return dir > 0 ? focusPage() : focusBar();
-                // In the toolbar (or anywhere else in the chrome).
                 if (dir > 0)
                     return focusTabs().then((ok) => { if (!ok) focusPage(); });
                 return focusPage();
             });
     }
-    // ── Page commands ──────────────────────────────────────────────────────────
     pageCommandHandlers() {
         const viewOf = (index) => (index === undefined ? this.activeTab() : this.tabs.tab(index)?.view);
         return {
@@ -592,14 +495,10 @@ class Shortcuts {
                     this.tabs.findDialog.show(tab);
                 }
             },
-            // Find next / previous (P0-8). Ctrl+G / F3 and the Shift variants are the
-            // standard "repeat the last find" keys. The dialog's handleNext/Previous
-            // are internally guarded: no-op until there is a search term + active tab,
-            // so pressing them cold does nothing rather than erroring.
+            // does nothing until you've searched for something
             findNext: () => this.tabs.findDialog?.handleNext(),
             findPrevious: () => this.tabs.findDialog?.handlePrevious(),
-            // Open the downloads panel (P0-8). The renderer owns the panel, so this
-            // just pokes the chrome; initDownloads listens for it.
+            // the renderer owns the panel
             downloads: () => {
                 try { this.mainWindow.webContents.send('downloads:shortcut-open'); }
                 catch (e) { log.debug('shortcuts', 'downloads:shortcut-open', e); }
@@ -607,7 +506,6 @@ class Shortcuts {
             print: (index) => {
                 viewOf(index)?.webContents.print();
             },
-            // View page source — in front, in a new tab beside this one.
             viewSource: (index) => {
                 this.tabs.openSource(viewOf(index));
             },
@@ -616,16 +514,12 @@ class Shortcuts {
                 if (tab)
                     require('./download-manager').savePage(this.mainWindow, tab.webContents);
             },
-            // Undo / Redo are NOT bound. Every text field already undoes on its
-            // own, and this route sees keys from every surface: binding them here
-            // undid only a focused TAB or the chrome, and swallowed the key in the
-            // find bar, the bookmark prompt and every other popup with a text box.
+            // no undo/redo here, text fields do that themselves and binding it broke undo in popups
             zoomIn: () => this.zoomIn(),
             zoomOut: () => this.zoomOut(),
             zoomReset: () => this.resetZoom(),
         };
     }
-    // ── Browser UI commands ────────────────────────────────────────────────────
     browserCommandHandlers() {
         const toggleReader = (index) => {
             if (this.tabs)
@@ -637,45 +531,37 @@ class Shortcuts {
             },
             passwords: () => this.openPage('settings', 'passwords'),
             extensions: () => this.openPage('settings', 'extensions'),
-            // Settings › Shortcuts — the searchable, editable list. No key of its own.
+            // no key of its own
             shortcutSheet: () => this.openPage('settings', 'shortcuts'),
-            // History — Cmd+Y (macOS, Chrome convention) or Ctrl+H (Windows/Linux)
             history: () => {
                 this.openPage('history');
             },
             bookmarksPage: () => {
                 this.openPage('bookmarks');
             },
-            // Add bookmark (triggers the bookmark prompt in the renderer)
             bookmarkPage: () => {
                 this.mainWindow.webContents.send('bookmark-add-from-bar');
             },
-            // Bookmark all tabs — this space's web tabs into a new folder.
+            // this space's web tabs, into a new folder
             bookmarkAllTabs: () => {
                 this.tabs?.bookmarkAllTabs?.().catch?.((e) => log.warn('shortcuts', 'bookmark all tabs', e));
             },
             toggleBookmarkBar: () => {
                 this.mainWindow.webContents.send('toggle-bookmark-bar');
             },
-            // Compact mode: hide the sidebar; the page goes full-bleed. Per window.
-            // On Ctrl+\ (Cmd+\) — Ctrl+\ is unused by Chrome, and avoids the
-            // Shift+\ = "|" layout trap of this produced-character matcher.
+            // hides the sidebar, per window
             toggleCompact: () => {
                 if (!this.tabs)
                     return;
-                // The same path as the button and the menu (organize.js), so a
-                // sidebar peek is put away with it.
+                // same path as the button, so a sidebar that's peeking gets closed too
                 try { this.tabs.toggleCompact(); }
                 catch (e) { log.debug('shortcuts', 'registerBrowserShortcuts', e); }
             },
-            // Toggle tab bar side (left sidebar ⇄ classic top strip).
-            // Applies to every window: chrome reflows + page bounds resize.
             toggleTabBarSide: () => {
                 const p = this.tabs?.persistence;
                 if (!p || !this.windowManager)
                     return;
                 const next = (p.get('tabBarSide') ?? 'side') === 'top' ? 'side' : 'top';
-                // One shared path (persist + reflow every window) — see setTabBarSide.
                 this.windowManager.setTabBarSide(next);
             },
             toggleFocusMode: () => {
@@ -683,8 +569,6 @@ class Shortcuts {
                 if (windowRecord)
                     focusMode.toggle(windowRecord);
             },
-            // Reader view — Cmd/Ctrl+Alt+R (a common convention), and
-            // Alt+Shift+R, the key Chrome gives its reading mode.
             toggleReader,
             pictureInPicture: () => {
                 if (this.tabs)
@@ -692,17 +576,13 @@ class Shortcuts {
             },
         };
     }
-    // ── Window commands ────────────────────────────────────────────────────────
     windowCommandHandlers() {
         return {
-            // F10 focuses the menu: on Windows that is the in-chrome menu bar (the
-            // same one an Alt tap opens). Elsewhere the native menu bar owns F10.
+            // Windows only, the native menu bar handles F10 elsewhere
             menuBar: () => {
                 try { require('./menu-bar').toggle(this.getWindowRecord()); }
                 catch (e) { log.debug('shortcuts', 'F10 menu bar', e); }
             },
-            // Alt+F / Alt+E open the app menu, as they open Chrome's. (A bare Alt
-            // tap still opens the menu bar; these are chords, so they don't.)
             appMenu: () => {
                 try {
                     this.mainWindow.webContents.focus();
@@ -715,7 +595,6 @@ class Shortcuts {
                 if (!this.mainWindow.isDestroyed())
                     this.mainWindow.minimize();
             },
-            // Fullscreen — F11 (all platforms) + Ctrl+Cmd+F (macOS native shortcut)
             fullScreen: () => this.toggleFullScreen(),
             closeWindow: () => {
                 if (this.tabs)
@@ -725,10 +604,8 @@ class Shortcuts {
             },
         };
     }
-    // ── Developer commands ─────────────────────────────────────────────────────
     developerCommandHandlers() {
-        // Devtools open for web content only — internal chrome pages (new tab,
-        // settings, history, …) are app UI and stay closed outside --dev runs.
+        // our own pages only get devtools with --dev
         const devtoolsAllowed = (wc) => {
             if (process.argv.includes('--dev'))
                 return true;
@@ -740,41 +617,32 @@ class Shortcuts {
             }
         };
         return {
-            // F12, Ctrl+Shift+I, and Ctrl+Shift+J — Chrome's "open the page's
-            // console" (P1-7). Electron exposes no API to pre-select the Console
-            // panel, so that opens the active page's devtools — which is what the
-            // key means to muscle memory, in packaged builds too, not only --dev.
+            // can't open the Console panel directly, there's no API for it
             devTools: () => {
                 const tab = this.activeTab();
                 if (tab && devtoolsAllowed(tab.webContents))
                     tab.webContents.toggleDevTools();
             },
-            // Renderer devtools (for debugging the chrome UI itself) moves to a
-            // dev-only combo so it never shadows the page console above.
+            // for debugging our own UI
             chromeDevTools: () => {
                 if (process.argv.includes('--dev'))
                     this.mainWindow.webContents.toggleDevTools();
             },
-            // The active space's tabs, saved to reopen later (features/tab-shelf.js).
-            // No key of its own: the command bar offers it.
             saveSession: () => {
                 try { require('./tab-shelf').saveSpace(this.getWindowRecord()); }
                 catch (e) { log.error('shortcuts', 'save session', e); }
             },
-            // The active tab's site in its own window (features/site-apps.js).
             installApp: () => {
                 const windowRecord = this.getWindowRecord();
                 try { require('./site-apps').installFromTab(windowRecord, windowRecord?.tabs?.activeTabIndex); }
                 catch (e) { log.error('shortcuts', 'install app', e); }
             },
-            // Shift+Esc — processes, memory and CPU (features/task-manager.js).
             taskManager: () => {
                 try { require('./task-manager').open(); }
                 catch (e) { log.error('shortcuts', 'task manager', e); }
             },
         };
     }
-    // ── Application commands (macOS only — see features/commands.js) ──────────
     applicationCommandHandlers() {
         const allowEveryWindowToClose = () => {
             this.windowManager.getAllWindows().forEach(windowRecord => {
@@ -788,7 +656,7 @@ class Shortcuts {
                     allowEveryWindowToClose();
                 app.quit();
             },
-            // Close all windows (keep app running — macOS style)
+            // the app keeps running
             closeAllWindows: () => {
                 if (this.windowManager) {
                     allowEveryWindowToClose();
@@ -797,7 +665,6 @@ class Shortcuts {
             },
         };
     }
-    // ── Registration ───────────────────────────────────────────────────────────
     commandHandlers() {
         return {
             ...this.tabCommandHandlers(),
@@ -810,7 +677,7 @@ class Shortcuts {
             ...this.applicationCommandHandlers(),
         };
     }
-    // Callbacks may return false to suppress preventDefault (lets the event reach the page).
+    // return false to let the page have the key too
     registerShortcut(accelerator, callback) {
         if (!this.shortcuts.has(accelerator)) {
             const parsed = parseAccelerator(accelerator);
@@ -820,17 +687,16 @@ class Shortcuts {
         }
         this.shortcuts.set(accelerator, callback);
     }
-    // ── Accelerator matching ───────────────────────────────────────────────────
     matchesAccelerator(input, accelerator) {
         return parsedMatches(parseAccelerator(accelerator), input);
     }
-    /** The first-registered accelerator `input` matches, or null. */
+    // null if nothing matches
     findShortcut(input) {
         let best = null;
         for (const key of inputKeys(input)) {
             for (const entry of this._shortcutsByKey.get(key) ?? []) {
                 if (best && entry.order > best.order)
-                    break; // a bucket is in registration order
+                    break;
                 if (modifiersMatch(entry.parsed, input)) {
                     best = entry;
                     break;
@@ -839,7 +705,6 @@ class Shortcuts {
         }
         return best ? { accelerator: best.accelerator, callback: this.shortcuts.get(best.accelerator) } : null;
     }
-    // ── Tab cycling helpers ────────────────────────────────────────────────────
     switchToNextTab() {
         const indexes = this._orderedTabIndexes();
         const current = indexes.indexOf(this.tabs.activeTabIndex);
@@ -857,10 +722,6 @@ class Shortcuts {
         if (number >= 1 && number <= indexes.length)
             this.tabs.showTab(indexes[number - 1]);
     }
-    // ── Space switching (P2-6) ───────────────────────────────────────────────
-    // Spaces are spaces here; switching is renderer-driven, so main asks the
-    // renderer to switch via the same 'switch-to-workspace' channel the auto-
-    // switch uses. spaces.list() is the foot order.
     switchToSpaceByNumber(number) {
         try {
             const list = spaces.list();
@@ -884,17 +745,10 @@ class Shortcuts {
         catch (e) { log.debug('shortcuts', 'switchSpaceBy', e); }
     }
     _orderedTabIndexes() {
-        // Visual (tab-bar) order, restricted to the CURRENT SPACE's live tabs.
-        // The window keeps EVERY space's tabs alive in its records (see
-        // features/tabs/organize.js), so filtering only by those let Ctrl+Tab /
-        // Ctrl+Shift+Tab and Ctrl+1–9 walk straight into another space's tabs —
-        // switching the whole window's context to a space you are not in. Cycling
-        // must stay within the active space, exactly like the sidebar shows.
+        // only this space's tabs, the window keeps the other spaces' tabs around too
         const inWs = this.tabs.tabsInSpace(this.tabs.spaceId);
-        // ...and in the order they are DRAWN: pinned tabs and folders are
-        // grouped first, which tabOrder doesn't know. The renderer reports its
-        // drawn order (ipc 'tabs:visual-order'); any tab it hasn't reported yet
-        // falls in after, in tabOrder.
+        // in the order they're drawn, pinned tabs and folders come first
+        // ones the renderer hasn't reported yet go last
         const visual = this.tabs.visualOrder;
         if (!Array.isArray(visual) || !visual.length)
             return inWs;
@@ -903,14 +757,11 @@ class Shortcuts {
         const seen = new Set(drawn);
         return [...drawn, ...inWs.filter(i => !seen.has(i))];
     }
-    // ── Zoom helpers ───────────────────────────────────────────────────────────
-    // Each of these remembers the new level for the site (features/zoom.js), so
-    // the next visit opens at the size the user chose.
     _setZoom(level) {
         const tab = this.activeTab();
         if (!tab)
             return;
-        // Within Chrome's 25%–500% (the preset ends, zoom.ZOOM_FACTORS).
+        // 25% to 500%
         const lo = zoom.stepLevel(-100, 'out'), hi = zoom.stepLevel(100, 'in');
         const clamped = Math.max(lo, Math.min(hi, level));
         tab.webContents.setZoomLevel(clamped);
@@ -931,10 +782,8 @@ class Shortcuts {
     resetZoom() {
         this._setZoom(0);
     }
-    /* F11 gives the PAGE the whole screen, as in other browsers (and the
-       native build's "fullscreen" action): the sidebar and toolbar go too —
-       they stayed, the window merely grown. F11 again brings them back
-       (leave-full-screen clears the flag in features/tabs.js). */
+    // the sidebar and toolbar hide too
+    // leave-full-screen in tabs.js brings them back
     toggleFullScreen() {
         const on = !this.mainWindow.isFullScreen();
         if (this.tabs)
@@ -943,7 +792,6 @@ class Shortcuts {
         try { this.tabs?.resizeAllTabs(); }
         catch (e) { log.warn('shortcuts', 'full screen relayout', e); }
     }
-    // ── Lifecycle ──────────────────────────────────────────────────────────────
     unregisterAllShortcuts() {
         this.shortcuts.clear();
         this._shortcutsByKey.clear();
@@ -958,6 +806,6 @@ class Shortcuts {
 
 Shortcuts.parseAccelerator = parseAccelerator;
 Shortcuts.afterKeyPress = afterKeyPress;
-/** webContents id of a Settings page recording a new key, or 0. */
+// id of a Settings page that's recording a key, 0 = none
 Shortcuts.recordingFrom = 0;
 module.exports = Shortcuts;

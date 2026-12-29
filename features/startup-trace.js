@@ -1,15 +1,6 @@
 'use strict';
-/**
- * Startup timing: how long a cold start takes to each milestone, measured from
- * the moment the process began (performance.now() counts from process start).
- *
- *   mark('ready')       — record a milestone (first call per name wins)
- *   done()              — log one line, once, when the first window is shown:
- *                         "startup: main 140ms · ready 410ms · window 520ms · shown 1180ms"
- *
- * Kept on in every build: one line per launch is cheap, and it is the number
- * to watch when something makes the browser slow to open.
- */
+// how long startup takes, in ms since the process started
+// done() logs one line: "startup: main 140ms · ready 410ms · window 520ms · shown 1180ms"
 const { performance } = require('perf_hooks');
 
 const marks = new Map();

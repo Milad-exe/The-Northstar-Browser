@@ -1,6 +1,6 @@
 const BinarySearchTree = require('./binary-search-tree');
 class NavigationHistory {
-    tabHistories; // tabIndex → { entries, currentIndex }
+    tabHistories; // tab index -> { entries, currentIndex }
     constructor() {
         this.tabHistories = new Map();
     }
@@ -11,15 +11,10 @@ class NavigationHistory {
             tree,
             currentIndex: 0,
             maxIndex: 0,
-            titles: new Map(), // history-entry index → page title
+            titles: new Map(), // entry index -> title
         });
     }
-    /**
-     * Rebuild a tab's tree from a saved session: `entries` oldest-first, with
-     * `currentIndex` pointing at the one being shown. Back/forward run off this
-     * tree (goBack loads the entry itself), so without it a restored tab has
-     * nowhere to go back to.
-     */
+    // oldest first. w/o this a restored tab has nothing to go back to
     restoreTab(tabIndex, entries, currentIndex = 0) {
         const list = (entries || []).filter(e => e && (typeof e === 'string' || e.url));
         if (!list.length)
@@ -41,17 +36,15 @@ class NavigationHistory {
             titles,
         });
     }
-    // Record the page title for the entry the tab is currently viewing.
     setCurrentTitle(tabIndex, title) {
         const tabHistory = this.tabHistories.get(tabIndex);
         if (!tabHistory || !title)
             return;
         tabHistory.titles.set(tabHistory.currentIndex, title);
     }
-    /* `exact`: the page itself pushed this entry (pushState / a #fragment
-       link), so record it as its own step even when it looks like the current
-       address — the "similar URL" folding exists for redirects, and folding a
-       web app's pushed pages made Back skip every one of them. */
+    // `exact` = the page pushed it itself (pushState or a #link), so don't fold it into a similar
+    // url
+    // folding is for redirects, it made Back skip steps in web apps
     addEntry(tabIndex, url, { exact = false } = {}) {
         if (!this.tabHistories.has(tabIndex)) {
             this.initializeTab(tabIndex, url);
@@ -129,8 +122,7 @@ class NavigationHistory {
         const predecessor = tabHistory.tree.findPredecessor(currentNode);
         if (!predecessor)
             return false;
-        // The new-tab page is the tree's root placeholder, not a real place — there
-        // is nothing meaningful to go "back" to, so don't offer it.
+        // the new tab page isn't somewhere to go back to
         if (predecessor.data === 'newtab')
             return false;
         return true;
@@ -172,7 +164,7 @@ class NavigationHistory {
         }
         return null;
     }
-    // Jump directly to an arbitrary entry (used by the back/forward long-press list)
+    // for the back/forward long-press list
     goToIndex(tabIndex, targetIndex) {
         const tabHistory = this.tabHistories.get(tabIndex);
         if (!tabHistory)
@@ -219,10 +211,8 @@ class NavigationHistory {
         const tabHistory = this.tabHistories.get(tabIndex);
         return tabHistory.tree.getSize();
     }
-    /* A load that never committed (stopped with Esc, or aborted) leaves the
-       entry addEntry pushed for it on top: drop it, so Back and the address
-       bar are about the page actually shown. Only the newest entry, and only
-       when it is the one named. */
+    // a load that got stopped or aborted leaves its entry on top, so drop it
+    // only if it's the newest and matches `url`
     abandonCurrent(tabIndex, url) {
         const h = this.tabHistories.get(tabIndex);
         if (!h || h.currentIndex === 0 || h.currentIndex !== h.maxIndex)

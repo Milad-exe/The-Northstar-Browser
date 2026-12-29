@@ -1,39 +1,16 @@
 'use strict';
-/**
- * Compact mode's sidebar peek: push the pointer to the window's left edge and
- * the window goes back to the normal sidebar layout for as long as you use it;
- * move away and compact mode returns.
- *
- * It is a TEMPORARY un-compact, not an overlay. An overlay had to stand a
- * snapshot in for the page (the page is a native view above the chrome) and
- * then covered the toolbar row and cropped the page; here the page really
- * resizes and every bar lays out exactly as it does with compact off, so
- * nothing is covered and every row is where it always is. `sidebarCompact`
- * itself is never touched — getTabBounds() reads isCompactLayout(), which is
- * false while a peek is open — so the setting cannot be lost to a peek.
- *
- * It animates without making the page relayout on every frame (a resize
- * relayouts synchronously, which stutters on a heavy page — see applyWidthBlank
- * in ipc/tabs-sidebar.js): opening slides the page view right at its compact width
- * (moving a view is cheap) and sets the docked width once at the end; closing
- * sets the compact width once and then slides it back. The chrome runs its own
- * half of the motion (renderer.js initSidebarPeek) with the same tokens, which
- * it hands over with the request, so both halves share duration and curve.
- *
- * The pointer leaving is watched HERE, from the real cursor, not by the
- * chrome's pointer events: the sidebar and the toolbar are window-drag
- * regions, which Windows hit-tests as title bar, so the chrome stops hearing
- * the pointer over them. Polling runs only while a peek is open.
- *
- * Mixed into Tabs.prototype (features/tabs.js).
- */
+// shows the sidebar in compact mode when the mouse touches the left edge
+// it really switches to the normal layout for a moment, isCompactLayout() is false meanwhile
+// resizing on every frame stutters, so slide the page and resize it once
+// the chrome animates its half with the same duration and curve
+// polls the cursor because the sidebar is a drag region, it gets no mouse events there
 const log = require('../log');
 
-const POLL_MS = 50;      // cursor check while open: cheap, and only while open
-const LEAVE_GRACE = 250; // outside this long before it goes (a slip past the edge is forgiven)
-const FRAME_MS = 8;      // animation tick; setBounds on a view that keeps its size is cheap
+const POLL_MS = 50;      // only runs while it's open
+const LEAVE_GRACE = 250; // ms outside before it closes
+const FRAME_MS = 8;
 
-/** A CSS cubic-bezier(x1, y1, x2, y2) as an easing function of t in [0, 1]. */
+// cubic-bezier as a function of t (0 to 1)
 function bezier(x1, y1, x2, y2) {
     const a = (p1, p2) => 1 - 3 * p2 + 3 * p1, b = (p1, p2) => 3 * p2 - 6 * p1, c = (p1) => 3 * p1;
     const at = (t, p1, p2) => ((a(p1, p2) * t + b(p1, p2)) * t + c(p1)) * t;
@@ -51,7 +28,7 @@ function bezier(x1, y1, x2, y2) {
         return at(t, y1, y2);
     };
 }
-/** The chrome's motion token, e.g. { ms: 190, ease: 'cubic-bezier(…)' } → { ms, fn }. */
+// { ms: 190, ease: 'cubic-bezier(...)' } -> { ms, fn }
 function motion(m, fallbackMs) {
     const ms = Number.isFinite(m?.ms) ? Math.max(0, Math.min(600, m.ms)) : fallbackMs;
     const nums = String(m?.ease || '').match(/cubic-bezier\(([^)]+)\)/)?.[1]?.split(',').map(Number);
@@ -60,15 +37,12 @@ function motion(m, fallbackMs) {
 }
 
 module.exports = {
-    /** The layout in force: compact unless a peek has the sidebar out. */
     isCompactLayout() {
         return !!this.sidebarCompact && !this._peek;
     },
 
-    /**
-     * Bring the sidebar back for a moment. `motion` is the chrome's tokens:
-     * { open: { ms, ease }, close: { ms, ease } }. False when there is nothing to do.
-     */
+    // `tokens` is { open: { ms, ease }, close: { ms, ease } }
+    // false if there's nothing to do
     startSidebarPeek(tokens = {}) {
         if (this._peek || !this.sidebarCompact || this.isHtmlFullScreen || this.pageFullScreen)
             return false;
@@ -77,15 +51,13 @@ module.exports = {
         const p = { poll: null, outsideSince: 0, onBlur: null, close: motion(tokens.close, 0) };
         const from = this.getTabBounds(); // compact
         this._peek = p;
-        const to = this.getTabBounds();   // docked
+        const to = this.getTabBounds();   // normal
         try { this.mainWindow.webContents.send('sidebar-peek', { on: true }); }
         catch (e) { log.debug('sidebar-peek', 'notify start', e); }
-        // Slide the page right at its compact width, then take the docked
-        // width once, at the end (one relayout, not one per frame).
+        // slide first, resize once at the end
         this._animatePageX(from, to.x, motion(tokens.open, 0), () => this.resizeAllTabs());
         p.poll = setInterval(() => this._peekPoll(p), POLL_MS);
-        // Switching apps puts it away. Checked a beat later: opening an
-        // overlay can blur the window for a moment.
+        // opening an overlay can blur the window for a moment, so check again
         p.onBlur = () => setTimeout(() => {
             try {
                 if (this._peek === p && !this.mainWindow.isDestroyed() && !this.mainWindow.isFocused())
@@ -98,10 +70,7 @@ module.exports = {
         return true;
     },
 
-    /**
-     * Back to compact (idempotent). `relayout: false` when the caller is about
-     * to lay the window out itself (compact being switched off).
-     */
+    // relayout: false if the caller does that itself
     endSidebarPeek(reason = '', { relayout = true } = {}) {
         const p = this._peek;
         if (!p)
@@ -117,11 +86,10 @@ module.exports = {
         try { this.mainWindow.webContents.send('sidebar-peek', { on: false, reason }); }
         catch (e) { log.debug('sidebar-peek', 'notify end', e); }
         if (!relayout) {
-            this._stopPageAnimation(); // the caller lays the window out itself
+            this._stopPageAnimation();
             return;
         }
-        // Take the compact width once where the page stands, then slide it
-        // back to the edge (the sidebar fades out with it in the chrome).
+        // resize once, then slide it back to the edge
         const to = this.getTabBounds(); // compact again
         const view = this._peekView();
         let fromX = to.x;
@@ -130,7 +98,7 @@ module.exports = {
         this._animatePageX({ ...to, x: fromX }, to.x, p.close, () => this.resizeAllTabs());
     },
 
-    /** The one page view a peek animates; null in split view (laid out by split.js). */
+    // null in split view
     _peekView() {
         if (this.splitPair)
             return null;
@@ -146,11 +114,7 @@ module.exports = {
         }
     },
 
-    /**
-     * Move the page view from `from` (its size is kept the whole way) to x = targetX
-     * over the motion, then `done()`. Instant when there is no motion (reduced
-     * motion: the tokens are 0ms), no view, or a split.
-     */
+    // keeps the size and only changes x. instant if there's no motion or nothing to move
     _animatePageX(from, targetX, { ms, fn }, done) {
         this._stopPageAnimation();
         const view = this._peekView();
@@ -165,7 +129,7 @@ module.exports = {
         const start = Date.now();
         const tick = () => {
             if (this._peekAnim !== anim)
-                return; // superseded (a peek reversed mid-way) or stopped
+                return; // stopped, or another one started
             const t = Math.min(1, (Date.now() - start) / ms);
             try {
                 if (view.webContents.isDestroyed())
@@ -188,7 +152,7 @@ module.exports = {
         anim.timer = setTimeout(tick, FRAME_MS);
     },
 
-    /** Is the real cursor over the sidebar (or the edge strip that opened it)? */
+    // or over the strip at the edge that opened it
     _peekPointerInside() {
         const { screen } = require('electron');
         const pt = screen.getCursorScreenPoint();
@@ -196,10 +160,10 @@ module.exports = {
         const x = pt.x - cb.x, y = pt.y - cb.y;
         const translate = this.constructor;
         if (x < -2 || y < -2 || x > cb.width + 2 || y > cb.height + 2)
-            return false; // off the window altogether
+            return false; // outside the window
         if (x < (translate.SHELL_PAD || 8))
-            return true; // the edge strip, full height
-        return x <= this.sidebarWidth; // the docked sidebar, full height
+            return true; // the strip at the edge
+        return x <= this.sidebarWidth; // the sidebar
     },
 
     _peekPoll(p) {
@@ -207,9 +171,8 @@ module.exports = {
             return;
         let inside = false;
         try { inside = this._peekPointerInside(); }
-        catch (e) { log.debug('sidebar-peek', 'cursor check', e); inside = true; } // unsure: keep it
-        // A menu or panel opened from the sidebar (right-click a tab, …) is
-        // still the sidebar being used.
+        catch (e) { log.debug('sidebar-peek', 'cursor check', e); inside = true; } // not sure, so keep it open
+        // a menu opened from the sidebar counts as using it
         if (!inside) {
             try { inside = require('../popup-dismiss').isAnyOpen(this.getWindowRecord()); }
             catch (e) { log.debug('sidebar-peek', 'popup check', e); }

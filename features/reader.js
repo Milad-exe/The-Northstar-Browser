@@ -1,17 +1,8 @@
-/**
- * Reader mode + Picture-in-Picture helpers.
- *
- * Both work by running a script inside the page's web contents:
- *  - READERABLE_JS : cheap check on page load → is this an article?
- *  - EXTRACT_JS    : full content extraction when the user enters reader mode
- *  - PIP_JS        : toggle Picture-in-Picture on the most relevant <video>
- *
- * The extractor is a compact, self-contained readability heuristic (no deps):
- * it picks the densest text container, strips chrome/ads, and returns clean
- * HTML that the reader renderer sanitizes (DOMPurify) before displaying.
- */
+// scripts for reader mode and picture-in-picture, run inside the page
+// the extractor picks the block with the most text and drops menus and ads
+// the reader page sanitizes the html before showing it
 'use strict';
-// Quick "is this readerable" probe — kept cheap so it can run on every load.
+// runs on every page load, so keep it cheap
 const log = require('./log');
 const READERABLE_JS = `(() => {
   try {
@@ -26,7 +17,7 @@ const READERABLE_JS = `(() => {
     return long >= 3 && total > 900;
   } catch (_) { return false; }
 })()`;
-// Full extraction. Returns { ok, title, byline, siteName, dir, html } or { ok:false }.
+// { ok, title, byline, siteName, dir, html }, or { ok: false }
 const EXTRACT_JS = `(() => {
   try {
     const STRIP = 'script,style,noscript,iframe:not([src*="youtube"]):not([src*="vimeo"]),form,button,input,select,textarea,svg,nav,aside,header,footer,[role="navigation"],[role="banner"],[role="complementary"],[aria-hidden="true"]';
@@ -96,7 +87,7 @@ const EXTRACT_JS = `(() => {
     return { ok: true, title, byline, siteName, dir: document.dir || 'ltr', url: location.href, html };
   } catch (e) { return { ok: false, error: String(e) }; }
 })()`;
-// Toggle Picture-in-Picture on the best <video> (playing → largest → first).
+// playing first, then the largest, then the first
 const PIP_JS = `(() => {
   try {
     if (document.pictureInPictureElement) { document.exitPictureInPicture(); return 'exit'; }

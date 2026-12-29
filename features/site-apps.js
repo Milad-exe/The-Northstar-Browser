@@ -1,24 +1,15 @@
 'use strict';
-/**
- * Site as an app: a site in its own window, with its own taskbar button and a
- * Start-menu shortcut you can pin. "Install as app" (tab menu, command bar)
- * records the site, writes the shortcut and moves the tab into an app window.
- *
- * An app window is one page and nothing else: no tab strip, no address bar.
- * It browses on the session of the space it was installed from, so you stay
- * signed in. Links that open a new window go to the browser instead.
- *
- * Launch: the shortcut runs Northstar with --app-id=<id>. A cold start opens
- * only the app window; a running browser opens it via 'second-instance'.
- * Never from a private window or tab.
- */
+// "Install as app": a site in its own window with a Start menu shortcut
+// uses the session of the space it came from, so you stay signed in
+// links that open a new window go to the browser
+// the shortcut starts us with --app-id=<id>
 const path = require('path');
 const fs = require('fs');
 const { app, BrowserWindow, WebContentsView, Menu, clipboard, nativeImage, shell } = require('electron');
 const log = require('./log');
 
 let windowManager = null;
-const open = new Map(); // id → BrowserWindow
+const open = new Map(); // id -> BrowserWindow
 
 const persistence = () => windowManager?.persistence || null;
 const list = () => {
@@ -37,7 +28,7 @@ const safeName = (s) => String(s || 'App').replace(/[<>:"/\\|?*\u0000-\u001f]/g,
 function shortcutPath(a) { return path.join(shortcutDir(), `${safeName(a.name)}.lnk`); }
 const appUserModelId = (id) => `Northstar.App.${id}`;
 
-/** One-image ICO around a PNG (Windows reads PNG-in-ICO since Vista). */
+// an .ico can just wrap a PNG
 function pngToIco(png, size) {
     const head = Buffer.alloc(22);
     head.writeUInt16LE(0, 0); head.writeUInt16LE(1, 2); head.writeUInt16LE(1, 4);
@@ -47,8 +38,7 @@ function pngToIco(png, size) {
     return Buffer.concat([head, png]);
 }
 
-/** The site's icon, from the favicon cache, written as an .ico. A site with
- *  no favicon gets Northstar's own mark (never the bare runtime's icon). */
+// our own icon if the site has no favicon
 function writeIcon(id, url) {
     try {
         const host = new URL(url).hostname;
@@ -69,7 +59,7 @@ function writeIcon(id, url) {
     }
 }
 
-/** How the shortcut starts this app (an unpackaged run needs the app path). */
+// an unpackaged run needs the app path too
 function launchArgs(id) {
     const own = process.defaultApp && process.argv[1] ? [`"${path.resolve(process.argv[1])}"`] : [];
     return [...own, `--app-id=${id}`].join(' ');
@@ -92,17 +82,14 @@ function writeShortcut(a) {
     }
 }
 
-/**
- * Install the site a tab shows as an app, open it in its own window and close
- * the tab. Resolves to the app record, or null if the tab can't be one.
- */
+// resolves to null if the tab can't be an app
 function installFromTab(windowRecord, index) {
     const t = windowRecord?.tabs;
     const url = t?.tab(index)?.url || '';
     if (!/^https?:\/\//i.test(url))
         return null;
     if (t.isPrivateWindow || t.tab(index)?.private || t.tab(index)?.view?.isPrivate)
-        return null; // private means nothing kept
+        return null; // private, so don't keep anything
     let title = '';
     try { title = t.tab(index)?.view?.webContents?.getTitle() || ''; }
     catch (e) { log.debug('site-apps', 'title', e); }
@@ -113,8 +100,7 @@ function installFromTab(windowRecord, index) {
     writeIcon(id, url);
     writeShortcut(a);
     openApp(id);
-    // Moved, not copied: the tab goes (and, like any moved tab, skips the
-    // reopen-closed stack — the app window is where it went).
+    // it moved, so it doesn't belong in recently closed
     try { t.removeTab(index); }
     catch (e) { log.debug('site-apps', 'close source tab', e); }
     return a;
@@ -135,13 +121,11 @@ function uninstall(id) {
     return true;
 }
 
-/** Open a link in the browser (the app window keeps to its one page). */
 function inBrowser(url) {
     try { require('./default-browser').openInBrowser(url); }
     catch (e) { log.warn('site-apps', 'open in browser', e); }
 }
 
-/** The page menu, as Electron template rows. Pure enough to test. */
 function menuTemplate(win, wc, params) {
     const h = wc.navigationHistory;
     const t = [
@@ -153,8 +137,7 @@ function menuTemplate(win, wc, params) {
     if (params.linkURL)
         t.push(...(/^https?:/i.test(params.linkURL) ? [{ label: 'Open link in Northstar', click: () => inBrowser(params.linkURL) }] : []),
             { label: 'Copy link address', click: () => clipboard.writeText(params.linkURL) }, { type: 'separator' });
-    // Labelled rows, not roles: the app's own menu draws labels, and a role
-    // row has none.
+    // our menu draws labels, and rows with just a role don't have one
     if (params.isEditable)
         t.push({ label: 'Cut', accelerator: 'CmdOrCtrl+X', enabled: !!params.editFlags?.canCut, click: () => wc.cut() },
             { label: 'Copy', accelerator: 'CmdOrCtrl+C', enabled: !!params.editFlags?.canCopy, click: () => wc.copy() },
@@ -165,14 +148,12 @@ function menuTemplate(win, wc, params) {
     t.push({ label: 'Open in Northstar', accelerator: 'CmdOrCtrl+L', click: () => inBrowser(wc.getURL()) },
         { label: 'Copy address', click: () => clipboard.writeText(wc.getURL()) },
         { type: 'separator' },
-        // Its window and Start menu shortcut go at once, so it asks, one level in.
+        // asks first by being in a submenu, it removes the shortcut right away
         { label: 'Uninstall app', glyph: 'trash', submenu: [{ label: 'Uninstall and close', click: () => win.__uninstall?.() }] });
     return t;
 }
 
-/* The app's own themed menu (renderer/CtxMenu, via features/overlay-menu),
-   like a right-click anywhere else in Northstar; the OS menu only if that
-   cannot be shown. */
+// our own menu, or the native one if it can't be shown
 function contextMenu(win, view, params, windowRecord) {
     const t = menuTemplate(win, view.webContents, params);
     let shown = false;
@@ -182,7 +163,6 @@ function contextMenu(win, view, params, windowRecord) {
         Menu.buildFromTemplate(t).popup({ window: win });
 }
 
-/** Open (or focus) an installed app's window. */
 function openApp(id) {
     const a = find(id);
     if (!a) {
@@ -229,9 +209,7 @@ function openApp(id) {
         return { action: 'deny' };
     });
     wc.on('page-title-updated', (_e, title) => { if (!win.isDestroyed()) win.setTitle(title || a.name); });
-    // Registered with the window manager as a satellite, so the app's own
-    // overlays (its menu, a site's permission prompt) can find this window.
-    // Without it a permission request found no window and was refused.
+    // counts as a satellite window, w/o it permission prompts can't find a window and get denied
     const windowRecord = { id: `app-${a.id}`, satellite: true, window: win, appView: view, spaceId: a.profile || '1' };
     try { windowManager?.addSatellite?.(windowRecord); }
     catch (e) { log.warn('site-apps', 'register window', e); }
@@ -256,7 +234,7 @@ function openApp(id) {
     win.once('ready-to-show', () => win.show());
     setTimeout(() => { if (!win.isDestroyed() && !win.isVisible()) win.show(); }, 1500);
     win.on('close', () => {
-        // Remember where it was, for next time.
+        // so it opens in the same place next time
         const apps = list();
         const record = apps.find((x) => x.id === a.id);
         if (record && !win.isMinimized()) {
@@ -270,7 +248,7 @@ function openApp(id) {
     return win;
 }
 
-/** The app id a command line asks for, or null. */
+// null if there isn't one
 function appIdIn(argv) {
     for (const arg of argv || []) {
         const m = typeof arg === 'string' && /^--app-id=([\w.-]+)$/.exec(arg);
@@ -280,7 +258,7 @@ function appIdIn(argv) {
     return null;
 }
 
-/** Wire launches. Returns true if this cold start is an app launch. */
+// true if we were started by an app shortcut
 function bind(manager) {
     windowManager = manager;
     app.on('second-instance', (_e, argv) => {
@@ -290,7 +268,6 @@ function bind(manager) {
     });
     return !!appIdIn(process.argv.slice(1));
 }
-/** Cold start from a shortcut: open just that app. */
 function openFromArgv() {
     const id = appIdIn(process.argv.slice(1));
     return id ? !!openApp(id) : false;

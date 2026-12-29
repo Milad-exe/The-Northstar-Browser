@@ -1,42 +1,27 @@
 'use strict';
-/**
- * Mini media player — floating overlay shown when media is playing in a tab
- * the user is not looking at (like a browser's global media controls). Rendered
- * as a WebContentsView so it draws above the page; controls the source tab via
- * executeJavaScript (play/pause, position) and audioMuted (mute).
- *
- * Lifecycle: appears when a background tab starts playing, or when the user
- * switches away from a playing tab. Disappears when the user returns to the
- * media tab, dismisses it (until a different tab plays), or the tab closes.
- * Toggleable in Settings → General ("miniPlayerEnabled").
- */
+// mini player for media in a tab you're not looking at
+// controls the tab with executeJavaScript
+// dismissing it lasts until another tab starts playing
 const log = require('./log');
 const { PANEL_RADIUS } = require('./overlay-bounds');
 const { webContents } = require('electron');
 const { createOverlayView } = require('./overlay-view');
-// One full-width bar, floating over the page. The margin is the shell's own
-// gutter doubled (--sp-6), not a number of its own.
+// margin is --sp-6
 const BAR_MAXW = 760, BAR_H = 84, MARGIN = 16;
-// executeJavaScript on a tab whose render frame is mid-navigation (being
-// disposed) throws "Render frame was disposed before WebFrameMain could be
-// accessed" — Electron logs it to the console even when the promise rejection is
-// caught. Only run script when the main frame is actually reachable.
+// executeJavaScript throws while the frame is being swapped, and Electron logs it even if
+// you catch it, so check first
 function canRunJs(wc) {
     try {
         if (!wc || wc.isDestroyed() || wc.isCrashed())
             return false;
         const f = wc.mainFrame;
-        // Touching a property of a disposed WebFrameMain throws; a live frame has
-        // a numeric routingId.
+        // a disposed frame throws on any access
         return !!f && typeof f.routingId === 'number';
     }
     catch (e) { return false; }
 }
-// Reads playback state from the page. Prefers MediaSession metadata (YouTube,
-// Spotify, SoundCloud all set it) and falls back to the document title.
-// With the page's media bridge (preload/preload.js, window.__nsMedia), the
-// state includes the site's own Media Session controls (next / previous track,
-// seek) — the CEF build's assets/page/media.js.
+// Media Session metadata first, then the title
+// window.__nsMedia comes from preload.js and knows the site's next/prev/seek handlers
 const READ_STATE_JS = `(() => {
   try {
     if (window.__nsMedia) return window.__nsMedia.state();
@@ -58,7 +43,7 @@ const READ_STATE_JS = `(() => {
     };
   } catch { return null; }
 })()`;
-// frac / vol are numbers injected after validation (never user strings).
+// validated numbers, never user strings
 const SEEK_JS = (frac) => `(() => {
   try {
     if (window.__nsMedia) return window.__nsMedia.act('seek', ${frac});
@@ -85,13 +70,12 @@ const TOGGLE_JS = `(() => {
     return 'none';
   } catch { return 'err'; }
 })()`;
-// The site's next / previous track (its Media Session handlers).
+// through the site's own Media Session handlers
 const TRACK_JS = (dir) => `(() => {
   try { return !!(window.__nsMedia && window.__nsMedia.act('${dir === 'next' ? 'next' : 'prev'}')); }
   catch { return false; }
 })()`;
-/* Over the page card, centred on it — the sidebar is not under it (the CEF
-   build's mini.rs). Falls back to the window's content area. */
+// centred on the page card, not under the sidebar
 function panelBounds(windowRecord) {
     let page = null;
     try { page = windowRecord.tabs?.getTabBounds?.() || null; }
@@ -125,11 +109,10 @@ function show(windowRecord, tabIndex) {
     if (windowRecord.miniPlayerDismissedFor === tabIndex)
         return;
     if (!liveTab(windowRecord, tabIndex))
-        return; // never bind to a closed/dying tab
+        return; // tab is closed or closing
     if (windowRecord.miniPlayer) {
-        // Panel already up: another tab may NOT steal the binding while the
-        // bound tab is still alive and playing — otherwise closing the bound
-        // tab compares against the thief's index and the panel outlives it.
+        // don't take over while the bound tab is still playing, or closing that tab
+        // wouldn't close the panel
         const cur = liveTab(windowRecord, windowRecord.miniPlayerTab);
         if (cur && cur.hasPlayingMedia && windowRecord.miniPlayerTab !== tabIndex)
             return;
@@ -138,17 +121,12 @@ function show(windowRecord, tabIndex) {
         return;
     }
     windowRecord.miniPlayerTab = tabIndex;
-    /* The panel is a pointer surface: it must never take keyboard focus from
-       what you were doing. A fresh WebContentsView grabs focus as its page
-       loads, and a click on one of its buttons focuses it too, so whatever
-       had focus (the page you switched to, or the address bar) lost it and
-       your next keystroke went nowhere. Hand focus straight back. */
+    // a new view takes the focus when it loads, and so does clicking its buttons, so give it back
     const before = webContents.getFocusedWebContents();
     const giveBack = (toBefore) => {
         try {
-            // On first appearance, back to exactly what had focus; after a click
-            // on the panel, to the page you are looking at (the tab that had
-            // focus back then may be a background tab by now).
+            // first time: whatever had it. after a click: the page you're on now,
+            // the other one may be in the background
             const active = windowRecord.tabs?.tab(windowRecord.tabs.activeTabIndex)?.view?.webContents;
             const target = (toBefore && before && !before.isDestroyed() && before !== view.webContents) ? before : active;
             if (target && !target.isDestroyed() && view.webContents.isFocused())
@@ -170,9 +148,7 @@ function show(windowRecord, tabIndex) {
     }
     catch (e) { log.debug('mini-player', 'onResize', e); } };
     windowRecord.window.on('resize', onResize);
-    // The page card also moves without a window resize (sidebar, compact,
-    // focus mode); the tab manager calls relayout() when it does. The poll
-    // only reads the playback state: the progress bar needs it each second.
+    // only reads the playback state, the progress bar needs it every second
     const poll = setInterval(() => pushState(windowRecord), 1000);
     windowRecord.miniPlayerCleanup = () => {
         try {
@@ -182,7 +158,7 @@ function show(windowRecord, tabIndex) {
         clearInterval(poll);
     };
     view.webContents.once('did-finish-load', () => {
-        windowRecord.miniPlayerSent = null; // anything sent before the page listened was lost
+        windowRecord.miniPlayerSent = null; // anything sent before the page was listening is lost
         pushState(windowRecord);
         giveBack(true);
     });
@@ -208,11 +184,7 @@ function hide(windowRecord) {
     windowRecord.miniPlayerTab = null;
     windowRecord.miniPlayerSent = null;
 }
-/**
- * Keep the panel on the page card. The tab manager calls this whenever it
- * lays the page views out again (sidebar, compact, focus mode, side panel);
- * a window resize is covered by the panel's own listener.
- */
+// call when the page moves, window resizes have their own listener
 function relayout(windowRecord) {
     const view = windowRecord?.miniPlayer;
     if (!view)
@@ -224,10 +196,8 @@ function relayout(windowRecord) {
     }
     catch (e) { log.debug('mini-player', 'follow page card', e); }
 }
-// Show only for playback the user can actually hear (or has deliberately tab-
-// muted). Muted autoplay — ads, hero banners, preview thumbnails — fires
-// media-started-playing too and must not pop the panel. Audibility needs a
-// beat to settle after playback starts, hence the delayed check.
+// muted autoplay (ads, previews) fires media-started-playing too, so check if it's audible
+// that takes a moment, hence the delay
 function showIfAudible(windowRecord, index) {
     setTimeout(() => {
         try {
@@ -259,11 +229,7 @@ async function pushState(windowRecord) {
         catch (e) { log.debug('mini-player', 'pushState', e); }
     }
     if (!s) {
-        // No media element or session left on the bound tab (it navigated away,
-        // or the media ended and was removed) and nothing is audible — the panel
-        // has nothing left to control, so dismiss it. The poll (or a fresh media
-        // event) reopens it if audio starts again. Fixes the panel lingering
-        // after leaving a media page.
+        // nothing left to control, so close it. it comes back if audio starts again
         let audible = false;
         try { audible = tab.webContents.isCurrentlyAudible(); } catch (e) { log.debug('mini-player', 'is it audible', e); }
         if (!tab.hasPlayingMedia && !audible) {
@@ -278,10 +244,10 @@ async function pushState(windowRecord) {
         s = { title, artist: '', cur: 0, dur: 0, paused: !tab.hasPlayingMedia };
     }
     s.muted = !!tab.webContents.audioMuted;
-    // The panel was hidden (or rebuilt) while the page script ran.
+    // it got hidden or rebuilt while the script ran
     if (!windowRecord.miniPlayer)
         return;
-    // Only a change is worth a message: a paused bar reads the same each poll.
+    // only send changes
     const key = JSON.stringify(s);
     if (key === windowRecord.miniPlayerSent)
         return;
@@ -291,29 +257,28 @@ async function pushState(windowRecord) {
     }
     catch (e) { log.debug('mini-player', 'send state', e); }
 }
-// ── Hooks called by the tab manager ───────────────────────────────────────────
 function onMediaState(windowRecord, index, playing) {
     if (!windowRecord || !windowRecord.tabs)
         return;
     if (playing && index !== windowRecord.tabs.activeTabIndex) {
-        // A different tab starting playback clears an earlier dismissal.
+        // another tab started playing, so forget that it was dismissed
         if (windowRecord.miniPlayerDismissedFor !== undefined && windowRecord.miniPlayerDismissedFor !== index) {
             windowRecord.miniPlayerDismissedFor = undefined;
         }
         showIfAudible(windowRecord, index);
     }
     else if (!playing && windowRecord.miniPlayer && windowRecord.miniPlayerTab === index) {
-        pushState(windowRecord); // reflect the paused state; keep the panel up
+        pushState(windowRecord); // keep it open, just show it as paused
     }
 }
 function onTabSwitch(windowRecord, prevIndex, newIndex) {
     if (!windowRecord)
         return;
     if (windowRecord.miniPlayer && windowRecord.miniPlayerTab === newIndex)
-        hide(windowRecord); // arrived at the media tab
+        hide(windowRecord);
     const prev = liveTab(windowRecord, prevIndex);
     if (prev && prev.hasPlayingMedia && prevIndex !== newIndex && windowRecord.miniPlayerDismissedFor !== prevIndex) {
-        showIfAudible(windowRecord, prevIndex); // walked away from a playing tab
+        showIfAudible(windowRecord, prevIndex);
     }
 }
 function onTabClosed(windowRecord, index) {
@@ -324,7 +289,6 @@ function onTabClosed(windowRecord, index) {
     if (windowRecord.miniPlayerDismissedFor === index)
         windowRecord.miniPlayerDismissedFor = undefined;
 }
-// ── Panel actions (via ipc/mini-player.js) ────────────────────────────────────
 async function action(windowRecord, act, value) {
     if (!windowRecord || windowRecord.miniPlayerTab == null)
         return;

@@ -1,24 +1,7 @@
 'use strict';
-/**
- * Import from another browser — detection and readers.
- *
- * Covers the browsers a first-run import wizard is expected to find:
- *   • Chromium family — Chrome (+ Beta/Dev/Canary), Edge (+ Beta/Dev), Brave,
- *     Vivaldi, Opera, Opera GX, Chromium. Every profile is enumerated with its
- *     real display name (read from the browser's `Local State`), not just Default.
- *   • Firefox — every profile in profiles.ini, bookmarks AND history read from
- *     places.sqlite. The active default profile is surfaced first.
- *   • Safari (macOS only) — bookmarks from Bookmarks.plist (via `plutil`) and
- *     history from History.db.
- *
- * Data types: bookmarks, history and search engines are read straight off disk
- * here. PASSWORDS are deliberately NOT decrypted — every browser wraps them with
- * the OS keystore, so they come in through the CSV export/import path instead.
- *
- * Everything is dependency-free: JSON for Chromium bookmarks, the runtime's
- * built-in `node:sqlite` for every SQLite store, a tiny INI/HTML/plist reader for
- * the rest.
- */
+// finds other browsers on this PC and reads their bookmarks, history and search engines
+// passwords are encrypted by the OS, so those come in through a CSV export instead
+// no dependencies, node:sqlite does the SQLite files
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -31,10 +14,7 @@ const PLATFORM = process.platform;
 function exists(p) { try { return !!p && fs.existsSync(p); } catch (e) { return false; } }
 function readJson(p) { return JSON.parse(fs.readFileSync(p, 'utf8')); }
 
-/**
- * Open a SQLite store a browser may be holding a lock on: copy it (plus its -wal
- * and -shm sidecars) to a temp file, run `fn(db)`, then delete the copies.
- */
+// the browser may have the file locked, so work on a copy (incl. -wal and -shm)
 function withSqliteCopy(dbPath, fn) {
     const { DatabaseSync } = require('node:sqlite');
     const stamp = Date.now() + '-' + Math.random().toString(36).slice(2);
@@ -63,11 +43,7 @@ function countBookmarks(tree) {
     return n;
 }
 
-/* ── Chromium family ─────────────────────────────────────────────────────── */
-
-// Every Chromium-based browser's user-data directory, per OS. The base is the
-// "User Data" dir that holds Local State and the profile folders (for Opera it
-// is the profile itself).
+// the folder with Local State and the profiles in it. for Opera it's the profile itself
 function chromiumBrowsers() {
     const out = [];
     const add = (browser, base) => out.push({ browser, base });
@@ -115,7 +91,6 @@ function chromiumBrowsers() {
     return out.filter(b => exists(b.base));
 }
 
-// The profiles inside one Chromium base, with their friendly display names.
 function chromiumProfiles(base) {
     let info = {};
     try {
@@ -129,7 +104,7 @@ function chromiumProfiles(base) {
             if (e.isDirectory() && (e.name === 'Default' || /^Profile /.test(e.name))) dirs.add(e.name);
     }
     catch (e) { log.debug('import', 'profiles readdir', e); }
-    // Opera keeps Bookmarks/History at the base itself, with no profile folder.
+    // Opera has no profile folder
     if (dirs.size === 0 && (exists(path.join(base, 'Bookmarks')) || exists(path.join(base, 'History'))))
         return [{ dir: '', name: 'Default' }];
     for (const k of Object.keys(info)) if (k) dirs.add(k);
@@ -138,7 +113,7 @@ function chromiumProfiles(base) {
     return out.length ? out : [{ dir: 'Default', name: 'Default' }];
 }
 
-/** A Chromium Bookmarks file (plain JSON) → our bookmark tree. */
+// plain JSON
 function readChromiumBookmarks(bmPath) {
     const data = readJson(bmPath);
     const roots = data.roots || {};
@@ -159,11 +134,7 @@ function readChromiumBookmarks(bmPath) {
     return tree;
 }
 
-/**
- * A Chromium History database → [{ url, title, lastVisit (ms epoch), visitCount }].
- * last_visit_time is microseconds since 1601, which overflows a JS number, so
- * integer columns are read as BigInt and converted.
- */
+// last_visit_time is microseconds since 1601, too big for a JS number, so read it as BigInt
 function readChromiumHistory(historyDbPath, limit = 5000) {
     return withSqliteCopy(historyDbPath, (db) => {
         const stmt = db.prepare(
@@ -182,7 +153,6 @@ function readChromiumHistory(historyDbPath, limit = 5000) {
     });
 }
 
-/** A Chromium `Web Data` store → user-added search engines, as our engine shape. */
 function readChromiumEngines(webDataPath) {
     try {
         return withSqliteCopy(webDataPath, (db) => {
@@ -191,7 +161,7 @@ function readChromiumEngines(webDataPath) {
             catch (e) { return []; }
             const out = [];
             for (const r of rows) {
-                if (r.prepopulate_id && Number(r.prepopulate_id) > 0) continue; // a built-in engine, not user-added
+                if (r.prepopulate_id && Number(r.prepopulate_id) > 0) continue; // built-in engine
                 let url = String(r.url || '');
                 if (!url.includes('{searchTerms}')) continue;
                 url = url.replace(/\{searchTerms\}/g, '%s').replace(/\{[^}]*\}/g, ''); // drop the other template params
@@ -207,8 +177,6 @@ function readChromiumEngines(webDataPath) {
     }
     catch (e) { log.debug('import', 'engines', e); return []; }
 }
-
-/* ── Firefox ─────────────────────────────────────────────────────────────── */
 
 function firefoxBase() {
     if (PLATFORM === 'win32') return path.join(process.env.APPDATA || path.join(HOME, 'AppData', 'Roaming'), 'Mozilla', 'Firefox');
@@ -237,7 +205,7 @@ function firefoxProfiles() {
     let cfg;
     try { cfg = parseIni(fs.readFileSync(ini, 'utf8')); }
     catch (e) { log.debug('import', 'profiles.ini', e); return []; }
-    // The genuinely active profile is the one named in [InstallXXXX].Default.
+    // the one actually in use is [InstallXXXX].Default
     let defaultPath = null;
     for (const [sec, v] of Object.entries(cfg))
         if (/^Install/i.test(sec) && v.Default) defaultPath = v.Default;
@@ -253,8 +221,7 @@ function firefoxProfiles() {
     return out;
 }
 
-// Firefox keeps bookmarks and history together in places.sqlite. Roots are the
-// fixed ids toolbar (3), menu (2) and unfiled (5); mobile is found by guid.
+// fixed ids: 3 = toolbar, 2 = menu, 5 = unfiled. mobile only has a guid
 function readFirefoxBookmarks(placesPath) {
     return withSqliteCopy(placesPath, (db) => {
         const places = new Map();
@@ -278,7 +245,7 @@ function readFirefoxBookmarks(placesPath) {
             return out;
         };
         const tree = [];
-        tree.push(...build(3)); // Bookmarks Toolbar → top level
+        tree.push(...build(3)); // toolbar goes to the top level
         const menu = build(2);
         if (menu.length) tree.push({ type: 'folder', title: 'Bookmarks Menu', children: menu });
         const unfiled = build(5);
@@ -297,7 +264,7 @@ function firefoxBookmarkCount(placesPath) {
     catch (e) { log.debug('import', 'ff count', e); return 0; }
 }
 
-// Firefox last_visit_date is microseconds since the UNIX epoch (not 1601).
+// microseconds since 1970, not 1601
 function readFirefoxHistory(placesPath, limit = 5000) {
     return withSqliteCopy(placesPath, (db) => {
         const stmt = db.prepare(
@@ -316,8 +283,6 @@ function readFirefoxHistory(placesPath, limit = 5000) {
     });
 }
 
-/* ── Safari (macOS only) ─────────────────────────────────────────────────── */
-
 function safariSources() {
     if (PLATFORM !== 'darwin') return [];
     const base = path.join(HOME, 'Library', 'Safari');
@@ -331,8 +296,7 @@ function safariSources() {
     }];
 }
 
-// Safari's Bookmarks.plist is a binary plist; `plutil` (present on every Mac)
-// converts it to JSON we can walk.
+// it's a binary plist, plutil comes with macOS and turns it into JSON
 function readSafariBookmarks(plistPath) {
     const json = execFileSync('plutil', ['-convert', 'json', '-o', '-', plistPath], { maxBuffer: 64 * 1024 * 1024 }).toString('utf8');
     const data = JSON.parse(json);
@@ -347,7 +311,7 @@ function readSafariBookmarks(plistPath) {
     return (data.Children || []).map(convertNode).filter(Boolean);
 }
 
-// Safari visit_time is CFAbsoluteTime — seconds since 2001-01-01 UTC.
+// seconds since 2001-01-01 UTC
 function readSafariHistory(dbPath, limit = 5000) {
     return withSqliteCopy(dbPath, (db) => {
         const stmt = db.prepare(
@@ -366,17 +330,13 @@ function readSafariHistory(dbPath, limit = 5000) {
     });
 }
 
-/* ── Detection (all families) ────────────────────────────────────────────── */
-
-// Detection copies SQLite stores off disk, so cache it briefly: the wizard asks
-// for the list and then, a moment later, imports from one of the ids.
+// finding them copies files, and the wizard asks twice in a row
 let _cache = null;
 let _cacheAt = 0;
 
 function detectSources() {
     if (_cache && Date.now() - _cacheAt < 4000) return _cache;
     const out = [];
-    // Chromium
     for (const { browser, base } of chromiumBrowsers()) {
         for (const profile of chromiumProfiles(base)) {
             const pdir = path.join(base, profile.dir);
@@ -396,7 +356,6 @@ function detectSources() {
             });
         }
     }
-    // Firefox
     for (const profile of firefoxProfiles()) {
         const places = path.join(profile.dir, 'places.sqlite');
         if (!exists(places)) continue;
@@ -407,19 +366,14 @@ function detectSources() {
             _paths: { places },
         });
     }
-    // Safari
     out.push(...safariSources());
     _cache = out;
     _cacheAt = Date.now();
     return out;
 }
 
-/* ── Real browser icons ──────────────────────────────────────────────────────
-   Use each installed browser's ACTUAL executable icon (app.getFileIcon) rather
-   than a hand-drawn approximation — the wizard should show the real thing. Falls
-   back to a bundled glyph (renderer) when the exe can't be found or off Windows. */
 function browserExe(browser) {
-    if (PLATFORM !== 'win32') return null; // getFileIcon on the real exe is the win path; others fall back to the glyph
+    if (PLATFORM !== 'win32') return null; // only Windows can get the icon from the exe
     const PROGRAM_FILES = process.env.ProgramFiles || 'C:\\Program Files';
     const PF86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
     const LOCAL_APP_DATA = process.env.LOCALAPPDATA || path.join(HOME, 'AppData', 'Local');
@@ -463,8 +417,7 @@ async function browserIcon(browser) {
     return dataUrl;
 }
 
-/** Detected sources without the internal on-disk paths, each with the browser's
- *  real executable icon where available — safe to send to a renderer. */
+// w/o the file paths, so it's safe to send to a renderer
 async function listSources() {
     const pubs = detectSources().map(({ _paths, ...pub }) => pub);
     await Promise.all(pubs.map(async (p) => { p.icon = await browserIcon(p.browser); }));
@@ -474,8 +427,6 @@ async function listSources() {
 function findSource(id) {
     return detectSources().find(s => s.id === id) || null;
 }
-
-/* ── Readers dispatched by source kind ───────────────────────────────────── */
 
 function getBookmarks(source) {
     if (!source) return [];

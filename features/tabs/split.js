@@ -1,30 +1,20 @@
-/**
- * Tabs — split view (mixed into Tabs.prototype by features/tabs.js).
- *
- * Two tabs share the page card: `splitPair` is [first, second] — left/right in
- * 'row', top/bottom in 'col' — and `splitRatio` is the first pane's share.
- * The page is a native view, so every control here (the divider, the per-pane
- * reposition handles, the drag drop sheet) is its own overlay WebContentsView:
- * chrome DOM can never paint on top of a page.
- */
+// split view: two tabs next to each other or stacked
+// the divider and handles are their own views, nothing in the chrome can draw over a page
 'use strict';
 const log = require('../log');
 const path = require('path');
 const { WebContentsView } = require('electron');
 const { resolveAppFile } = require('../../app-paths');
 
-const SPLIT_GAP = 6; // breathing room between the two panes
-const SPLIT_GRIP = 14; // divider hit area, centred on that gap
-const SPLIT_HANDLE_W = 108; // pane reposition handle (top centre of a pane)
+const SPLIT_GAP = 6; // px between the panes
+const SPLIT_GRIP = 14; // divider, centred on the gap
+const SPLIT_HANDLE_W = 108; // handle at the top of a pane
 const SPLIT_HANDLE_H = 26;
-const SPLIT_MIN = 0.2; // how small a pane may be dragged
+const SPLIT_MIN = 0.2; // min share of a pane
 const SPLIT_MAX = 0.8;
-const SPLIT_DROP_IDLE_MS = 8000; // how long the drop sheet stays parked
+const SPLIT_DROP_IDLE_MS = 8000; // ms to keep the hidden drop zones around
 
 module.exports = {
-    // ── Split view (two tabs sharing the page card) ───────────────────────────
-    // The pair is [first, second]: left/right in 'row', top/bottom in 'col'.
-    // splitRatio is the first pane's share, dragged on the divider overlay.
     _splitHalves() {
         const b = this.getTabBounds();
         const gap = SPLIT_GAP;
@@ -65,8 +55,6 @@ module.exports = {
         this._layoutSplitControls(halves);
         this.raiseFloatingViews();
     },
-    // Divider + the two pane handles are separate overlay views because the page
-    // is a native view: chrome DOM can never paint on top of it.
     _splitControlView(hash) {
         const view = new WebContentsView({
             webPreferences: {
@@ -113,7 +101,7 @@ module.exports = {
         this._ensureSplitControls();
         this._sendSplitOrient();
         const gap = SPLIT_GAP;
-        const translate = SPLIT_GRIP; // divider hit area, centred on the gap
+        const translate = SPLIT_GRIP;
         const [a, b] = halves;
         try {
             if (this.splitOrient === 'col') {
@@ -142,10 +130,10 @@ module.exports = {
             catch (e) { log.debug('split', '_layoutSplitControls', e); }
         });
     },
-    /** Drop the split without changing which tab is showing. */
+    // doesn't change which tab is shown
     _clearSplit() {
         this.splitPair = null;
-        // Any divider drag in flight is watching pane input streams (ipc/tabs-glance-split.js).
+        // a drag that's still going listens to both panes
         if (this._splitResize) {
             for (const { wc, onInput } of this._splitResize)
                 try { wc.removeListener('input-event', onInput); } catch (e) { log.debug('split', '_clearSplit', e); }
@@ -154,16 +142,12 @@ module.exports = {
         this._destroySplitControls();
         try { this.mainWindow.webContents.send('split-changed', null); } catch (e) { log.debug('split', '_clearSplit', e); }
     },
-    /**
-     * Pair `otherIdx` with the active tab. `position` says where the ACTIVE tab
-     * lands ('right' | 'left' | 'bottom' | 'top'), so dropping a tab on the right
-     * edge of the page puts it on the right.
-     */
+    // `position` is where the ACTIVE tab goes: right, left, bottom or top
     splitWithActive(otherIdx, position = 'right') {
         const a = this.activeTabIndex;
         if (otherIdx == null || otherIdx === a || !this.records.has(otherIdx) || !this.records.has(a))
             return;
-        // Split only within one workspace, and not private tabs.
+        // same space only, and no private tabs
         if ((this.tab(a)?.workspace || '1') !== (this.tab(otherIdx)?.workspace || '1'))
             return;
         if (this.tab(a)?.private || this.tab(otherIdx)?.private)
@@ -171,14 +155,10 @@ module.exports = {
         this.splitOrient = (position === 'top' || position === 'bottom') ? 'col' : 'row';
         this.splitRatio = 0.5;
         this.splitPair = (position === 'left' || position === 'top') ? [a, otherIdx] : [otherIdx, a];
-        this.showTab(a); // lays out the split (see showTab tail)
+        this.showTab(a); // also lays out the split
         this._sendSplitState();
     },
-    /**
-     * A tab was dropped on an edge of the page card. Its partner is the page the
-     * user was looking at — the most recently active other tab, since the drag
-     * itself switched to the tab being dragged.
-     */
+    // the other half is the tab you used before, dragging already switched to this one
     splitDropped(draggedIdx, zone) {
         if (!['left', 'right', 'top', 'bottom'].includes(zone))
             return;
@@ -203,7 +183,7 @@ module.exports = {
             this.showTab(draggedIdx);
         this.splitWithActive(partner, zone);
     },
-    /** Move one pane to a side; the other takes what's left. */
+    // the other pane gets what's left
     moveSplitPane(pane, dir) {
         if (!this.splitPair || (pane !== 0 && pane !== 1))
             return;
@@ -214,10 +194,10 @@ module.exports = {
         const wantFirst = (dir === 'left' || dir === 'top');
         const orient = (dir === 'top' || dir === 'bottom') ? 'col' : 'row';
         const next = wantFirst ? [me, other] : [other, me];
-        // Same slot in the same orientation → nothing to do.
+        // it's there already
         if (this.splitOrient === orient && next[0] === a && next[1] === b)
             return;
-        // Keep the pane's own share of the card when it swaps ends.
+        // keep its size when it changes sides
         if (next[0] !== a)
             this.splitRatio = 1 - this.splitRatio;
         this.splitOrient = orient;
@@ -248,18 +228,11 @@ module.exports = {
         this.showTab(keep);
     },
     isSplit() { return !!this.splitPair; },
-    // ── Drop zones (drag a tab onto the page card to split) ───────────────────
-    // The page is a native view, so a drag that leaves the chrome stops sending
-    // it pointer events. This transparent overlay takes the drag over the page:
-    // it paints the target half and reports the drop back.
     showSplitDrop(draggedIdx) {
         this._dragTabIndex = draggedIdx;
         if (!this.records.size)
             return;
-        // Standing a view up costs ~9ms of main-process time, which would be a
-        // hitch at the start of every drag — including plain reorders. Keep the
-        // sheet parked (hidden) for a short while instead, so back-to-back drags
-        // are free, and let it go when the user has clearly stopped dragging.
+        // creating this takes ~9 ms, so keep it around hidden for the next drag
         clearTimeout(this._splitDropIdle);
         if (this.splitDrop) {
             try {
@@ -289,12 +262,8 @@ module.exports = {
         }
         catch (e) { log.debug('split', 'showSplitDrop', e); }
     },
-    /**
-     * Same sheet, but for a window the drag is only VISITING: it gets no pointer
-     * events of its own (the drag stays with the window it started in), so the
-     * cursor poll in ipc/tabs-drag.js feeds it the zone. The drop itself is resolved
-     * by the source window in 'tab-drag-drop'.
-     */
+    // for a window you're dragging over, it gets no mouse events
+    // so the cursor poll in ipc/tabs-drag.js calls this
     hintSplitDrop(zone) {
         let visible = false;
         try { visible = !!this.splitDrop?.getVisible(); }
@@ -304,7 +273,7 @@ module.exports = {
             this._splitDropHint = undefined;
         }
         if (this._splitDropHint === (zone || null))
-            return; // the poll repeats; only send on a change
+            return; // no change
         this._splitDropHint = zone || null;
         const send = () => {
             try { this.splitDrop?.webContents.send('split-drop:hint', this._splitDropHint); }
@@ -321,9 +290,7 @@ module.exports = {
         if (!this.splitDrop)
             return;
         const v = this.splitDrop;
-        // Hidden AND zero-sized: a parked sheet must not sit in front of the page
-        // for the rest of its idle window, whatever hit-testing does with
-        // visibility alone.
+        // 0x0 as well, so it can't be in the way of the page
         try { v.setVisible(false); } catch (e) { log.debug('split', 'hideSplitDrop', e); }
         try { v.setBounds({ x: 0, y: 0, width: 0, height: 0 }); } catch (e) { log.debug('split', 'hideSplitDrop', e); }
         clearTimeout(this._splitDropIdle);
@@ -338,22 +305,14 @@ module.exports = {
         try { this.mainWindow.contentView.removeChildView(v); } catch (e) { log.debug('split', '_destroySplitDrop', e); }
         try { v.webContents.close?.(); } catch (e) { log.debug('split', '_destroySplitDrop', e); }
     },
-    /** Called when the drag was released over the page card. */
     handleSplitDrop(zone) {
         const dragged = this._dragTabIndex;
-        this._splitDropAt = Date.now(); // see the same-window branch in tab-drag-drop
+        this._splitDropAt = Date.now(); // see tab-drag-drop
         this.hideSplitDrop();
         if (dragged != null && zone)
             this.splitDropped(dragged, zone);
     },
-    /**
-     * Split/unsplit from a single keystroke.
-     *
-     * Split view was previously reachable only by right-clicking a tab, which
-     * meant most people never found it. With no explicit partner to pair with,
-     * the sensible one is the tab you were on last — its record's lastActive already
-     * tracks that for the sleep scan.
-     */
+    // with the tab you used before this one
     toggleSplit() {
         if (this.splitPair) {
             this.closeSplit();
@@ -365,8 +324,7 @@ module.exports = {
         for (const [idx] of this.records) {
             if (idx === active)
                 continue;
-            // Same workspace, and never private — splitWithActive enforces this
-            // too, but picking a candidate it would reject just no-ops.
+            // splitWithActive would refuse these
             if ((this.tab(idx)?.workspace || '1') !== (this.tab(active)?.workspace || '1'))
                 continue;
             if (this.tab(idx)?.private || this.tab(active)?.private)

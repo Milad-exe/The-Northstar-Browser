@@ -1,10 +1,6 @@
 'use strict';
-/**
- * Per-site mute: "Always mute this site" from a tab's menu. Every tab on that
- * site (now and later) starts muted; leaving the site lifts the mute only if
- * this rule put it there, so a tab you muted by hand stays muted.
- * Stored under `mutedSites` (hosts, without www). Never set from private.
- */
+// "Always mute this site"
+// leaving the site only unmutes if we muted it, not if you did
 const log = require('./log');
 
 let persistence = null;
@@ -28,7 +24,6 @@ const isMutedSite = (url) => {
     return !!h && list().includes(h);
 };
 
-/** Bring one tab in line with the rule for the page it shows. */
 function apply(tabs, wc, url) {
     if (!wc || wc.isDestroyed?.())
         return;
@@ -43,7 +38,7 @@ function apply(tabs, wc, url) {
     }
     else
         return;
-    // Flip the row's speaker icon.
+    // updates the speaker icon
     try {
         for (const [i, { view: tab }] of tabs.records) {
             if (tab.webContents === wc) {
@@ -55,7 +50,7 @@ function apply(tabs, wc, url) {
     catch (e) { log.debug('site-mute', 'indicator', e); }
 }
 
-/** Turn the rule on/off for a URL's site and apply it to every open tab. */
+// also applies to tabs that are already open
 function set(url, on) {
     const h = hostKey(url);
     if (!h || !persistence)
@@ -69,8 +64,7 @@ function set(url, on) {
             try {
                 const wc = tab.webContents;
                 if (wc && !wc.isDestroyed() && hostKey(wc.getURL()) === h) {
-                    // Turning the rule off unmutes what it muted; turning it
-                    // on mutes now.
+                    // turning it off unmutes what it muted
                     if (!on && wc.isAudioMuted() && !wc.__nsSiteMuted)
                         wc.__nsSiteMuted = true;
                     apply(windowRecord.tabs, wc);

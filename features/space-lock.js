@@ -1,23 +1,9 @@
 'use strict';
-/**
- * Locked spaces (Zen's "lock a space"): a space can be locked behind Windows
- * Hello or Touch ID. Entering it asks the OS to verify you; it locks again
- * after 5 minutes with no input anywhere on the computer, when the computer
- * locks, or when it sleeps — and any window showing it moves to the first
- * space ("1", which can't be locked, so there is always somewhere to go).
- *
- * What it protects: the space's open tabs, folders and its own logins (each
- * space has its own cookie jar) from someone at your unlocked computer. What
- * it doesn't: history and bookmarks shared across spaces, or anyone with your
- * Windows account. It is a lock on a door, not encryption.
- *
- * Verification:
- *  - Windows: WinRT UserConsentVerifier (Windows Hello: face, fingerprint or
- *    PIN), driven from PowerShell — no native module.
- *  - macOS: systemPreferences.promptTouchID.
- *  - elsewhere: not available, and the option doesn't appear.
- * Anything that errors means "not verified" — a lock never opens on a failure.
- */
+// locks a space behind Windows Hello or Touch ID
+// locks again after 5 min w/o input, or when the PC locks or sleeps
+// space 1 can't be locked, there has to be somewhere to go
+// it only keeps people at your unlocked PC out, nothing gets encrypted
+// any error counts as not verified
 const { execFile } = require('child_process');
 const { powerMonitor, systemPreferences } = require('electron');
 const log = require('./log');
@@ -26,36 +12,33 @@ const IDLE_LOCK_SECONDS = 5 * 60;
 const CHECK_MS = 30_000;
 const DEFAULT_SPACE = '1';
 
-const unlocked = new Set(); // space ids unlocked in this run
-let availability = null;    // Promise<boolean>, cached
-let pending = null;         // the verification in flight (one prompt at a time)
+const unlocked = new Set(); // unlocked in this run
+let availability = null;    // cached promise
+let pending = null;         // only one prompt at a time
 let watching = false;
-let verifierOverride = null; // tests: stand in for the OS prompt
+let verifierOverride = null; // for tests
 let spacesRef = null;
 let windowManager = null;
 
 const spaces = () => spacesRef || (spacesRef = require('./spaces'));
 
-/** Is this space set to be locked? (Space 1 never is.) */
 function isLockedSpace(id) {
     id = String(id || DEFAULT_SPACE);
     if (id === DEFAULT_SPACE)
         return false;
     try { return !!spaces().getSpace(id)?.locked; }
-    catch (e) { log.warn('space-lock', 'read lock flag', e); return true; } // fail closed
+    catch (e) { log.warn('space-lock', 'read lock flag', e); return true; } // can't tell, so treat it as locked
 }
 
-/** May a window show this space right now without asking? */
 function isOpen(id) {
     return !isLockedSpace(id) || unlocked.has(String(id));
 }
 
-/** A space a window may open in without asking: `id`, else space 1. */
+// `id` if it's open, else space 1
 function safeSpace(id) {
     return isOpen(id) ? String(id || DEFAULT_SPACE) : DEFAULT_SPACE;
 }
 
-// ── Windows Hello, through PowerShell's WinRT bridge ───────────────────────
 const PS_PRELUDE = `
 $ErrorActionPreference = 'Stop'
 $null = [Windows.Security.Credentials.UI.UserConsentVerifier, Windows.Security.Credentials.UI, ContentType = WindowsRuntime]
@@ -80,12 +63,8 @@ function powershell(script, timeoutMs) {
     });
 }
 
-/**
- * powershell(), started from a worker thread. Starting PowerShell holds the
- * thread that asks for ~300 ms (Windows scans it first), and the availability
- * check runs at launch: on the main thread that delayed the first window. The
- * worker ends with the command. No worker → the main thread, as before.
- */
+// starting PowerShell blocks the thread for ~300 ms, and this runs at launch
+// so do it in a worker
 const PS_WORKER = `
 const { parentPort, workerData } = require('worker_threads');
 require('child_process').execFile('powershell.exe', workerData.args, { windowsHide: true, timeout: workerData.timeout },
@@ -111,13 +90,12 @@ function powershellOffThread(script, timeoutMs) {
             });
             w.once('error', fallback);
             w.once('exit', (code) => fallback(new Error('worker exit ' + code)));
-            w.unref(); // never what keeps the browser running
+            w.unref(); // don't keep the app running for it
         }
         catch (e) { fallback(e); }
     });
 }
 
-/** Can this computer verify you? Cached for the run. */
 function isAvailable() {
     if (availability)
         return availability;
@@ -138,12 +116,11 @@ function isAvailable() {
     return availability;
 }
 
-/** Ask the OS to verify you. Resolves true only on a positive answer. */
 function verify(reason) {
     if (verifierOverride)
         return Promise.resolve(verifierOverride(reason)).then((v) => v === true, () => false);
     if (pending)
-        return pending; // a second request joins the prompt already up
+        return pending; // share the prompt that's already up
     const message = String(reason || 'Unlock this space').replace(/[^\p{L}\p{N} .,:!?'“”‘’()-]/gu, '').slice(0, 120);
     let run;
     if (process.platform === 'darwin') {
@@ -163,7 +140,7 @@ function verify(reason) {
     return pending;
 }
 
-/** Verify, then mark `id` unlocked. Resolves whether it is open now. */
+// resolves to whether it's open now
 async function unlock(id, name) {
     id = String(id);
     if (isOpen(id))
@@ -176,7 +153,7 @@ async function unlock(id, name) {
     return ok;
 }
 
-/** Lock every unlocked space again, moving windows that show one to space 1. */
+// windows showing one go to space 1
 function relockAll(why) {
     if (!unlocked.size)
         return;
@@ -191,7 +168,7 @@ function relockAll(why) {
     }
 }
 
-/** Relock on idle, screen lock and sleep. Started on the first unlock. */
+// starts with the first unlock
 function watch() {
     if (watching)
         return;
@@ -211,10 +188,7 @@ function watch() {
     catch (e) { log.warn('space-lock', 'watch', e); }
 }
 
-/**
- * Turn a space's lock on or off. Either way you verify first: turning it on
- * proves you can open it again; turning it off is opening it for good.
- */
+// asks you to verify either way. turning it on also proves you can open it again
 async function setLocked(id, on) {
     id = String(id);
     if (id === DEFAULT_SPACE || !(await isAvailable()))
@@ -225,7 +199,7 @@ async function setLocked(id, on) {
         return false;
     spaces().update(id, { locked: !!on });
     if (on) {
-        unlocked.add(id); // you just verified; it locks with the rest
+        unlocked.add(id); // you just verified, so leave it open for now
         watch();
     }
     else {
@@ -236,10 +210,10 @@ async function setLocked(id, on) {
 
 function bind(manager) { windowManager = manager; }
 
-/** Tests only: answer verification without the OS prompt (null = real). */
+// null = the real prompt
 function _setVerifier(fn) { verifierOverride = typeof fn === 'function' ? fn : null; }
 
-/** Tests only. */
+// for tests
 function _reset({ spacesStub = null } = {}) {
     unlocked.clear();
     spacesRef = spacesStub;

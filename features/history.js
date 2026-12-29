@@ -7,44 +7,25 @@ const { encryptAsync, decryptAsync } = require('./crypto-worker');
 const { atomicWriteFile, atomicWriteFileSync, rescueUnreadable, dropCopies } = require('./atomic-write');
 const { PastSearches } = require('./past-searches');
 const { mostVisited } = require('../renderer/lib/util');
-/**
- * Browsing history — kept in memory, persisted with a write-behind.
- *
- * The old implementation hit the disk for EVERYTHING: every keystroke in the
- * address bar (suggestions search) and every page navigation re-read, decrypted
- * and re-parsed the whole file, then re-encrypted and rewrote it. Now the list
- * loads once, all reads are memory-speed, and mutations schedule one coalesced
- * encrypted write 500 ms later (flushed synchronously on quit so nothing is
- * lost). Privacy-motivated deletions (remove / clear) flush immediately and
- * leave no backup copy behind.
- *
- * What you searched for is kept beside the pages (features/past-searches.js):
- * result pages are not history entries, but clearing and age limits cover both.
- */
-// Retention. The old 1000-entry cap was days of browsing, not months: the page
-// you half-remember from last week was routinely already gone. Most browsers keep 90
-// days; match that, with a generous entry ceiling so the file can't grow without
-// bound on a heavy day. Both are settings (see DEFAULTS in persistence.js) —
-// this module reads them through setRetention(), because History is constructed
-// before Persistence in some paths and must never depend on it.
+// browsing history, in memory with one delayed encrypted write (flushed on quit)
+// deletes are written right away and leave no backup behind
+// searches live in past-searches.js, but clearing and age limits cover both
+// 90 days like most browsers, the cap stops the file growing forever
+// the settings come in through setRetention(), History can exist before Persistence does
 const DEFAULT_MAX_ENTRIES = 50000;
 const DEFAULT_MAX_DAYS = 90;
 let MAX_ENTRIES = DEFAULT_MAX_ENTRIES;
 let MAX_DAYS = DEFAULT_MAX_DAYS;
 const WRITE_DELAY_MS = 500;
-// Each write re-serialises and re-encrypts the whole store, so writes are
-// spaced at least this far apart. A debounce alone never settles for a page
-// whose title ticks (a timer, "(3) Inbox") — it rewrote the file every second.
+// min gap between writes, a page that keeps changing its title would rewrite the file every second
 const MIN_WRITE_GAP_MS = 5000;
-// A visit learns its title while it is this young; after that a changing title
-// is the page ticking, not the page arriving.
+// a title change after this is a counter or a timer, not the page loading
 const TITLE_LEARN_MS = 60000;
-// How long after the address bar sends you somewhere the visit counts as typed.
+// a visit this soon after the address bar counts as typed
 const TYPED_WINDOW_MS = 30000;
-// The new-tab page's most-visited sites fade with the age of each visit, so a
-// result kept for an unchanged history is still refreshed this often.
+// tiles fade with age, so refresh them even if the history didn't change
 const TOP_SITES_TTL_MS = 60000;
-/** An address's site: host without www., lower-cased; null when it has none. */
+// host w/o www., null if it has none
 function siteOf(url) {
     try {
         const h = new URL(url).hostname.toLowerCase();
@@ -54,7 +35,7 @@ function siteOf(url) {
         return null;
     }
 }
-/** Apply the user's retention settings (0 days = keep until the cap). */
+// 0 days = no age limit
 function setRetention({ maxEntries, maxDays } = {}) {
     if (Number.isFinite(maxEntries) && maxEntries > 0)
         MAX_ENTRIES = Math.min(500000, Math.floor(maxEntries));
@@ -62,30 +43,23 @@ function setRetention({ maxEntries, maxDays } = {}) {
         MAX_DAYS = Math.floor(maxDays);
 }
 class History {
-    file; // JSON store path (userData)
+    file;
     initialized;
-    /**
-     * Bumped on every change to the entries (a visit, a title, a removal, an
-     * import, a retention trim, a new list). Readers that derive something
-     * from the whole list (the address bar's candidate index, the new-tab
-     * page's tiles) keep it while the version is unchanged.
-     */
+    // goes up on every change, so callers know when to throw away what they worked out from the
+    // list
     version = 0;
     _entries = null;
-    // { entries, byKey }: each url+profile's newest entry, beside the list, so
-    // a visit or a title finds its entry without a scan. Rebuilt whenever the
-    // list itself is replaced (see _entriesByKey).
+    // { entries, byKey }, newest entry per url+profile so we don't have to scan
     _lookup = null;
-    _writeTimer; // debounced flush
+    _writeTimer;
     _quitHooked;
-    // fileSuffix scopes the store per profile ('' = profile 1's legacy file,
-    // '-p2' etc. for other profiles — each profile has its OWN history).
+    // '' for the first space, '-p2' etc. for the others, each has its own history
     constructor(fileSuffix = '') {
         this.file = null;
         this.initialized = false;
         this._writeTimer = null;
         this._quitHooked = false;
-        this._typedPending = null; // { host, at } from noteTyped()
+        this._typedPending = null; // { host, at }, set by noteTyped()
         this._searches = new PastSearches(fileSuffix);
         this.initPath(fileSuffix);
     }
@@ -107,13 +81,13 @@ class History {
             await fs.stat(this.file);
         }
         catch {
-            // File doesn't exist — write an empty encrypted history
+            // no file yet
             await fs.writeFile(this.file, encrypt('[]'), 'utf8');
         }
         this.initialized = true;
         return true;
     }
-    /** The entries, newest first: the single source of truth once loaded. */
+    // newest first
     get cache() {
         return this._entries;
     }
@@ -124,18 +98,16 @@ class History {
     _bumpVersion() {
         this.version++;
     }
-    // ── Load once; every later read is served from memory ────────────────────
     async load() {
         if (this.cache)
             return this.cache;
         await this.ensureFile();
         try {
             const raw = await fs.readFile(this.file, 'utf8');
-            // Plaintext legacy file — migrated to encrypted on next write.
-            // Decrypted on a worker thread when big (features/crypto-worker.js).
+            // older files are plain text, they get encrypted on the next write
             const plaintext = isEncrypted(raw) ? await decryptAsync(raw) : raw;
             const data = JSON.parse(plaintext);
-            // Entries written before the rename tag their container as `persona`.
+            // old entries call the container `persona`
             for (const e of (Array.isArray(data) ? data : (data?.entries || [])))
                 if (e && e.persona !== undefined && e.profile === undefined) { e.profile = e.persona; delete e.persona; }
             this.cache = Array.isArray(data) ? data : [];
@@ -146,10 +118,8 @@ class History {
         }
         return this.cache;
     }
-    // ── Write-behind ──────────────────────────────────────────────────────────
     _scheduleWrite() {
-        // One pending write carries every change made before it fires; never
-        // push it back, or a steady trickle of changes postpones it forever.
+        // don't restart the timer, a steady trickle of changes would put the write off forever
         if (!this._writeTimer) {
             const sinceLast = Date.now() - (this._lastWriteAt || 0);
             const delay = Math.max(WRITE_DELAY_MS, MIN_WRITE_GAP_MS - sinceLast);
@@ -168,8 +138,7 @@ class History {
     _flush() {
         return (this._writing = this._write());
     }
-    /** Write now, and keep no copy of what was just deleted. A write already
-     *  under way finishes first: it could still leave a backup behind. */
+    // a write that's already running could still leave a backup, so wait for it first
     async _flushForgetting({ all = false } = {}) {
         const earlier = this._writing;
         await this._flush();
@@ -182,10 +151,7 @@ class History {
         if (!this.cache)
             return;
         this._lastWriteAt = Date.now();
-        // Encrypted on a worker thread when big (features/crypto-worker.js):
-        // the main process only pays for the JSON. A quit while this is in
-        // flight writes synchronously (flushSync) and this older copy is
-        // dropped — the generation tells which write is newest.
+        // `gen` tells which write is newest, flushSync() on quit makes this one stale
         const gen = this._writeGen = (this._writeGen || 0) + 1;
         this._inFlight = true;
         try {
@@ -199,24 +165,20 @@ class History {
                 this._inFlight = false;
         }
     }
-    // Quit path — a pending debounced write must not die with the process.
+    // on quit, so a pending write isn't lost
     flushSync() {
         if ((!this._writeTimer && !this._inFlight) || !this.cache)
             return;
         clearTimeout(this._writeTimer);
         this._writeTimer = null;
-        this._writeGen = (this._writeGen || 0) + 1; // any async write in flight is now stale
+        this._writeGen = (this._writeGen || 0) + 1; // makes any write in flight stale
         this._inFlight = false;
         try {
             atomicWriteFileSync(this.file, encrypt(JSON.stringify(this.cache)));
         }
         catch (e) { log.error('history', 'history could not be flushed on quit', e); }
     }
-    /**
-     * Trim in place to the retention window. Entries are newest-first, so the
-     * age cut is a truncation once the first too-old entry is found — no scan of
-     * the whole list on every visit.
-     */
+    // newest first, so cut at the first one that's too old
     _prune(history) {
         const keep = this._retainedLength(history);
         if (keep < history.length) {
@@ -226,7 +188,6 @@ class History {
         }
         return history;
     }
-    /** How many of the newest entries the retention settings keep. */
     _retainedLength(history) {
         let keep = history.length;
         if (MAX_DAYS > 0) {
@@ -242,8 +203,6 @@ class History {
         }
         return Math.min(keep, MAX_ENTRIES);
     }
-    // ── Lookup by url + profile ──────────────────────────────────────────────
-    /** url+profile → that address's newest entry, for the current list. */
     _entriesByKey() {
         const entries = this._entries || [];
         if (this._lookup?.entries !== entries) {
@@ -259,10 +218,9 @@ class History {
         }
         return this._lookup.byKey;
     }
-    /** Entries about to leave the list (trimmed from its old end). */
     _dropFromLookup(removed) {
         if (this._lookup?.entries !== this._entries)
-            return; // rebuilt on next use anyway
+            return; // gets rebuilt on next use anyway
         const { byKey } = this._lookup;
         for (const e of removed) {
             if (!e)
@@ -272,11 +230,9 @@ class History {
                 byKey.delete(k);
         }
     }
-    // ── Public API (signatures unchanged) ─────────────────────────────────────
     async loadHistory() {
         const h = await this.load();
-        // An existing file may predate the retention window (or a tightened
-        // setting) — bring it inside on first read rather than on next visit.
+        // the file can be older than the limit, or the limit got stricter
         const before = h.length;
         this._prune(h);
         if (h.length !== before)
@@ -287,16 +243,11 @@ class History {
         if (isSearchResultUrl(url))
             return;
         const profileKey = profile || null;
-        // A visit is recorded the moment navigation commits, and at that point
-        // webContents.getTitle() has not seen the document's <title> yet — it
-        // returns Chromium's placeholder, which is the URL with the scheme
-        // stripped. Storing that gave every history row a title like
-        // "youtube.com/shorts/6wLZkAWtTvQ", so the address bar and the palette
-        // showed the URL twice and never the page. Store nothing instead and
-        // let updateTitle() fill it in when the real one arrives.
+        // the title isn't known yet when a navigation commits, getTitle() returns the url w/o the
+        // scheme
+        // store nothing, updateTitle() fills it in later
         const history = await this.load();
-        // Dedup by URL *and profile* — the same page under two profiles (e.g. Gmail
-        // as Work vs Personal) is treated as two distinct entries, not one.
+        // the same page in two profiles is two entries
         const byKey = this._entriesByKey();
         const key = entryKey(url, profileKey);
         const prev = byKey.get(key) || null;
@@ -304,17 +255,12 @@ class History {
         if (at !== -1)
             history.splice(at, 1);
         const clean = isPlaceholderTitle(title, url) ? '' : String(title).trim();
-        // Re-visiting must not lose the title already learned: the new visit
-        // arrives with a placeholder while the old entry holds the real thing,
-        // and the old entry is about to be spliced away.
+        // keep the old title, the new visit only has a placeholder
         const kept = (!clean && prev && prev.title) ? prev.title : clean;
-        // Visit and typed counts: what the address bar's ranking and inline
-        // completion weigh (features/suggest.js). An entry from before counts
-        // went in reads as one visit.
+        // used for ranking (suggest.js). entries from before counts existed count as one visit
         const visits = (prev ? Math.max(1, Number(prev.visitCount) || 0) : 0) + 1;
         let typed = prev ? Math.max(0, Number(prev.typedCount) || 0) : 0;
-        // The address bar sent you here: a typed visit (matched by site, so a
-        // redirect from http to https or to www still counts).
+        // by site, so a redirect to https or www still counts as typed
         const pending = this._typedPending;
         this._typedPending = null;
         if (pending && Date.now() - pending.at <= TYPED_WINDOW_MS) {
@@ -335,11 +281,8 @@ class History {
         this._prune(history);
         this._scheduleWrite();
     }
-    /**
-     * Bulk-add history imported from another browser. Each entry is
-     * { url, title, lastVisit (ms epoch) }. Deduped by url+profile against what is
-     * already stored; original visit times are preserved. Returns the count added.
-     */
+    // from another browser: { url, title, lastVisit (epoch ms) }. keeps the visit times, returns
+    // how many were added
     async importEntries(entries, profile = null) {
         const profileKey = profile || null;
         const history = await this.load();
@@ -357,20 +300,14 @@ class History {
             history.push({ url: e.url, title, timestamp: ts, ...(profileKey ? { profile: profileKey, profileName: null } : {}) });
             added++;
         }
-        history.sort((a, b) => (a.timestamp < b.timestamp ? 1 : -1)); // newest first
-        this._lookup = null; // reordered: rebuilt on next use
+        history.sort((a, b) => (a.timestamp < b.timestamp ? 1 : -1));
+        this._lookup = null; // order changed, so rebuild it
         this._bumpVersion();
         this._prune(history);
         this._scheduleWrite();
         return added;
     }
-    /**
-     * Fill in the title once the page actually has one.
-     *
-     * Called from the tab's page-title-updated handler. Only ever upgrades: a
-     * placeholder never overwrites a real title, so a page that re-titles
-     * itself to its own URL mid-session cannot undo what we already knew.
-     */
+    // a placeholder never replaces a real title
     async updateTitle(url, title, profile = null) {
         if (!url || isPlaceholderTitle(title, url))
             return false;
@@ -379,8 +316,7 @@ class History {
         const entry = this._entriesByKey().get(entryKey(url, profileKey));
         if (!entry || entry.title === String(title).trim())
             return false;
-        // Already titled and no longer a fresh visit: the page is re-titling
-        // itself (a countdown, an unread count). Keep the title it arrived with.
+        // already has one, so this is the page changing it (countdown, unread count)
         if (entry.title && Date.now() - Date.parse(entry.timestamp) > TITLE_LEARN_MS)
             return false;
         entry.title = String(title).trim();
@@ -388,12 +324,8 @@ class History {
         this._scheduleWrite();
         return true;
     }
-    /**
-     * The new-tab page's most-visited tiles: util.mostVisited over the whole
-     * history, answered here so the page receives n rows instead of a copy of
-     * every entry. `exclude` is an array of urls (a Set does not cross IPC).
-     * Kept while the history is unchanged, for at most TOP_SITES_TTL_MS.
-     */
+    // most visited, worked out here so the page doesn't get a copy of the whole history
+    // `exclude` is an array because a Set doesn't survive IPC
     async topSites(n, exclude = null) {
         const entries = await this.loadHistory();
         const ask = JSON.stringify([n, exclude]);
@@ -404,10 +336,7 @@ class History {
         this._topSites = { ask, version: this.version, at: Date.now(), sites };
         return sites;
     }
-    /**
-     * The address bar is sending a tab to `url` (typed, or a suggestion
-     * picked): the visit that follows within TYPED_WINDOW_MS counts as typed.
-     */
+    // call when the address bar sends a tab to `url`
     noteTyped(url) {
         const host = siteOf(url);
         this._typedPending = host ? { host, at: Date.now() } : null;
@@ -415,10 +344,9 @@ class History {
     async removeFromHistory(url, timestamp) {
         try {
             const history = await this.load();
-            // With a timestamp, drop that one visit (the History page); without
-            // one, forget every visit to the url (Shift+Delete on a suggestion).
+            // timestamp = drop just that visit, none = every visit to the url
             this.cache = history.filter(e => !(e.url === url && (timestamp == null || e.timestamp === timestamp)));
-            await this._flushForgetting(); // deletion is a privacy action — persist now
+            await this._flushForgetting(); // it's a privacy action, so write now
             return true;
         }
         catch {
@@ -438,7 +366,7 @@ class History {
             return false;
         }
     }
-    // Remove entries newer than `sinceMs` (keep older ones). sinceMs = 0 clears all.
+    // keeps older ones, 0 = clear everything
     async clearSince(sinceMs) {
         try {
             if (!sinceMs)
@@ -457,18 +385,17 @@ class History {
             return false;
         }
     }
-    /** The Space is gone: so are its pages, its searches and their files. */
+    // when a space is deleted, takes the files with it
     async destroy() {
         await this.clearHistory();
         await fs.unlink(this.file);
         this.initialized = false;
     }
-    // ── What you searched for ────────────────────────────────────────────────
-    /** You searched for `text` (never called for a private tab). */
+    // never call this for a private tab
     noteSearch(text) {
         this._searches.note(text);
     }
-    /** Your past searches that fit what is typed so far, best first. */
+    // best match first
     pastSearches(typed, limit) {
         if (MAX_DAYS > 0)
             this._searches.trimBefore(Date.now() - MAX_DAYS * 86400000);
@@ -481,7 +408,7 @@ class History {
         this._searches.clearBetween(from, to);
     }
 }
-/** Spaces with history files in `dir` that are not in `known` (ids). */
+// history files in `dir` for spaces that aren't in `known`
 async function leftoverSpaces(dir, known) {
     const ids = new Set();
     for (const n of await fs.readdir(dir)) {
@@ -491,18 +418,9 @@ async function leftoverSpaces(dir, known) {
     }
     return [...ids];
 }
-// ── Helpers ──────────────────────────────────────────────────────────────────
-/** One address under one container profile: how visits are deduplicated. */
 const entryKey = (url, profile) => url + '\u0000' + (profile || '');
 
-/**
- * Is `title` Chromium's stand-in rather than the page's own?
- *
- * Before a document's <title> is parsed, getTitle() returns the URL with the
- * scheme (and sometimes the www) removed. It looks like a title, it is not
- * one, and stored as one it is indistinguishable from a page that really is
- * called "example.com/path".
- */
+// before <title> is parsed getTitle() returns the url w/o the scheme (sometimes w/o www)
 function isPlaceholderTitle(title, url) {
     const t = String(title || '').trim().replace(/\/$/, '');
     if (!t)
@@ -518,7 +436,7 @@ function isPlaceholderTitle(title, url) {
                 return true;
         }
     }
-    catch { /* unparseable url — the equality check above is all we have */ }
+    catch { /* not a valid url, the check above is all we have */ }
     return false;
 }
 

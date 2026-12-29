@@ -1,34 +1,24 @@
 'use strict';
-/**
- * Session recovery: your tabs back after Northstar closed unexpectedly.
- *
- * With "Restore previous session" off, tabs-state.json holds only the pinned
- * tabs, so a crash lost everything else. While the browser runs, this keeps an
- * encrypted copy of every normal window's tabs (never private ones) and a small
- * marker saying "running". A normal close removes both. Finding the marker at
- * launch means the last session did not close properly: its copy is set aside
- * and one window offers to reopen the tabs (the notice bar). Saying no puts
- * them under Recently closed instead of throwing them away.
- *
- * Runs in the packaged app only. A source run shares the real profile and is
- * killed as a matter of routine (npm run dev, npm run smoke), which would look
- * like a crash every time. NORTHSTAR_RECOVERY=1 turns it on for tests.
- */
+// offers your tabs back after a crash
+// keeps an encrypted copy of the tabs and a "running" marker while we run, a normal quit
+// deletes both. finding the marker at launch means it crashed
+// packaged app only, killing a dev run would look like a crash. NORTHSTAR_RECOVERY=1 turns it on
+// for tests
 const fs = require('fs');
 const path = require('path');
 const log = require('./log');
 const { atomicWriteFile } = require('./atomic-write');
 
 const LOST = /^session-lost-(\d+)\.json$/;
-const MAX_LOST = 3; // crashes in a row whose tabs are still on offer
+const MAX_LOST = 3; // crashes in a row to keep tabs from
 
 let dir = null;          // null = off
-let frozen = false;      // quitting: teardown must not rewrite the copy
+let frozen = false;      // set on quit, windows closing one by one shouldn't change the copy
 let writing = false;
-let pending = null;      // the newest copy waiting for the write in flight
-let lost = null;         // the windows on offer, read once
-let offeredTo = null;    // the window asking
-const windows = new Map(); // window id → its tabs, as Tabs.buildSerializableState
+let pending = null;      // newest copy, waiting for the current write
+let lost = null;         // windows we can offer, read once
+let offeredTo = null;    // window that's asking
+const windows = new Map(); // window id -> its tabs
 
 const markerFile = () => path.join(dir, 'session-running.json');
 const recoveryFile = () => path.join(dir, 'session-recovery.json');
@@ -47,7 +37,7 @@ function lostFiles() {
     catch (e) { log.warn('recovery', 'list lost sessions', e); return []; }
 }
 
-/** Once, before any window exists. Returns true after an unexpected close. */
+// call once before any window exists, true if it crashed last time
 function start(app, { enabled = app.isPackaged || process.env.NORTHSTAR_RECOVERY === '1' } = {}) {
     if (!enabled)
         return false;
@@ -67,7 +57,7 @@ function start(app, { enabled = app.isPackaged || process.env.NORTHSTAR_RECOVERY
             try { info = JSON.parse(last); }
             catch (e) { log.debug('recovery', 'marker cut short', e); }
             let saved = 'never';
-            // The new session writes the same file, so set the old one aside.
+            // this session writes the same file, so move the old one first
             try {
                 saved = fs.statSync(recoveryFile()).mtime.toISOString();
                 fs.renameSync(recoveryFile(), path.join(dir, `session-lost-${Date.now()}.json`));
@@ -87,12 +77,12 @@ function start(app, { enabled = app.isPackaged || process.env.NORTHSTAR_RECOVERY
     catch (e) { log.warn('recovery', 'could not start', e); }
     app.on('before-quit', freeze);
     app.on('will-quit', finish);
-    // Signing out or shutting down Windows ends the app without a quit.
+    // signing out of Windows ends the app w/o a quit
     app.on('browser-window-created', (_e, win) => win.on('session-end', finish));
     return crashed;
 }
 
-/** Closed: nothing to recover. */
+// closed normally, nothing to recover
 function finish() {
     if (!dir)
         return;
@@ -100,9 +90,7 @@ function finish() {
     remove(recoveryFile());
     lostFiles().forEach(remove);
 }
-/** You chose to quit (Persistence.freeze: the session is saved, the windows are
- *  about to go). From here on it was not unexpected, even if the engine trips
- *  while shutting down. */
+// the user quit, so a crash after this doesn't count
 function freeze() {
     frozen = true;
     pending = null;
@@ -110,8 +98,7 @@ function freeze() {
         remove(markerFile());
 }
 
-/** A window's tabs changed. `state` null drops the window (closed by hand, or
- *  the normal session file already holds every tab). */
+// `state` null = forget the window
 function record(windowId, state) {
     if (!dir || frozen)
         return;
@@ -137,10 +124,9 @@ async function write() {
     writing = false;
 }
 
-/* A blank tab holds nothing to bring back, and pinned tabs come back anyway. */
+// blank tabs have nothing to bring back, pinned ones come back anyway
 const isWorthRecovering = (t) => t && typeof t.url === 'string' && t.url && t.url !== 'newtab' && t.url !== 'home' && !t.pinned;
 
-/** Pure: a saved window without the tabs that need no recovering. */
 function keepRecoverableTabs(state) {
     const all = Array.isArray(state?.tabs) ? state.tabs : [];
     const tabs = all.filter(isWorthRecovering);
@@ -162,7 +148,7 @@ function lostWindows() {
     return lost;
 }
 
-/** The offer for `windowRecord`'s chrome: how many tabs, or 0. One window asks. */
+// number of tabs, 0 = nothing to offer. only one window asks
 function countTabsToOffer(windowRecord) {
     if (!windowRecord?.tabs || windowRecord.tabs.isPrivateWindow)
         return 0;
@@ -179,21 +165,19 @@ function takeLostWindows() {
     forget();
     return w;
 }
-/** Drop the offer and its files (answered, or browsing data cleared). */
 function forget() {
     lost = [];
     if (dir)
         lostFiles().forEach(remove);
 }
 
-/** "Reopen tabs" in `windowRecord`. */
 function accept(windowManager, windowRecord) {
     const w = takeLostWindows();
     if (w.length)
         windowManager.reopenLostWindows(windowRecord, w);
     return w.length;
 }
-/** "Not now": still under Recently closed until the browser closes. */
+// they stay under Recently closed until you quit
 function decline() {
     for (const w of takeLostWindows())
         require('./recently-closed').addWindow(w);

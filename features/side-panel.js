@@ -1,17 +1,6 @@
-/**
- * chrome.sidePanel — a dockable panel on the right of the page area.
- *
- * Chrome renders extension side panels beside the page, not over it, so this
- * genuinely reserves layout space rather than floating an overlay: Tabs keeps a
- * `sidePanelWidth` that getTabBounds() subtracts, and the page view shrinks.
- *
- * Two native views make up the panel, because a WebContentsView cannot be
- * nested inside another one's DOM:
- *   windowRecord.sidePanelHeader  our own title + close strip (renderer/SidePanel)
- *   windowRecord.sidePanel        the extension's page, in that space's session
- *
- * Both must stay listed in raiseFloatingViews() and getWindowByWebContents().
- */
+// chrome.sidePanel, next to the page and not over it
+// two views, because one can't be nested in the other's page:
+// sidePanelHeader = our title bar, sidePanel = the extension's page
 'use strict';
 const log = require('./log');
 const { WebContentsView } = require('electron');
@@ -19,21 +8,14 @@ const { createOverlayView } = require('./overlay-view');
 
 const PANEL_WIDTH = 340;
 const HEADER_H = 34;
-// Vertical gap between the header strip and the extension's page.
-//
-// Electron's setBorderRadius takes ONE radius for all four corners, so the page
-// view cannot round only its bottom. Butting it straight under the header left
-// 10px notches at the seam where the shell showed through. Separating them
-// slightly instead makes both read as rounded cards, which is what the rest of
-// the shell does anyway.
+// setBorderRadius rounds all four corners or none, so touching cards left gaps in the corners
 const HEADER_GAP = 6;
 
-// extension id → { path, enabled, tabPaths: Map(tabId → path) }
+// extension id -> { path, enabled, tabPaths: Map(tabId -> path) }
 const options = new Map();
-// extension id → openPanelOnActionClick
+// extension id -> openPanelOnActionClick
 const behavior = new Map();
-// Notified whenever the set of "clicking the toolbar button opens a panel"
-// extensions changes, so the renderer can decide synchronously on click.
+// the renderer needs to know this at the moment of the click, so tell it about changes
 const listeners = new Set();
 function onBehaviorChanged(fn) { listeners.add(fn); }
 function _emit() {
@@ -43,7 +25,6 @@ function _emit() {
         catch (e) { log.debug('side-panel', 'tell a listener', e); }
     }
 }
-/** Extensions whose action click should open the side panel instead of a popup. */
 function openOnActionClickIds() {
     const out = [];
     for (const [id, on] of behavior)
@@ -73,7 +54,7 @@ function setOptions(extensionId, o = {}) {
     }
     if (o.enabled !== undefined)
         r.enabled = !!o.enabled;
-    _emit(); // a path arriving can make an action click meaningful
+    _emit(); // it may have something to show now
     return true;
 }
 
@@ -89,7 +70,7 @@ function setPanelBehavior(extensionId, o = {}) {
     return true;
 }
 
-/** Resolve the page an extension wants shown, honouring per-tab overrides. */
+// a tab can have its own page
 function pathFor(extensionId, tabId) {
     const r = record(extensionId);
     if (!r.enabled)
@@ -98,10 +79,7 @@ function pathFor(extensionId, tabId) {
     return p || null;
 }
 
-/**
- * How wide the panel may actually be. On a narrow window the full width would
- * squeeze the page card to nothing, so never take more than 40% of the content.
- */
+// never more than 40% of the window
 function widthFor(windowRecord) {
     try {
         const content = windowRecord.window.getContentBounds();
@@ -114,7 +92,6 @@ function _activeWindow(windowManager) {
     return windowManager.getMostRecentlyFocusedWindow?.() || windowManager.getPrimaryWindow?.() || windowManager.getAllWindows?.()[0] || null;
 }
 
-/** Build (or reuse) the two views and dock them. */
 async function open(extensionId, o = {}, windowManager) {
     const windowRecord = _activeWindow(windowManager);
     if (!windowRecord?.window)
@@ -124,8 +101,7 @@ async function open(extensionId, o = {}, windowManager) {
         throw new Error('No side panel path set for this extension');
     const url = `chrome-extension://${extensionId}/${String(rel).replace(/^\/+/, '')}`;
 
-    // The panel page has to run in the session its extension is loaded into,
-    // or chrome.* inside it resolves to nothing.
+    // has to be the session the extension is loaded in, or chrome.* doesn't work
     let session = null;
     try {
         const spaces = require('./spaces');
@@ -140,14 +116,12 @@ async function open(extensionId, o = {}, windowManager) {
             logTag: 'side-panel',
         });
         windowRecord.sidePanelHeader = header;
-        // Keep the load promise: the title is sent below, and a send that lands
-        // before the page is ready is silently dropped.
+        // a message sent before the page is ready just gets lost
         windowRecord.sidePanelHeaderReady = new Promise((res) => {
             header.webContents.once('did-finish-load', () => res());
         });
     }
-    // Rebuild the content view when the session changes — a view's session is
-    // fixed at construction, and the user may have switched spaces.
+    // a view can't change session, and you may have switched spaces
     if (windowRecord.sidePanel && windowRecord.sidePanelSession !== session) {
         try { windowRecord.window.contentView.removeChildView(windowRecord.sidePanel); }
         catch (e) { log.debug('side-panel', 'remove the old panel', e); }
@@ -183,7 +157,6 @@ async function open(extensionId, o = {}, windowManager) {
     catch (e) { log.debug('side-panel', 'show the panel', e); }
     try { windowRecord.sidePanelHeader.setVisible(true); }
     catch (e) { log.debug('side-panel', 'show the header', e); }
-    // Title for the header strip.
     let name = extensionId;
     try {
         const extensions = require('./extensions');
@@ -215,12 +188,10 @@ function close(windowRecord) {
     return true;
 }
 
-/** Position both views in the column the page layout has reserved. */
 function layout(windowRecord) {
     if (!windowRecord?.sidePanelOpen || !windowRecord.window || !windowRecord.tabs)
         return;
-    // getTabBounds() has already reserved PANEL_WIDTH on the right, so the
-    // column starts exactly where the page ends. GAP keeps the two cards apart.
+    // getTabBounds() already left room for it on the right
     const GAP = 6;
     const page = windowRecord.tabs.getTabBounds();
     const x = page.x + page.width + GAP;
@@ -236,11 +207,7 @@ function layout(windowRecord) {
     catch (e) { log.debug('side-panel', 'layout', e); }
 }
 
-/**
- * Re-clamp the reserved width before the page bounds are computed. Tabs calls
- * this at the top of resizeAllTabs(), so a window resize never lays the page
- * out against a stale panel width.
- */
+// call before measuring the page, or it uses the old width
 function syncWidth(windowRecord) {
     if (windowRecord?.tabs && windowRecord.sidePanelOpen)
         windowRecord.tabs.sidePanelWidth = widthFor(windowRecord);

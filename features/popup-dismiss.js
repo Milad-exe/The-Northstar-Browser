@@ -1,52 +1,34 @@
 'use strict';
-/**
- * Click-outside dismissal for every UI popup, in ONE place.
- *
- * Each popup (the panels of features/panel.js, the context menu) is its own
- * WebContentsView, and an extension's action popup is its own child window, so
- * no single DOM sees every click. This watches from main, where every surface
- * reports:
- *   - a mouse/touch press in ANY webContents of the window (page, overlay, side
- *     panel, find bar, …) closes every open popup except the one pressed in;
- *   - a press in the chrome closes a panel unless it lands on the panel's own
- *     button: that click is the button's to handle, and it closes the panel;
- *   - the window losing focus (another app, a second window) closes them all -
- *     extension action popups included, which their library deliberately keeps
- *     open when focus leaves the app (unless the popup itself took focus);
- *   - presses the OS keeps for itself (caption, drag regions, resize borders)
- *     arrive through dismissAll() from the window hooks in ipc/menu.js and
- *     features/window-manager.js;
- *   - a press the page itself reports (preload.js content-view-click), through
- *     pressed().
- * Closing twice is a no-op.
- */
+// closes popups when you click somewhere else
+// every popup is its own view, so no page sees all the clicks. watch them from here instead
+// - a click in any view closes all of them except the one that was clicked
+// - a click on a panel's own button is left to the button
+// - losing window focus closes them too, extension popups included
+// - clicks the OS keeps (caption, borders) come in through dismissAll()
+// - clicks a page reports come in through pressed()
 const log = require('./log');
 const { inShadow } = require('./overlay-bounds');
 const { app, webContents } = require('electron');
 
 const inRect = (r, x, y) => !!r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
 
-/*
- * Every popup there is; each adds itself (add):
- *   name, isOpen(windowRecord), close(windowRecord), view(windowRecord)
- *   also(windowRecord)         other views that count as inside it
- *   anchor(windowRecord)       its button's rect, or null; without the function, a press
- *                    in the chrome is not judged here
- *   onOwnPress(windowRecord)   that button was pressed
- *   tooSoon(windowRecord)      it came up this moment, so a press isn't about it
- *   keepOnBlur       going to another app and back must not lose it
- */
+// each popup adds itself with add()
+// name, isOpen(windowRecord), close(windowRecord), view(windowRecord)
+// extraViews(windowRecord): views that count as part of it
+// anchor(windowRecord): rect of its button or null. w/o it clicks in the chrome are ignored
+// onOwnPress(windowRecord): its button was clicked
+// tooSoon(windowRecord): it only just opened, so ignore the click
+// keepOnBlur: stays open when you switch apps
 const POPUPS = [
     {
-        // Extension action popups: child windows, so a press can never land
-        // "inside" one from here. No anchor: a chrome press may be the action
-        // button opening one, and the renderer owns that strip.
+        // child windows, so clicks inside never show up here
+        // no anchor, the click may be on the button that opens it and the renderer handles that
         name: 'action-popups',
         isOpen: windowRecord => actionPopupsOf(windowRecord).length > 0,
         view: () => null,
         close: windowRecord => {
             for (const p of actionPopupsOf(windowRecord)) {
-                // Focus moved INTO the popup: it is being used, not left.
+                // the focus went into the popup
                 if (p.browserWindow?.isFocused())
                     continue;
                 try { p.destroy(); }
@@ -58,7 +40,6 @@ const POPUPS = [
 
 const add = (popup) => { POPUPS.push(popup); };
 
-/** Live extension action popups whose parent is `windowRecord`'s window. */
 function actionPopupsOf(windowRecord) {
     try { return require('./extensions').popupsOf(windowRecord.window); }
     catch { return []; }
@@ -69,8 +50,7 @@ function viewWc(view) {
     catch { return null; }
 }
 
-/** A press on the see-through margin a panel keeps for its shadow is a press
- *  beside the panel, not in it (features/overlay-bounds.js SHADOW_GUTTER). */
+// the shadow margin counts as outside
 function onShadow(view, input) {
     try { return !!view?.castsShadow && inShadow(view.getBounds(), input.x, input.y); }
     catch (e) { log.debug('popup-dismiss', 'shadow margin', e); return false; }
@@ -81,8 +61,7 @@ function closeOne(windowRecord, p) {
     catch (e) { log.warn('popup-dismiss', `close ${p.name}`, e); }
 }
 
-/** Close every popup in `windowRecord` (the OS-owned presses and window changes), but
- *  the one named `except`: it is opening. */
+// `except` is the one that's opening
 function dismissAll(windowRecord, { blur = false, except = '' } = {}) {
     if (!windowRecord)
         return;
@@ -95,7 +74,7 @@ const PRESS = new Set(['mouseDown', 'touchStart', 'gestureTapDown']);
 
 const isAnyOpen = windowRecord => POPUPS.some(p => { try { return p.isOpen(windowRecord); } catch { return false; } });
 
-/** `wc` was pressed at input.x, input.y (its own coordinates). */
+// x and y are relative to `wc`
 function onPress(windowRecord, wc, input) {
     if (!windowRecord.window || windowRecord.window.isDestroyed())
         return;
@@ -103,7 +82,7 @@ function onPress(windowRecord, wc, input) {
     for (const p of POPUPS) {
         if (!p.isOpen(windowRecord) || p.tooSoon?.(windowRecord) || (viewWc(p.view(windowRecord)) === wc && !onShadow(p.view(windowRecord), input))
             || (p.extraViews && p.extraViews(windowRecord).some(v => viewWc(v) === wc)))
-            continue; // closed, only just up, or the press is inside it
+            continue; // closed, just opened, or clicked inside it
         if (fromChrome) {
             if (!p.anchor)
                 continue;
@@ -118,14 +97,7 @@ function onPress(windowRecord, wc, input) {
         disarm(windowRecord);
 }
 
-/*
- * The press listeners are ARMED only while a popup is open. `input-event`
- * hands main every input event of a surface — each mouse move, wheel tick and
- * key — so a listener left on every tab all the time made the whole app lag.
- * Each popup's open path calls arm(windowRecord); the listeners come off as soon as no
- * popup is open (checked on every press, and by a slow sweep for the popups
- * that close by other routes).
- */
+// only listen while a popup is open, input-event fires for every mouse move and lagged the app
 let windowManager = null;
 const armed = new Map(); // windowRecord -> { wcs: Map<webContents, listener>, sweep }
 
@@ -144,8 +116,7 @@ function arm(windowRecord) {
         }, 500);
         armed.set(windowRecord, state);
     }
-    // Every surface of this window — re-collected on each arm, so tabs and
-    // overlays created since the last one are covered too.
+    // again on every arm(), there may be new tabs or views
     for (const wc of webContents.getAllWebContents()) {
         if (state.wcs.has(wc))
             continue;
@@ -183,16 +154,12 @@ function watchWindow(windowManager, win) {
         return;
     win.__northstarPopupBlur = true;
     win.on('blur', () => {
-        // Opening a focused overlay churns focus and can blur the window for a
-        // moment; only a window that is STILL unfocused shortly after has
-        // really lost the user.
+        // opening a popup can blur the window for a moment, so check again
         setTimeout(() => {
             try {
                 if (win.isDestroyed() || win.isFocused())
                     return;
-                // A child window taking focus (an extension's action popup)
-                // is still this window being used; the action-popups entry
-                // keeps a focused popup open.
+                // a child window with the focus still counts as this window
                 dismissAll(windowManager.getWindowByWebContents(win.webContents), { blur: true });
             }
             catch (e) { log.debug('popup-dismiss', 'window blur', e); }
@@ -200,17 +167,14 @@ function watchWindow(windowManager, win) {
     });
 }
 
-/**
- * Start watching: every window's blur, and each new extension action popup.
- * Called once, from ipc/popup-dismiss.js's register(), with the WindowManager.
- */
+// call once
 function start(manager) {
     windowManager = manager;
     const { BrowserWindow } = require('electron');
     for (const w of BrowserWindow.getAllWindows())
         watchWindow(manager, w);
     app.on('browser-window-created', (_e, w) => watchWindow(manager, w));
-    // An action popup is the one popup no ipc/ open path arms for.
+    // extensions open these themselves, so nothing else calls arm() for them
     try {
         require('./extensions').onPopupCreated?.((popup) => {
             try { arm(manager.getWindowByWebContents(popup.parent?.webContents)); }

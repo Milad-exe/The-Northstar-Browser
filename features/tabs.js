@@ -25,10 +25,7 @@ const { READERABLE_JS, EXTRACT_JS, PIP_JS } = require('./reader');
 const extensions = require('./extensions');
 const tabRecord = require('./tabs/tab-record');
 const { hooksOf } = require('./tabs/live-page');
-// The SAME window-relative sidebar clamp the renderer uses for --sidebar-w. Main
-// positions the page view's left edge at this.sidebarWidth, so if the two clamps
-// disagree the page view covers (or leaves a gap beside) the sidebar's resize
-// handle — the "sidebar is behind the tab view" bug on wide/maximized windows.
+// the renderer's own clamp. if the two disagree the page covers the sidebar's resize handle
 const { clampSidebarWidth, mergeOrder } = require('../renderer/lib/util');
 const privateSessions = require('./private-session');
 const YOUTUBE_SPACE_FIX_JS = `
@@ -111,39 +108,32 @@ const YOUTUBE_SPACE_FIX_JS = `
     };
 })();
 `;
-// Internal-page helpers (northstar:// scheme, section list, URL↔token) live in a
-// shared leaf module so the listeners mixin can use internalTokenFor too.
 const { INTERNAL_PAGES, SETTINGS_SECTIONS, parseNorthstarUrl, parseInternalToken, internalTokenFor } = require('./tabs/internal-page');
 class Tabs {
-    // ── Wiring ────────────────────────────────────────────────────────────
     mainWindow;
     history;
-    persistence; // Persistence — injected by WindowManager
+    persistence;
     navigationHistory;
-    findDialog; // FindDialog for this window
-    shortcuts; // Shortcuts — set later via setShortcuts()
-    windowManager; // WindowManager — set later via setWindowManager()
-    // ── Tab bookkeeping ───────────────────────────────────────────────────
-    records; // tabIndex → its tab record (features/tabs/tab-record.js)
-    tabOrder; // visual order of tab indices
+    findDialog;
+    shortcuts;
+    windowManager;
+    records; // tab index -> tab record
+    tabOrder; // indexes, in strip order
     activeTabIndex;
-    nextTabIndex; // monotonically increasing id source
+    nextTabIndex;
     isPrivateWindow;
-    closedTabHistory; // stack for "Reopen Closed Tab"
-    // ── Window close / fullscreen state machines ──────────────────────────
+    closedTabHistory; // for "Reopen closed tab"
     allowClose;
     closePreventionActive;
-    isHtmlFullScreen; // page called requestFullscreen()
+    isHtmlFullScreen; // the page asked for it
     htmlFullScreenRequested;
-    userFullScreenActive; // user pressed F11 / green button
-    // ── Timers / transient ────────────────────────────────────────────────
+    userFullScreenActive; // F11 or the green button
     bookmarkBarHeight;
     saveTimer;
-    _pendingPrevActive; // tab to reactivate after a background-tab close
+    _pendingPrevActive; // tab to go back to when a background tab closes
     constructor(mainWindow, History, Persistence, options = {}) {
         this.mainWindow = mainWindow;
-        // Identifies this window inside the multi-window session file. Set by
-        // WindowManager; a stable per-run id is all the state file needs.
+        // id of this window in the session file, only has to be unique per run
         this.windowKey = options.windowKey ?? 0;
         this.history = History;
         this.persistence = Persistence || null;
@@ -151,25 +141,18 @@ class Tabs {
         this.findDialog = FindDialogManager.getInstance().createDialog(mainWindow);
         this.shortcuts = null;
         this.records = new Map();
-        // Tab sleeping: free the renderer process of long-inactive background
-        // tabs. A record's lastActive is when the tab
-        // was last the active one; the scan puts stale ones to sleep.
-        // Tab sleeping is a COLLABORATOR (features/tabs/sleep.js), not a mixin:
-        // it owns its own timer and names exactly what it reads off Tabs.
+        // frees tabs you haven't used for a while
         this.sleeper = new TabSleeper(this);
         this.pageTint = new PageTint(this);
         this.sleeper.start();
-        // "Reload every…" on a tab's menu (features/tabs/auto-reload.js).
         this.autoReload = new (require('./tabs/auto-reload').AutoReloader)(this);
-        // Auto-archive of unused tabs, opt-in (features/tabs/archive.js).
+        // off by default
         this.archiver = new (require('./tabs/archive').TabArchiver)(this);
         this.archiver.start();
         this.tidier = new (require('./tabs/tidy').TabTidier)(this);
-        // The sleeper reads this for the kNotificationsEnabled protection — a tab
-        // whose origin may show notifications is never discarded (features/tabs/sleep.js).
+        // sleep.js checks this, tabs that can show notifications don't sleep
         this.sitePermissions = require('./site-permissions');
-        // -1 until a tab exists: a window opens with none, and pointing at
-        // tab 0 while the map is empty makes every lookup a silent miss.
+        // -1 = no tab yet
         this.activeTabIndex = -1;
         this.nextTabIndex = 0;
         this.allowClose = false;
@@ -179,40 +162,29 @@ class Tabs {
         this.userFullScreenActive = false;
         this.nextContainerId = 1;
         this.isPrivateWindow = options?.private ?? false;
-        // Live sidebar width (px) — drag-resizable, persisted. Clamped with the
-        // renderer's window-relative rule (clampSidebarWidth) so the page view's
-        // left edge always lines up with the rendered sidebar. Recomputed on
-        // window resize (below), since the limits scale with the window and the
-        // window may still maximize after this constructor runs.
+        // px, clamped to the window size, so it's worked out again on resize
         this.sidebarWidth = this._computeSidebarWidth();
-        this.sidePanelWidth = 0; // set while an extension side panel is docked
-        // Which space/profile this window is currently browsing as ('1' =
-        // default session + legacy stores). Containers scope within it. Tabs are
-        // tagged with the space they were opened in (record.space) so
-        // switching workspaces swaps the visible tab set IN PLACE.
+        this.sidePanelWidth = 0; // set while an extension's side panel is open
+        // space this window shows, tabs from other spaces stay loaded but hidden
         this.spaceId = options?.space ? String(options.space) : '1';
-        this.folders = []; // [{ id, name, collapsed, space }] — tab folders
+        this.folders = []; // [{ id, name, collapsed, space }]
         this._folderSeq = 1;
-        this.splitPair = null; // [firstIdx, secondIdx] when split view is active
+        this.splitPair = null; // [first, second] while split
         this.splitOrient = 'row'; // 'row' = side by side, 'col' = stacked
-        this.splitRatio = 0.5; // fraction of the page card taken by the first pane
-        this.splitDivider = null; // draggable bar between the two panes
-        this.splitHandles = [null, null]; // per-pane reposition handle (top centre)
-        this.splitDrop = null; // drop-zone overlay shown while a tab is dragged
-        this.glanceView = null; // floating page-preview overlay ("glance")
-        this.glanceBackdrop = null; // dim view behind the glance
-        this.glanceBar = null; // header strip above the glance card
+        this.splitRatio = 0.5; // share of the first pane
+        this.splitDivider = null;
+        this.splitHandles = [null, null]; // to move a pane, one each
+        this.splitDrop = null; // shown while a tab is dragged
+        this.glanceView = null;
+        this.glanceBackdrop = null;
+        this.glanceBar = null;
         this.glanceUrl = null;
-        this.sidebarCompact = false; // side mode: sidebar hidden, page full-bleed
+        this.sidebarCompact = false; // sidebar hidden, page uses the full width
         this.tabOrder = [];
-        this.closedTabHistory = []; // stack of {url, title} for "Reopen Closed Tab"
+        this.closedTabHistory = [];
         this.mainWindow.on('resize', () => {
-            // The sidebar's allowed width scales with the window, so a resize
-            // (crucially, the maximize that fires AFTER this constructor) can move
-            // the clamp. Recompute with the same rule the renderer uses and, if it
-            // moved, push the new width so the rendered sidebar and the page view's
-            // left edge stay aligned — otherwise the page view creeps over the
-            // resize handle and it can't be grabbed.
+            // the limit depends on the window size, so send the new width if it changed
+            // or the page ends up over the resize handle
             const w = this._computeSidebarWidth();
             if (w !== this.sidebarWidth) {
                 this.sidebarWidth = w;
@@ -226,11 +198,9 @@ class Tabs {
                 this.userFullScreenActive = true;
         });
         this.mainWindow.on('leave-full-screen', () => {
-            // Capture before reset: true means OS fullscreen was entered because YouTube
-            // requested it (not the user pressing F11). In that case, YouTube triggered
-            // its own exitFullscreen() and is cleaning up its CSS itself — calling
-            // applyYouTubeExitFullscreen here races the macOS animation and double-toggles
-            // back into fullscreen (works on Windows where exit is instant, breaks on Mac).
+            // read it before it's reset. true = the page asked for full screen, so it cleans up
+            // itself
+            // clicking YouTube's button here too would put it back into full screen on macOS
             const wasHtmlRequested = this.htmlFullScreenRequested;
             this.userFullScreenActive = false;
             this.isHtmlFullScreen = false;
@@ -238,8 +208,7 @@ class Tabs {
             this.htmlFullScreenRequested = false;
             this.resizeAllTabs();
             if (!wasHtmlRequested) {
-                // OS fullscreen was user-initiated (F11 / green button) while YouTube was
-                // in CSS fullscreen — force YouTube to clean up its own state.
+                // the user left full screen, so YouTube doesn't know yet
                 this.records.forEach(({ view: tab }) => {
                     if (tab && tab.webContents) {
                         tab.webContents.executeJavaScript('if (document.fullscreenElement) document.exitFullscreen();').catch((e) => log.warn('tabs', 'exit page fullscreen', e));
@@ -250,10 +219,7 @@ class Tabs {
         });
         this.mainWindow.on('close', (event) => {
             if (this.records.size > 0 && !this.allowClose) {
-                // A user-initiated OS close (macOS traffic light, Alt-F4, taskbar
-                // menu) arrives here without allowClose set. Honor it: state was
-                // already persisted by window-manager's handler on this same
-                // event, so mark the window closeable and re-issue the close.
+                // closed by the OS (Alt+F4, taskbar etc.), the state is already saved, so allow it
                 event.preventDefault();
                 this.allowClose = true;
                 setImmediate(() => {
@@ -283,64 +249,51 @@ class Tabs {
         };
     }
     _getPrivateSession() {
-        // Every private tab gets its OWN isolated in-memory session — cookies,
-        // cache and storage never carry over to any other tab, private or not.
-        // The session is wiped in destroyTab() the moment the tab closes.
         return privateSessions.createTabSession();
     }
-    /** A page view for a tab: its session (private, a container, or its
-     *  space's profile), preload, UA, background, extensions and page menu.
-     *  `blank` loads the empty page into it, before anything listens. */
+    // `blank` loads an empty page before anything listens
     _buildPageView(url, { makePrivate = false, container = null, workspace: space = this.spaceId, blank = false } = {}) {
         const webPrefs = {
             autoplayPolicy: 'user-gesture-required',
             preload: preloadForPage(url),
             contextIsolation: true,
             nodeIntegration: false,
-            // Elastic overscroll. Electron defaults this OFF, which is why
-            // scrolling felt subtly unlike every other Mac browser — hitting the
-            // top or bottom of a page just stopped dead instead of rubber-banding.
+            // macOS rubber band scrolling, off by default in Electron
             scrollBounce: true,
-            // A file (or link) dropped on a page the page doesn't take opens
-            // in the tab, as every browser does. Electron defaults this OFF, so
-            // a file dropped on a page or the new-tab page did nothing.
+            // open a file dropped on the page, off by default in Electron
             navigateOnDragDrop: true,
         };
         if (makePrivate) {
             webPrefs.session = this._getPrivateSession();
-            webPrefs.v8CacheOptions = 'none'; // disable V8 bytecode cache for private tabs
+            webPrefs.v8CacheOptions = 'none'; // no bytecode cache on disk for private tabs
         }
         else if (container) {
             webPrefs.session = containers.getSession(container);
         }
         else {
-            // The tab's OWN space's profile — a restore rebuilds other spaces'
-            // tabs too, and they must not sign in as the space you are in.
+            // the tab's own space, a restore also creates tabs for other spaces
             webPrefs.session = spaces.sessionFor(space);
         }
         const tab = new WebContentsView({ webPreferences: webPrefs });
         try { tab.setBorderRadius(this._pageRadius()); } catch (e) { log.debug('tabs', 'page corners', e); }
         if (makePrivate) {
             tab.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
-            tab.privateSession = webPrefs.session; // wiped when the tab closes
+            tab.privateSession = webPrefs.session; // deleted when the tab closes
         }
         this.mainWindow.contentView.addChildView(tab);
         if (blank)
             this._loadBlank(tab);
         this.raiseFloatingViews();
-        tab.setVisible(false); // Do not show initially
+        tab.setVisible(false);
         UserAgent.setupTab(tab);
         this._applyTabBackground(tab, url || 'newtab');
-        // Every non-private tab is registered; addTab resolves the host for the
-        // tab's own session, so extensions work in every space and container.
-        // Private tabs stay out, matching Chrome's incognito default.
+        // private tabs are hidden from extensions
         if (!makePrivate)
             extensions.addTab(tab.webContents, this.mainWindow);
         this._watchPageMenu(tab);
         tab.setBounds(this.getTabBounds());
         return tab;
     }
-    /** The right-click menu of a page. */
     _watchPageMenu(tab) {
         hooksOf(tab).on('context-menu', async (_event, params) => {
             let menuParams = params;
@@ -353,12 +306,8 @@ class Tabs {
             }
             const contextMenuInstance = new contextMenu(tab, menuParams, this);
             const template = contextMenuInstance.getTemplate();
-            /* The app's own menu, not the OS's — a right-click on a page should
-               look like a right-click anywhere else in this browser. Falls back
-               to native if the overlay cannot be shown, so a menu is never
-               simply missing. */
-            // The page's own place: in a split it is one half of the card, and a
-            // glance floats over the middle of it.
+            // ours, or the native one if it can't be shown
+            // it's only half the page in a split, and a glance floats in the middle
             const bounds = tab.getBounds();
             if (overlayMenu.popup(this.getWindowRecord(), template,
                 bounds.x + (params.x || 0), bounds.y + (params.y || 0)))
@@ -369,10 +318,7 @@ class Tabs {
             }
         });
     }
-    /** A page tab's preload (Settings' especially) is privileged and fixed at
-     *  creation, so the view must never show anything but its own page: a link
-     *  out of it opens a normal tab instead (loadUrl does the same for a typed
-     *  address). */
+    // its preload is privileged, so it must never load anything else. links open in a new tab
     _keepInternal(tabIndex, tab) {
         const stayInternal = (event, url) => {
             if (isTrustedInternalUrl(url))
@@ -384,7 +330,6 @@ class Tabs {
         hooksOf(tab).on('will-navigate', stayInternal);
         hooksOf(tab).on('will-redirect', stayInternal);
     }
-    /** Focus mode, the YouTube fix and the row's title once a page loads. */
     _watchTitle(tabIndex, tab) {
         hooksOf(tab).on('did-finish-load', () => {
             lifecycle.emit('page-navigated', { tabs: this, webContents: tab.webContents, url: tab.webContents.getURL?.() ?? '' });
@@ -398,14 +343,8 @@ class Tabs {
                 this.saveStateDebounced();
         });
     }
-    /**
-     * A space switched profile: rebuild its open web tabs on the new profile's
-     * session, in place — same index, so position, folder, pin, label and the
-     * back/forward tree (navigation-history.js, invariant 9) all stay. A view's
-     * session is fixed at creation, so nothing short of a new view moves it.
-     * Private and container tabs keep their own jars; internal pages hold no
-     * logins. The active tab reloads straight away, the rest wait to be shown.
-     */
+    // a view can't change session, so make new views for the space's tabs
+    // same index, so position, folder, pin and history stay. private and container tabs are skipped
     rebindSpaceSession(spaceId) {
         const space = String(spaceId || this.spaceId);
         const sess = spaces.sessionFor(space);
@@ -443,9 +382,8 @@ class Tabs {
         log.info('tabs', `space ${space}: ${n} tab(s) moved to its new profile`);
         return n;
     }
-    /* A drop on the strip: a new tab at an exact place (after `afterIndex`,
-       -1 first, null last) in `folder` or none — not "opened from" anything,
-       so no opener run and no folder borrowed from the neighbour. */
+    // `afterIndex`: -1 = front, null = end
+    // for drops on the strip, so it doesn't count as opened from another tab
     openUrlAt(url, afterIndex, folder, activate = true) {
         this._openerChain = null;
         const idx = this.createTab(afterIndex, activate, false);
@@ -454,10 +392,7 @@ class Tabs {
         this.loadUrl(idx, url);
         return idx;
     }
-    /* Where a tab opened FROM `opener` goes: right after it, or — while you
-       stay on the opener — after the last tab already opened from it, so five
-       links opened in a row read in the order you opened them (Chrome's
-       opener rule), not newest-first. */
+    // after the opener, or after the last tab you opened from it, so they stay in order
     _relatedAnchor(opener) {
         const c = this._openerChain;
         if (c && c.opener === opener && c.last !== opener && this.tabOrder.includes(c.last)
@@ -465,14 +400,13 @@ class Tabs {
             return c.last;
         return opener;
     }
-    /* Record a tab opened from `opener`: it extends the run, and it joins the
-       opener's folder — a link from a tab in "Research" belongs in Research. */
+    // also puts it in the opener's folder
     _noteChild(opener, child) {
         this._openerChain = { opener, last: child };
         const folder = this.tab(opener)?.folder;
         if (folder && !this.tab(child)?.pinned) {
             this.updateTab(child, { folder });
-            // After tab-created has drawn its row, so the row has a folder to join.
+            // wait until the chrome has made its row
             setImmediate(() => this.broadcastFolders());
         }
     }
@@ -480,21 +414,17 @@ class Tabs {
         const tabIndex = this.nextTabIndex;
         this.nextTabIndex++;
         const makePrivate = isPrivate || this.isPrivateWindow;
-        // Restore may rebuild tabs of a non-active space — honour the saved
-        // space tag; live-created lazy tabs use the current one.
+        // a restore passes the space the tab was in
         const space = spaceId ? String(spaceId) : this.spaceId;
-        // Container binding is fixed here (chosen at creation, like private) and
-        // only applies to non-private tabs.
+        // fixed when the tab is made, private tabs don't have one
         const container = (!makePrivate && containerId != null && String(containerId) !== '') ? String(containerId) : null;
         const tab = this._buildPageView(url, { makePrivate, container, workspace: space });
         tabRecord.add(this, tabIndex, tab, {
             url: url || 'newtab', workspace: space, container,
             private: makePrivate, pinned: !!isPinned, lastActive: Date.now(),
         });
-        // Placement: user "open in new tab" actions drop the tab right after the
-        // current one — after any earlier tabs opened from it, in order — the way
-        // other browsers do; everything else (session restore, etc.) appends to
-        // the end so restored order is preserved.
+        // next to the current tab if the user opened it, else at the end so a restore keeps its
+        // order
         const opener = (insertAfterActive && this.tabOrder.includes(this.activeTabIndex))
             ? this.activeTabIndex : null;
         const afterIdx = opener !== null ? this._relatedAnchor(opener) : null;
@@ -516,10 +446,8 @@ class Tabs {
             catch (e) { log.debug('tabs', 'afterIdx', e); }
         }
         tab.lazyTitle = tempTitle;
-        // Session restore is the only caller that leaves a tab lazy (every other
-        // one loads eagerly), and it rebuilds tabs without the tile bindings that
-        // died with the last window — so this is where an Essential's tab finds
-        // its tile again instead of the tile opening a second copy of it.
+        // only a session restore gets here, reconnect it with its Essential
+        // or the tile would open the page a second time
         if (!eager)
             this._scheduleEssentialRebind();
         this.navigationHistory.initializeTab(tabIndex, url || 'newtab');
@@ -528,8 +456,7 @@ class Tabs {
         this.mainWindow.webContents.send('tab-created', {
             index: tabIndex,
             title: tab.lazyTitle,
-            // A restored tab is never loaded until shown, so no url-updated
-            // follows; send its address now (it picks the internal-page icon).
+            // it isn't loaded, so there won't be a url update. send it now
             url: this.tab(tabIndex)?.url || '',
             totalTabs: this.records.size,
             afterIndex: afterPos !== -1 ? afterIdx : null,
@@ -541,19 +468,12 @@ class Tabs {
             workspace: space,
         });
         this.sendTabUpdate(tabIndex, tab, url || 'newtab', tab.lazyTitle);
-        // Eager background load (user-initiated "open in new tab"): start loading
-        // immediately while the view is hidden so the page is ready when the user
-        // switches over — but muted until first shown, so background video/audio
-        // can't blast. Because the page loads with visibilityState "hidden", sites
-        // like YouTube hold their autoplay until the tab is actually viewed,
-        // instead of racing it against the tab becoming visible mid-load.
-        // Session restore keeps eager=false (loading 20 tabs at startup would
-        // wreck launch time and memory).
-        // view-source: of a web page loads the same way (Ctrl+U, "View page source").
+        // load it now but muted, sites like YouTube wait with playing until you look
+        // a restore doesn't do this, 20 tabs at startup is too much
         if (eager && /^(view-source:)?https?:/i.test(url || '')) {
             tab.lazyLoaded = true;
             tab.mutedUntilShown = true;
-            tab.bgHoldMedia = true; // hold background autoplay until first viewed
+            tab.bgHoldMedia = true; // no autoplay until you look at it
             try {
                 tab.webContents.audioMuted = true;
             }
@@ -597,8 +517,7 @@ class Tabs {
         try {
             const title = explicitTitle || this.computeDisplayTitleFor(index);
             if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-                // "Page — Northstar", so Alt+Tab and the taskbar say which app
-                // the window is (a private window says so too).
+                // shown in Alt+Tab and the taskbar
                 const app = this.isPrivateWindow ? 'Northstar (Private)' : 'Northstar';
                 this.mainWindow.setTitle(title ? `${title} — ${app}` : app);
             }
@@ -617,14 +536,10 @@ class Tabs {
         const windowRecord = this.getWindowRecord();
         if (!windowRecord?.window?.contentView)
             return;
-        // The overlay set lives in ONE place (features/overlay-registry.js), so
-        // this list and getWindowByWebContents can never disagree about what an
-        // overlay is (CLAUDE.md invariant 4).
         const content = windowRecord.window.contentView;
         const overlays = [...overlayViewsOf(windowRecord)];
-        // Already on top, in order? Then there is nothing to do. Re-adding a
-        // view restacks the compositor, and this runs on every tab switch,
-        // load and panel open — it was the main process's largest cost.
+        // skip it if the order is right already, adding a view again is slow and this runs all the
+        // time
         try {
             const kids = content.children;
             const tail = kids.slice(kids.length - overlays.length);
@@ -647,10 +562,6 @@ class Tabs {
         const tabIndex = this.nextTabIndex;
         this.nextTabIndex++;
         const makePrivate = isPrivate || this.isPrivateWindow;
-        // A container = a persistent isolated cookie jar (features/containers.js).
-        // Private tabs are already isolated (in-memory), so container only applies
-        // to normal tabs. Two tabs in different containers can hold independent
-        // logins to the same site without one clobbering the other.
         const container = (!makePrivate && containerId != null) ? String(containerId) : null;
         const tab = this._buildPageView('newtab', { makePrivate, container, blank: true });
         tabRecord.add(this, tabIndex, tab, {
@@ -658,9 +569,7 @@ class Tabs {
         });
         tab.isPrivate = makePrivate;
         tab.containerId = container;
-        // insertAfterIndex: the tab this one is opened FROM (it lands after it,
-        // after earlier tabs opened from it), -1 for the front of the order
-        // (cross-window drop before the first tab), else the end.
+        // -1 = front, null = end, else after that tab and the ones opened from it
         const related = (insertAfterIndex !== null && insertAfterIndex !== undefined && insertAfterIndex !== -1
             && this.tabOrder.includes(insertAfterIndex)) ? insertAfterIndex : null;
         if (related !== null)
@@ -680,9 +589,7 @@ class Tabs {
         const previousActiveTabIndex = this.activeTabIndex;
         if (shouldActivate) {
             this.activeTabIndex = tabIndex;
-            // createTab pre-sets activeTabIndex before showTab runs, so showTab
-            // can't derive which tab we came from — carry it across explicitly
-            // (used by the mini player's "walked away from a playing tab" hook).
+            // activeTabIndex is set before showTab runs, so remember where we came from
             this._pendingPrevActive = previousActiveTabIndex;
         }
         this.navigationHistory.initializeTab(tabIndex, 'newtab');
@@ -700,8 +607,7 @@ class Tabs {
             containerColor: container ? containers.colorFor(container) : null,
             containerMeta: container ? containers.getContainer(container) : null,
             workspace: this.spaceId,
-            // An Essential's view is represented by its tile, never by a strip
-            // row — say so at creation so the row is never drawn visible.
+            // its tile shows it, so there's never a row for it
             essential: !!this._creatingEssential,
         });
         if (shouldActivate) {
@@ -712,10 +618,7 @@ class Tabs {
             if (activeTab) {
                 activeTab.setVisible(true);
             }
-            // Opened in the background (e.g. a link/video opened in a new tab):
-            // keep it muted and HOLD any media until the user actually views it,
-            // so it can't autoplay in the background. Both flags clear on first
-            // showTab. (media-started-playing pauses held media.)
+            // muted and paused until you look at it, showTab clears both
             tab.mutedUntilShown = true;
             tab.bgHoldMedia = true;
             try { tab.webContents.audioMuted = true; } catch (e) { log.debug('tabs', 'mute a tab opened behind', e); }
@@ -725,37 +628,26 @@ class Tabs {
         this._watchTitle(tabIndex, tab);
         return tabIndex;
     }
-    // Open (url) in a BRAND-NEW isolated instance — a fresh persistent isolated
-    // session auto-named from the site. Two of these to the same site hold fully
-    // independent logins, so switching tabs never carries one session over to the
-    // other. This is the primary "open an isolated instance" action.
+    // a new container named after the site, so its logins are separate
     openIsolatedInstance(url, insertAfterIndex = null) {
         const c = containers.createForUrl(url, this.spaceId);
         return this.openInContainer(url, c.id, insertAfterIndex);
     }
-    // Open (url) in an EXISTING instance (reuse its session — stay signed in).
     openInContainer(url, containerId, insertAfterIndex = null) {
         const idx = this.createTab(insertAfterIndex, true, false, containerId);
         if (url)
             this.loadUrl(idx, url);
         return idx;
     }
-    // A tab's instance is fixed at creation and never changes (its isolated
-    // session is chosen then) — there is deliberately no "move tab to instance".
-    // To use a different instance you open a NEW tab in it (openInContainer).
-    //
-    // A captive portal was detected → open its sign-in page in a new tab on the
-    // DEFAULT session so the network's auth cookie applies to normal browsing.
+    // a tab can't change container, its session is fixed when it's made. open a new one instead
+    // has to be the default session, or the network's sign-in cookie doesn't apply to other tabs
     openCaptivePortalSignIn(url) {
         try {
             if (!this.mainWindow || this.mainWindow.isDestroyed())
                 return;
             const idx = this.createTab(this.activeTabIndex, true, false);
             this.loadUrl(idx, url || 'http://neverssl.com/');
-            /* Say WHY a tab just appeared. Deliberately carries no id, so it is
-               not remembered — the next network is a different question, and a
-               "never tell me about captive portals again" would be a bad thing
-               to be able to answer by accident. */
+            // say why this tab appeared. no id, so it isn't remembered for the next network
             try {
                 this.mainWindow.webContents.send('notice', {
                     text: i18n.t('notice.captivePortal'),
@@ -765,25 +657,13 @@ class Tabs {
         }
         catch (e) { log.debug('tabs', 'openCaptivePortalSignIn', e); }
     }
-    // Open an internal page (settings/history/bookmarks) via the northstar://
-    // scheme. Internal pages can't just navigate an existing tab because
-    // Settings needs its own privileged preload, chosen at tab creation.
-    //
-    // replaceActive is for ONE caller: a northstar:// url typed into the
-    // omnibox, which is a navigation of the current tab and must behave like
-    // one. Opening these from the menu, the keyboard or another page always
-    // adds a tab — they are destinations. It used to also replace whenever the
-    // active tab's url token was 'newtab', which createTab() stores for any
-    // tab opened without a url, so a fresh tab was silently consumed.
+    // needs its own tab, Settings has a privileged preload that's picked when the tab is made
+    // `replaceActive` is only for a northstar:// url typed in the address bar
     openInternalPage(type, section = null, replaceActive = false, { background = false } = {}) {
         const page = INTERNAL_PAGES[type];
         if (!page)
             return null;
-        // The new-tab page is a NORMAL tab showing a page, not a page tab: it is
-        // what you browse FROM, so the view must be on the right session —
-        // private window, this space's profile session — and registered with
-        // extensions. createTabWithPage builds on the default session, so a site
-        // typed on the NTP of a private window loaded outside the private session.
+        // a normal tab because you browse from it, so it needs the space's session and extensions
         if (type === 'home') {
             if (replaceActive && this.records.has(this.activeTabIndex)) {
                 this.navigationHistory.addEntry(this.activeTabIndex, 'home');
@@ -823,21 +703,15 @@ class Tabs {
         this.raiseFloatingViews();
         UserAgent.setupTab(tab);
         this._applyTabBackground(tab, pageType);
-        /* Internal pages are NOT registered with the extension system. They are
-           chrome, served from file://, where content scripts cannot run — so an
-           extension that messages every tab it knows about (1Password does, on
-           a timer) got "Could not establish connection. Receiving end does not
-           exist." for each one, forever. Settings is also simply none of an
-           extension's business. */
+        // not registered with extensions, content scripts can't run on file://
+        // and 1Password logged an error for each of these tabs over and over
         const bounds = this.getTabBounds();
         tab.setBounds(bounds);
         tab.lazyTitle = pageTitle || pageType;
         const token = section ? `${pageType}/${section}` : pageType;
-        // With the space it was opened in: left out, a Settings/History tab
-        // opened in another space showed up in space 1.
+        // w/o the space it would show up in space 1
         tabRecord.add(this, tabIndex, tab, { url: token, workspace: this.spaceId });
-        // Position: after a given tab (for in-place replacement of the new-tab
-        // page), -1 for the front, otherwise append.
+        // `insertAfter`: a tab index, -1 = front, missing = end
         const afterPos = (opts.insertAfter != null) ? this.tabOrder.indexOf(opts.insertAfter) : -1;
         if (opts.insertAfter === -1)
             this.tabOrder.unshift(tabIndex);
@@ -845,8 +719,7 @@ class Tabs {
             this.tabOrder.splice(afterPos + 1, 0, tabIndex);
         else
             this.tabOrder.push(tabIndex);
-        // opts.background: added behind the active tab (the first-run Import
-        // page while you are already busy), not shown.
+        // `background`: don't switch to it
         const background = !!opts.background && this.records.has(this.activeTabIndex);
         if (background)
             tab.setVisible(false);
@@ -868,49 +741,30 @@ class Tabs {
         this._watchTitle(tabIndex, tab);
         return tabIndex;
     }
-    // With macOS vibrancy the window is transparent, so a tab that doesn't fully
-    // paint would bleed the frosted material through. Internal pages (new tab,
-    // settings, history, bookmarks) opt INTO that frost with a transparent view;
-    // web content gets an opaque white backing (matching Chrome) so nothing bleeds.
-    /**
-     * Load "no page" into a tab.
-     *
-     * A blank tab is about:blank (the 'newtab' token). New tabs the user asks
-     * for open the new-tab page instead (openNewTabPage); this is for tabs that
-     * are about to be given a url. The view is transparent
-     * (_applyTabBackground), so about:blank shows the chrome's own page card.
-     */
-    // Essentials — the tile grid at the top of the sidebar. An Essential IS a
-    // tab, and the whole binding lives in features/tabs/essentials.js (mixed
-    // into this prototype at the bottom of the file).
+    // for a tab that's about to get a url, a new tab you asked for uses openNewTabPage
+    // the 'newtab' url is about:blank. the view is see-through, so you see the chrome behind it
     _loadBlank(tab) {
         try { tab.webContents.loadURL('about:blank'); }
         catch (e) { log.debug('tabs', '_loadBlank', e); }
     }
-    /** A new active tab showing the new-tab page — private when asked (or in a
-     *  private window), so a new private tab has a field to type into rather
-     *  than an empty page. */
     openNewTabPage(isPrivate = false, mode = null) {
         const idx = this.createTab(null, true, !!isPrivate);
-        this.navigationHistory.initializeTab(idx, 'home'); // Back returns here
+        this.navigationHistory.initializeTab(idx, 'home'); // so Back returns here
         this._loadNewTabPage(idx, mode);
         return idx;
     }
-    /** Tab search (Ctrl+Shift+A): the new-tab page in its #tabs mode, which
-     *  lists this space's open tabs. It is a throwaway — picking a tab or
-     *  pressing Esc closes it (finishTabSearch), it never lands in "reopen
-     *  closed tab", and Esc returns you to the tab you came from. */
+    // the new tab page in its #tabs mode. closes itself on Enter or Esc
+    // and doesn't go into recently closed
     openTabSearch() {
         const from = this.activeTabIndex;
-        // Already searching? Don't stack a second one.
+        // already open
         if (this.tab(from)?.searchFrom != null)
             return from;
         const idx = this.openNewTabPage(false, 'tabs');
         this.updateTab(idx, { searchFrom: from });
         return idx;
     }
-    /** End a tab search from its page: switch to `target` (or back to where the
-     *  search was opened from when null) and close the search tab. */
+    // `target` = tab to switch to, null = back to where the search was opened from
     finishTabSearch(searchIdx, target = null) {
         const from = this.tab(searchIdx)?.searchFrom;
         if (from == null)
@@ -921,10 +775,7 @@ class Tabs {
             this.showTab(dest);
         return true;
     }
-    /** Show the new-tab page in an existing tab, in place. It runs on the
-     *  general preload (its bridges are gated to file://), so any tab can load
-     *  it. The hash carries its flags: `private` (show no history) and `tabs`
-     *  (tab-search mode, see openTabSearch). */
+    // the hash tells the page what to do: `private` = show no history, `tabs` = tab search
     _loadNewTabPage(index, mode = null) {
         const tab = this.tab(index)?.view;
         if (!tab)
@@ -940,17 +791,12 @@ class Tabs {
         this.sendTabUpdate(index, tab, 'home', INTERNAL_PAGES.home.title);
     }
     _applyTabBackground(tab, urlOrType) {
-        /* A web page keeps the engine's white ground, as in Chrome: a site
-           that sets no background of its own is drawn for white, and the
-           theme's dark ground behind it made dark text look dimmed. Pages
-           are told prefers-color-scheme and nothing else. App surfaces stay
-           see-through over the card, and so does a web page until its first
-           paint, so a new tab never flashes white (tabs/page-ground.js). */
+        // websites get a white background, ones w/o their own expect it
+        // our pages stay see-through, and so do websites until the first paint so nothing flashes
         const t = urlOrType || 'newtab';
         pageGround.apply(tab, t === 'newtab' || !!parseInternalToken(t) || isAppFileUrl(t));
     }
 
-    /** Re-tint every open page view — called when the theme changes. */
     repaintTabBackgrounds() {
         for (const [idx, { view: tab }] of this.records)
             this._applyTabBackground(tab, this.tab(idx)?.url);
@@ -977,17 +823,14 @@ class Tabs {
         }).catch((e) => log.debug('tabs', 'colour scheme send', e));
     }
 
-    // did-navigate: the page has (re)rendered under the current mode.
     _markColorSchemeRendered(tab) {
         const mode = this._colorSchemeMode();
         if (tab) tab._renderedMode = mode;
         this._emulateColorScheme(tab, mode);
     }
 
-    // Theme changed: emulate on every tab (CSS-based dark mode restyles live from
-    // this), and reload the ACTIVE tab if its page rendered under the other mode
-    // and won't restyle on its own — JS-driven sites like YouTube/Google read the
-    // scheme once at load, which is why they needed a manual refresh.
+    // CSS dark mode changes live, but some sites (YouTube, Google) only check it on load
+    // so reload the active tab if it was rendered in the other mode
     applyColorSchemeAll() {
         const mode = this._colorSchemeMode();
         for (const [idx, { view: tab }] of this.records) {
@@ -997,45 +840,32 @@ class Tabs {
             const wc = tab.webContents;
             const url = (wc && !wc.isDestroyed() && wc.getURL()) || '';
             if (/^https?:/i.test(url) && tab._renderedMode !== undefined && tab._renderedMode !== mode) {
-                tab._renderedMode = mode;   // set first so did-navigate doesn't re-trigger
+                tab._renderedMode = mode;   // set it first, or did-navigate does this again
                 try { wc.reload(); }
                 catch (e) { log.debug('tabs', 'colour scheme reload', e); }
             }
         }
     }
-    // The gap panels keep from the window's edges (overlay-bounds.js).
     static SHELL_PAD = 8;
-    // Width of the left tab sidebar (tabBarSide: 'side').
     static SIDEBAR_W = 256;
-    static SIDEBAR_MAX = 460; // resize clamp (min 180)
-    // Shell inset above the tab strip (matches body padding-top in
-    // Browser/styles.css) so the space above the tabs matches the space below.
+    static SIDEBAR_MAX = 460;
+    // same as the padding in Browser/styles.css
     static SHELL_TOP = 6;
-    // Chrome geometry. These MUST match the --bar-h / --tabstrip-h / --frame-*
-    // tokens in renderer/styles/themes.css: the page view is positioned
-    // underneath the chrome from here, and there is no build step sharing values
-    // between the two, so changing one side alone silently misaligns the page.
-    // Split-view geometry lives in features/tabs/split.js with its methods.
+    // has to match --bar-h, --tabstrip-h and --frame-* in themes.css and ui.css
 
-    // Glance geometry lives in features/tabs/glance.js with its methods.
     static UTILITY_BAR_H = 40;
     static TAB_BAR_H = 36;
-    // The frame left around the page, and the page's corner, in both layouts.
-    // The page is one card with the toolbar above it (--frame-pad / --frame-radius).
+    // --frame-pad and --frame-radius
     static FRAME_PAD = 6;
     static FRAME_RADIUS = 10;
 
-    // 0 while a video (or the OS) is truly fullscreen — the page must be
-    // edge-to-edge and square there; otherwise the rounded floating card.
+    // 0 in full screen
     _pageRadius() {
         const fs = this.isHtmlFullScreen || this.pageFullScreen || (this.mainWindow && this.mainWindow.isSimpleFullScreen && this.mainWindow.isSimpleFullScreen());
         return fs ? 0 : Tabs.FRAME_RADIUS;
     }
 
-    // The rendered sidebar width for THIS window, using the renderer's own
-    // window-relative clamp so the page view lines up with it exactly. Reads the
-    // persisted raw width each time so it re-expands/contracts as the window grows
-    // or shrinks (the limits scale with the window).
+    // depends on the window size, so read the saved width again every time
     _computeSidebarWidth() {
         const raw = Math.round(Number(this.persistence?.get('sidebarWidth')) || Tabs.SIDEBAR_W);
         let winW = 0;
@@ -1046,21 +876,16 @@ class Tabs {
 
     getTabBounds() {
         const contentBounds = this.mainWindow.getContentBounds();
-        // F11 (pageFullScreen) gives the page the whole screen too, as a
-        // video's own full screen does: sidebar and toolbar go.
+        // F11 hides the sidebar and toolbar too
         if (this.mainWindow && (this.isHtmlFullScreen || this.pageFullScreen || this.mainWindow.isSimpleFullScreen())) {
             return { x: 0, y: 0, width: contentBounds.width, height: contentBounds.height };
         }
         const frame = Tabs.FRAME_PAD;
-        // An open extension side panel reserves a column on the right, so the
-        // page card shrinks rather than being covered (matching Chrome).
+        // the page gets narrower, the panel doesn't cover it
         const rightInset = this.sidePanelWidth || 0;
-        // Sidebar mode: tabs live in a full-height left column; the card beside
-        // it is the toolbar (+ optional bookmark bar) with the page under it.
+        // sidebar on the left, the toolbar and page next to it
         if ((this.persistence?.get('tabBarSide') ?? 'side') !== 'top') {
             const yOffset = Tabs.UTILITY_BAR_H + Tabs.SHELL_TOP + (this.bookmarkBarHeight || 0);
-            // Compact mode: the sidebar is hidden, so the page spans full width
-            // (unless a peek has it out for a moment — features/tabs/sidebar-peek.js).
             const leftInset = this.isCompactLayout() ? frame : this.sidebarWidth;
             let width = contentBounds.width - leftInset - frame - rightInset;
             let height = contentBounds.height - yOffset - frame;
@@ -1070,10 +895,8 @@ class Tabs {
                 height = 0;
             return { x: leftInset, y: yOffset, width: Math.floor(width), height: Math.floor(height) };
         }
-        // Top strip: shell top inset (body padding-top) + tab strip + toolbar
-        // band + optional bookmark bar, then the page inside a slim frame on
-        // the left, right and bottom. Browser/styles.css mirrors this
-        // (html[data-tabbar="top"] #content-area).
+        // strip + toolbar + bookmark bar (if shown), then the page
+        // has to match html[data-tabbar="top"] #content-area in Browser/styles.css
         const yOffset = Tabs.TAB_BAR_H + Tabs.UTILITY_BAR_H
             + Tabs.SHELL_TOP + (this.bookmarkBarHeight || 0);
         let width = contentBounds.width - frame * 2 - rightInset;
@@ -1129,20 +952,17 @@ class Tabs {
     }
     sendTabUpdate(tabIndex, tab, url, title, favicon) {
         let displayUrl = url;
-        // A user-set label wins over whatever the page reports, and keeps winning
-        // as the page navigates — until it is reset.
+        // the user's own name for the tab
         const custom = this.tab(tabIndex)?.label;
         let displayTitle = custom || title || this.computeDisplayTitleFor(tabIndex) || "New Tab";
-        // A crash or error page is named for the site it stands in for, never
-        // for its own message ("This site can't be found").
+        // name it after the site, not "This site can't be found"
         const standIn = custom ? null : this._standInFor(tab);
         if (standIn) {
             try { displayTitle = new URL(standIn).hostname || standIn; }
             catch (e) { log.debug('tabs', 'stand-in title', e); }
         }
-        // Internal pages: settings/bookmarks/history (and settings/<section>) keep
-        // their token so the omnibox can show it as a northstar:// url; the new-tab
-        // page and any bare file:// url show a blank address bar.
+        // our own pages keep their token, so the address bar can show northstar://settings etc.
+        // it's empty for the new tab page and file:// urls
         const base = (typeof url === 'string' ? url.split('/')[0] : '');
         const isInternalToken = ['settings', 'bookmarks', 'history'].includes(base);
         const isBlankInternal = url === 'newtab' || (isAppFileUrl(url) && !isInternalToken);
@@ -1159,7 +979,7 @@ class Tabs {
                 displayTitle = i18n.t('tab.untitled');
         }
         else if (isInternalToken) {
-            displayUrl = url; // 'settings' / 'settings/appearance' / 'history' / 'bookmarks'
+            displayUrl = url; // 'settings', 'settings/appearance', 'history', 'bookmarks'
             if (custom) { /* a renamed internal tab keeps its name */ }
             else if (base === 'settings')
                 displayTitle = 'Settings';
@@ -1168,25 +988,14 @@ class Tabs {
             else if (base === 'history')
                 displayTitle = 'History';
         }
-        // Provide a default favicon instantly for http/https URLs to prevent empty gaps
         let resolvedFavicon = favicon;
         if (this.tab(tabIndex)?.private) {
-            // The chrome renderer loads favicons through the DEFAULT session, so
-            // fetching one for a private tab would leak the hostname outside the
-            // private session.
+            // the chrome uses the default session, so loading the icon would leak the host
             resolvedFavicon = null;
         }
         else if (!resolvedFavicon && url && url.startsWith('http')) {
-            // Prefer the icon we already REMEMBERED for this host from an earlier
-            // visit — otherwise a plain sendTabUpdate (a did-navigate, a title
-            // change, a same-tab sub-navigation that fires no page-favicon-updated)
-            // fell back to <origin>/favicon.ico, which 404s on the many sites that
-            // declare their icon at another path, and the tab "lost" its favicon.
-            // Falls back to /favicon.ico only when nothing is cached; the real
-            // declared icon still arrives via page-favicon-updated and replaces it.
-            // A restored tab that has not loaded yet guesses nothing (as the
-            // native build, which guesses /favicon.ico only once a load
-            // finishes): it keeps a remembered icon, else shows none.
+            // use the icon we have, many sites don't have a /favicon.ico so guessing lost it
+            // a restored tab that hasn't loaded doesn't guess
             try {
                 const origin = new URL(url).origin;
                 const unloaded = tab && tab.lazyLoaded === false;
@@ -1203,30 +1012,15 @@ class Tabs {
             private: !!this.tab(tabIndex)?.private,
             container: ctrId,
             containerMeta: ctrId ? containers.getContainer(ctrId) : null,
-            // So the tab menu can offer "Reset label" only when there is a
-            // user label to reset, rather than as an always-present no-op.
+            // so the menu knows if there's a name to reset
             hasCustomLabel: !!this.tab(tabIndex)?.label,
-            // The user-set icon rides every update, so a restored tab (whose
-            // tab-icon-changed was never sent) and a page reporting its own
-            // favicon both end with the user's icon showing.
+            // send it every time, or the page's own favicon replaces it
             icon: this.tab(tabIndex)?.icon || null,
         });
-        // Keep the window title in sync with the active tab
         if (tabIndex === this.activeTabIndex) {
             this.updateWindowTitle(tabIndex, displayTitle);
         }
     }
-    // ── Tab sleeping ──────────────────────────────────────────────────────────
-    // Free the renderer process of long-inactive background tabs (a
-    // memory saver). The WebContentsView and its navigation history survive;
-    // showTab()/loadUrl() transparently revive the tab with a reload. Never
-    // sleeps: the active tab, pinned tabs, tabs playing audio/media, internal
-    // pages, unloaded lazy tabs, or tabs with DevTools open.
-    // Tell the chrome a tab started/stopped loading so it can show a tab
-    // spinner and flip the reload button to a stop button (and back).
-    // phase (P1-1): 'waiting' between did-start-loading and the response
-    // committing (grey ring, no favicon), then 'loading' once content arrives
-    // (accent ring, favicon inside). Ignored when loading is false.
     sendLoadingState(tabIndex, loading, phase = 'loading') {
         try {
             this.mainWindow.webContents.send('tab-loading', { index: tabIndex, loading: !!loading, phase });
@@ -1261,18 +1055,7 @@ class Tabs {
             lifecycle.emit('history-visited', { url, title, spaceId: this.spaceId || '1' });
         }
     }
-    // Split view, glance and space/folder management live in
-    // features/tabs/{split,glance,organize}.js and are mixed into this
-    // prototype at the bottom of the file — this class was 3k lines and the
-    // three of them are self-contained.
-    /**
-     * The window has no tab to show: hand the keyboard to the chrome. The tab
-     * that held focus has just been hidden or closed, and Chromium does not
-     * pass focus on — so NOTHING in the window had it, and every shortcut
-     * (Ctrl+Alt+1–9 to leave an empty space, Ctrl+T, Ctrl+L…) went nowhere
-     * until you clicked. Shortcuts are read from whichever surface is focused
-     * (window-manager _routeShortcuts), so the chrome must be that surface.
-     */
+    // when the focused tab goes away nothing has the focus, and shortcuts stop working
     _focusChromeWhenEmpty() {
         this._refreshPageDialog();
         try {
@@ -1281,19 +1064,8 @@ class Tabs {
         }
         catch (e) { log.debug('tabs', 'focus chrome when empty', e); }
     }
-    /**
-     * The last tab in the window (every space) just closed: the window goes
-     * with it, in BOTH layouts — as in Chrome and the native build
-     * (ops.rs close_tab_by_user). Left open, the window sat with no tab at
-     * all. (A space that empties while others still hold tabs is not this:
-     * that window stays, on the empty space.)
-     *
-     * Deferred and re-checked on the next tick: rapid tab operations
-     * (double-close races) pass through a transient empty state, and acting on
-     * that closed the window spuriously.
-     */
-    /** The active page card moved or changed: the page-dialog card follows
-     *  it (features/lifecycle.js, 'page-card-changed'). */
+    // the last tab of all spaces closed, so close the window
+    // wait a tick, closing tabs quickly can look empty for a moment
     _refreshPageDialog() {
         lifecycle.emit('page-card-changed', { tabs: this });
     }
@@ -1307,21 +1079,17 @@ class Tabs {
         });
     }
     showTab(index) {
-        // Going to another tab ends a run of tabs opened from the last one.
+        // the next tab opened from it goes right after it again
         if (this._openerChain && index !== this._openerChain.opener)
             this._openerChain = null;
-        // A glance is transient — dismiss it on any tab switch.
         this.closeGlance();
-        // So is find in page: it belongs to the tab it was opened on.
+        // it belongs to the tab it was opened on
         if (this.findDialog?.view && this.findDialog.activeTab !== this.tab(index)?.view)
             this.findDialog.close(false);
-        // The Essentials grid highlights whichever tile owns the tab you are on.
         setImmediate(() => this.sendEssentialTabs());
-        // Switching to a tab outside the split pair dissolves the split.
         if (this.splitPair && !this.splitPair.includes(index))
             this._clearSplit();
-        // Hide what is showing (not every tab: a native call per tab per switch
-        // added up with many tabs open). The incoming tab is shown below.
+        // only hide the visible ones, hiding every tab on each switch adds up
         this.records.forEach(({ view: tab }, i) => {
             if (i === index)
                 return;
@@ -1331,21 +1099,17 @@ class Tabs {
         });
         if (this.records.has(index)) {
             const tab = this.tab(index)?.view;
-            // Background tabs skip live resizing (see resizeAllTabs) — catch up
-            // on the current bounds before this one becomes visible.
+            // it wasn't resized while hidden
             tab.setBounds(this.getTabBounds());
             try { tab.setBorderRadius(this._pageRadius()); } catch (e) { log.debug('tabs', 'showTab', e); }
             tab.setVisible(true);
-            pageGround.turnWhiteSoon(tab); // loaded while hidden: it can paint now
+            pageGround.turnWhiteSoon(tab); // it couldn't paint while it was hidden
             this._emulateColorScheme(tab, this._colorSchemeMode());
-            // Sleep bookkeeping: the outgoing tab starts ageing now; the incoming
-            // tab is fresh. Wake it if the sleep scan discarded its renderer.
             this.updateTab(this.activeTabIndex, { lastActive: Date.now() });
             this.updateTab(index, { lastActive: Date.now() });
             this.tidier.seen.delete(index);
             if (tab.slept)
                 this.sleeper.wake(tab);
-            // Eager background tabs load muted; restore sound on first view.
             if (tab.mutedUntilShown) {
                 tab.mutedUntilShown = false;
                 try {
@@ -1353,27 +1117,19 @@ class Tabs {
                 }
                 catch (e) { log.debug('tabs', 'showTab', e); }
             }
-            // Viewing the tab releases the background-media hold, so media may
-            // play now that the user is actually looking at it.
             tab.bgHoldMedia = false;
-            // Mini player: hide when arriving at the media tab; show when
-            // walking away from a tab that is still playing. createTab pre-sets
-            // activeTabIndex, so prefer the explicit previous index it stashes.
+            // createTab has already changed activeTabIndex, so use the one it remembered
             const prevActiveIndex = (this._pendingPrevActive !== undefined)
                 ? this._pendingPrevActive : this.activeTabIndex;
             this._pendingPrevActive = undefined;
             this.activeTabIndex = index;
-            // The mini player and the hover card of the tab you just left
-            // (features/lifecycle.js, 'tab-shown').
             lifecycle.emit('tab-shown', { tabs: this, prevIndex: prevActiveIndex, index });
             if (tab.lazyLoaded === false) {
                 tab.lazyLoaded = true;
                 const lazyUrl = this.tab(index)?.url;
                 const internal = parseInternalToken(lazyUrl);
                 if (internal) {
-                    // Any internal page token — history, bookmarks, settings, or a
-                    // settings section — loads its file:// page (never as a web URL,
-                    // which 404s). Sections restore to their section via the hash.
+                    // load the file, 'history' or 'settings/x' isn't a url
                     const page = INTERNAL_PAGES[internal.type];
                     tab.webContents.loadFile(resolveAppFile(page.file), internal.section ? { hash: internal.section } : undefined);
                 }
@@ -1401,14 +1157,11 @@ class Tabs {
                 totalTabs: this.records.size
             });
             this.sendNavigationUpdate(index);
-            // A page dialog waits on its own tab: show it (or hide another's).
             this._refreshPageDialog();
-            // Reflect the newly active tab's loading state on the reload button.
             try {
                 this.sendLoadingState(index, tab.webContents.isLoading());
             }
             catch (e) { log.debug('tabs', 'prevActiveIndex', e); }
-            // Sync reader/PiP button visibility to the newly active tab.
             try {
                 this.mainWindow.webContents.send('media-state', { index, playing: !!tab.hasPlayingMedia });
                 if (this.tab(index)?.reading) {
@@ -1419,37 +1172,25 @@ class Tabs {
                 }
             }
             catch (e) { log.debug('tabs', 'prevActiveIndex', e); }
-            // Update window title to reflect the newly active tab
             this.updateWindowTitle(index);
-            // chrome.tabs and the toolbar's extension buttons follow what is shown.
             extensions.tabShown(this);
-            // Put the website back into focus so keyboard events register immediately
             tab.webContents.focus();
             this.raiseFloatingViews();
         }
-        // Split view: after showing the active half full, lay both halves out.
         if (this.splitPair && this.splitPair.includes(index))
             this._layoutSplit();
     }
-    /** Open a web address in a new normal tab beside `afterIndex` and show it. */
+    // `afterIndex` is the tab it goes after
     openUrlInNormalTab(afterIndex, url) {
         const idx = this.createTab(afterIndex);
         this.loadUrl(idx, url);
         return idx;
     }
     loadUrl(index, url) {
-        // northstar:// internal pages open in a NEW tab. They cannot navigate an
-        // existing tab (Settings needs its own privileged preload, chosen at tab
-        // creation), and replacing the active tab in place meant typing
-        // northstar://settings destroyed the page you were reading. The one
-        // exception is a blank tab, which has nothing to preserve and would
-        // otherwise be left behind as an orphan.
-        // northstar:// as typed, OR a bare stored token ('history', 'settings/…')
-        // that a restore/reload can hand back — both must resolve to the internal
-        // page, never be fetched as a web address (which 404s).
+        // our pages open in a new tab, except if this one is blank
+        // handles northstar:// urls and the tokens a restore returns ('history', 'settings/...')
         const internal = parseNorthstarUrl(url) || parseInternalToken(url);
-        // The new-tab page needs no special preload, so it loads IN this tab,
-        // like any address (northstar://home typed, a restored 'home' token).
+        // this one can load in any tab
         if (internal?.type === 'home' && this.records.has(index)) {
             this.navigationHistory.addEntry(index, 'home');
             this._loadNewTabPage(index);
@@ -1461,26 +1202,19 @@ class Tabs {
             this.openInternalPage(internal.type, internal.section, blank);
             return;
         }
-        // A web address typed into a Settings/History/Bookmarks tab opens in a new
-        // tab: loading it here would hand the site that tab's privileged preload.
+        // or the website would get this tab's privileged preload
         if (this.tab(index)?.view?.pageType) {
             this.openUrlInNormalTab(index, url);
             return;
         }
         if (this.records.has(index)) {
             const tab = this.tab(index)?.view;
-            tab.slept = false; // loading revives a slept (discarded) renderer
-            // Leaving the new-tab page: fade it out NOW. Chromium keeps the old
-            // document painted until the new one commits, and a static clock
-            // sitting there for the whole network wait reads as "stuck".
-            // Loading takes the keyboard even in a hidden view, so a link
-            // opened behind (Ctrl+Enter, Ctrl+click) left the page you were
-            // tabbing through dead to keys. Hand focus back to its holder.
+            tab.slept = false; // loading wakes it up
+            // a page that loads takes the focus even when hidden, so give it back
             if (index !== this.activeTabIndex)
                 this._keepFocusFrom(tab.webContents);
             tab.webContents.loadURL(url);
             this.updateTab(index, { url });
-            // Set a temporary title before the page actually loads
             let tempTitle = url;
             try {
                 tempTitle = new URL(url).hostname;
@@ -1495,8 +1229,7 @@ class Tabs {
             }, 200);
         }
     }
-    /* The address a crash or error page stands in for, or null when `tab`
-       shows anything else. */
+    // the url a crash or error page is shown for, else null
     _standInFor(tab) {
         try {
             const cur = tab?.webContents?.getURL?.() || '';
@@ -1507,16 +1240,14 @@ class Tabs {
         }
         catch (e) { log.debug('tabs', 'standInFor', e); return null; }
     }
-    /* While a background view loads, whatever it takes focus from gets it
-       back — unless the user has switched to that tab meanwhile. */
+    // unless the user switched to it in the meantime
     _keepFocusFrom(wc) {
         let holder = null;
         try { holder = require('electron').webContents.getFocusedWebContents(); }
         catch (e) { log.debug('tabs', 'keepFocus: holder', e); }
         if (!holder || holder === wc)
             return;
-        // Deferred: the 'focus' event fires before the view has finished
-        // taking focus, so focusing back synchronously is undone at once.
+        // the event fires before the focus has really moved, so doing it right away gets undone
         const giveBack = () => setTimeout(() => {
             try {
                 const active = this.tab(this.activeTabIndex)?.view;
@@ -1547,8 +1278,7 @@ class Tabs {
             tab.webContents.destroy();
         }
         catch (e) { log.debug('tabs', 'destroyTab', e); }
-        // Private tab → its isolated session dies with it. Deferred one tick
-        // so the webContents teardown settles before storage is cleared.
+        // wait a tick, the page has to be gone first
         if (tab.privateSession) {
             const sess = tab.privateSession;
             tab.privateSession = null;
@@ -1558,25 +1288,20 @@ class Tabs {
             catch (e) { log.debug('tabs', 'destroyTab', e); } });
         }
     }
-    /** The window has closed: its pages go with it. A view outlives its window,
-     *  so left alone they played on unseen, and a private one kept its session. */
+    // views survive their window, so they'd keep playing
     windowClosed() {
         this.stopSaving();
         for (const [, { view }] of this.records)
             this.destroyTab(view);
     }
     recordClosed(index) {
-        // Private tabs must not be resurrectable via "reopen closed tab".
         if (this.tab(index)?.private)
             return;
-        // A tab-search page is a throwaway, not something you'd reopen.
         if (this.tab(index)?.searchFrom != null)
             return;
         const url = this.tab(index)?.url;
         if (url && url !== 'newtab' && !isAppFileUrl(url)) {
-            // The tab it sat after IN ITS OWN SPACE (tabOrder holds every
-            // space), or -1 when it was the space's first: without that, the
-            // first tab had no anchor and came back at the end of the strip.
+            // -1 = first tab of its space. tabOrder has every space's tabs
             let after = null;
             try {
                 const own = this.tabsInSpace(String(this.tab(index)?.workspace || this.spaceId || '1'));
@@ -1591,9 +1316,7 @@ class Tabs {
                 this.closedTabHistory.shift();
         }
     }
-    // The tab to activate after `index` is closed: the visually-adjacent tab in
-    // tab-bar order (right neighbour, else left). Call BEFORE removing `index`.
-    // the common behaviour; keyed off tabOrder so it respects drag-reorder.
+    // next one in the strip, or the one before. call it before removing `index`
     _neighborInOrder(index) {
         const order = this.tabOrder;
         const pos = order.indexOf(index);
@@ -1607,12 +1330,7 @@ class Tabs {
                 return order[i];
         return null;
     }
-    /* The tab shown after the active one closes: the most recently used tab
-       of the same space, as the native build (window.rs successor_from).
-       Closing a page you opened from another (Settings from an article, a
-       new tab) takes you back to where you were, not to whatever row sits
-       beside it. Creation counts as use, so a fresh background tab ranks by
-       when it was made. */
+    // last used tab in the same space, a new background tab counts from when it was made
     _lastUsedTabInSpace(index) {
         const space = String(this.tab(index)?.workspace || this.spaceId || '1');
         let best = null, bestAt = -Infinity;
@@ -1624,11 +1342,8 @@ class Tabs {
         }
         return best;
     }
-    /** Take tab `index` out of this window: its view, its details, its row.
-     *  `closed`: the user closed it, so it can be reopened — a tab that moved
-     *  to another window was never closed. */
-    /* `keepPage`: the tab is going to another window with its page running
-       (features/tabs/live-page.js). */
+    // `closed` = the user closed it, so it can be reopened
+    // `keepPage` = it's moving to another window with its page running
     _dropTab(index, closed, keepPage = false) {
         this._forgetEssentialTab(index);
         if (closed)
@@ -1636,7 +1351,7 @@ class Tabs {
         if (keepPage)
             this._letGoOfPage(this.tab(index).view);
         else
-            this.destroyTab(this.tab(index)?.view); // wipes a private tab's session
+            this.destroyTab(this.tab(index)?.view); // also deletes a private tab's session
         tabRecord.forget(this, index);
         if (this.splitPair && this.splitPair.includes(index))
             this._clearSplit();
@@ -1657,10 +1372,7 @@ class Tabs {
                     this.showTab(nextActive);
                 }
                 else {
-                    // Emptying a space KEEPS you in it — the page area just falls
-                    // back to its empty state. Jumping to whichever other space
-                    // happened to hold a tab moved you somewhere you did not ask
-                    // to go.
+                    // stay in this space, even if it's empty
                     this.activeTabIndex = -1;
                     try { this.mainWindow.webContents.send('tab-switched', { index: -1 }); }
                     catch (e) { log.debug('tabs', 'removeTab', e); }
@@ -1672,9 +1384,7 @@ class Tabs {
             this.saveStateDebounced();
         }
     }
-    /** A navigation the page refused ("Stay" on its leave question): the tab
-     *  goes back to showing the page it is still on — its URL, title and
-     *  history — rather than the address that was optimistically set. */
+    // the user picked "Stay", so show the page's own url, title and history again
     revertToCommitted(index) {
         const tab = this.tab(index)?.view;
         const wc = tab?.webContents;
@@ -1682,12 +1392,11 @@ class Tabs {
             return;
         const committed = wc.getURL();
         const shown = this.tab(index)?.url;
-        // Only a web address left in place of the page still showing; an
-        // internal page or a crash/error stand-in keeps its own entry.
+        // our pages and error pages have their own entry
         if (!/^(https?|file):/i.test(shown || '') || shown === committed)
             return;
         if (!committed || committed === 'about:blank' || /\/renderer\/NewTab\/index\.html/.test(committed)) {
-            // Nothing (or the new-tab page) was ever replaced: back to blank.
+            // it was still blank
             const token = committed && committed !== 'about:blank' ? 'home' : 'newtab';
             this.navigationHistory.abandonCurrent(index, shown);
             this.updateTab(index, { url: token });
@@ -1706,15 +1415,8 @@ class Tabs {
         this.sendNavigationUpdate(index);
         this.saveStateDebounced();
     }
-    /**
-     * Before the USER closes a tab: the page gets its beforeunload, so a form
-     * with unsaved edits asks "Leave site?" as it does on reload or navigation.
-     * Closing used to destroy the webContents outright and the edits were lost.
-     * webContents.close({ waitForBeforeUnload }) runs the handler: allowed, the
-     * page goes ('destroyed') and `proceed` removes the tab; prevented, the
-     * leave question shows (page-dialogs, 'will-prevent-unload') and "Stay"
-     * keeps the tab. A page that never answers (hung) closes anyway.
-     */
+    // lets the page ask "Leave site?" before the tab closes
+    // calls `proceed` once it's gone. a page that hangs is closed anyway
     askToClose(index, proceed) {
         const tab = this.tab(index)?.view;
         const wc = tab?.webContents;
@@ -1726,7 +1428,7 @@ class Tabs {
             return;
         }
         if (tab._askingClose)
-            return; // already asking (Ctrl+W held down)
+            return; // already asking
         tab._askingClose = true;
         try { tab._closeTitle = wc.getTitle(); }
         catch (e) { log.debug('tabs', 'askToClose title', e); }
@@ -1746,13 +1448,13 @@ class Tabs {
             const asking = pageDialogs.isWaiting(wc);
             if (asking) { sawQuestion = true; answeredAt = 0; return; }
             if (sawQuestion) {
-                // Answered "Stay": the page is still here a moment later.
+                // they picked Stay, the page is still here
                 if (!answeredAt) answeredAt = Date.now();
                 else if (Date.now() - answeredAt > 400) finish(false);
                 return;
             }
             if (Date.now() - started > 2500)
-                finish(true); // no answer from the page (hung): close it
+                finish(true); // it hangs
         }, 100);
         try { wc.close({ waitForBeforeUnload: true }); }
         catch (e) {
@@ -1763,10 +1465,7 @@ class Tabs {
     removeTabWithTargetFocus(index, targetTabIndex = null) {
         if (this.records.has(index)) {
             const wasActive = this.activeTabIndex === index;
-            // Prefer an explicit valid target; otherwise the most recently
-            // used tab IN THIS TAB'S SPACE (_lastUsedTabInSpace). The
-            // whole-strip neighbour (and the old tabOrder[0] fallback) showed
-            // another space's tab while you stayed in this one.
+            // don't use the neighbour in the strip, it can be from another space
             const nextActive = (targetTabIndex !== null && this.records.has(targetTabIndex))
                 ? targetTabIndex : this._lastUsedTabInSpace(index);
             this._dropTab(index, true);
@@ -1777,8 +1476,7 @@ class Tabs {
                     if (nextActive !== null && this.records.has(nextActive))
                         this.showTab(nextActive);
                     else {
-                        // The space is empty now: stay in it (as the close
-                        // button does) and keep the keyboard alive.
+                        // stay here, but keep the keyboard working
                         this.activeTabIndex = -1;
                         try { this.mainWindow.webContents.send('tab-switched', { index: -1 }); }
                         catch (e) { log.debug('tabs', 'removeTabWithTargetFocus', e); }
@@ -1797,18 +1495,8 @@ class Tabs {
     getTotalTabs() {
         return this.records.size;
     }
-    /**
-     * Catch background tabs up on the current bounds once a resize has settled.
-     *
-     * resizeAllTabs() deliberately resizes only the visible tab, because moving
-     * every background view on each resize tick makes dragging a window edge
-     * crawl. The cost landed on tab SWITCHING instead: an incoming tab was laid
-     * out at the old size, so it relayed out and repainted as it appeared —
-     * which is the jank that makes switching feel unlike some browsers, where every
-     * tab is already the right size.
-     *
-     * Doing it once, after the drag stops, gets both.
-     */
+    // resizing every background tab while dragging the window edge is slow,
+    // but doing it on switch makes them jump. so do it once the drag is over
     _scheduleBackgroundResize() {
         clearTimeout(this._bgResizeTimer);
         this._bgResizeTimer = setTimeout(() => {
@@ -1830,14 +1518,10 @@ class Tabs {
     }
 
     resizeAllTabs() {
-        // BEFORE measuring the page: the side panel re-clamps its reserved
-        // width, or a resize lays the page out against the previous width.
+        // the side panel updates its width here, so it has to come before measuring
         lifecycle.emit('layout-start', { tabs: this });
         const bounds = this.getTabBounds();
-        // Only the visible tab is resized immediately. Background views would
-        // each relayout + repaint on every setBounds — with many tabs open
-        // that turns window resizing into a jank festival. Hidden tabs get
-        // their bounds applied in showTab() the moment they become visible.
+        // hidden tabs are done later, see _scheduleBackgroundResize
         const radius = this._pageRadius();
         this.records.forEach(({ view: tab }, index) => {
             if (index === this.activeTabIndex) {
@@ -1857,18 +1541,14 @@ class Tabs {
             this._layoutGlance();
         this._refreshPageDialog();
         this.findDialog?.layout();
-        // The page views are placed: floating panels anchored to the page
-        // card follow it (the mini player).
+        // the mini player follows the page
         lifecycle.emit('page-placed', { tabs: this });
-        // Every bounds change funnels through here — window resize, sidebar
-        // drag, side panel, fullscreen exit — so this is the one place that has
-        // to schedule the settled catch-up for background tabs.
+        // every size change ends up here
         this._scheduleBackgroundResize();
-        // The extension side panel shares the page row, so it re-lays out here.
         lifecycle.emit('layout-end', { tabs: this });
     }
     collapseAllTabs() {
-        // Move tabs off-screen so native views don't cover HTML overlays
+        // so they don't cover the chrome
         this.records.forEach(({ view: tab }) => {
             tab.setBounds({ x: -9999, y: -9999, width: 1, height: 1 });
         });
@@ -1881,20 +1561,14 @@ class Tabs {
             const tab = this.tab(index)?.view;
             const isMuted = tab.webContents.isAudioMuted();
             tab.webContents.setAudioMuted(!isMuted);
-            this.sendMediaIndicators(index, tab); // flip the speaker icon at once
+            this.sendMediaIndicators(index, tab);
         }
     }
     pinTab(index) {
         const isPinned = this.tab(index)?.pinned;
         if (!isPinned) {
-            /* No auto-created tab. "Always keep one unpinned tab" is a
-               top-tab-strip rule; this browser is allowed to have NO tabs at
-               all (CLAUDE.md: a window opens with none, and closing the last
-               leaves it that way), so pinning your only tab used to spawn a
-               blank one out of nowhere. */
             this.updateTab(index, { pinned: true });
-            // Pinning captures where the tab "lives"; Reset returns here however
-            // far the tab has since navigated.
+            // "Reset" goes back to this url
             const here = this.tab(index)?.url;
             if (here && here !== 'newtab' && !this.tab(index)?.home)
                 this.updateTab(index, { home: here });
@@ -1908,10 +1582,7 @@ class Tabs {
     reorderTabs(newOrder) {
         if (!Array.isArray(newOrder))
             return;
-        // The chrome sends the tabs it DRAWS — this space's, not the other
-        // spaces' or the Essentials'. Demanding every tab here silently dropped
-        // every drag once a second space existed; merge instead, so the drawn
-        // tabs swap among their own slots and the rest keep theirs.
+        // the chrome only sends the tabs it shows, so merge that into the full order
         const full = this.tabOrder.filter(i => this.records.has(i));
         for (const i of this.records.keys())
             if (!full.includes(i))
@@ -1919,14 +1590,11 @@ class Tabs {
         this.tabOrder = mergeOrder(full, newOrder.map(Number));
         this.saveStateDebounced();
     }
-    /** What session restore needs to bring this window back. Pinned tabs only,
-     *  unless you keep every tab between launches; `all` ignores that setting. */
+    // only pinned tabs, unless "Restore previous session" is on. `all` ignores the setting
     buildSerializableState({ all = false } = {}) {
         const includeAll = all || !!(this.persistence && this.persistence.getPersistMode());
         const order = this.tabOrder.length ? this.tabOrder : Array.from(this.records.keys());
-        // A blank new-tab page (url token 'newtab', no navigation, not an
-        // essential's saved home) carries nothing worth restoring — persisting it
-        // just means an empty "New tab" reappears on the next launch. Never save one.
+        // don't save blank tabs, or an empty one is there on every launch
         const isBlankNewTab = (idx) =>
             !this._essentialHomeOfTab(idx) && (this.tab(idx)?.url || 'newtab') === 'newtab';
         const selected = (includeAll
@@ -1935,14 +1603,11 @@ class Tabs {
             .filter(idx => !isBlankNewTab(idx));
         const keepHistory = this.persistence?.get('restoreTabHistory') !== false;
         const tabs = selected.map((idx) => tabRecord.sessionRow(this, idx, { keepHistory }));
-        // Map active to its ordinal within the SAVED list (selected), not the
-        // full tab order — filtered-out tabs (private / unpinned) would shift
-        // the index and the wrong tab would be focused on restore.
+        // position in the saved list, some tabs were left out
         const activeOrdinal = Math.max(0, selected.indexOf(this.activeTabIndex));
         return { tabs, activeIndex: activeOrdinal, persistAllTabs: includeAll, profile: this.spaceId, activeWorkspace: this.spaceId, folders: this.folders.map(f => ({ ...f })) };
     }
-    /** The window is closing by hand and forgotten: a save still waiting (or
-     *  set off by its pages going) would bring it back at the next start. */
+    // closed by hand, so a save that's still waiting shouldn't bring it back
     stopSaving() {
         this.closed = true;
         clearTimeout(this.saveTimer);
@@ -1954,7 +1619,7 @@ class Tabs {
         this.saveTimer = setTimeout(() => {
             try {
                 this.persistence.saveWindowState(this.windowKey, this.buildSerializableState());
-                // Tabs that file leaves out are kept for a crash only.
+                // kept in case of a crash
                 const lost = !this.isPrivateWindow && !this.persistence.getPersistMode();
                 sessionRecovery.record(this.windowKey, lost ? this.buildSerializableState({ all: true }) : null);
             }
@@ -1963,19 +1628,7 @@ class Tabs {
     }
 }
 
-// ── Prototype mixins ─────────────────────────────────────────────────────────
-// Cohesive subsystems kept out of this file. They are plain objects of methods,
-// so `this` is the Tabs instance and nothing needs to require Tabs back.
-/* Tabs is split across features/tabs/*.js — plain objects of methods mixed in
-   here, so `this` is the Tabs instance and none of them require Tabs back.
-   Each file is one concern: split view, glance, folders/organise, essentials,
-   every webContents listener, history navigation, and the two modes that
-   replace the page (reader, PiP).
-
-   This reduces file size and gives each concern an owner; it does NOT make
-   them independent. They still share one `this`, so Tabs remains the hub —
-   real decoupling would mean collaborators with their own state, which is a
-   bigger change than a file split. */
+// the rest of Tabs, `this` is the Tabs instance in all of them
 Object.assign(Tabs.prototype, tabRecord.onTabs, require('./tabs/live-page').onTabs,
     require('./tabs/split'), require('./tabs/glance'), require('./tabs/organize'),
     require('./tabs/essentials'), require('./tabs/listeners'),

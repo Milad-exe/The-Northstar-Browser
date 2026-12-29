@@ -1,18 +1,12 @@
 'use strict';
-/**
- * The colour a page lends the chrome: with tabs on top, the toolbar and the
- * active tab continue the page's own surface (html --tint, Browser/styles.css).
- *
- * A COLLABORATOR like tabs/sleep.js: it reads the tab records and mainWindow off Tabs
- * and keeps its answer on the tab. The site's declared theme-color wins; with
- * none, the colour at the top of the page is sampled. Only a parsed #rrggbb
- * ever leaves here, so a page cannot put anything else in the chrome's CSS.
- */
+// the page's colour for the toolbar and active tab, when tabs are on top
+// theme-color if the site has one, else the colour at the top of the page
+// only ever a #rrggbb, so a page can't put anything else in our CSS
 const log = require('../log');
 const { hooksOf } = require('./live-page');
 
-const WORLD = 1107;       // isolated: the page can't stub what the sample calls
-const IN_PAGE_MS = 400;   // a single-page app repaints after its URL changes
+const WORLD = 1107;       // isolated world, the page can't fake the functions we use
+const IN_PAGE_MS = 400;   // single page apps repaint after the url changes
 
 const SAMPLE = `(() => {
     const ctx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d');
@@ -38,7 +32,7 @@ const SAMPLE = `(() => {
 
 const toHexByte = (n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
 
-/** '#rgb', '#rrggbb', '#rrggbbaa' or 'rgb(r, g, b)' → '#rrggbb', else null. */
+// returns #rrggbb, or null
 function parseColor(value) {
     const s = typeof value === 'string' ? value.trim().toLowerCase() : '';
     if (/^#[0-9a-f]{3}$/.test(s))
@@ -79,7 +73,7 @@ class PageTint {
         page.onRelease(() => clearTimeout(tab._tintTimer));
     }
 
-    /** Tell a window that has just been given the page. */
+    // for a window that just got this page
     resend(index, tab) {
         tab._tint.sent = null;
         this._report(index, tab);

@@ -1,35 +1,19 @@
 'use strict';
-/**
- * Tabs — Essentials (mixed into Tabs.prototype by features/tabs.js).
- *
- * An Essential IS a tab. The tile is the tab's only representation: clicking it
- * lands you in the tab it owns — wherever you had browsed to inside it — and
- * only opens one if it has none. Clicking the one you are already in is the
- * "take me back" gesture, which returns it to its `home`.
- *
- * The tile is GLOBAL (the same one in every space, like a global favourite); the
- * TAB it owns is not, so the binding is keyed by space. What each rule is
- * modelled on is written down in features/tabs/essential-rules.js.
- *
- * The Essential itself (url, title, home, icon) lives in features/spaces.js;
- * this file is only the binding between a tile and a live tab, which is
- * per-window and dies with it.
- */
+// the link between an Essential's tile and its tab
+// clicking the tile goes to its tab, clicking it again goes back to its home page
+// tiles are the same in every space but each space has its own tab for them
+// what a tile is (url, title, icon) is stored in spaces.js
 const log = require('../log');
 const rules = require('./essential-rules');
 
-/* The Essentials of a space's cookie jar, or [] — read lazily so unit tests
-   need no Electron. The space id matters: Essentials are per jar, so a window
-   in a work space must not resolve a tile that belongs to a personal one. */
+// required late so the tests don't need Electron
 function stored(spaceId) {
     try { return require('../spaces').essentials(spaceId || '1') || []; }
     catch (e) { log.debug('essentials', 'stored', e); return []; }
 }
 
 module.exports = {
-    /* The tile is global, its tab is not: binding by the Essential's key alone
-       meant clicking a tile in space B showed the tab it had opened in space A
-       — an Essential behaving like a pinned tab that roams between spaces. */
+    // per space, or a tile could open the tab from another space
     _essentialKey(key) {
         return rules.bindingKey(this.spaceId || '1', key);
     },
@@ -38,19 +22,18 @@ module.exports = {
             this.essentialTabs = new Map();
         return this.essentialTabs;
     },
-    /** The live tab this Essential owns IN THIS SPACE, or null. */
+    // null if it has none here
     essentialTabIndex(key) {
         const idx = this._essentialMap().get(this._essentialKey(key));
         return (idx != null && this.records.has(idx)) ? idx : null;
     },
-    /** The Essential (identity key) that owns tab `index`, or null. */
+    // null if it isn't one
     essentialKeyOfTab(index) {
         for (const [composite, idx] of this._essentialMap())
             if (idx === index)
                 return rules.keyOfBinding(composite);
         return null;
     },
-    /** The page tab `index` goes back to, if an Essential owns it. */
     _essentialHomeOfTab(index) {
         if (!this.essentialTabs || !this.essentialTabs.size)
             return null;
@@ -67,12 +50,7 @@ module.exports = {
         this.sendEssentialTabs();
         return index;
     },
-    /**
-     * Give up a tile's claim on its tab — in every space, since the tile is
-     * global. Removing an Essential has to do this or its tab is orphaned: the
-     * strip hides the row of a tab a tile owns, so the row would stay hidden
-     * with no tile left to reach it by.
-     */
+    // in every space, or the tab stays hidden with no tile to get to it
     unbindEssential(key) {
         const map = this._essentialMap();
         let hit = false;
@@ -82,12 +60,8 @@ module.exports = {
             this.sendEssentialTabs();
         return hit;
     },
-    /**
-     * A tab that is already sitting on this Essential's page and belongs to no
-     * other tile. Session restore rebuilds the tab but not the binding, and
-     * "add to essentials" makes a tile out of a tab that is already open —
-     * without this, both end in a second copy of a page you already have.
-     */
+    // a tab that's on this page already, or we'd open it a second time
+    // happens after a restore, and when you make a tile from an open tab
     adoptEssentialTab(key, home) {
         if (this.essentialTabIndex(key) != null)
             return this.essentialTabIndex(key);
@@ -108,21 +82,17 @@ module.exports = {
         }
         return null;
     },
-    /**
-     * Land in an Essential's tab, creating it if it has none.
-     *
-     * @param {string} key   `${url}|${profile ?? ''}` — the Essential's identity
-     * @param {string} home  the page it points at
-     * @param {string|null} container  container id, when it is bound to one
-     * @returns {number|null} the tab index it landed on
-     */
+    // key: `${url}|${profile ?? ''}`
+    // home: page to open
+    // container: container id or null
+    // returns the tab index
     openEssential(key, home, container = null) {
         const bound = this.essentialTabIndex(key);
         if (bound != null) {
             const alreadyHere = bound === this.activeTabIndex;
             const wandered = home && this.tab(bound)?.url !== home;
             this.showTab(bound);
-            // Clicking the one you are already in is the "take me back" gesture.
+            // already there, so go back to its home page
             if (alreadyHere && wandered)
                 this.loadUrl(bound, home);
             return bound;
@@ -132,15 +102,8 @@ module.exports = {
             this.showTab(adopted);
             return adopted;
         }
-        // createTab() opens a BLANK tab — it takes an insert position, not a
-        // url, and loads nothing. Handing it `home` opened an empty page and
-        // left the Essential pointing at it.
-        /* Mark the create as an Essential's BEFORE it happens. The chrome builds
-           a strip row the moment `tab-created` arrives, and the binding that
-           tells it to hide that row is a second message a few milliseconds
-           later — so a "New tab" row appeared and vanished on every click. An
-           Essential's view should never have a visible row at all, not even for
-           a frame. */
+        // createTab() takes a position and not a url, so load it after
+        // set before creating the tab, otherwise its row shows up for a moment
         this._creatingEssential = true;
         let idx;
         try {
@@ -158,7 +121,7 @@ module.exports = {
         this.bindEssentialTab(key, idx);
         return idx;
     },
-    /** Take it back to its page, opening its tab first if it has none. */
+    // opens the tab first if there isn't one
     goHomeEssential(key, home, container = null) {
         const idx = this.openEssential(key, home, container);
         if (typeof idx !== 'number')
@@ -167,14 +130,12 @@ module.exports = {
             this.loadUrl(idx, home);
         return true;
     },
-    /** Send the chrome the set of Essentials that currently have a tab. */
     sendEssentialTabs() {
         try {
             const live = [];
             const prefix = rules.bindingKey(this.spaceId || '1', '');
             for (const [composite, idx] of this._essentialMap()) {
-                // Only THIS space's bindings — a tile shows "has a tab" for the
-                // space you are in, not for one you left.
+                // only the ones in this space
                 if (!composite.startsWith(prefix) || !this.records.has(idx))
                     continue;
                 live.push({ key: composite.slice(prefix.length), index: idx, active: idx === this.activeTabIndex });
@@ -183,7 +144,7 @@ module.exports = {
         }
         catch (e) { log.debug('essentials', 'sendEssentialTabs', e); }
     },
-    /** Drop bindings whose tab is gone (called from removeTab). */
+    // called by removeTab
     _forgetEssentialTab(index) {
         if (!this.essentialTabs)
             return;
@@ -192,17 +153,8 @@ module.exports = {
                 this.essentialTabs.delete(key);
         this.sendEssentialTabs();
     },
-    /**
-     * Re-bind the tabs a session restore brought back.
-     *
-     * Restore rebuilds tabs, not the bindings that died with the last window,
-     * so every tile came back claiming no tab — and clicking one opened a
-     * second copy of a page that was already there. Serialisation puts an
-     * Essential's tab back at its own page (see buildSerializableState), so the
-     * match is exact. Only session restore creates tabs lazily; every other
-     * caller of createLazyTab loads eagerly, so nothing the user opens by hand
-     * is ever swallowed by a tile.
-     */
+    // a restore brings back the tabs but not which tile they belong to
+    // they're saved at the tile's own page, so the url matches exactly
     _scheduleEssentialRebind() {
         if (this._essentialRebindPending)
             return;
@@ -238,11 +190,6 @@ module.exports = {
         if (hit)
             this.sendEssentialTabs();
     },
-    /**
-     * Should this navigation be shown as a glance over the Essential instead of
-     * taking it off its site? The preview floats over the pin instead of
-     * replacing it.
-     */
     _essentialPeek(index, target) {
         if (!this.essentialTabs || !this.essentialTabs.size)
             return false;

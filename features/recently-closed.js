@@ -1,18 +1,8 @@
 'use strict';
-/**
- * Recently closed — the tabs and windows you closed, newest first, so any of
- * them can be brought back (not just the last tab, which is all Ctrl+Shift+T
- * reaches).
- *
- * Tabs: each window already keeps its own stack (Tabs.closedTabHistory, last
- * 20, every entry stamped with closedAt). Windows: a window closed BY HAND
- * while others stay open is recorded here with its tabs, in order. Closing the
- * last window ends the session instead (session restore brings that back), and
- * private windows are never recorded — private means nothing to bring back.
- * Windows lost in a crash and not reopened land here too (session-recovery.js).
- * In memory only: this is "since you started the browser", like the native
- * browsers' list.
- */
+// closed tabs and windows, newest first, only in memory
+// tabs come from each window's own closedTabHistory
+// windows are added when you close one while others stay open, or lose one in a crash
+// private windows are never added
 const i18n = require('./i18n');
 const commands = require('./commands');
 const favicons = require('./favicon-store');
@@ -21,9 +11,9 @@ const spaceLock = require('./space-lock');
 
 const MAX_WINDOWS = 10;
 const MAX_ROWS = 10;
-const closedWindows = []; // oldest first: a window's saved state (Tabs.buildSerializableState) + closedAt
+const closedWindows = []; // oldest first, saved window state + closedAt
 
-// A locked space keeps its tabs' names to itself until it is opened.
+// don't show tab names from a locked space
 const isSpaceOpen = (space) => spaceLock.isOpen(space || '1');
 const isWebUrl = (u) => typeof u === 'string' && /^https?:/i.test(u);
 const translate = (key, fallback, vars) => {
@@ -32,27 +22,26 @@ const translate = (key, fallback, vars) => {
         return v;
     return vars ? String(fallback).replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : fallback;
 };
-/** The cached favicon for a page's site ('' when none) — never a fetch. */
+// '' if we don't have it, never fetches
 const iconFor = (url) => {
-    try { return favicons.getForHost(new URL(url).host) || ''; } // host, as the store keys it
+    try { return favicons.getForHost(new URL(url).host) || ''; }
     catch (e) { return ''; }
 };
-/** A title short enough for a menu row. */
 const truncate = (s, n = 48) => {
     const t = String(s || '').trim();
     return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t;
 };
 
-/** Remember a window being closed (call while its tabs still exist). */
+// call it while the tabs still exist
 function recordWindow(tabs) {
     if (!tabs || tabs.isPrivateWindow)
         return;
-    // Its web tabs (never its private ones), with everything a restart keeps.
+    // leaves out private tabs
     try { addWindow(tabs.buildSerializableState({ all: true })); }
     catch (e) { log.warn('recently-closed', 'could not record a closed window', e); }
 }
 
-/** Add a window by its saved state ({ tabs, folders, activeIndex, … }). */
+// { tabs, folders, activeIndex, ... }
 function addWindow(state) {
     const all = state?.tabs || [];
     const tabs = all.filter(t => isWebUrl(t?.url));
@@ -63,13 +52,11 @@ function addWindow(state) {
         closedWindows.shift();
 }
 
-/** The tabs of a closed window that may be named right now. */
 const nameableTabs = (w) => w.tabs.filter(t => isSpaceOpen(t.workspace));
 
-/** Newest-first entries for `windowRecord`: its closed tabs and every closed window. */
+// newest first
 function entries(windowRecord) {
-    // A private window keeps nothing to bring back, and must not surface the
-    // normal windows' history either.
+    // private windows shouldn't show the other windows' tabs
     if (windowRecord?.tabs?.isPrivateWindow)
         return [];
     const out = [];
@@ -79,7 +66,7 @@ function entries(windowRecord) {
     for (const w of closedWindows)
         if (isSpaceOpen(w.profile) && nameableTabs(w).length)
             out.push({ kind: 'window', item: w, at: w.closedAt || 0 });
-    // Stable: equal timestamps keep their stack order (newest last → reversed).
+    // same time = keep the stack order, newest last
     return out.map((e, i) => ({ ...e, i })).sort((a, b) => (b.at - a.at) || (b.i - a.i)).slice(0, MAX_ROWS);
 }
 
@@ -87,8 +74,7 @@ function reopenTab(windowRecord, entry) {
     const stack = windowRecord?.tabs?.closedTabHistory;
     if (!stack)
         return;
-    // Tabs.reopenClosedTab takes it off the stack and restores its history,
-    // place and folder — not just its address.
+    // also restores its history, place and folder
     windowRecord.tabs.reopenClosedTab(entry);
 }
 
@@ -97,7 +83,7 @@ function reopenWindow(windowManager, entry) {
     if (at >= 0)
         closedWindows.splice(at, 1);
     const { closedAt, ...state } = entry;
-    // Tabs of a space deleted since come back in the first one.
+    // if the space was deleted, use the first one
     const { getSpace } = require('./spaces');
     const spaceOrFirst = (space) => (getSpace(space || '1') ? String(space || '1') : '1');
     state.profile = state.activeWorkspace = spaceOrFirst(state.profile);
@@ -106,10 +92,6 @@ function reopenWindow(windowManager, entry) {
     catch (e) { log.warn('recently-closed', 'could not reopen the window', e); }
 }
 
-/**
- * The menu template: "Reopen closed tab", then the list. Each row reopens that
- * one entry; a window row reopens the whole window.
- */
 function template(windowRecord, windowManager) {
     const rows = entries(windowRecord);
     const out = [commands.menuItem('reopenClosedTab', { tabs: windowRecord?.tabs })];

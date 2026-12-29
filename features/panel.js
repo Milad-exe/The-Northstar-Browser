@@ -1,27 +1,11 @@
 'use strict';
-/**
- * A pop-up panel: a card in its own view over the page (the app menu,
- * downloads, site information, a prompt …), from asking for it to closing it.
- *
- * Each panel used to do this by hand, and no two did all of it: some never
- * took the keyboard (so Escape did nothing), some never gave it back, some
- * reopened on the press meant to close them, and one whose page crashed stayed
- * blank until the window was reopened. A panel now says what it is — its page,
- * size and anchor — and the rules are here:
- *
- *   - One you ask for takes the keyboard, and closes when it loses it. One that
- *     comes by itself (`unasked`) takes nothing you were typing, and an
- *     immediate press can't close it: you had not seen it yet.
- *   - A press anywhere else closes it, also while its page is still loading.
- *     A press on its own button is that button's click: it closes, not reopens.
- *   - The keyboard goes back to whatever had it (features/focus-return.js).
- *   - A page takes the keyboard when it loads or redirects (the engine), and the
- *     chrome hands it the keyboard just after a press in the toolbar. That is
- *     not you leaving, so the panel takes it back — unless it is `aboutPage`.
- *
- * The view sits in `windowRecord[field]`, which must be listed in overlay-registry.js
- * (invariant 4).
- */
+// a panel over the page: menu, downloads, site info, prompts etc.
+// - opening one gives it the keyboard, losing the keyboard closes it, and it goes back after
+// - `unasked` ones don't take the keyboard, and can't be clicked away before you could see them
+// - clicking anywhere else closes it, clicking its own button closes it instead of reopening
+// - page loads and toolbar clicks steal the focus, that doesn't count as leaving
+// (unless it's `aboutPage`)
+// the view goes in windowRecord[field], which has to be in overlay-registry.js
 const { cardTop, panelBounds, withShadow, cardRect, SHELL_PAD } = require('./overlay-bounds');
 const { createOverlayView, destroyOverlayView } = require('./overlay-view');
 const { signalEnter } = require('./overlay-anim');
@@ -29,14 +13,13 @@ const focusReturn = require('./focus-return');
 const popupDismiss = require('./popup-dismiss');
 const log = require('./log');
 
-// Showing and focusing a view makes the keyboard come and go for a moment; what
-// it lost inside this time is looked at again when the time is up.
+// focus jumps around while a view is being shown, so check again after this
 const SETTLE_MS = 300;
-// A press on the panel's own button takes the keyboard just BEFORE it is seen.
+// clicking the panel's own button takes the focus slightly before we see the click
 const PRESS_LAG_MS = 30;
-// An unasked panel can't be pressed away sooner than you can have seen it.
+// ignore clicks this soon after an unasked one shows up
 const UNSEEN_MS = 250;
-// A page takes the keyboard within this long of starting to load.
+// a page can grab the focus for this long after it starts loading
 const PAGE_LOAD_MS = 1500;
 
 const isAlive = (view) => {
@@ -44,32 +27,30 @@ const isAlive = (view) => {
     catch { return false; }
 };
 
-/**
- * @param {object} spec
- *   name, field      its name in logs, and where its view sits on the window
- *   preload, page    its files (createOverlayView)
- *   width, height    the card's size; the page may ask for more (resize)
- *   align            which of its edges follows the anchor (panelBounds)
- *   fresh            its page is made for each opening, not kept for the next
- *   unasked          it comes by itself; `keys: true` if it takes the keyboard
- *   stays            leaving it is not an answer: only a press on the page is
- *   aboutPage        it describes the page, so it closes when the page goes
- *   also(windowRecord)         views that count as inside it (a menu it opened)
- *   onClose(windowRecord)      it closed, however that happened
- *   onDismiss(windowRecord)    you left it. Closes it, unless the panel does more itself
- */
+// name: for the log
+// field: where the view goes on the window record
+// preload, page: passed to createOverlayView
+// width, height: of the card, the page can ask for more with resize()
+// align: which edge follows the anchor
+// fresh: new page every time it opens
+// unasked: opens by itself, add `keys: true` if it should take the keyboard
+// stays: only a click on the page closes it
+// aboutPage: closes when the page navigates
+// extraViews(windowRecord): views that count as part of it, e.g. a menu it opened
+// onClose(windowRecord): it closed, for any reason
+// onDismiss(windowRecord): the user left it, closes it by default
 function definePanel(spec) {
     const { name, field, fresh = false, unasked = false, stays = false } = spec;
-    const states = new WeakMap(); // window record → this panel's state in it
+    const states = new WeakMap(); // window record -> state
     const stateOf = (windowRecord) => {
         if (!states.has(windowRecord))
             states.set(windowRecord, { open: false, turn: 0, anchor: null, ready: null, unwatch: null });
         return states.get(windowRecord);
     };
-    /** Asked for and not closed since (its page may still be loading). */
+    // true while the page is still loading
     const isOpen = (windowRecord) => !!windowRecord && !!states.get(windowRecord)?.open;
 
-    /** Its view, made if there is none; `ready` once its page can hear. */
+    // makes the view if needed, `ready` resolves once its page is listening
     function viewOf(windowRecord, bounds) {
         const state = stateOf(windowRecord);
         if (!isAlive(windowRecord[field])) {
@@ -85,9 +66,8 @@ function definePanel(spec) {
                     wc.once(ev, () => done());
             });
             wc.on('blur', () => onFocusLost(windowRecord, view));
-            // The engine gives a new view the keyboard; one that came by itself
-            // must not take it from what you are typing. (Not from inside the
-            // event: handed back there, it does not stick.)
+            // a new view gets the focus, give it back if you were typing
+            // has to be setImmediate, it doesn't stick from inside the event
             wc.on('focus', () => setImmediate(() => {
                 if (state.open && state.unasked && !state.shownAt && isAlive(view) && wc.isFocused())
                     focusReturn.handBack(windowRecord, view);
@@ -111,14 +91,14 @@ function definePanel(spec) {
     function onFocusLost(windowRecord, view) {
         const state = stateOf(windowRecord), { turn } = state, at = Date.now();
         if (!state.open || !state.shownAt || stays)
-            return; // (while it loads, only a press closes it)
+            return; // only a click closes it while it loads
         setTimeout(() => {
             try {
                 if (state.turn !== turn || !isAlive(view) || view.webContents.isFocused())
                     return;
                 if (state.ownPress >= at - PRESS_LAG_MS || spec.extraViews?.(windowRecord).length)
-                    return; // its button's click decides; or a menu of its own has them
-                // Taken by the page without a press in it (that would have closed it).
+                    return; // its own button handles the click, or a menu of its own has the focus
+                // the page took the focus w/o a click
                 const settling = at < state.shownAt + SETTLE_MS;
                 const loaded = !spec.aboutPage && state.pageLoadedAt >= at - PAGE_LOAD_MS;
                 if ((settling || loaded) && state.page && !state.page.isDestroyed() && state.page.isFocused())
@@ -129,7 +109,6 @@ function definePanel(spec) {
             catch (e) { log.debug(name, 'lost the keyboard', e); }
         }, Math.max(PRESS_LAG_MS, state.shownAt + SETTLE_MS - at));
     }
-    /** Notice when the page underneath starts loading something. */
     function watchPage(windowRecord) {
         const state = stateOf(windowRecord), page = focusReturn.activePageWc(windowRecord);
         state.pageLoadedAt = 0;
@@ -149,10 +128,8 @@ function definePanel(spec) {
         anchor: stateOf(windowRecord).anchor, align: spec.align, width: spec.width, height,
     }));
 
-    /**
-     * Open it. `show(webContents)` sends its page what to draw, just before it
-     * is seen. True once it is up; false if it was closed while loading.
-     */
+    // `show(webContents)` sends the page its data, right before it's visible
+    // false if it got closed while loading
     async function open(windowRecord, { anchor = null, height = spec.height, keys = spec.keys ?? !unasked, show } = {}) {
         if (!windowRecord?.window || windowRecord.window.isDestroyed())
             return false;
@@ -169,13 +146,13 @@ function definePanel(spec) {
             watchPage(windowRecord);
             if (!state.unasked)
                 popupDismiss.dismissAll(windowRecord, { except: name }); // one at a time
-            popupDismiss.arm(windowRecord); // a press elsewhere closes it, from now on
+            popupDismiss.arm(windowRecord);
             await state.ready;
             if (state.turn !== turn || windowRecord.window.isDestroyed())
                 return false;
             if (!isAlive(view))
                 throw new Error('its page did not load');
-            view.setBounds(fresh ? view.getBounds() : bounds); // a fresh page may have asked for its size
+            view.setBounds(fresh ? view.getBounds() : bounds); // a fresh page may have asked for another size already
             raise(windowRecord);
             show?.(view.webContents);
             state.shownAt = Date.now();
@@ -194,9 +171,8 @@ function definePanel(spec) {
         }
     }
 
-    /** Close it. The keyboard goes back to what had it, or `to: 'page'`.
-     *  `keepPage` leaves its page running and returns the view, off screen: the
-     *  caller ends it (destroyOverlayView), then hands the keyboard back. */
+    // `to: 'page'` gives the keyboard to the page instead of whatever had it
+    // `keepPage` returns the view still running, the caller has to destroy it
     function close(windowRecord, { to = '', keepPage = false } = {}) {
         if (!isOpen(windowRecord))
             return false;
@@ -226,10 +202,9 @@ function definePanel(spec) {
             focusReturn.handBack(windowRecord, focusedId);
         return true;
     }
-    /** You left it: pressed elsewhere, went to another tab or app. */
+    // clicked elsewhere, or went to another tab or app
     const dismiss = (windowRecord) => { if (isOpen(windowRecord)) (spec.onDismiss || close)(windowRecord); };
 
-    /** Its button (or key): open it, or close it if it is up. */
     async function toggle(windowRecord, options) {
         if (!isOpen(windowRecord))
             return open(windowRecord, options);
@@ -237,8 +212,7 @@ function definePanel(spec) {
         return false;
     }
 
-    /** Its page measured itself. `stay` keeps its corner where it is, sliding
-     *  up only as far as the window needs, instead of placing it again. */
+    // `stay` keeps its corner where it is and only moves up if it has to
     function resize(windowRecord, { height, width = spec.width, stay = false }) {
         if (!isOpen(windowRecord) || !isAlive(windowRecord[field]) || !Number.isFinite(height))
             return false;
@@ -256,7 +230,7 @@ function definePanel(spec) {
         return true;
     }
 
-    /** Above the page: a tab made after it would otherwise cover it. */
+    // a tab made later would cover it
     function raise(windowRecord) {
         const all = windowRecord.window.contentView, view = windowRecord[field];
         if (!view || all.children.at(-1) === view)
@@ -265,7 +239,6 @@ function definePanel(spec) {
         all.addChildView(view);
     }
 
-    /** Tell its page something, if it has one. */
     function send(windowRecord, channel, data) {
         if (!isAlive(windowRecord?.[field]))
             return;
@@ -278,7 +251,7 @@ function definePanel(spec) {
         isOpen,
         view: (windowRecord) => windowRecord[field],
         extraViews: spec.extraViews,
-        // Not one that stays: a press in the toolbar is no answer to it.
+        // not for `stays`, a click in the toolbar doesn't answer it
         anchor: stays ? undefined : (windowRecord) => stateOf(windowRecord).anchor,
         onOwnPress: (windowRecord) => { stateOf(windowRecord).ownPress = Date.now(); },
         tooSoon: (windowRecord) => { const state = stateOf(windowRecord); return state.unasked && Date.now() - (state.shownAt || Date.now()) < UNSEEN_MS; },

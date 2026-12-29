@@ -1,23 +1,10 @@
 'use strict';
-/**
- * Auto-archive: a tab you haven't looked at for a while closes itself and
- * goes on the shelf (features/tab-shelf.js), where tab search finds it again.
- * Arc's archive, opt-in here: Settings › General › "Archive unused tabs"
- * (`tabArchiveHours`, 0 = off).
- *
- * A COLLABORATOR like the sleeper (features/tabs/sleep.js), with the same
- * fail-safe rule: any doubt means "keep the tab". Never archived: the active
- * tab, pinned tabs and Essentials, private tabs, tabs in split view, tabs
- * playing or recently playing sound, picture-in-picture, capture, unsaved
- * form input, and anything that isn't a web page.
- *
- * "Unused" counts from the last time the tab was shown in this run
- * (its record's lastActive), so a restart gives every tab a fresh clock.
- */
+// closes tabs you haven't looked at for a while and puts them on the shelf. off by default
+// if in doubt, keep the tab. the clock starts over when the browser restarts
 const log = require('../log');
 
 const SCAN_INTERVAL_MS = 5 * 60_000;
-const HOURS = Object.freeze([0, 12, 24, 168]); // the choices Settings offers
+const HOURS = Object.freeze([0, 12, 24, 168]); // the ones Settings offers
 
 class TabArchiver {
     constructor(tabs, shelf = require('../tab-shelf')) {
@@ -48,14 +35,12 @@ class TabArchiver {
         return HOURS.includes(h) ? h : 0;
     }
 
-    /** May tab `i` be archived now? Closable, and unused since `cutoff`. */
     isEligible(i, cutoff, now = Date.now()) {
         const at = this.tabs.tab(i)?.lastActive;
-        return at != null && at <= cutoff && this.isClosable(i, now); // unknown counts as just used
+        return at != null && at <= cutoff && this.isClosable(i, now); // no idea when, so treat it as just used
     }
 
-    /** Can tab `i` close without losing anything? (Pure checks on Tabs state;
-     *  fails safe. Tidy asks this too: features/tabs/tidy.js.) */
+    // can it close w/o losing anything? tidy.js uses this too
     isClosable(i, now = Date.now()) {
         const tabs = this.tabs;
         const tab = tabs.tab(i)?.view;
@@ -73,7 +58,7 @@ class TabArchiver {
         if (!/^https?:/i.test(url))
             return false;
         if (require('../dev-mode').isDevUrl(url))
-            return false; // a local dev server's tab is work in progress
+            return false; // localhost tab, probably being worked on
         if (tab.dirty || tab.inPiP || (tab.capturing && tab.capturing.size))
             return false;
         if ((tab.lastAudibleAt || 0) > now - 60 * 60_000 || tab.hasPlayingMedia)
@@ -87,7 +72,7 @@ class TabArchiver {
         return true;
     }
 
-    /** Archive every eligible idle tab. Returns the indexes archived. */
+    // returns the indexes that were archived
     scan(now = Date.now()) {
         const tabs = this.tabs;
         if (!tabs.mainWindow || tabs.mainWindow.isDestroyed?.()) {
@@ -115,7 +100,7 @@ class TabArchiver {
             }
             catch (e) {
                 log.warn('tab-archive', 'close archived tab', e);
-                this.shelf.take(entry.id); // it's still open: don't list it twice
+                this.shelf.take(entry.id); // it didn't close, so take it off the list again
             }
         }
         if (done.length)

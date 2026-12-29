@@ -1,18 +1,9 @@
 'use strict';
-/**
- * URL security helpers used by IPC handlers and the context menu.
- *
- * sanitizeUrl  — for tab navigation / lazy-tab creation.
- *                Allows http, https, file: (internal app pages), about:, view-source:.
- *                Returns 'about:blank' for anything that could execute code.
- *
- * isBlockedProtocol — for an address a page asks to go to or open.
- *
- * isSafeExternal — for shell.openExternal.
- *                  Only http and https are safe to hand to the OS.
- */
+// sanitizeUrl: for tabs, about:blank for anything that could run code
+// isBlockedProtocol: for a url a page wants to open
+// isSafeExternal: for shell.openExternal, http(s) only
 const BLOCKED_PROTOCOLS = new Set(['javascript:', 'data:', 'vbscript:']);
-/** Would `url` run code instead of opening something? False for text that is no address. */
+// false if it isn't a url at all
 function isBlockedProtocol(url) {
     try { return BLOCKED_PROTOCOLS.has(new URL(url).protocol); }
     catch { return false; }
@@ -29,7 +20,7 @@ function sanitizeUrl(url, { allowData = false } = {}) {
             return 'about:blank';
     }
     catch {
-        // Not a parseable URL (e.g. a search query) — let the nav handler deal with it.
+        // not a url, e.g. a search, so the caller can deal with it
     }
     return trimmed;
 }

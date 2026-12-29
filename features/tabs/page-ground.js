@@ -1,21 +1,8 @@
 'use strict';
-/**
- * What a page view shows BEHIND the page: its ground.
- *
- * A web page is drawn for the engine's white ground (a site that sets no
- * background of its own expects one), so that is where every web page ends up.
- * But until a view has painted its first frame there is no page yet, only the
- * ground: a new tab on a dark theme was a solid white card for as long as the
- * server took to answer and the stylesheet to load. So a fresh view starts
- * see-through, showing the chrome's own page card, and turns white when its
- * page first paints (preload/preload.js, 'page:painted').
- *
- * It fails towards white: a page that finishes loading without ever reporting
- * a setBackground (an empty document, no preload) gets its white ground shortly after.
- * Once turned, a view stays white: across later navigations Chromium keeps the
- * old page up until the new one paints. Only a discarded renderer starts over
- * (reset).
- */
+// the background behind a page
+// see-through until the first paint, so a new tab doesn't flash white on a dark theme,
+// then white because sites w/o a background expect that
+// if the page never says it painted, it turns white shortly after loading
 const log = require('../log');
 
 const CLEAR = '#00000000';
@@ -27,17 +14,15 @@ function setBackground(tab, color) {
     catch (e) { log.debug('page-ground', 'setBackgroundColor', e); }
 }
 
-/** The page has a frame of its own (or never will): give it its ground. */
 function turnWhite(tab) {
     clearTimeout(tab._groundTimer);
     if (tab._groundReady || tab._groundInternal)
-        return; // an app page needs no ground, and says nothing of the next page
+        return; // our own pages don't need one
     tab._groundReady = true;
     setBackground(tab, WHITE);
 }
 
-/** Loaded and on screen with no setBackground reported: give the setBackground a moment, then
- *  stop waiting. A hidden view cannot setBackground, so it waits until it is shown. */
+// a hidden page doesn't paint, so this waits until it's shown
 function turnWhiteSoon(tab) {
     clearTimeout(tab._groundTimer);
     if (!tab._groundArmed || tab._groundReady)
@@ -58,12 +43,11 @@ function watchFirstPaint(tab) {
         return;
     tab._groundArmed = true;
     const wc = tab.webContents;
-    // Scoped to this view: a page can only ever turn its own ground.
     wc.ipc.on('page:painted', () => turnWhite(tab));
     wc.on('did-stop-loading', () => turnWhiteSoon(tab));
 }
 
-/** Set `tab`'s ground for what it is showing. `internal` pages stay clear. */
+// our own pages stay see-through
 function apply(tab, internal) {
     tab._groundInternal = !!internal;
     if (internal) {
@@ -74,13 +58,13 @@ function apply(tab, internal) {
         try { watchFirstPaint(tab); }
         catch (e) {
             log.debug('page-ground', 'watchFirstPaint', e);
-            tab._groundReady = true; // nothing would ever release it
+            tab._groundReady = true; // or nothing would ever turn it white
         }
     }
     setBackground(tab, tab._groundReady ? WHITE : CLEAR);
 }
 
-/** The renderer was discarded: there is no page behind this view again. */
+// the renderer is gone, so there's no page behind it anymore
 function reset(tab) {
     clearTimeout(tab._groundTimer);
     tab._groundReady = false;

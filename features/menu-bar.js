@@ -1,37 +1,15 @@
 'use strict';
-/**
- * The Firefox-style menu bar — File / Edit / View / History / Bookmarks /
- * Spaces / Tools / Help — that drops from the very top of the window when Alt
- * is tapped.
- *
- * WHY THIS EXISTS ONLY ON WINDOWS. A native menu bar is drawn by the OS from the
- * window frame, so it needs a framed window:
- *   - macOS: the system menu bar at the top of the screen (always present).
- *   - Linux: the window is framed, so autoHideMenuBar shows the native bar on Alt.
- *   - Windows: the window is FRAMELESS (custom chrome), so the OS has nowhere to
- *     draw a menu bar. This is the gap this feature fills — a bar rendered in the
- *     chrome DOM (renderer/Browser) that appears on Alt like the others.
- * app-menu.js installs the native bar on mac/Linux and installs NOTHING on
- * Windows; here is Windows' equivalent. All three are the same eight menus with
- * the same click handlers (app-menu.barMenus()); only the drawing differs.
- *
- * The bar's DOM lives in the chrome (so it inherits the theme and reflows the
- * page card through the existing reportChromeHeight channel). This module is the
- * main-process half: it toggles the bar (Alt tap, from Shortcuts) and opens a
- * top-level menu's dropdown through the themed overlay menu (features/
- * overlay-menu → the CtxMenu overlay), so a menu-bar dropdown looks exactly like
- * a right-click menu and floats above the native page views.
- */
+// the Alt menu bar on Windows. the window has no frame there, so the OS can't draw one
+// same menus and handlers as app-menu.js, the bar itself is part of the chrome page
+// and its dropdowns are our normal menu overlay
 const log = require('./log');
 const appMenu = require('./app-menu');
 const overlayMenu = require('./overlay-menu');
 
-// mac has the system bar; Linux has the native (framed) bar on Alt. Only the
-// frameless Windows window needs the in-chrome bar.
+// macOS and Linux have a native one
 const ENABLED = process.platform === 'win32';
 
-/** Alt was tapped — show/hide the bar in this window's chrome. No-op off Windows
- *  (the native bar handles Alt there) or when the window is gone. */
+// does nothing if the window is gone
 function toggle(windowRecord) {
     if (!ENABLED || !windowRecord || !windowRecord.window || windowRecord.window.isDestroyed())
         return;
@@ -39,13 +17,9 @@ function toggle(windowRecord) {
     catch (e) { log.debug('menu-bar', 'toggle', e); }
 }
 
-/**
- * The eight top-level items — the SINGLE source of the mnemonic (access-key)
- * assignment, used both by the chrome (to underline the letter) and by main (to
- * match a keypress while the bar is open). Each item's access key is its first
- * letter/digit not already claimed by an item to its left, so History→H,
- * Help→(H taken)→l, etc. Returns [{ label, keyIndex, key }].
- */
+// the access key is the first letter not taken by an item to the left,
+// so History = H and Help = L
+// also used to underline the letter
 function items() {
     let labels;
     try { labels = appMenu.barMenus().map(m => m.label); }
@@ -61,7 +35,7 @@ function items() {
     });
 }
 
-/** Index of the top-level menu whose access key is `key` (lowercase), or -1. */
+// -1 if there isn't one
 function indexForKey(key) {
     if (!key)
         return -1;
@@ -69,11 +43,7 @@ function indexForKey(key) {
     return items().findIndex(it => it.key === k);
 }
 
-/**
- * Open the dropdown for the top-level menu at `index`, anchored under its label.
- * `anchor` is the label's rect in window coordinates (left/right/top/bottom).
- * Returns whether the overlay took it.
- */
+// `anchor` is the label's rect in window coordinates. returns whether it opened
 function openDropdown(windowRecord, index, anchor) {
     if (!windowRecord)
         return false;
@@ -85,8 +55,7 @@ function openDropdown(windowRecord, index, anchor) {
         return false;
     const x = Math.round((anchor && (anchor.left ?? anchor.x)) || 0);
     const y = Math.round((anchor && anchor.bottom) || 0);
-    // Tell the chrome when the dropdown closes so it can un-press the top-level
-    // item, and hide the bar when an item was actually chosen.
+    // so the item isn't drawn pressed anymore, and the bar hides if something was picked
     const onClose = (picked) => {
         try {
             if (windowRecord.window && !windowRecord.window.isDestroyed())
@@ -94,9 +63,7 @@ function openDropdown(windowRecord, index, anchor) {
         }
         catch (e) { log.debug('menu-bar', 'onClose', e); }
     };
-    // mnemonics: true → the overlay underlines an access key per row and lets the
-    // keyboard drive the dropdown and its nested submenus, continuing the bar's
-    // own mnemonic chain.
+    // underlines the access keys and lets the keyboard use the dropdown too
     return overlayMenu.popup(windowRecord, menu.submenu, x, y, onClose, { mnemonics: true });
 }
 

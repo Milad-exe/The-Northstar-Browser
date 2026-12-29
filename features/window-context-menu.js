@@ -2,9 +2,9 @@ const log = require('./log');
 const i18n = require('./i18n');
 const commands = require('./commands');
 class WindowContextMenu {
-    window; // BrowserWindow the menu belongs to
+    window;
     windowManager;
-    contextTemplate; // Electron MenuItem template being built
+    contextTemplate;
     constructor(window, params, windowManager) {
         this.window = window;
         this.windowManager = windowManager;
@@ -22,8 +22,7 @@ class WindowContextMenu {
             this.contextTemplate.push({ type: 'separator' });
         }
     }
-    /* An editing row: `role` for a native menu, click() for the app's overlay
-       menu, which never runs a role (so these rows used to do nothing). */
+    // the native menu uses the role, ours only calls click(), so set both
     edit(label, role, enabled) {
         const wc = this.window.webContents;
         return {
@@ -31,9 +30,7 @@ class WindowContextMenu {
             click: () => { try { wc[role](); } catch (e) { log.debug('window-context-menu', role, e); } },
         };
     }
-    /* "Paste and go to <address>" / "Paste and search for “text”": put the
-       clipboard in the address bar and submit it, as the omnibox's own Enter
-       would. Absent when the clipboard has no text. */
+    // null if there's no text on the clipboard
     pasteAndGo() {
         let text = '';
         try { text = require('electron').clipboard.readText().trim(); }
@@ -41,7 +38,7 @@ class WindowContextMenu {
         if (!text)
             return [];
         const oneLine = text.replace(/\s+/g, ' ');
-        // A scheme, a dotted host name, an IPv4 address or host:port.
+        // has a scheme, a dot, or is an IP or host:port
         const looksLikeUrl = !/\s/.test(text) && (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)
             || /^[^\s/]+\.[a-z]{2,}(\/|$|:)/i.test(text)
             || /^\d{1,3}(\.\d{1,3}){3}(:\d+)?(\/|$)/.test(text)
@@ -63,12 +60,10 @@ class WindowContextMenu {
     addSelectionItems(params) {
         if (!params.selectionText)
             return;
-        // Skip in editable fields — Cut/Copy/Paste from addEditableItems covers it
+        // fields already have these rows
         if (params.isEditable)
             return;
         const windowRecord = this.getWindowRecord();
-        // The engine the address bar uses (as the page menu does) — this said
-        // Google and went to Google whatever the default was.
         const engines = require('./search-engines');
         let engine = null;
         try { engine = engines.byId(windowRecord?.tabs?.persistence?.get('searchEngine') || 'google'); }
@@ -104,9 +99,7 @@ class WindowContextMenu {
             });
         }
     }
-    /* "Reopen closed tab" and a "Recently closed" submenu with every closed tab
-       and window (features/recently-closed.js). Shown only when there is
-       something to bring back. */
+    // left out if there's nothing to bring back
     addRecentlyClosed(windowRecord) {
         const rc = require('./recently-closed');
         const tpl = rc.template(windowRecord, this.windowManager || windowRecord.tabs?.windowManager);
@@ -118,7 +111,7 @@ class WindowContextMenu {
             this.contextTemplate.push({ label: i18n.t('closed.title'), submenu: list });
     }
     addTabBarItems(params) {
-        // The tab bar's own background. A tab has its own menu (renderer.js).
+        // tabs have their own menu in renderer.js
         if (params.isTabButton)
             return;
         if (params.targetElementId !== 'tab-bar' && params.targetAreaIsTabBar !== true)

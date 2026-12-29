@@ -1,39 +1,21 @@
 'use strict';
-/**
- * Moving a tab between windows, and taking a window to a space.
- *
- *   canMove(from, to)                     may tabs pass between these windows?
- *   moveTab(windowManager, from, index, to, where)   into another window; false = refused
- *   tearOff(windowManager, from, index, bounds)      into a new window; null = refused
- *   enterSpace(windowManager, windowRecord, space, retry)      show `space` in `windowRecord`
- *
- * The rules (CONTEXT.md): a moved tab is the same tab and was never closed; it
- * keeps its space and logins, so a window showing another space goes to the
- * tab's; and a tab is private or normal for life, so private and normal windows
- * never exchange tabs.
- *
- * The page keeps running throughout (features/tabs/live-page.js): a video plays
- * on, and what was typed, scrolled or signed in to is still there.
- */
+// moves tabs between windows, and windows between spaces
+// the page keeps running, see tabs/live-page.js
+// a tab keeps its space and logins, so the window it goes to switches to that space
+// private and normal windows never swap tabs
 const log = require('./log');
 const tabRecord = require('./tabs/tab-record');
 const spaceLock = require('./space-lock');
 
 const privateWindow = (windowRecord) => !!windowRecord?.tabs?.isPrivateWindow;
 
-/** Private and normal windows never exchange tabs. */
 function canMove(from, to) {
     return !!from?.tabs && !!to?.tabs && from !== to && privateWindow(from) === privateWindow(to);
 }
 
-/**
- * Show `space` in window `windowRecord` before a tab of that space opens there.
- *
- * Returns null when the space is locked: it is asking, and `retry` runs if it
- * opens. Otherwise { switched, done }; call done() once the tab is open — going
- * to a space with no tabs opens a new-tab page, which then has no purpose.
- * A space that has been deleted leaves the window where it is.
- */
+// switches the window to `space` before a tab opens there
+// null = it's locked and asking, `retry` runs if it opens
+// call done() once the tab is open, it removes the new tab page we may have opened
 function enterSpace(windowManager, windowRecord, space, retry = null) {
     const id = String(space || '1');
     if (String(windowRecord.spaceId || '1') === id)
@@ -59,28 +41,23 @@ function enterSpace(windowManager, windowRecord, space, retry = null) {
     };
 }
 
-/* A page in the middle of something its window takes part in stays there: being
-   unloaded, asking whether it may close, filling the screen. */
+// not while it's unloading, asking to close, or full screen
 function canMoveNow(from, index) {
     const view = from.tabs.tab(index)?.view;
     return !!view && !view.webContents.isDestroyed() && !view._unloading && !view._askingClose
         && !(from.tabs.isHtmlFullScreen && from.tabs.activeTabIndex === index);
 }
 
-/* The window closes with its last tab. */
+// the window closes with its last tab
 function moveRecord(from, index, tabs, after = null) {
     const record = tabRecord.capture(from.tabs, index);
     const livePage = from.tabs.releasePage(index);
     return tabRecord.open(tabs, record, { as: 'move', after, livePage });
 }
 
-/**
- * Move tab `index` of window `from` into window `to`.
- *   after  the tab it lands after, -1 for the front, null for the end
- *   zone   an edge of the page card: split it there with the page being shown
- * Neither applies when `to` had to change space — they were about tabs that
- * are no longer on screen.
- */
+// after: tab it goes after, -1 = front, null = end
+// zone: edge of the page to split with
+// both are ignored if `to` had to switch space
 function moveTab(windowManager, from, index, to, { after = null, zone = null } = {}) {
     if (!canMove(from, to) || !canMoveNow(from, index))
         return false;
@@ -100,13 +77,8 @@ function moveTab(windowManager, from, index, to, { after = null, zone = null } =
     return true;
 }
 
-/**
- * Move tab `index` into a new window at `bounds`: a private one for a private
- * tab, and in the tab's own space. Returns the new window.
- *
- * The tab stays where it is until the new window can show it, so it is never
- * without a window and nothing is lost if none opens.
- */
+// returns the new window, private if the tab is
+// the tab stays put until that window is ready, so it can't get lost
 function tearOff(windowManager, from, index, bounds) {
     if (!canMoveNow(from, index))
         return null;
@@ -114,7 +86,7 @@ function tearOff(windowManager, from, index, bounds) {
     const windowRecord = windowManager.createWindow(bounds.width, bounds.height, {
         private: record.private,
         space: record.workspace,
-        // Called when the window is ready; false if the tab has gone meanwhile.
+        // false if the tab is gone by then
         takeTab(tabs) {
             if (from.tabs.tab(index) !== record || !canMoveNow(from, index))
                 return false;

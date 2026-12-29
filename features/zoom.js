@@ -1,24 +1,10 @@
-/**
- * Northstar — per-site zoom
- *
- * Zoom used to be per-webContents and forgotten the moment you navigated: a
- * site you always read at 125% needed re-zooming every single visit, and a tab
- * restored from the last session came back at 100%.
- *
- * browsers remember the level per ORIGIN, so that is the key
- * here. Levels are Chromium's logarithmic scale (0 = 100%, ±0.5 steps), stored
- * as-is; only non-default levels are kept, so the file stays small and clearing
- * a site's zoom really removes it.
- *
- * Private tabs read the remembered level but never write one — a private
- * session should leave no trace of where you have been, and a zoom entry is a
- * record of a visit.
- */
+// remembers the zoom per site. levels are Chromium's log scale, 0 = 100%
+// only stores the ones that aren't 100%, and never writes from a private tab
 'use strict';
 const log = require('./log');
 
 let persistence = null;
-let levels = Object.create(null); // origin → zoom level
+let levels = Object.create(null);
 
 function originOf(url) {
     try {
@@ -49,7 +35,7 @@ function save() {
     catch (e) { log.warn('zoom', 'could not save zoom levels', e); }
 }
 
-/** Remembered level for a url, or 0 (100%). */
+// 0 = nothing stored
 function levelFor(url) {
     const origin = originOf(url);
     if (!origin)
@@ -58,7 +44,7 @@ function levelFor(url) {
     return Number.isFinite(v) ? v : 0;
 }
 
-/** Record the level the user just set. `remember` is false for private tabs. */
+// `remember_` is false for private tabs
 function remember(url, level, remember_ = true) {
     const origin = originOf(url);
     if (!origin || !remember_)
@@ -76,7 +62,6 @@ function remember(url, level, remember_ = true) {
     save();
 }
 
-/** Apply the remembered level to a webContents showing `url`. */
 function apply(wc, url) {
     if (!wc || wc.isDestroyed())
         return;
@@ -104,14 +89,13 @@ function clear(origin) {
     save();
 }
 
-/* Ctrl+Plus / Ctrl+Minus walk Chrome's preset factors (as the native build,
-   ops.rs ZOOM_STEPS), not ±0.5 levels (which gave 91%, 110%, 120%, 131%…). */
+// the usual steps, +-0.5 levels gives odd ones like 91% and 131%
 const ZOOM_FACTORS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
 
 function factorOf(level) { return Math.pow(1.2, level); }
 function levelOf(factor) { return Math.log(factor) / Math.log(1.2); }
 
-/** The next preset factor from `current` in `dir` ('in' | 'out'); 1 for anything else. */
+// `dir` is 'in' or 'out', anything else returns 1
 function stepFactor(current, dir) {
     const cur = Number.isFinite(current) && current > 0 ? current : 1;
     if (dir === 'in')
@@ -121,7 +105,7 @@ function stepFactor(current, dir) {
     return 1;
 }
 
-/** The zoom LEVEL (Chromium's log scale, what is stored) for the next step. */
+// same as stepFactor, but as a level
 function stepLevel(level, dir) {
     const f = stepFactor(factorOf(Number.isFinite(level) ? level : 0), dir);
     return f === 1 ? 0 : levelOf(f);

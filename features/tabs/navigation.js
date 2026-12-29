@@ -1,15 +1,7 @@
 'use strict';
-/**
- * Moving a tab through its own history.
- *
- * Back/forward run off features/navigation-history.js, NOT the webContents'
- * own history — goBack() loads the previous entry itself (CLAUDE.md invariant
- * 9). Anything that replaces a tab's view must append to that tree rather than
- * reinitialising it, which is the reason this is its own file: the rule is
- * easy to miss when it is buried in a 2400-line class.
- */
- /* Mixed into Tabs.prototype at the bottom of features/tabs.js — `this` is the
-    Tabs instance and nothing here requires Tabs back. */
+// back and forward. they use navigation-history.js and not the page's own history
+// so if you swap a tab's view, add to that history and don't reset it
+ // mixed into Tabs, `this` is the Tabs instance
 const log = require('../log');
 const { pathToFileURL } = require('url');
 const { resolveAppFile } = require('../../app-paths');
@@ -17,17 +9,8 @@ const { sanitizeUrl } = require('../url-security');
 const { internalHistoryEntry } = require('./internal-page');
 const tabRecord = require('./tab-record');
 
-/* When the custom history tree and Chromium's own session history agree on the
-   adjacent entry, move through it with the NATIVE navigation — that restores the
-   page from the back/forward cache instantly (no refetch, scroll and form state
-   preserved) instead of a full reload. The custom tree stays the source of truth:
-   it has already advanced by one step (goBack/goForward mutated it), so we only
-   take the fast path when the native entry at that offset is exactly the same
-   URL. Any mismatch — a tree that outlived a view replacement (reader/split), a
-   restored tab whose native history holds a single entry, a divergent
-   forward-truncation — falls through to loadURL, i.e. the previous behaviour.
-   So the fast path can only ever make a correct navigation faster, never change
-   where it lands. */
+// native back is instant and keeps scroll and form state
+// only used if the engine's next entry is the same url, otherwise load it
 function nativeHistoryHas(tab, url, dir) {
     try {
         const nav = tab.webContents.navigationHistory;
@@ -49,12 +32,8 @@ function nativeHistoryHas(tab, url, dir) {
     }
 }
 
-/* Load one history entry into the tab (`self` is the Tabs instance). An
-   internal page is stored as its token ('home'), which is not a URL —
-   loadURL('home') was ERR_INVALID_URL, so Back from a site typed on the new-tab
-   page hit an error page. Resolve it to its file and load in place; Settings
-   (privileged preload, fixed at tab creation) opens as its own tab instead.
-   `dir` (-1/+1) allows the native back/forward-cache fast path. */
+// an entry can be a token like 'home', which isn't a url, so look up its file
+// Settings opens in its own tab. `dir` (-1/+1) allows native back/forward
 function loadHistoryEntry(self, index, tab, url, dir = 0) {
     const internal = internalHistoryEntry(url);
     if (internal && !internal.inPlace) {
@@ -62,7 +41,7 @@ function loadHistoryEntry(self, index, tab, url, dir = 0) {
         return;
     }
     if (internal?.type === 'home') {
-        self._loadNewTabPage(index); // keeps a private tab's #private
+        self._loadNewTabPage(index); // keeps #private for a private tab
         return;
     }
     const target = internal
@@ -79,7 +58,6 @@ function loadHistoryEntry(self, index, tab, url, dir = 0) {
 }
 
 module.exports = {
-    /** Load a history entry (an address or an internal token) into tab `index`. */
     loadEntry(index, url) {
         loadHistoryEntry(this, index, this.tab(index)?.view, url);
     },
@@ -87,11 +65,7 @@ module.exports = {
         if (this.records.has(index)) {
             const tab = this.tab(index)?.view;
             const previousUrl = this.navigationHistory.goBack(index);
-            // Only navigate to a REAL previous page. The blank tab ('newtab') is
-            // the history root, not a destination — going "back" to it is never
-            // what the user wants (and canGoBack already refuses it), so a
-            // null/'newtab' result is a no-op rather than blanking the tab. The
-            // new-tab PAGE ('home') is a destination, and Back returns to it.
+            // 'newtab' is only the root, there's nothing to go back to. 'home' is a real page
             if (previousUrl && previousUrl !== 'newtab') {
                 loadHistoryEntry(this, index, tab, previousUrl, -1);
                 this.sendNavigationUpdate(index);
@@ -114,13 +88,8 @@ module.exports = {
             this.sendNavigationUpdate(index);
         }
     },
-    /**
-     * Middle-click (or Ctrl+click) on Back/Forward: open that entry in a new
-     * background tab right after this one, the way other browsers do — with a
-     * COPY of this tab's history, standing on that entry, so the new tab's own
-     * Back and Forward lead where this one's would. `which` is 'back',
-     * 'forward' or a history index. This tab does not move.
-     */
+    // middle click on Back/Forward, opens it in the background with a copy of the history
+    // `which`: 'back', 'forward' or an index
     openHistoryInNewTab(index, which) {
         if (!this.records.has(index))
             return null;
@@ -133,7 +102,6 @@ module.exports = {
                 : which === 'current' ? pos
                 : h.entries.findIndex(e => e.index === Number(which));
         const target = h.entries[at];
-        // The blank-tab root is not a place (canGoBack refuses it too).
         if (pos < 0 || !target || !target.data || target.data === 'newtab')
             return null;
         const record = tabRecord.capture(this, index);
@@ -143,30 +111,22 @@ module.exports = {
             historyIndex: at, scroll: here ? record.scroll : 0, page: here ? record.page : null,
         }, { as: 'duplicate', after: index, activate: false });
     },
-    /**
-     * Duplicate a tab the way other browsers do: right after it, with its
-     * Back/Forward history and reading position, and shown. The pin, custom
-     * name and icon stay with the original.
-     */
+    // right after it, with its history and scroll position. pin, name and icon stay on the original
     duplicateTab(index) {
         const idx = this.openHistoryInNewTab(index, 'current');
         if (idx != null)
             this.showTab(idx);
         return idx;
     },
-    /** A web page's source, in front, in a new tab beside the one you are on. */
     openSource(view) {
         const url = view?.webContents.getURL();
         if (/^https?:/i.test(url || ''))
             this.showTab(this.openFromPage(view, 'view-source:' + url, new URL(url).hostname));
     },
-    /** Open `url` in a tab behind the page `view` it was picked on, and as that
-     *  page is: from a private page privately, from a profile signed in to it (what
-     *  a click on a link does). Returns the new tab's index. */
+    // same privacy and container as the page it came from, returns the index
     openFromPage(view, url, title = null) {
         return this.createLazyTab(sanitizeUrl(url), title, false, !!view?.isPrivate, true, true, view?.containerId || null);
     },
-    // Jump straight to a history entry (back/forward long-press dropdown)
     goToHistoryIndex(index, historyIndex) {
         if (!this.records.has(index))
             return;
@@ -189,8 +149,7 @@ module.exports = {
     reload(index, { ignoreCache = false } = {}) {
         if (this.records.has(index)) {
             const tab = this.tab(index)?.view;
-            // On the crash or error page, Reload means "try the site again":
-            // reloading the stand-in page itself just showed it again.
+            // on the crash or error page, reload the site and not that page
             const failed = this._standInFor?.(tab);
             if (failed) {
                 tab.webContents.loadURL(failed);

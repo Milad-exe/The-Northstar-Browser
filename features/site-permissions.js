@@ -1,21 +1,10 @@
 'use strict';
-/**
- * Per-origin site permissions — backs the lock-icon site-info panel and the
- * permission doorhanger (Features/permission-prompt.js).
- *
- * Stores a small map of { origin: { permission: 'allow' | 'block' } }. Anything
- * not explicitly set is 'ask' — the block-by-default state where the site must
- * prompt before using the resource. Persisted encrypted (Features/encryption.js),
- * like the rest of user data.
- *
- * Emits 'change' (origin, name, value) whenever a stored decision changes so the
- * permission layer can drop stale in-memory (temporary) grants for that origin.
- */
+// allow/block per site, encrypted on disk. anything not in here is 'ask'
+// emits 'change' so temporary grants can be dropped
 const path = require('path');
 const { EventEmitter } = require('events');
 const { app } = require('electron');
 const { createJsonStore } = require('./json-store');
-// Permissions surfaced in the panel, with friendly labels.
 const MANAGED = [
     { name: 'location', label: 'Location' },
     { name: 'camera', label: 'Camera' },
@@ -25,11 +14,11 @@ const MANAGED = [
 const MANAGED_NAMES = new Set(MANAGED.map(p => p.name));
 const { parse: parseTld } = require('tldts');
 class SitePermissions extends EventEmitter {
-    MANAGED; // permissions this store manages
-    store; // userData/site-permissions.dat, encrypted (features/json-store.js)
-    data; // { perms: { origin → { perm → 'allow'|'deny' } }, sitesOff }
+    MANAGED;
+    store; // userData/site-permissions.dat
+    data; // { perms: { origin -> { perm -> 'allow' | 'block' } }, sitesOff }
     loaded;
-    _anyOff; // fast path: any per-site protection toggles off?
+    _anyOff; // is protection turned off for any site at all?
     constructor() {
         super();
         this.data = { perms: {}, sitesOff: {} };
@@ -47,7 +36,7 @@ class SitePermissions extends EventEmitter {
         if (this.loaded)
             return;
         const obj = this.store.load(null) || {};
-        // Migrate the original flat shape ({origin: {perm: val}}).
+        // the old format was only the perms
         this.data = obj.perms || obj.sitesOff
             ? { perms: obj.perms || {}, sitesOff: obj.sitesOff || {} }
             : { perms: obj, sitesOff: {} };
@@ -60,7 +49,7 @@ class SitePermissions extends EventEmitter {
     catch {
         return null;
     } }
-    // eTLD+1 "site" for a URL or bare hostname (protection is scoped per site).
+    // protection is per eTLD+1
     siteOf(urlOrHost) {
         try {
             const host = urlOrHost.includes('://') ? new URL(urlOrHost).hostname : urlOrHost;
@@ -70,7 +59,7 @@ class SitePermissions extends EventEmitter {
             return null;
         }
     }
-    // 'allow' | 'block' | 'ask' (ask = default/unset)
+    // 'ask' if nothing is stored
     state(origin, name) { this._load(); return (this.data.perms[origin] && this.data.perms[origin][name]) || 'ask'; }
     set(origin, name, value) {
         this._load();
@@ -81,23 +70,18 @@ class SitePermissions extends EventEmitter {
         if (value === 'allow' || value === 'block')
             this.data.perms[origin][name] = value;
         else
-            delete this.data.perms[origin][name]; // 'ask' / anything else clears it
+            delete this.data.perms[origin][name];
         if (Object.keys(this.data.perms[origin]).length === 0)
             delete this.data.perms[origin];
         this._save();
         this.emit('change', origin, name, value);
     }
-    // Permission list for the panel.
     list(origin) {
         this._load();
         return MANAGED.map(p => ({ name: p.name, label: p.label, state: this.state(origin, p.name) }));
     }
-    // ── Per-site protections shield (lock-icon panel) ────────────────────────
-    // When a site is "off", the request pipeline skips ad/tracker blocking,
-    // param stripping, referer trimming and cookie hygiene for pages on it.
     isProtectionOff(site) { this._load(); return !!(site && this.data.sitesOff[site]); }
-    // Cheap gate for the per-request hot path: true only if at least one site
-    // has protections disabled (almost always false → zero parsing overhead).
+    // checked on every request, so callers can skip parsing the url
     hasAnyProtectionOff() {
         this._load();
         if (this._anyOff === undefined)

@@ -1,23 +1,6 @@
-/**
- * Northstar — updates
- *
- * A browser that can't update itself can't ship a security fix. This works the
- * way the native browsers do: it checks GitHub Releases shortly after launch
- * and every few hours, downloads a newer version in the background, and then
- * says so — a notice in the window, a dot on the menu button, and a Relaunch
- * button on Settings › About. If you never press it, the update installs when
- * you quit, so the next launch is the new version either way.
- *
- * The mechanics are electron-updater reading the release's latest.yml, which
- * `npm run release` (scripts/dist.js --publish) uploads alongside the
- * installers. Installed self-updating needs a packaged build on a platform it
- * supports (Windows NSIS, Linux AppImage, a signed macOS app). Anywhere else —
- * a source run, an unsigned Mac, a .deb — it falls back to checking the
- * release feed and offering the release page, which is the honest version.
- *
- * Checks never run in the background when "Update automatically" is off
- * (Settings › About); the button still works.
- */
+// checks GitHub releases, downloads in the background and installs on relaunch or quit
+// needs a packaged build electron-updater supports (NSIS, AppImage, signed macOS)
+// anything else just links to the release page
 'use strict';
 const { app, net, webContents } = require('electron');
 const log = require('./log');
@@ -25,23 +8,23 @@ const log = require('./log');
 const REPO = 'Milad-exe/The-Northstar-Browser';
 const FEED = `https://api.github.com/repos/${REPO}/releases/latest`;
 const TIMEOUT_MS = 8000;
-const FIRST_CHECK_MS = 15 * 1000;        // after launch, once the window is up
+const FIRST_CHECK_MS = 15 * 1000;
 const CHECK_EVERY_MS = 4 * 60 * 60 * 1000;
 
 let windowManager = null;
 let updater = null;
 let timer = null;
-/* status: idle | checking | current | downloading | ready | available | error
-   ('available' = a newer release we can only point at, not install). */
+// idle | checking | current | downloading | ready | available | error
+// available = there's a newer one but we can't install it ourselves
 let state = { status: 'idle' };
 
-/** "v1.2.10" / "1.2.10-beta.1" → [1,2,10] (pre-release suffix ignored) */
+// "v1.2.10-beta.1" -> [1, 2, 10]
 function parseVersion(v) {
     const m = /(\d+)\.(\d+)\.(\d+)/.exec(String(v || ''));
     return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
 }
 
-/** 1 if a > b, -1 if a < b, 0 if equal or unparseable. */
+// 1, 0 or -1, also 0 if it can't be parsed
 function compareVersions(a, b) {
     const x = parseVersion(a), y = parseVersion(b);
     if (!x || !y)
@@ -69,12 +52,9 @@ function autoEnabled() {
     catch (e) { return true; }
 }
 
-/* Where electron-updater can actually replace the app. macOS refuses to apply
-   an update to an unsigned app, so a Mac build only self-updates when signed
-   (CSC_LINK set at build time); until then it uses the release-page path. */
+// macOS won't apply an update to an unsigned app
 function canSelfUpdate() {
-    // NORTHSTAR_UPDATE_FEED: rehearse an update against a local feed (see
-    // getUpdater) from a source run — the one exception to "packaged only".
+    // NORTHSTAR_UPDATE_FEED also works in a dev run, for testing
     if (process.env.NORTHSTAR_UPDATE_FEED)
         return true;
     if (!app.isPackaged || process.env.NORTHSTAR_TEST)
@@ -92,25 +72,17 @@ function getUpdater() {
     if (updater)
         return updater;
     const { autoUpdater } = require('electron-updater');
-    /* Use the browser's default session for update traffic. electron-updater
-       otherwise makes its own ("electron-updater") on the first check, and with
-       an MV3 content blocker loaded (AdBlock) Chromium's extension request
-       machinery crashed the main process on that fresh session's first request:
-       the installed browser closed ~15 s after every launch, the instant the
-       first background check ran. The default session is what checkFeed()
-       already uses, and nothing it blocks is on github.com. */
+    // its own session crashed the main process on the first request if an MV3 blocker was installed
+    // so use the default one
     try { autoUpdater.httpExecutor.cachedSession = require('electron').session.defaultSession; }
     catch (e) { log.warn('updates', 'could not put update checks on the default session', e); }
-    autoUpdater.autoDownload = true;          // fetch in the background, like Chrome
-    autoUpdater.autoInstallOnAppQuit = true;  // never pressed Relaunch? next launch is new anyway
+    autoUpdater.autoDownload = true;
+    autoUpdater.autoInstallOnAppQuit = true;
     autoUpdater.allowPrerelease = false;
     autoUpdater.allowDowngrade = false;
-    /* Rehearsal: NORTHSTAR_UPDATE_FEED=http://host/dir serves a latest.yml and
-       the installer it names (electron-builder's "generic" layout), so the whole
-       check → download → Relaunch flow can be tried before a real release. */
+    // for testing, e.g. http://host/dir with a latest.yml and the installer in it
     if (process.env.NORTHSTAR_UPDATE_FEED) {
-        // A source run reads its feed from a dev config file; write one into the
-        // profile rather than the project.
+        // a dev run reads its feed from this file, put it in the profile and not the repo
         const cfg = require('path').join(app.getPath('userData'), 'dev-app-update.yml');
         require('fs').writeFileSync(cfg, `provider: generic
 url: ${process.env.NORTHSTAR_UPDATE_FEED}
@@ -141,8 +113,7 @@ updaterCacheDirName: northstar-updater-dev
     });
     autoUpdater.on('error', (e) => {
         const msg = e?.message || String(e);
-        // An unsigned Mac app cannot apply updates; stop trying and point at
-        // the release page instead.
+        // unsigned, so don't try again and link to the release page
         if (process.platform === 'darwin' && /code signature|not signed|Could not get code signature/i.test(msg))
             state.macUnsigned = true;
         log.warn('updates', 'update failed', e);
@@ -179,7 +150,6 @@ function fetchJson(url) {
     });
 }
 
-/* The release-page path: read the latest release and say whether it is newer. */
 async function checkFeed() {
     const current = app.getVersion();
     setState({ status: 'checking' });
@@ -203,10 +173,7 @@ async function checkFeed() {
     return snapshot();
 }
 
-/**
- * Check now. Self-updating builds check-and-download; others read the feed.
- * A check while a download is under way or ready is a no-op.
- */
+// doesn't start another check while a download is running or finished
 async function check() {
     if (state.status === 'downloading' || state.status === 'ready' || state.status === 'checking')
         return snapshot();
@@ -220,16 +187,14 @@ async function check() {
     return snapshot();
 }
 
-/** Relaunch into the downloaded update (silent install, then reopen). */
 function install() {
     if (state.status !== 'ready' || !updater)
         return false;
     log.info('updates', `relaunching to install ${state.latest}`);
-    // Every tab comes back after the relaunch, whatever the startup setting —
-    // an update should not cost you your session. Cleared once restored (main.js).
+    // keep all tabs, whatever the startup setting is. main.js clears it again
     try { windowManager?.persistence?.set('restoreAfterUpdate', true); }
     catch (e) { log.warn('updates', 'could not keep the session for the relaunch', e); }
-    // Let the session be saved by the normal quit path first.
+    // let the normal quit save the session first
     setImmediate(() => {
         try { updater.quitAndInstall(true, true); }
         catch (e) { log.error('updates', 'could not install the update', e); setState({ status: 'error', error: 'The update could not be installed.' }); }
@@ -237,7 +202,6 @@ function install() {
     return true;
 }
 
-/** Called once at startup: background checks while "Update automatically" is on. */
 function start(manager) {
     windowManager = manager;
     if (timer) return;

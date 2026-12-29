@@ -1,30 +1,11 @@
 'use strict';
-/**
- * A page's alert / confirm / prompt, the leave-page question ("Leave site?" /
- * "Reload site?") and a site's or proxy's sign-in request (HTTP Basic/Digest),
- * as Northstar's own card at the top of the page card (renderer/PageDialog/)
- * — a port of the native build's features/dialogs.rs. Electron would
- * otherwise show a native message box for alert/confirm, support no prompt()
- * at all, silently keep a page that asked to stay, and fail a 401 outright.
- *
- * Dialogs are TAB-MODAL: each waits on its tab, and shows while that tab is
- * the one on screen. After every change (a dialog arriving or answered, a tab
- * shown, a relayout) the card is matched to the active tab's OLDEST waiting
- * dialog (refresh()).
- *
- * Where they come from:
- *   - alert/confirm/prompt: preload/page-shims.js replaces them in every web
- *     frame with a synchronous IPC ('page-dialog:open'); the page blocks until
- *     the card answers (event.returnValue set then).
- *   - leave/reload: the tab's 'will-prevent-unload'. Electron wants the answer
- *     synchronously, so the unload is held (not prevented) and, on "Leave",
- *     the navigation that asked is made again with the page's beforeunload
- *     passed over once (wrapIntent records what was asked).
- *   - sign-in: app 'login' (bind()).
- *
- * The card view is one per window, created lazily (windowRecord.pageDialog, listed in
- * features/overlay-registry.js — CLAUDE.md invariant 4).
- */
+// alert/confirm/prompt, "Leave site?" and HTTP sign-in, shown as our own card over the page
+// Electron has no prompt(), and w/o this a 401 just fails
+// each belongs to a tab and only shows while that tab does, oldest first
+// // alert etc: page-shims.js sends a sync IPC, so the page blocks until we answer
+// leave/reload: will-prevent-unload needs an answer right away, so say no, ask the user
+// and redo the navigation if they pick Leave
+// sign-in: app 'login'
 const { dialog } = require('electron');
 const { resolveAppFile } = require('../app-paths');
 const log = require('./log');
@@ -34,24 +15,21 @@ const focusReturn = require('./focus-return');
 const { createOverlayView } = require('./overlay-view');
 
 const PANEL_WIDTH = 420;
-const H_MAX = 300; // the view's ceiling; the card reports its own height
+const H_MAX = 300; // max height, the card reports its own
 const H_MIN = 120;
 
 let windowManager = null;
 let nextId = 1;
-/** Waiting dialogs, oldest first: { id, wcId, wc, auth, data, reply(ok, text, password) }. */
+// oldest first: { id, wcId, wc, auth, data, reply(ok, text, password) }
 const pending = [];
 
-// ── Pure helpers (tests/unit.js) ────────────────────────────────────────────
-
-/** The oldest waiting dialog for the tab whose webContents id is `wcId`. */
 function oldestFor(list, wcId) {
     if (wcId == null)
         return null;
     return list.find(d => d.wcId === wcId) || null;
 }
 
-/** What the card says about who is asking: the page's host, or Northstar for its own pages. */
+// the page's host, or Northstar for our own pages
 function askerLabel(origin) {
     const o = String(origin || '');
     if (!o || o.startsWith('file:') || o.startsWith('northstar:'))
@@ -60,10 +38,7 @@ function askerLabel(origin) {
     catch { return o; }
 }
 
-/** The sign-in card's data (dialogs.rs signin_data): who asks (the site's
- *  origin, or the proxy by host:port), the realm as given, whether the
- *  connection is private, and a saved login — never for a proxy, never in a
- *  private tab. `saved` is { username, password } or null. */
+// `saved` is { username, password } or null, always null for a proxy or a private tab
 function signinData({ url, isProxy, host, port, realm }, saved, isPrivate) {
     let origin = null;
     try {
@@ -85,14 +60,12 @@ function signinData({ url, isProxy, host, port, realm }, saved, isPrivate) {
     };
 }
 
-// ── Tabs and windows ────────────────────────────────────────────────────────
-
 function wcOfView(v) {
     try { return v?.webContents && !v.webContents.isDestroyed() ? v.webContents : null; }
     catch { return null; }
 }
 
-/** The window and tab index showing `wc` as a tab, or null. */
+// null if it isn't a tab
 function tabOf(wc) {
     if (!windowManager || !wc)
         return null;
@@ -113,9 +86,7 @@ function isPrivateTab(windowRecord, index) {
     catch { return true; }
 }
 
-// ── Queue ───────────────────────────────────────────────────────────────────
-
-/** Queue a dialog for tab `wc`; `reply(ok, text, password)` answers it. */
+// `reply(ok, text, password)` gets the answer
 function open(wc, data, reply, { auth = false } = {}) {
     const t = tabOf(wc);
     if (!t)
@@ -125,7 +96,6 @@ function open(wc, data, reply, { auth = false } = {}) {
     log.debug('page-dialogs', `${d.id} waits on tab ${t.index} (${data.kind})`);
     if (!wc.__nsDialogWatch) {
         wc.__nsDialogWatch = true;
-        // The tab closed: its dialogs go unanswered (cancelled).
         wc.once('destroyed', () => dropFor(wc.id, false));
     }
     refresh(t.windowRecord);
@@ -137,8 +107,7 @@ function settle(d, ok, text, password) {
     catch (e) { log.warn('page-dialogs', `answering ${d.id}`, e); }
 }
 
-/** Answer (cancel) every dialog waiting on `wcId` — the tab closed, or is
- *  being sent somewhere else. */
+// cancels them all, for when the tab closes or goes somewhere else
 function dropFor(wcId, refreshAfter = true) {
     const gone = pending.filter(d => d.wcId === wcId);
     if (!gone.length)
@@ -152,17 +121,15 @@ function dropFor(wcId, refreshAfter = true) {
             refresh(windowRecord);
     }
     else if (windowManager) {
-        // The tab's window may be closing; refresh on the next tick.
+        // the window may be closing too, so wait a tick
         setImmediate(() => { for (const windowRecord of windowManager.windows?.values?.() || []) refresh(windowRecord); });
     }
 }
 
-/** Is a dialog waiting on this tab? (The hang monitor stays quiet then.) */
+// the hang monitor leaves the tab alone then
 function isWaiting(wc) {
     return !!wc && pending.some(d => d.wcId === wc.id);
 }
-
-// ── The card ────────────────────────────────────────────────────────────────
 
 function boundsFor(windowRecord) {
     let area = null;
@@ -189,7 +156,7 @@ function boundsFor(windowRecord) {
 function ensureView(windowRecord) {
     if (windowRecord.pageDialog)
         return windowRecord.pageDialog;
-    // Its page is loaded below, once the listeners are on (and its load error logged).
+    // loaded further down, once the listeners are on
     const view = createOverlayView(windowRecord.window, {
         preload: 'page-dialog-preload.js',
         radius: PANEL_RADIUS,
@@ -202,8 +169,7 @@ function ensureView(windowRecord) {
     const ipc = view.webContents.ipc;
     ipc.on('dialog:answer', (_e, ok, text, password) => answer(windowRecord, !!ok,
         typeof text === 'string' ? text : null, typeof password === 'string' ? password : null));
-    // The card is as tall as its text; the view follows so no transparent
-    // strip under it swallows clicks meant for the page.
+    // follow the card's height, or the see-through part below it swallows clicks
     ipc.on('dialog:size', (_e, h) => {
         const n = Number(h);
         if (!Number.isFinite(n) || n <= 0)
@@ -216,7 +182,7 @@ function ensureView(windowRecord) {
     });
     view.webContents.once('did-finish-load', () => {
         windowRecord.pageDialogLoaded = true;
-        windowRecord.pageDialogShown = null; // (re)send the data now the page listens
+        windowRecord.pageDialogShown = null; // send it again, the page is listening now
         refresh(windowRecord);
     });
     view.webContents.loadFile(resolveAppFile('renderer/PageDialog/index.html'))
@@ -224,7 +190,7 @@ function ensureView(windowRecord) {
     return view;
 }
 
-/** Show the active tab's oldest waiting dialog in window `windowRecord`, or none. */
+// shows the active tab's oldest dialog, or hides the card
 function refresh(windowRecord) {
     if (!windowRecord?.window || windowRecord.window.isDestroyed())
         return;
@@ -238,17 +204,16 @@ function refresh(windowRecord) {
             windowRecord.pageDialogShown = null;
             try { view.setVisible(false); }
             catch (e) { log.debug('page-dialogs', 'hide', e); }
-            // The keyboard goes back to the page the dialog belonged to.
             focusReturn.refocusPage(windowRecord);
         }
         return;
     }
     const v = ensureView(windowRecord);
     if (!windowRecord.pageDialogLoaded)
-        return; // refresh() runs again once it has loaded
+        return; // runs again once it's loaded
     try {
         v.setBounds(boundsFor(windowRecord));
-        // Above the page and the other panels (CLAUDE.md invariant 4).
+        // has to be on top, or it ends up behind the page
         windowRecord.window.contentView.removeChildView(v);
         windowRecord.window.contentView.addChildView(v);
         if (windowRecord.pageDialogShown !== want.id) {
@@ -262,7 +227,6 @@ function refresh(windowRecord) {
     catch (e) { log.error('page-dialogs', 'showing the dialog', e); }
 }
 
-/** The card in window `windowRecord` was answered. */
 function answer(windowRecord, ok, text, password) {
     const id = windowRecord.pageDialogShown;
     const at = pending.findIndex(d => d.id === id);
@@ -275,12 +239,9 @@ function answer(windowRecord, ok, text, password) {
     refresh(windowRecord);
 }
 
-// ── Sources ─────────────────────────────────────────────────────────────────
-
-/** alert/confirm/prompt from preload/page-shims.js (synchronous IPC). */
 function onPageDialog(e, kind, message, value) {
     const k = ['alert', 'confirm', 'prompt'].includes(kind) ? kind : 'alert';
-    // alert's answer is null: a sync reply needs a value to unblock the page.
+    // a sync reply needs some value to unblock the page
     const fallback = k === 'confirm' ? false : null;
     const wc = e.sender;
     let origin = '';
@@ -295,7 +256,7 @@ function onPageDialog(e, kind, message, value) {
     };
     if (open(wc, data, reply))
         return;
-    // Not a tab (a popup window, a glance): the system's own box, as before.
+    // not a tab (popup, glance), so use the system one
     if (k === 'prompt') {
         e.returnValue = fallback;
         return;
@@ -317,15 +278,13 @@ function onPageDialog(e, kind, message, value) {
         .catch(err => { log.warn('page-dialogs', 'system dialog', err); e.returnValue = fallback; });
 }
 
-/* Remember what a tab was last asked to do (load / reload), so a "Leave"
-   on the leave-page card can do it again. Anything we start also answers
-   the dialogs still waiting on the tab — the page is going away. */
+// remember the last load/reload so "Leave" can do it again
+// starting one also cancels the tab's waiting dialogs
 function wrapIntent(wc) {
     if (!wc || wc.__nsIntentWrapped)
         return;
     wc.__nsIntentWrapped = true;
-    // 'close' too: closing a tab (Tabs.askToClose) asks like leaving does,
-    // and "Leave" must close it, not just let the next try through.
+    // 'close' too, or "Leave" wouldn't close the tab, only let the next try through
     for (const m of ['loadURL', 'loadFile', 'reload', 'reloadIgnoringCache', 'close']) {
         const orig = wc[m];
         if (typeof orig !== 'function')
@@ -342,16 +301,15 @@ function wrapIntent(wc) {
 
 const INTENT_FRESH_MS = 3000;
 
-/** A page's beforeunload asked to stay. */
 function onWillPreventUnload(wc, e) {
     if (wc.__nsUnloadPass) {
-        // The user already said "Leave": let it go this once.
+        // they already said Leave, so let it through once
         wc.__nsUnloadPass = false;
         e.preventDefault();
         return;
     }
     if (!tabOf(wc))
-        return; // not a tab: Electron's default (the page stays)
+        return; // not a tab, the page stays
     const intent = wc.__nsIntent && Date.now() - wc.__nsIntent.at < INTENT_FRESH_MS ? wc.__nsIntent : null;
     wc.__nsIntent = null;
     const kind = intent?.kind === 'reload' ? 'reload' : 'leave';
@@ -359,18 +317,17 @@ function onWillPreventUnload(wc, e) {
         if (wc.isDestroyed())
             return;
         if (!ok) {
-            // "Stay": the address typed for the navigation that didn't happen
-            // must not stay in the bar or on the tab.
+            // they stayed, so take the new address out of the bar
             const t = tabOf(wc);
             try { t?.windowRecord?.tabs?.revertToCommitted?.(t.index); }
             catch (err) { log.debug('page-dialogs', 'revert after stay', err); }
             return;
         }
         wc.__nsUnloadPass = true;
-        // If the page does not ask again, the pass must not linger.
+        // the page may not ask again, so don't leave this on
         setTimeout(() => { if (!wc.isDestroyed()) wc.__nsUnloadPass = false; }, 10000).unref?.();
         if (!intent)
-            return; // the page's own navigation: it goes through on its next try
+            return; // the page's own navigation, goes through on the next try
         wc.__nsRedoing = true;
         try {
             const r = intent.redo();
@@ -382,11 +339,10 @@ function onWillPreventUnload(wc, e) {
     });
 }
 
-/** A site or proxy asks for a username and password (app 'login'). */
 function onLogin(event, wc, details, authInfo, callback) {
     const t = wc && !wc.isDestroyed() ? tabOf(wc) : null;
     if (!t)
-        return; // not a tab: the request is refused, as before
+        return; // not a tab, refuse it
     event.preventDefault();
     let saved = null;
     const isPrivate = isPrivateTab(t.windowRecord, t.index);
@@ -416,7 +372,7 @@ function onLogin(event, wc, details, authInfo, callback) {
 }
 
 let bound = false;
-/** Install the sources (once): the page IPC, every tab's unload and the app's 'login'. */
+// call once
 function bind({ ipcMain, app, windowManager: manager }) {
     windowManager = manager;
     if (bound)

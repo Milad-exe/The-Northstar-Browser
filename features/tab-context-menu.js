@@ -4,13 +4,11 @@ const { sanitizeUrl } = require('./url-security');
 const downloadManager = require('./download-manager');
 const commands = require('./commands');
 const extensions = require('./extensions');
-/** An editing command as this menu shows it: its name and its keys. */
 const textRow = (id) => {
     const { label, accelerator } = commands.describe(id, { surface: 'pageMenu' });
     return { label, accelerator };
 };
-/* A text-fragment link (#:~:text=) to `text` on `url`: start,end words for a
-   long selection, the whole of a short one. */
+// #:~:text= link that highlights `text`, long selections use start,end words
 function highlightLink(url, text) {
     const encodeFragment = (s) => encodeURIComponent(s).replace(/-/g, '%2D');
     const words = String(text || '').trim().split(/\s+/).filter(Boolean);
@@ -22,7 +20,7 @@ function highlightLink(url, text) {
         : encodeFragment(words.join(' '));
     return `${base}#:~:text=${frag}`;
 }
-/** Search-by-image-URL endpoints of the built-in engines that have one. */
+// only engines that can search by image url
 const IMAGE_SEARCH = {
     google: (u) => `https://lens.google.com/uploadbyurl?url=${encodeURIComponent(u)}`,
     bing: (u) => `https://www.bing.com/images/search?view=detailv2&iss=sbi&q=imgurl:${encodeURIComponent(u)}`,
@@ -30,9 +28,8 @@ const IMAGE_SEARCH = {
 
 const isWebUrl = (url) => /^https?:/i.test(url || '');
 
-/* Runs IN THE PAGE: the video or audio at the point `a`, else the one with
-   that address, else the one playing, else the only one. A player's own buttons
-   often lie over the video, so everything under the point counts. */
+// runs in the page. the media under the point, else with that url, else playing, else the only one
+// checks everything under the point, players put buttons over the video
 const FIND_MEDIA = `(a) => {
     const all = [...document.querySelectorAll(a.kind)];
     return document.elementsFromPoint(a.x, a.y).map((el) => el.closest(a.kind)).find(Boolean)
@@ -41,25 +38,20 @@ const FIND_MEDIA = `(a) => {
 }`;
 
 class TabContextMenu {
-    tab; // the TabView the menu was opened on
-    tabs; // Tabs instance
-    contextTemplate; // Electron MenuItem template being built
+    tab; // tab the menu was opened on
+    tabs;
+    contextTemplate;
     constructor(tab, params, tabs) {
         this.tab = tab;
         this.tabs = tabs;
         this.contextTemplate = [];
-        // Spelling suggestions come first when right-clicking a misspelled word
         this.addSpellcheckItems(params);
-        // Context-specific items first (most relevant to what was clicked)
         this.addLinkItems(params);
         this.addImageItems(params);
         this.addMediaItems(params);
         this.addSelectionItems(params);
         this.addEditableItems(params);
-        // Page navigation + utilities — only when the click was on the page
-        // itself. On a link, image, video, selection or field, Back / Reload /
-        // Save / Print / Copy page URL are not about what was clicked, and
-        // repeating them made those menus two to three times Chrome's length.
+        // only for the page itself, Back or Print has nothing to do with a link or image
         const onSomething = !!(params.linkURL || params.isEditable || params.misspelledWord
             || (params.srcURL && params.mediaType === 'image')
             || params.mediaType === 'video' || params.mediaType === 'audio'
@@ -67,7 +59,6 @@ class TabContextMenu {
         if (!onSomething)
             this.addPageItems(params);
         this.addExtensionItems(params);
-        // Inspect always last (page source with it only on the page itself)
         this.addInspect(params, !onSomething);
     }
     getTemplate() {
@@ -79,11 +70,8 @@ class TabContextMenu {
             this.contextTemplate.push({ type: 'separator' });
         }
     }
-    /* An editing row: `id` is the command and the webContents method it calls.
-       `role` is what a NATIVE menu runs; the app's overlay menu
-       (features/overlay-menu.js) only ever calls click(), so a role-only row
-       was a Copy/Paste/Cut that did nothing — each row carries both. Electron
-       ignores click when a role is set, so the native fallback is unchanged. */
+    // the native menu uses the role, ours only calls click(), so set both
+    // Electron ignores click if there's a role
     edit(id, enabled) {
         const wc = this.tab.webContents;
         return {
@@ -91,9 +79,7 @@ class TabContextMenu {
             click: () => { try { wc[id](); } catch (e) { log.debug('tab-context-menu', id, e); } },
         };
     }
-    /* A browser command for the page under the menu (features/commands.js).
-       `onGlance` is what the row is instead in a glance: that page is no tab,
-       and the command would act on the tab behind it. */
+    // `onGlance` is used in a glance, the command would act on the tab behind it
     command(id, onGlance) {
         const tab = this.tabIndex();
         return tab === null
@@ -103,17 +89,15 @@ class TabContextMenu {
     hasHighlightedText(params) {
         return typeof params.selectionText === 'string' && params.selectionText.trim().length > 0;
     }
-    /** Can a tab show `url`? Not a mail, phone or script link. Files and the
-     *  browser's own pages open only from their like, never from a website. */
+    // not mailto:, tel: or javascript:. file:// and our own pages only from their own kind
     opensInTab(url) {
         return isWebUrl(url) || (/^(file|chrome-extension|northstar):/i.test(url || '')
             && !isWebUrl(this.tab.webContents.getURL?.()));
     }
-    /** Open `url` behind this page, as private and signed in as the page is. */
+    // behind this page, same privacy and logins
     openInNewTab(url) {
         return this.tabs.openFromPage(this.tab, url);
     }
-    /** Open a link in a NEW Northstar window (optionally a private one). */
     openInWindow(url, makePrivate) {
         const safe = sanitizeUrl(url);
         const windowManager = this.tabs.windowManager;
@@ -123,7 +107,7 @@ class TabContextMenu {
         }
         windowManager.createWindow(1000, 700, { url: safe, private: !!makePrivate });
     }
-    /** The default search engine, or Google if the setting has not loaded. */
+    // Google if the settings aren't loaded yet
     defaultEngine() {
         try {
             const engines = require('./search-engines');
@@ -140,8 +124,7 @@ class TabContextMenu {
         const currentUrl = wc.getURL ? wc.getURL() : '';
         const isRealPage = currentUrl && !currentUrl.startsWith('file://');
         this.sep();
-        // Back/Forward go through the tab's own history tree
-        // (invariant 9), never the webContents' native goBack().
+        // the tab's own history, not the native goBack()
         const own = wc.navigationHistory;
         this.contextTemplate.push(
             this.command('back', { enabled: !!own?.canGoBack(), click: () => own.goBack() }),
@@ -160,8 +143,7 @@ class TabContextMenu {
             });
         }
     }
-    /* Reader view, offered when the page looks like an article (the same test
-       that lights the toolbar's reader button) or is already in it. */
+    // if the page looks like an article or is already in reader mode
     readerItem() {
         const i = this.tabIndex();
         if (i === null)
@@ -171,13 +153,12 @@ class TabContextMenu {
             return [];
         return [this.command('toggleReader')];
     }
-    /* The tab's index in its Tabs, or null (a glance view is not a tab). */
+    // null in a glance, that isn't a tab
     tabIndex() {
         for (const [i, { view: t }] of this.tabs?.records || [])
             if (t === this.tab) return i;
         return null;
     }
-    /* What the user's extensions add for the thing clicked (chrome.contextMenus). */
     addExtensionItems(params) {
         const rows = extensions.pageMenuItems(this.tab.webContents, params);
         if (!rows.length)
@@ -186,11 +167,9 @@ class TabContextMenu {
         this.contextTemplate.push(...rows);
     }
     addInspect(params, withSource = true) {
-        // Internal chrome pages (new tab, settings, history, …) are UI, not
-        // web content — no devtools there outside a --dev run.
+        // our own pages only get devtools with --dev
         const url = this.tab.webContents.getURL?.() || '';
         const internal = !/^https?:/i.test(url);
-        // Web pages also get their source (Ctrl+U), in the same group.
         if (!internal && withSource) {
             this.sep();
             this.contextTemplate.push(this.command('viewSource', { click: () => this.tabs.openSource(this.tab) }));
@@ -210,18 +189,13 @@ class TabContextMenu {
         if (!this.hasHighlightedText(params))
             return;
         this.sep();
-        // Trimmed and with runs of whitespace folded, as Chrome shows it: a
-        // double-click selection carries the word's trailing space.
+        // double-click also selects the space after the word
         const shown = params.selectionText.trim().replace(/\s+/g, ' ');
         const truncated = shown.length > 40 ? shown.slice(0, 40).trimEnd() + '…' : shown;
-        // The engine the address bar would use — the menu used to say Google
-        // and go to Google even when the default was something else.
         const engine = this.defaultEngine();
-        // In a text field the editing rows below carry Copy already — showing
-        // it here too gave the menu two Copy rows.
+        // fields already have a Copy row
         if (!params.isEditable)
             this.contextTemplate.push(this.edit('copy', params.editFlags.canCopy));
-        // A link that scrolls to and highlights this text (a text fragment).
         const pageUrl = this.tab.webContents.getURL?.() || '';
         if (!params.isEditable && /^https?:/i.test(pageUrl)) {
             this.contextTemplate.push({
@@ -254,8 +228,7 @@ class TabContextMenu {
         this.contextTemplate.push({ type: 'separator' });
         this.contextTemplate.push({
             label: 'Add to dictionary',
-            // Into every space's dictionary, not only this tab's session
-            // (features/spellcheck.js) — and this session too, private or not.
+            // every space's dictionary, and this session's
             click: () => { try {
                 require('./spellcheck').addWord(params.misspelledWord, sess);
             }
@@ -267,8 +240,7 @@ class TabContextMenu {
             return;
         this.sep();
         const f = params.editFlags || {};
-        // The system emoji picker, into this field. The menu took focus, so the
-        // page gets it back first or the picker types into nothing.
+        // give the page its focus back first, or the emoji picker types into nothing
         if (process.platform !== 'linux') {
             this.contextTemplate.push({
                 ...textRow('emoji'),
@@ -280,7 +252,6 @@ class TabContextMenu {
             }, { type: 'separator' });
         }
         this.contextTemplate.push(this.edit('undo', f.canUndo), this.edit('redo', f.canRedo), { type: 'separator' }, this.edit('cut', f.canCut), this.edit('copy', f.canCopy), this.edit('paste', f.canPaste), {
-            // The clipboard's text without its formatting (Ctrl+Shift+V).
             ...textRow('pasteAsPlainText'),
             enabled: f.canPaste !== false,
             click: () => { try { this.tab.webContents.pasteAndMatchStyle(); } catch (e) { log.debug('tab-context-menu', 'paste plain', e); } },
@@ -290,27 +261,20 @@ class TabContextMenu {
         if (!params.linkURL)
             return;
         const url = params.linkURL;
-        // From a private page a link only ever opens privately. Beside it is
-        // out: split view takes no private tab, and a glance is no tab at all.
+        // private links only open privately. a private tab can't be split
         const isPrivate = !!this.tab.isPrivate;
         const opens = this.opensInTab(url);
         this.contextTemplate.push(...(opens ? [{
             label: 'Open link in new tab',
             click: () => this.openInNewTab(url),
         }] : []), ...(isWebUrl(url) ? [{
-            // Glance: a floating preview of the link over the current page (Esc to
-            // close, ⌘/Ctrl+Enter to open it as a full tab).
             label: 'Glance at link',
             click: () => this.tabs.openGlance(sanitizeUrl(url)),
         }] : []), ...(opens && !isPrivate && this.tabIndex() !== null ? [{
-            // Split the link beside the page you are on — the browser has split
-            // view, and a link is the most common thing you want beside a page.
             label: 'Open link beside this page',
             click: () => this.tabs.splitWithActive(this.openInNewTab(url)),
         }] : []), ...(opens && !isPrivate ? [{
-            // A NORTHSTAR window. This used to call shell.openExternal, which
-            // handed the link to whatever your default browser is — the one
-            // place in the app that quietly sent you somewhere else.
+            // a window of ours, not the default browser
             label: 'Open link in new window',
             click: () => this.openInWindow(url, false),
         }] : []), ...(opens ? [{
@@ -323,8 +287,7 @@ class TabContextMenu {
             label: 'Copy link text',
             click: () => clipboard.writeText(params.linkText.trim()),
         }] : []), ...(isWebUrl(url) ? [{
-            // Same tracking-param list the privacy engine strips on navigation,
-            // so a copied link matches what the browser would have requested.
+            // same params privacy.js strips
             label: 'Copy clean link',
             click: () => {
                 const { stripTrackingParams } = require('./privacy');
@@ -337,8 +300,7 @@ class TabContextMenu {
             label: 'Bookmark link',
             click: async () => {
                 try {
-                    // Bookmarks are per-space, so it has to be THIS window's
-                    // store — the same one the star and the bar write to.
+                    // bookmarks are per space, so use this window's store
                     const windowManager = this.tabs.windowManager;
                     const store = windowManager?.bookmarksFor(this.tabs.spaceId || '1');
                     if (!store)
@@ -359,7 +321,6 @@ class TabContextMenu {
             label: 'Save image as…',
             click: () => downloadManager.saveAs(this.tab.webContents, params.srcURL),
         }, {
-            // The picture itself onto the clipboard, as every browser offers.
             label: 'Copy image',
             click: () => { try { this.tab.webContents.copyImageAt(params.x, params.y); }
                 catch (e) { log.warn('tab-context-menu', 'copy image failed', e); } },
@@ -370,10 +331,7 @@ class TabContextMenu {
             label: 'Open image in new tab',
             click: () => this.openInNewTab(params.srcURL),
         }] : []));
-        // Reverse image search goes to the DEFAULT engine, named as the
-        // selection row names it — never a fixed product the user didn't pick.
-        // Only engines with a search-by-image-URL endpoint get the row;
-        // sending the picture to a provider the user didn't choose would leak it.
+        // only if the default engine can do it, don't send the picture to one the user didn't pick
         const engine = this.defaultEngine();
         const byImage = IMAGE_SEARCH[engine.id];
         if (byImage && /^https?:/i.test(params.srcURL)) {
@@ -383,11 +341,9 @@ class TabContextMenu {
             });
         }
     }
-    /* The page frame that was clicked in, where in it (x, y) and where it starts
-       on the page (left, top), all in the page's own pixels: the click comes in
-       screen ones, which differ once a page is zoomed. A video embedded from
-       another site is in a frame of its own, and the page around it can't reach
-       in, so each frame on the way down says where the next one starts. */
+    // finds the frame that was clicked, and where in it
+    // the click is in screen px, which differ from page px if it's zoomed
+    // an embedded video is in its own frame the page can't reach, so go down frame by frame
     async clickedFrame(params) {
         const wc = this.tab.webContents;
         const zoom = wc.getZoomFactor() || 1;
@@ -408,8 +364,8 @@ class TabContextMenu {
         }
         return { frame, zoom, at };
     }
-    /* Run `body` in the page with `m` as the video or audio that was clicked.
-       As a user's own action (true), which picture in picture asks for. */
+    // runs `body` in the page with `m` = the clicked media
+    // as a user gesture, picture-in-picture needs one
     async withMedia(params, body) {
         const where = await this.clickedFrame(params);
         const a = JSON.stringify({ x: where.at.x, y: where.at.y, src: params.srcURL || '', kind: params.mediaType });
@@ -420,9 +376,7 @@ class TabContextMenu {
         })()`, true);
         return { ...where, result };
     }
-    /* The video's current frame as an image. Drawn through a canvas in the
-       page; a cross-origin video taints that canvas, so then the frame is
-       grabbed from the screen instead (what you see, at screen resolution). */
+    // draws it on a canvas, a video from another site blocks that so take a screenshot instead
     async videoFrame(params) {
         const { nativeImage } = require('electron');
         try {
@@ -462,9 +416,7 @@ class TabContextMenu {
         catch (e) { log.warn('tab-context-menu', 'save frame failed', e); }
     }
     addMediaItems(params) {
-        // A stream (MediaStream / MediaSource, no address) is still a video:
-        // picture in picture, loop and the frame rows work on the element.
-        // Only the rows that need an address are left out for it.
+        // a stream has no url, but everything that doesn't need one still works
         if (params.mediaType !== 'video' && params.mediaType !== 'audio')
             return;
         const hasAddress = /^(https?|file):/i.test(params.srcURL || '');
@@ -479,7 +431,6 @@ class TabContextMenu {
                     .catch((e) => log.warn('tab-context-menu', 'picture in picture', e)),
             });
         }
-        // Loop and the player's own controls, as every browser offers.
         const flags = params.mediaFlags || {};
         const toggle = (prop) => this.withMedia(params, `m.${prop} = !m.${prop};`)
             .catch((e) => log.warn('tab-context-menu', 'media ' + prop, e));

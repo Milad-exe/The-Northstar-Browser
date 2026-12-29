@@ -1,27 +1,14 @@
 'use strict';
-/**
- * The two ways a page can be shown as something other than itself: reader view
- * and picture-in-picture. Both swap what the tab is displaying without touching
- * its history, which is why they live beside each other and away from
- * navigation.
- */
- /* Mixed into Tabs.prototype at the bottom of features/tabs.js — `this` is the
-    Tabs instance and nothing here requires Tabs back. */
+// reader mode and picture-in-picture
+ // mixed into Tabs, `this` is the Tabs instance
 const log = require('../log');
 const { resolveAppFile } = require('../../app-paths');
-// The injected page scripts live in features/reader.js. They used to be reachable
-// as top-level consts in features/tabs.js, but this mixin is its own module, so
-// import them here — reading them from tabs.js's scope threw "not defined" and
-// left reader mode and PiP silently dead.
 const { READERABLE_JS, EXTRACT_JS, PIP_JS } = require('../reader');
 
 module.exports = {
-    // ── Reader mode ────────────────────────────────────────────────────────────
-    // Ask the page whether it looks like an article; tell the chrome to
-    // enable/disable the reader button for the active tab.
     detectReaderable(index, tab) {
         if (this.tab(index)?.reading)
-            return; // reader page itself isn't "readerable"
+            return; // already the reader page
         const url = (tab.webContents.getURL && tab.webContents.getURL()) || '';
         if (!/^https?:/.test(url)) {
             if (index === this.activeTabIndex) {
@@ -34,7 +21,7 @@ module.exports = {
         }
         tab.webContents.executeJavaScript(READERABLE_JS, true)
             .then((ok) => {
-            tab._readerable = !!ok; // the page menu offers reader view from this
+            tab._readerable = !!ok; // the page menu uses this
             try {
                 this.mainWindow.webContents.send('reader-state', { index, active: false, available: !!ok });
             }
@@ -47,7 +34,7 @@ module.exports = {
         if (!tab)
             return;
         if (this.tab(index)?.reading) {
-            // Exit — restore the original page.
+            // back to the original page
             const orig = this.tab(index)?.articleUrl;
             this.updateTab(index, { reading: false, article: null });
             tab.setNavigatingProgrammatically(true);
@@ -78,12 +65,11 @@ module.exports = {
     getReaderArticle(index) {
         return this.tab(index)?.article || null;
     },
-    // ── Picture-in-Picture ───────────────────────────────────────────────────────
     togglePictureInPicture(index) {
         const tab = this.tab(index)?.view;
         if (!tab || !tab.webContents || tab.webContents.isDestroyed())
             return;
-        // userGesture = true so the PiP request counts as user-activated.
+        // true = counts as a user gesture, picture-in-picture needs one
         tab.webContents.executeJavaScript(PIP_JS, true).catch((e) => log.warn('tabs', 'picture-in-picture', e));
     },
 };

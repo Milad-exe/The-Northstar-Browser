@@ -1,23 +1,6 @@
-/**
- * Making the look appear, everywhere, at once — and the look's channels.
- *
- * There is one look, Halo (features/theme-derive.js). Its tokens are in the
- * stylesheets under html[data-theme="halo"|"halo-light"]; what a person tuned
- * (mode, accent, glow, base tint: the `appearance` setting, plus a space's own
- * accent — its `theme` — and its own mode/glow/tint — its `look`) is one
- * injected rule, the same string the Rust build injects.
- *
- * The app has ~12 surfaces — the chrome, the internal pages, every overlay —
- * each its own WebContentsView with a SANDBOXED preload (CLAUDE.md invariant
- * 13), so the rule is injected from the main process with insertCSS, which
- * reaches every surface the same way. The preloads keep `data-theme` in step
- * from the `theme-changed` message.
- *
- * Only the app's own surfaces are touched: a tab showing a website is never
- * restyled.
- *
- * Mirrors the Rust build's features/looks/{theme,editor}.rs.
- */
+// puts the current theme on all our own pages and overlays
+// injected with insertCSS from here because the preloads are sandboxed
+// a space can have its own accent and look. websites are never touched
 const { app, nativeTheme, webContents } = require('electron');
 const halo = require('./theme-derive');
 const log = require('./log');
@@ -27,29 +10,21 @@ let bound = false;
 let windowManager = null;
 let spaces = null;
 
-/* wc.id → the insertCSS key currently applied, so a change removes the old
-   rule instead of stacking a new one on top of it; and the CSS text, so an
-   identical repaint is skipped. */
+// wc.id -> { key, css }, so we can remove the old rule and skip a repaint that changes nothing
 const applied = new Map();
 const lastCss = new Map();
 
-// ── Resolution ──────────────────────────────────────────────────────────────
-
 const persistence = () => windowManager?.persistence || null;
 
-/** The stored `appearance` JSON (null before migration). */
+// null before the migration
 function storedAppearance() {
     try { return persistence()?.get('appearance') ?? null; }
     catch (e) { log.warn('theme-runtime', 'reading appearance', e); return null; }
 }
 
-/** The stored `appearance`, defaults for anything missing or unknown. */
 const appearance = () => halo.appearanceFromJson(storedAppearance());
 
-/* Whether the system is in light mode. Read once, then again when the OS
-   might have changed it (nativeTheme 'updated', a window focus) while
-   anything follows the system. nativeTheme itself is forced to the focused
-   window's mode, so it cannot be asked. */
+// nativeTheme is forced to the focused window's mode, so it can't tell us what the system uses
 let systemLightCache = null;
 function readSystemLightSync() {
     try {
@@ -95,12 +70,11 @@ function systemLight() {
     return systemLightCache;
 }
 
-/** The mode app pages show outside any one space. */
+// for pages that don't belong to a space
 const globalMode = () => modeOf(appearance().mode);
-/** The mode a preference shows (the OS is read only when it follows it). */
+// only reads the OS setting if it's needed
 const modeOf = pref => halo.resolveMode(pref, pref === 'system' && systemLight());
 
-/** The space a window belongs to (its profile meta), or null. */
 function spaceOf(windowRecord) {
     if (!windowRecord || !spaces)
         return null;
@@ -108,8 +82,7 @@ function spaceOf(windowRecord) {
     catch (e) { log.debug('theme-runtime', 'getSpace', e); return null; }
 }
 
-/** Settings' `appearance` with what the window's space sets for itself
-    (its `look`: mode, glow, tint) laid over it. */
+// the space's own settings on top of the global ones
 function appearanceFor(windowRecord) {
     let j = storedAppearance();
     j = (j && typeof j === 'object' && !Array.isArray(j)) ? { ...j } : {};
@@ -119,13 +92,12 @@ function appearanceFor(windowRecord) {
     return halo.appearanceFromJson(j);
 }
 
-/** Everything a resolved look needs for painting. */
 function lookOf(mode, accent, a) {
     const g = mode === 'light' ? a.tint.light : a.tint.dark;
     return { id: halo.themeId(mode), css: halo.css(mode, accent, a.glow, a.tint), mode, shell: g.shell, page: g.page };
 }
 
-/** What a window's surfaces wear (null: the global look). */
+// null = the global one
 function lookFor(windowRecord) {
     const a = appearanceFor(windowRecord);
     const mode = modeOf(a.mode);
@@ -139,18 +111,10 @@ function windowOf(wc) {
     catch (e) { log.debug('theme-runtime', 'window of surface', e); return null; }
 }
 
-/** The look a given surface should wear: its window's space's, else global. */
 const lookForWc = (wc) => lookFor(wc ? windowOf(wc) : null);
-/** The `data-theme` id a surface wears. */
 const themeFor = (wc) => lookForWc(wc).id;
 
-// ── Migration ───────────────────────────────────────────────────────────────
-
-/**
- * First launch with Halo: an older theme choice (a built-in, or one made on
- * the colour wheel) becomes the nearest Halo look, globally and for every
- * space that had its own.
- */
+// themes from older versions, global and per space
 function migrate() {
     const p = persistence();
     if (!p || p._loadFailed || storedAppearance() !== null)
@@ -170,8 +134,7 @@ function migrate() {
             const t = sp.theme;
             if (!t || halo.accentFromStored(t))
                 continue;
-            // A space keeps an accent only where it differs from the global
-            // one: the same colour stored twice would pin the space to it.
+            // only if it's different, or the space would stop following the global one
             const mm = halo.migrate(t, customs);
             const accent = mm && mm[1] !== a.accent.id ? mm[1] : null;
             if (!spaces.update(sp.id, { theme: accent }))
@@ -183,15 +146,11 @@ function migrate() {
     log.info('theme-runtime', `theme ${JSON.stringify(old)} is now Halo ${JSON.stringify(halo.appearanceToJson(a))}`);
 }
 
-// ── Painting ────────────────────────────────────────────────────────────────
-
-/** Is this one of ours, or a web page? */
 function isAppSurface(wc) {
     try {
         if (wc.isDestroyed())
             return false;
-        // Every surface of ours is a file:// page under the app directory —
-        // and only those: a file the user opened is their page, not ours.
+        // only files in the app folder, a html file the user opened isn't ours
         return require('../app-paths').isAppFileUrl(wc.getURL() || '');
     }
     catch {
@@ -199,10 +158,8 @@ function isAppSurface(wc) {
     }
 }
 
-/* insertCSS is async and repaints come in concurrent bursts (startup racing
-   each surface's dom-ready, a setting racing a focus repaint). Serialise per
-   surface so each apply sees the one before it — otherwise none removes the
-   others' sheets and a surface accretes one per repaint. */
+// insertCSS is async and repaints come in bursts, so do them one at a time per page
+// or old rules pile up
 const inflight = new Map();
 function applyCssTo(wc, css) {
     if (!wc || wc.isDestroyed())
@@ -222,11 +179,10 @@ async function applyCssNow(wc, css) {
     if (css && lastCss.get(wc.id) === css)
         return;
     const prev = applied.get(wc.id);
-    // Insert first, then remove the old sheet: no frame wears neither.
+    // add the new one first, so there's no frame w/o a theme
     const next = css ? await wc.insertCSS(css) : null;
     if (prev) {
-        // A stale key (the document navigated) throws; it must not stop the
-        // new sheet being recorded below.
+        // throws if the page navigated, that's fine
         try { await wc.removeInsertedCSS(prev); }
         catch (e) { log.debug('theme-runtime', 'removeInsertedCSS', e); }
     }
@@ -248,7 +204,6 @@ function paintSurface(wc, look) {
     applyCssTo(wc, look.css);
 }
 
-/** Give a surface the current look as soon as it has a document. */
 function attach(wc) {
     if (!wc || wc.isDestroyed() || wc.__themeAttached)
         return;
@@ -256,7 +211,7 @@ function attach(wc) {
     const paint = () => {
         if (!isFrameAlive(wc))
             return;
-        // A fresh document: insertCSS did not survive the navigation.
+        // insertCSS doesn't survive a navigation
         applied.delete(wc.id);
         lastCss.delete(wc.id);
         paintSurface(wc, lookForWc(wc));
@@ -267,9 +222,7 @@ function attach(wc) {
         paint();
 }
 
-/* nativeTheme is one global switch and windows can disagree, so it follows
-   the FOCUSED window (scrollbars, pickers, form controls). Re-run on focus
-   and after a window resolves its space. */
+// it's global but windows can differ, so go by the focused one
 function syncNativeTheme(w = windowManager) {
     let mode = null;
     try {
@@ -278,34 +231,27 @@ function syncNativeTheme(w = windowManager) {
     }
     catch (e) { log.debug('theme-runtime', 'syncNativeTheme', e); }
     const next = mode === 'light' ? 'light' : 'dark';
-    // Only on a real change: re-setting churns native widgets.
+    // setting it again makes native controls flicker
     if (nativeTheme.themeSource !== next)
         nativeTheme.themeSource = next;
     refreshSystem();
 }
 
-/* The window's own ground — what shows before the chrome paints, and at any
-   edge the chrome does not cover — is the look's shell colour, as the native
-   build paints its chrome view (looks/theme.rs paint_with). macOS keeps its
-   transparent ground for the vibrancy material. */
+// what you see before the chrome paints and at its edges
+// stays transparent on macOS for the blur
 function groundOf(windowRecord) {
     try { return lookFor(windowRecord || null).shell; }
     catch (e) { log.debug('theme-runtime', 'ground', e); return null; }
 }
-/**
- * Windows draws the caption buttons itself (titleBarOverlay), which is what
- * gives Snap Layouts on the maximize button. They rest on the window's frame in
- * both layouts (Browser/styles.css ends the toolbar before them), so no page's
- * colour reaches them. They are as tall as the bar beside them: the utility bar
- * (side tabs) or the tab strip (top tabs), each plus the --shell-top air above it.
- */
+// Windows draws the caption buttons itself, that's what gives us Snap Layouts
+// their height has to match the bar next to them, + --shell-top
 function captionOverlay(windowRecord, side) {
     const Tabs = require('./tabs');
     let look = null;
     try { look = lookFor(windowRecord || null); }
     catch (e) { log.debug('theme-runtime', 'caption look', e); }
     const tabBar = side || persistence()?.get('tabBarSide') || 'side';
-    // A private window or tab brings its own dark ground in either mode (ui.css).
+    // private is dark in both modes
     const tabs = windowRecord?.tabs;
     const isPrivate = tabs?.isPrivateWindow || tabs?.tab(tabs.activeTabIndex)?.view?.isPrivate;
     return {
@@ -320,7 +266,7 @@ function paintCaption(windowRecord, side) {
     try {
         const next = captionOverlay(windowRecord, side), key = JSON.stringify(next);
         if (windowRecord._captionShown === key)
-            return; // runs on every tab switch
+            return; // this runs on every tab switch
         windowRecord.window.setTitleBarOverlay(next);
         windowRecord._captionShown = key;
     }
@@ -337,9 +283,8 @@ function paintWindowGround(windowRecord) {
     catch (e) { log.debug('theme-runtime', 'window ground', e); }
 }
 
-/** Re-resolve every surface of every window. */
 function repaintAll(w = windowManager) {
-    // Preloads read `theme` before first paint: keep it the mode shown.
+    // preloads read this before the first paint
     try {
         const id = halo.themeId(globalMode());
         if (persistence() && persistence().get('theme') !== id)
@@ -349,7 +294,6 @@ function repaintAll(w = windowManager) {
     syncNativeTheme(w);
     for (const wc of webContents.getAllWebContents())
         paintSurface(wc, lookForWc(wc));
-    // Page views paint their own background and colour scheme.
     try {
         for (const windowRecord of (w?.getAllWindows?.() || [])) {
             paintWindowGround(windowRecord);
@@ -362,7 +306,6 @@ function repaintAll(w = windowManager) {
     catch (e) { log.debug('theme-runtime', 'repaintAll tabs', e); }
 }
 
-/** Does anything on screen follow the system's mode? */
 function followsSystem() {
     if (appearance().mode === 'system')
         return true;
@@ -370,8 +313,6 @@ function followsSystem() {
     catch (e) { log.debug('theme-runtime', 'followsSystem', e); return false; }
 }
 
-/* The system's mode may have flipped: re-read it (off the UI thread on
-   Windows) and repaint when it did. */
 let refreshing = false;
 function refreshSystem() {
     if (refreshing || !followsSystem())
@@ -387,7 +328,6 @@ function refreshSystem() {
     });
 }
 
-/** Send `channel` to every app surface. */
 function broadcast(channel, ...args) {
     for (const wc of webContents.getAllWebContents()) {
         if (!isFrameAlive(wc) || !isAppSurface(wc))
@@ -397,10 +337,7 @@ function broadcast(channel, ...args) {
     }
 }
 
-// ── The look's channels (editor.rs) ─────────────────────────────────────────
-
-/** What the pickers offer, what is chosen (`current`: the global accent's
-    colours), the mode now shown, and whether the system is light. */
+// `current` is the global accent
 function options() {
     const a = appearance();
     return {
@@ -413,14 +350,12 @@ function options() {
     };
 }
 
-/** A wheel colour (or curated id) as the two modes would wear it, or null. */
+// what a colour looks like in both modes, null if it isn't valid
 function accentTones(v) {
     const c = halo.accentFromStored(typeof v === 'string' ? v : '');
     return c ? halo.accentColors(c) : null;
 }
 
-/** Settings → `appearance` changed: store its normal form, repaint, tell the
-    pickers. */
 function onAppearanceSet(value) {
     const tidy = halo.appearanceToJson(halo.appearanceFromJson(value));
     if (JSON.stringify(tidy) !== JSON.stringify(value))
@@ -429,16 +364,12 @@ function onAppearanceSet(value) {
     broadcast('appearance-changed', options());
 }
 
-/** A space's `theme` or `look` changed. */
 function onSpaceLookChanged() {
     repaintAll(windowManager);
     broadcast('appearance-changed', options());
 }
 
-/**
- * A space's own look from a `{ look }` patch: only known keys with known
- * values are kept. undefined = not in the patch; null = follow Settings.
- */
+// drops unknown keys and values. undefined = not in the patch, null = follow Settings
 function lookPatch(patch) {
     if (!patch || typeof patch !== 'object' || !('look' in patch))
         return undefined;
@@ -456,13 +387,7 @@ function lookPatch(patch) {
     return Object.keys(kept).length ? kept : null;
 }
 
-// ── Wiring ──────────────────────────────────────────────────────────────────
-
-/**
- * Point the runtime at the window manager and the spaces, migrate an old
- * theme, and paint every surface the moment it exists (overlays are created
- * lazily, so painting only on a change would leave them on the stock look).
- */
+// paints every surface as soon as it exists, overlays get made later
 function bind(deps) {
     windowManager = deps.windowManager;
     spaces = deps.spaces;
@@ -471,8 +396,7 @@ function bind(deps) {
         bound = true;
         try { app.on('web-contents-created', (_e, wc) => attach(wc)); }
         catch (e) { log.debug('theme-runtime', 'web-contents-created', e); }
-        // The OS mode may have changed (fires on our own themeSource writes
-        // too; refreshSystem only repaints on a real flip).
+        // also fires for our own changes, refreshSystem only repaints if the mode really flipped
         try { nativeTheme.on('updated', () => refreshSystem()); }
         catch (e) { log.debug('theme-runtime', 'nativeTheme updated', e); }
     }

@@ -5,63 +5,49 @@ const { app } = require('electron');
 const { encrypt, decrypt, isEncrypted } = require('./encryption');
 const { atomicWriteFileSync, atomicWriteFile, cleanStaleTemps } = require('./atomic-write');
 const DEFAULTS = {
-    // The `data-theme` id of the mode shown ('halo' | 'halo-light'): preloads
-    // read it before first paint. Kept in step by features/theme-runtime.js;
-    // before Halo it held the chosen theme, which migration reads once.
+    // 'halo' or 'halo-light', preloads need it before the first paint
+    // older versions stored the chosen theme here
     theme: 'default',
-    // The look (Halo): { mode: 'dark'|'light'|'system', accent: <accent id> |
-    // '#rrggbb', glow: 'off'|'subtle'|'full', tint: 'neutral'|'warm'|'cool' }.
-    // null until the first run with Halo migrates the old `theme` into it.
+    // { mode: dark|light|system, accent: id or #rrggbb,
+    // glow: off|subtle|full, tint: neutral|warm|cool }
+    // null until the old `theme` has been migrated
     appearance: null,
-    // Pre-Halo user themes, read once by that migration and then emptied.
+    // from older versions, emptied after the migration
     customThemes: [],
     persistAllTabs: false,
-    searchEngine: 'google', // 'google' | 'duckduckgo' | 'bing'
-    // Send what's typed in the address bar to the search engine for live
-    // suggestions, when it is one that offers them (ipc/omnibox.js); never from
-    // private windows. Off = local results only.
+    searchEngine: 'google', // or 'duckduckgo', 'bing'
+    // only for engines that publish a suggestion address, never from private windows
     searchSuggestions: true,
     bookmarkBarVisible: false,
     blockShortform: false,
     adBlockEnabled: true,
-    // Privacy / tracking protection (default to maximum protection)
     blockThirdPartyCookies: true,
     httpsUpgrade: true,
     stripTrackingParams: true,
     privacySignals: true,
     trimReferrer: true,
-    // Performance: discard renderer processes of long-inactive background tabs
+    // unloads background tabs you haven't used for a while
     tabSleepEnabled: true,
-    // Spell check for every session (features/spellcheck.js). languages: []
-    // means automatic — the OS locale plus English.
+    // [] = OS language + English
     spellcheck: { enabled: true, languages: [] },
     tabSleepMinutes: 30,
-    // Auto-archive: close tabs unused for this many hours onto the shelf
-    // (features/tabs/archive.js). 0 = off; 12, 24 or 168 otherwise.
+    // hours, 0 = off
     tabArchiveHours: 0,
-    // "Always mute this site" (features/site-mute.js): hosts, without www.
+    // hosts w/o www
     mutedSites: [],
-    // Your own keys (Settings › Shortcuts; features/commands.js setOverrides):
-    // { commandId: [accelerator, …] }, an empty list = no key.
+    // { commandId: [accelerator] }, [] = no key
     customShortcuts: {},
-    // Sites installed as apps (features/site-apps.js): [{ id, url, name, profile, bounds }].
+    // [{ id, url, name, profile, bounds }]
     siteApps: [],
-    // "Use graphics acceleration when available". Applied at launch from a
-    // plain mirror file (features/gpu-pref.js); changes need a relaunch.
+    // needs a restart, see gpu-pref.js
     hardwareAcceleration: true,
-    // Mini player overlay for media playing in a background tab
     miniPlayerEnabled: true,
-    // An Essential stays on its site: a link leaving it opens as a glance over
-    // it rather than navigating it away (a preview floats over the pin instead of navigating it).
+    // links to other sites open over an Essential instead of navigating it away
     essentialsPeek: true,
-    /* Notices the user has said no to, by id. A browser-level notice (be the
-       default browser, sign in to this network) must never come back once it
-       has been answered — that is the whole difference between a notice and a
-       nag. */
+    // ids of notices you've closed, so they don't come back
     dismissedNotices: [],
-    // The first-run card shows once, on a profile that has never had a tab.
     seenWelcome: false,
-    // The "import from another browser" wizard is offered once, on first launch.
+    // only asked once
     importPrompted: false,
     settingsPage: 'general',
     windowBounds: null,
@@ -70,51 +56,43 @@ const DEFAULTS = {
     pomShortBreak: 5,
     pomLongBreak: 15,
     pomSessions: 4,
-    // Toolbar customization: which utility-bar buttons are visible (missing key = shown)
+    // button -> visible, missing = shown
     utilityBar: {},
-    // Extension pinning: extension id → false when unpinned from the toolbar
+    // extension id -> false if unpinned
     extPinned: {},
-    // One-time hint shown the first time a tab runs in an isolated session
     isolationHintSeen: false,
-    // Tab strip placement: 'top' (default) or 'side' (left sidebar)
+    // or 'side'
     tabBarSide: 'top',
-    // Width of the left tab sidebar (px), drag-resizable.
-    sidebarWidth: 256, // Tabs.SIDEBAR_W
-    // History retention: age window in days (0 = only the entry cap applies)
-    // and a hard ceiling on entries.
+    // px
+    sidebarWidth: 256, // same as Tabs.SIDEBAR_W
+    // 0 = no age limit, only the entry cap
     historyDays: 90,
     historyMaxEntries: 50000,
-    // Per-origin zoom levels ({ 'https://example.com': 0.5 }) — see features/zoom.js.
+    // origin -> zoom, e.g. { 'https://example.com': 0.5 }
     siteZoom: {},
-    // User-defined search engines: [{ id, name, keyword, url, suggest }] where
-    // `url` contains %s. The built-ins (google/duckduckgo/bing) stay implicit.
+    // [{ id, name, keyword, url, suggest }], %s in `url` is the search. built-ins aren't listed
     customEngines: [],
-    // Session restore fidelity: per-tab back/forward entries + scroll position.
+    // back/forward entries and scroll position
     restoreTabHistory: true,
-    // Every window's tabs come back, not just the first window's.
+    // false = only the first window
     restoreAllWindows: true,
-    // Interface language: 'system' follows the OS, otherwise a locale id from
-    // locales/*.json. Web pages are unaffected (Accept-Language is not touched).
+    // 'system' or a file name from locales/. doesn't change what websites see
     language: 'system',
-    // The new-tab page (renderer/NewTab): which sections show (both off = the
-    // minimal, field-only page), the user's own shortcut tiles
-    // [{ url, title }], and the urls of tiles they removed with ×.
+    // `tiles` are the user's own [{ url, title }], `hidden` are urls they removed
     newTabPage: { shortcuts: true, tiles: [], hidden: [] },
-    // Check for, download and install updates in the background (features/updates.js).
     autoUpdate: true,
-    // One-shot: the relaunch into an update keeps every tab (set by
-    // features/updates.js install(), cleared after the next launch restores).
+    // set right before restarting into an update, cleared once the tabs are back
     restoreAfterUpdate: false,
 };
 class Persistence {
-    dir; // ~/<userData>/northstar
+    dir; // userData/northstar
     settingsPath;
     statePath;
     settings;
-    _pendingState; // tab state waiting for the debounced save
+    _pendingState; // waiting for the delayed save
     _savingState;
     _quitHooked;
-    _settingsWriteQueued; // a settings write is scheduled for the next turn
+    _settingsWriteQueued;
     constructor() {
         const userDir = app.getPath('userData');
         this.dir = path.join(userDir, 'northstar');
@@ -122,13 +100,11 @@ class Persistence {
         this.settingsPath = path.join(this.dir, 'settings.json');
         this.ensureDir();
         cleanStaleTemps(this.dir);
-        cleanStaleTemps(userDir); // bookmarks and history live one level up
+        cleanStaleTemps(userDir); // bookmarks and history are one level up
         this.settings = this.loadSettings();
         this._hookSettingsFlushOnQuit();
     }
-    /* A settings write scheduled for the next turn must not die with the
-       process. 'before-quit' covers the normal quit; 'will-quit' covers the
-       windows that close (and save their bounds) after it. */
+    // before-quit for a normal quit, will-quit for windows that save their bounds after that
     _hookSettingsFlushOnQuit() {
         for (const event of ['before-quit', 'will-quit']) {
             try { app.on(event, () => this.flushSettingsSync()); }
@@ -142,24 +118,19 @@ class Persistence {
         }
         catch (e) { log.error('persistence', 'profile directory could not be created', e); }
     }
-    // ── Encrypted read / write helpers (sync, for startup path) ──────────────
     readEncrypted(filePath) {
         const raw = fs.readFileSync(filePath, 'utf-8');
         if (isEncrypted(raw))
             return decrypt(raw);
-        // Legacy plaintext — return as-is; will be re-saved encrypted on next write
+        // old plain text file, gets encrypted on the next save
         return raw;
     }
     writeEncrypted(filePath, data) {
         atomicWriteFileSync(filePath, encrypt(JSON.stringify(data, null, 2)));
     }
-    /**
-     * Read and parse one state file. Returns `{ obj }` on success, `{ locked }`
-     * when the content is encrypted but can't be decrypted yet (the OS secure
-     * store isn't up: retry later, never overwrite), or `{ corrupt }` when the
-     * file is empty or doesn't parse (a crash cut it short: nothing to protect,
-     * so the backup or defaults take its place and saving resumes).
-     */
+    // { obj } = fine
+    // { locked } = can't be decrypted yet, retry later and never overwrite it
+    // { corrupt } = empty or broken, use the backup
     _readJson(filePath) {
         const raw = fs.readFileSync(filePath, 'utf-8');
         let plaintext = raw;
@@ -175,7 +146,6 @@ class Persistence {
         }
         catch (e) { return { corrupt: e }; }
     }
-    /** A file that read as corrupt: its backup, if that one is whole. */
     _readBackup(filePath) {
         try {
             if (!fs.existsSync(filePath + '.bak'))
@@ -188,23 +158,13 @@ class Persistence {
             return null;
         }
     }
-    /** Keep a corrupt file beside the profile for inspection, out of the way. */
+    // keep it so it can be looked at
     _setAside(filePath) {
         try { fs.renameSync(filePath, `${filePath}.corrupt-${Date.now()}`); }
         catch (e) { log.debug('persistence', 'could not set aside corrupt file', e); }
     }
-    // ── Settings ──────────────────────────────────────────────────────────────
-    /**
-     * Load settings from disk. Distinguishes THREE cases:
-     *  - no file (fresh profile): defaults, and it's safe to write them.
-     *  - file present + decrypts: the real settings.
-     *  - file present but UNREADABLE (the OS secure store is briefly unavailable
-     *    at startup, so the key can't be unwrapped): defaults IN MEMORY, but
-     *    `_loadFailed` is set so we never overwrite the good file with them. A
-     *    later read/write retries the decrypt once the store is up (_reloadIfFailed).
-     * The last case is why the window position (and other settings) used to reset:
-     * defaults were written straight over the real file on the next save.
-     */
+    // the keychain may not be ready at startup, so the file can be fine but unreadable
+    // use the defaults in memory then, and don't save them over the real file (_loadFailed)
     loadSettings() {
         this._loadFailed = false;
         try {
@@ -213,10 +173,8 @@ class Persistence {
                 if (r.obj)
                     return { ...DEFAULTS, ...r.obj };
                 if (r.corrupt) {
-                    // Empty or cut short (a crash mid-write): there is nothing
-                    // to protect, so DON'T latch into "never write" — that kept
-                    // every later change from being saved. Take the backup if
-                    // it is whole, else defaults, and go on saving.
+                    // cut short by a crash, so nothing to protect. use the backup or defaults and
+                    // keep saving
                     const backup = this._readBackup(this.settingsPath);
                     log.warn('persistence', backup ? 'settings file was damaged — restored the backup copy' : 'settings file was damaged and had no backup — starting from defaults', r.corrupt);
                     this._setAside(this.settingsPath);
@@ -231,14 +189,10 @@ class Persistence {
             }
         }
         catch (e) {
-            // The file exists but could not be read/decrypted — do NOT let defaults
-            // be persisted over it.
+            // don't write defaults over it
             this._loadFailed = true;
-            // Before app 'ready' the OS secure store isn't up yet, so a failure
-            // here is EXPECTED and self-heals on the first post-ready access
-            // (_reloadIfFailed) — settings load a moment later and are never
-            // clobbered. Only make noise if it is STILL failing after ready, which
-            // would be a real "secure store unavailable" situation.
+            // expected before app ready, _reloadIfFailed fixes it later. only log if it still fails
+            // after
             let ready = false;
             try { ready = app.isReady(); } catch (e2) { /* app not ready */ }
             if (ready)
@@ -248,8 +202,7 @@ class Persistence {
         }
         return { ...DEFAULTS };
     }
-    /** Retry a failed decrypt (the secure store may be available now). Returns
-     *  true once the real settings are in hand. */
+    // true once we have the real settings
     _reloadIfFailed() {
         if (!this._loadFailed)
             return true;
@@ -258,8 +211,7 @@ class Persistence {
                 const r = this._readJson(this.settingsPath);
                 if (r.locked)
                     throw r.locked;
-                // Damaged rather than locked: keep what is in memory and
-                // let the next save replace it.
+                // it's broken and not locked, so the next save can replace it
                 if (r.obj)
                     this.settings = { ...DEFAULTS, ...r.obj };
                 else
@@ -267,7 +219,7 @@ class Persistence {
                 this._loadFailed = false;
                 return true;
             }
-            // File vanished — treat as fresh.
+            // the file is gone, so start fresh
             this._loadFailed = false;
             return true;
         }
@@ -276,26 +228,18 @@ class Persistence {
             return false;
         }
     }
-    /**
-     * Schedule one settings write for the next turn of the event loop. Every
-     * set() made before it fires rides along, so a burst (window bounds + window
-     * state, several zoom steps in one handler) costs one encrypted write, not
-     * one per key. flushSettingsSync() writes it now (quit, session flush).
-     */
+    // one write on the next tick, however many set() calls came before
     save() {
         if (this._settingsWriteQueued)
             return;
         this._settingsWriteQueued = true;
         setImmediate(() => this.flushSettingsSync());
     }
-    /** Write pending settings synchronously (so the file is never half-written). */
     flushSettingsSync() {
         if (!this._settingsWriteQueued)
             return;
         this._settingsWriteQueued = false;
-        // Never overwrite a settings file we could not read: that is exactly how a
-        // transient decrypt failure at startup turned into permanent data loss
-        // (defaults written over the real settings). Skip until the reload works.
+        // would replace the real settings with defaults
         if (this._loadFailed && !this._reloadIfFailed())
             return;
         try {
@@ -308,16 +252,14 @@ class Persistence {
     set(key, value) {
         if (!(key in DEFAULTS))
             return;
-        // Adopt the real settings first (if a startup decrypt failed) so this write
-        // lands on top of them rather than on defaults.
+        // get the real settings first, so this change isn't put on top of the defaults
         this._reloadIfFailed();
         this.settings[key] = value;
         this.save();
     }
-    // Legacy API
+    // still used by older callers
     getPersistMode() { this._reloadIfFailed(); return !!this.settings.persistAllTabs || !!this.settings.restoreAfterUpdate; }
     setPersistMode(enabled) { this._reloadIfFailed(); this.settings.persistAllTabs = !!enabled; this.save(); }
-    // ── Tab State ─────────────────────────────────────────────────────────────
     hasState() {
         try {
             return fs.existsSync(this.statePath);
@@ -326,12 +268,7 @@ class Persistence {
             return false;
         }
     }
-    /**
-     * Session state. v2 holds one entry PER WINDOW (`{ v: 2, windows: [...] }`);
-     * v1 was a single window's worth at the top level and every window
-     * overwrote it, so closing the browser with three windows open brought one
-     * back. v1 files still load — they read as a one-window session.
-     */
+    // v2 = { v: 2, windows: [...] }, v1 = a single window at the top level
     loadState() {
         try {
             if (!fs.existsSync(this.statePath))
@@ -348,7 +285,7 @@ class Persistence {
             return null;
         }
     }
-    /** The session file, or its backup when it was cut short. */
+    // or its backup if it got cut short
     _readStateObj() {
         const r = this._readJson(this.statePath);
         if (r.obj)
@@ -359,7 +296,7 @@ class Persistence {
         log.warn('persistence', backup ? 'session file was damaged — restored the backup copy' : 'session file was damaged and had no backup', r.corrupt);
         return backup;
     }
-    /** Every saved window, newest layout first. Empty array when there is none. */
+    // newest first, [] if there are none
     loadAllWindowStates() {
         try {
             if (!fs.existsSync(this.statePath))
@@ -376,21 +313,13 @@ class Persistence {
             return [];
         }
     }
-    /**
-     * Stop accepting session updates. Shutdown tears every window down tab by
-     * tab, and each removal used to write a smaller state than the last — so the
-     * snapshot taken at quit was immediately overwritten by an emptier one and
-     * the session came back with a single tab. The quit snapshot is final.
-     */
+    // windows close tab by tab on quit, each one saving less than before
+    // the state saved at quit is the last one
     freeze() {
         this._frozen = true;
         require('./session-recovery').freeze();
     }
-    /**
-     * Record one window's state and persist the whole set. Keyed by the live
-     * window id so a window that closes drops out of the file, and the order
-     * follows the order windows were opened.
-     */
+    // by window id, so a closed window drops out
     saveWindowState(windowId, state) {
         if (this._frozen)
             return;
@@ -416,14 +345,10 @@ class Persistence {
     }
     _composeState() {
         const windows = [...(this._windowStates?.values() || [])];
-        // Keep the first window's fields at the top level as well: older builds
-        // (and anything reading the file directly) still find what they expect.
+        // older versions read the first window from the top level
         return { v: 2, windows, ...(windows[0] || { tabs: [], activeIndex: 0 }) };
     }
-    // Called (debounced) on every tab event during browsing — the encrypted
-    // write happens asynchronously so it never blocks the main event loop.
-    // Concurrent calls coalesce: while a write is in flight the newest state
-    // waits its turn, and a quit hook flushes anything still pending.
+    // called on every tab event. async, and only the newest state gets written
     saveState(state) {
         if (this._frozen)
             return;
@@ -452,23 +377,19 @@ class Persistence {
         })();
     }
     flushStateSync() {
-        // The quit and last-window paths call this; pending settings (the
-        // window bounds saved on close) must land with the session.
+        // window bounds are saved on close, so write the settings too
         this.flushSettingsSync();
         if (!this._pendingState)
             return;
         const s = this._pendingState;
         this._pendingState = null;
-        this._stateGen = (this._stateGen || 0) + 1; // an async write in flight is now stale
+        this._stateGen = (this._stateGen || 0) + 1; // makes any async write in flight stale
         try {
             atomicWriteFileSync(this.statePath, encrypt(JSON.stringify(s)));
         }
         catch (e) { log.error('persistence', 'session state could not be flushed on quit', e); }
     }
-    // Durable save for the last-window-close / quit paths: writes synchronously so
-    // the file is complete before the process exits. (The async saveState() can be
-    // interrupted mid-write by quit, leaving a truncated, unparseable file — which
-    // silently drops the whole restore-on-launch state.)
+    // sync, because quitting can cut an async write in half and lose the session
     saveStateSync(state) {
         this._pendingState = state;
         this.flushStateSync();

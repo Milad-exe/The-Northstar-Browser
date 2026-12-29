@@ -1,20 +1,9 @@
 'use strict';
-/**
- * Web notifications as Northstar's own (a port of the native build's
- * features/notify.rs). preload/page-shims.js replaces a page's
- * `Notification` in every web frame with one that hands it here, so:
- *   - the site's decision is checked again HERE (never the page's word —
- *     Notification.permission reads "granted" for an undecided site, see
- *     permission-prompt.js's check handler);
- *   - the toast names the site as its sender (Windows: the attribution line)
- *     and shows the page's icon, or the site's favicon;
- *   - a click brings up the window AND the tab, then fires `click` in the
- *     page; dismissing it or `close()` fires `close`.
- * A tab that closes takes its notifications with it.
- *
- * Not covered (as in the native build): notifications from workers, and
- * ServiceWorkerRegistration.showNotification (Electron's own toast still).
- */
+// web notifications as our own toasts
+// page-shims.js swaps out `Notification` and sends them here
+// the permission is checked again here, the page says "granted" for sites that weren't decided yet
+// clicking one opens its tab, closing the tab removes its notifications
+// doesn't cover workers or showNotification(), Electron still handles those
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -23,13 +12,10 @@ const log = require('./log');
 
 const IMAGE_CAP = 1 << 20;
 let windowManager = null;
-/** key → { wc, page, toast } */
+// key -> { wc, page, toast }
 const live = new Map();
 let nextKey = 1;
 
-// ── Pure helpers (tests/unit.js) ────────────────────────────────────────────
-
-/** The host a toast names as its sender. */
 function siteOf(url) {
     try {
         const h = new URL(url).hostname;
@@ -40,7 +26,7 @@ function siteOf(url) {
 
 const xmlEscape = (s) => String(s).replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
 
-/** Windows toast XML: title, body, the site as attribution, its icon. */
+// Windows toast format, the site goes in the attribution line
 function toastXml({ title, body, site, image, silent, long }) {
     const img = image ? `<image placement="appLogoOverride" hint-crop="circle" src="${xmlEscape('file:///' + image.replace(/\\/g, '/'))}"/>` : '';
     return `<toast${long ? ' duration="long"' : ''}><visual><binding template="ToastGeneric">`
@@ -51,7 +37,7 @@ function toastXml({ title, body, site, image, silent, long }) {
         + `</binding></visual>${silent ? '<audio silent="true"/>' : ''}</toast>`;
 }
 
-/** Is the site's stored (or this session's) decision "allow"? */
+// stored, or just for this session
 function allowedFor(wc, origin) {
     try {
         const pp = require('./permission-prompt');
@@ -86,7 +72,6 @@ function tabOf(wc) {
     return null;
 }
 
-/** Bring up the window and the tab that made it. */
 function bringTabToFront(wc) {
     const t = tabOf(wc);
     if (!t)
@@ -106,8 +91,7 @@ function bringTabToFront(wc) {
 
 const iconDir = () => path.join(app.getPath('temp'), 'northstar-notify');
 
-/** The page's icon (≤ 1 MB, fetched on the page's own session), else the
- *  site's favicon; written to a temp file for the toast. */
+// up to 1 MB, else the site's favicon. the toast needs a file, so write it to temp
 async function iconFor(wc, iconUrl, pageUrl) {
     let img = null;
     if (iconUrl && /^(https?|data):/i.test(iconUrl)) {
@@ -161,7 +145,7 @@ async function show(e, page, title, options = {}) {
     const site = siteOf(origin);
     const body = String(options?.body || '').slice(0, 500);
     const head = String(title || '').slice(0, 200);
-    // A newer notification with the same tag from the same site replaces it.
+    // same tag + same site replaces the old one
     const tag = options?.tag ? `${origin}|${options.tag}` : null;
     if (tag) {
         for (const [k, n] of live) {
@@ -209,7 +193,7 @@ async function show(e, page, title, options = {}) {
     toast.on('failed', (_ev, err) => { log.warn('page-notify', 'toast failed', err); end('error'); });
     if (!wc.__nsNotifyWatch) {
         wc.__nsNotifyWatch = true;
-        // The tab closed or left the page: its notifications go with it.
+        // the tab closed or went to another page
         const drop = () => {
             for (const [k, n] of live) {
                 if (n.wc === wc) {

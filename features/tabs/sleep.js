@@ -1,20 +1,7 @@
 'use strict';
-/**
- * Tab sleeping — Chrome's "memory saver".
- *
- * This is a COLLABORATOR, not a prototype mixin like split/glance/reader. It
- * owns its own state (the scan timer) and holds an explicit reference back to
- * the Tabs instance, rather than being spread onto Tabs.prototype and sharing
- * `this`. That is the difference worth noticing: everything it touches on Tabs
- * is named here in one place (the tab records, activeTabIndex,
- * persistence, mainWindow), so the coupling is visible and the
- * whole thing can be unit-tested against a stub Tabs. New tab subsystems should
- * prefer this shape over a mixin when they own a lifecycle of their own.
- *
- * A slept tab keeps its WebContentsView and navigation history; only the
- * renderer process is discarded. showTab()/loadUrl() revive it with a reload
- * (Tabs.wakeTab delegates here).
- */
+// frees the renderer of tabs you haven't used for a while
+// the view and its history stay, showing the tab reloads it
+// if any check fails, leave the tab alone
 const log = require('../log');
 const pageGround = require('./page-ground');
 
@@ -45,9 +32,6 @@ class TabSleeper {
         }
     }
 
-    /** Put every eligible idle tab to sleep. Never sleeps: the active tab, a
-     *  pinned tab, one playing/audible, one with DevTools open, an unloaded lazy
-     *  tab, or a non-web page. */
     scan() {
         const tabs = this.tabs;
         if (!tabs.mainWindow || tabs.mainWindow.isDestroyed()) {
@@ -58,37 +42,35 @@ class TabSleeper {
         if (p && p.get('tabSleepEnabled') === false)
             return;
         const cutoff = Date.now() - this._sleepMinutes(p) * 60_000;
-        const eligible = new Map(); // webContents → tab index
+        const eligible = new Map(); // webContents -> tab index
         tabs.records.forEach(({ view: tab }, i) => {
             if (i === tabs.activeTabIndex || tab.slept)
                 return;
             if (tab.lazyLoaded === false)
-                return; // not loaded — nothing to free
+                return; // not loaded, nothing to free
             if (tabs.tab(i)?.pinned)
                 return;
             const url = tabs.tab(i)?.url || '';
             if (!/^https?:/i.test(url))
-                return; // only real web pages
+                return; // only web pages
             if (require('../dev-mode').isDevUrl(url))
-                return; // a local dev server's tab keeps its state
+                return; // localhost, keep its state
             if ((tabs.tab(i)?.lastActive || 0) > cutoff)
                 return;
-            // Chrome-parity protections (discard_eligibility_policy.cc), cheapest
-            // first and every one failing safe — flags set by the page lifecycle
-            // and one cached permission lookup, so scan() stays synchronous.
+            // cheapest checks first
             if ((tab.lastAudibleAt || 0) > Date.now() - 60_000)
-                return; // kRecentlyAudible — just stopped playing sound
+                return; // just stopped playing sound
             if (tab.inPiP)
-                return; // kPictureInPicture — video popped out
+                return; // picture-in-picture
             if (tab.capturing && tab.capturing.size)
-                return; // kCapturingVideo/Audio/Display — camera/mic/screen live
+                return; // camera, mic or screen in use
             if (tab.dirty)
-                return; // kFormInteractions/kUserEdits — unsent typing on the page
+                return; // something typed in a form
             const perms = tabs.sitePermissions;
             if (perms) {
                 const origin = perms.originOf(url);
                 if (origin && perms.state(origin, 'notifications') === 'allow')
-                    return; // kNotificationsEnabled — may push while backgrounded
+                    return; // may show notifications in the background
             }
             try {
                 const wc = tab.webContents;
@@ -102,13 +84,8 @@ class TabSleeper {
             }
             catch (e) { log.debug('tab-sleep', 'scan tab', e); }
         });
-        // Discarding kills the renderer PROCESS. Chromium puts same-site tabs
-        // opened from each other in one process, and crashing it takes every
-        // tab in it down. So a shared process is discarded only when EVERY
-        // webContents in it may sleep — otherwise a heavy user's tabs of one
-        // site (most of them, often) never slept at all. Fails safe: an
-        // unknown pid, or a sharer that isn't an eligible tab here (another
-        // window, a panel), means "don't discard".
+        // tabs of the same site can share a process and this kills all of them
+        // so only do it if every page in it may sleep
         const done = new Set();
         for (const wc of eligible.keys()) {
             if (done.has(wc))
@@ -123,22 +100,19 @@ class TabSleeper {
                 if (!tab)
                     continue;
                 tab.slept = true;
-                // Tell the chrome so the row shows the slept state (dotted
-                // ring, dimmed favicon). Optional-chained so the stub Tabs in
-                // the unit tests — no real webContents — is unaffected (P1-8).
+                // dotted ring around its favicon. ?. because the tests have no webContents
                 try { tabs.mainWindow.webContents?.send('tab-slept', { index: idx }); }
                 catch (e) { log.debug('tab-sleep', 'tab-slept', e); }
             }
-            try { wc.forcefullyCrashRenderer(); } // frees the whole renderer process
+            try { wc.forcefullyCrashRenderer(); } // kills the whole process
             catch (e) { log.debug('tab-sleep', 'discard', e); }
         }
-        // How many, never which: a crash just after can be read against it.
+        // only how many, in case it crashes right after
         if (done.size)
             log.info('tab-sleep', `put ${done.size} tab(s) to sleep`);
     }
 
-    /** Idle minutes before a tab may sleep: the setting, or 5 when the system
-     *  is short of memory (under 10% free), as Chrome's memory saver does. */
+    // minutes. 5 if less than 10% of the memory is free
     _sleepMinutes(p) {
         const mins = Math.max(1, Number(p?.get('tabSleepMinutes')) || DEFAULT_MINUTES);
         try {
@@ -150,11 +124,10 @@ class TabSleeper {
         return mins;
     }
 
-    /** Every live webContents in `wc`'s renderer process (itself included),
-     *  or null when that can't be told. */
+    // including itself, null if we can't tell
     _processGroup(wc) {
         if (typeof wc.getOSProcessId !== 'function')
-            return [wc]; // unit-test stub: no processes to share
+            return [wc]; // in the tests, no real process
         let pid = 0;
         try { pid = wc.getOSProcessId(); }
         catch (e) { log.debug('tab-sleep', 'pid', e); }
@@ -177,27 +150,14 @@ class TabSleeper {
         }
     }
 
-    /**
-     * Revive a slept tab: the renderer process is gone, so the page has to be
-     * reloaded.
-     *
-     * Scroll position is restored on wake via the SAME path session-restore uses:
-     * the last scrollY the page reported while it was active is still held in
-     * its tab record (a background tab fires no scroll events, so it never
-     * changed), and the tab's did-finish-load listener scrolls there when
-     * `_restoreScroll` is armed. We re-arm it here — to a non-`false` value so the
-     * did-navigate handler does NOT drop the stored position before the reload
-     * finishes — so a woken tab lands where the user left it, not at the top.
-     * (No async read of the dying renderer is needed, so the discard stays
-     * unconditional and a hung page can't keep its process alive.)
-     */
+    // the page reloads and scrolls back to where it was
+    // anything but false in _restoreScroll keeps did-navigate from dropping the position
     wake(tab) {
         if (!tab)
             return;
         tab.slept = false;
-        // Arm the did-finish-load scroll restore (no-op if nothing was saved).
         tab._restoreScroll = 'wake';
-        pageGround.reset(tab); // its renderer is gone: no white card while it reloads
+        pageGround.reset(tab); // so it doesn't flash white while reloading
         try { tab.webContents.reload(); }
         catch (e) { log.debug('tab-sleep', 'wake', e); }
     }

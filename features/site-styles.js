@@ -1,20 +1,8 @@
 'use strict';
-/**
- * Site styles: your own CSS for a site (Arc calls these Boosts) — hide a
- * sidebar on a news site, widen a column, change a font. Written in the site
- * info panel; applied to every page of that host as it loads.
- *
- * Keyed by host without "www." (news.example.com and example.com are
- * different sites). Stored in userData/site-styles.json (features/json-store.js),
- * so it's yours across restarts. A private window can't write one (private
- * means silent: it leaves nothing behind), but an existing style still applies
- * there — it's local CSS, nothing leaves the machine.
- *
- * Inserted as an author sheet after the page's own, so a rule of equal
- * specificity wins; use !important to beat the page's stronger rules. (Not a
- * user-origin sheet: Electron's removeInsertedCSS can't take one back out, so
- * an edited or cleared style would stay on the page until it reloaded.)
- */
+// your own CSS per site, by host w/o www. saved in userData/site-styles.json
+// private windows use it but can't change it
+// goes in as an author sheet, so use !important to beat stronger rules
+// (a user sheet can't be removed again w/o a reload)
 const path = require('path');
 const { app } = require('electron');
 const log = require('./log');
@@ -22,15 +10,15 @@ const { createJsonStore } = require('./json-store');
 
 const MAX_CSS = 50_000;
 
-let styles = null; // host → css
+let styles = null; // host -> css
 const store = createJsonStore({
     name: 'site-styles',
     file: () => path.join(app.getPath('userData'), 'site-styles.json'),
     serialize: () => styles || {},
     indent: 2,
-    delayMs: 400, // typing in the panel saves once it pauses
+    delayMs: 400, // wait for a pause in typing
 });
-const inserted = new WeakMap(); // webContents → { key, css }
+const inserted = new WeakMap(); // webContents -> { key, css }
 
 function load() {
     if (styles)
@@ -40,7 +28,7 @@ function load() {
     return styles;
 }
 
-/** The host a style is filed under: lower-case, no "www.", http(s) only. */
+// null unless it's http(s)
 function hostOf(url) {
     try {
         const u = new URL(url);
@@ -55,7 +43,7 @@ function get(host) {
     return (host && load()[host]) || '';
 }
 
-/** Save `css` for `host`; blank removes it. Returns what was stored. */
+// blank removes it, returns what was stored
 function set(host, css) {
     if (!host)
         return '';
@@ -69,9 +57,8 @@ function set(host, css) {
     return styles[host] || '';
 }
 
-/* insertCSS is async: a dom-ready and an edit can overlap, and two applies
-   that both saw "nothing inserted" would leave a sheet nobody can remove.
-   Serialise per webContents. */
+// insertCSS is async, two at once would leave a sheet we can't remove
+// so do them one at a time per page
 const queue = new WeakMap();
 function apply(wc) {
     if (!wc)
@@ -83,7 +70,6 @@ function apply(wc) {
     return run;
 }
 
-/** Put this page's site style in place (and take an old one out). */
 async function applyNow(wc) {
     if (!wc || wc.isDestroyed())
         return;
@@ -99,7 +85,7 @@ async function applyNow(wc) {
         if (prev?.key)
             await wc.removeInsertedCSS(prev.key);
     }
-    catch (e) { log.debug('site-styles', 'remove', e); } // a navigation already dropped it
+    catch (e) { log.debug('site-styles', 'remove', e); } // already gone after a navigation
     if (!css)
         return;
     try {
@@ -109,20 +95,18 @@ async function applyNow(wc) {
     catch (e) { log.debug('site-styles', 'insert', e); }
 }
 
-/** Follow a tab's webContents: re-apply on every new document. */
 function attach(wc) {
     if (!wc || wc.isDestroyed() || wc.__siteStylesAttached)
         return;
     wc.__siteStylesAttached = true;
     wc.on('dom-ready', () => {
-        inserted.delete(wc); // a new document dropped the old sheet
+        inserted.delete(wc); // the new page doesn't have it
         apply(wc);
     });
     if (!wc.isLoading())
         apply(wc);
 }
 
-/** After an edit: re-apply on every open tab of that host, in every window. */
 function applyToHost(windowManager, host) {
     for (const windowRecord of windowManager?.getAllWindows?.() || []) {
         for (const { view: tab } of windowRecord.tabs?.records?.values() || []) {

@@ -1,20 +1,5 @@
-/**
- * Northstar — search engines
- *
- * Was: three hardcoded engines and no way to add a fourth, so anyone whose
- * search lives somewhere else (Kagi, Brave, a company wiki, an internal Jira)
- * had to leave the omnibox behind entirely.
- *
- * Now the built-ins are just the seeded rows of a list the user can extend, and
- * every engine can carry a KEYWORD: type `w electron` and the query goes to
- * Wikipedia while `electron` alone still goes to the default engine. That
- * keyword form is why this module owns query resolution rather than the omnibox
- * — the same rule has to apply to the address bar, the new-tab field and the
- * command palette.
- *
- * A `%s` placeholder in the URL is the de-facto standard (OpenSearch,
- * Chrome, Firefox), so that is what custom engines use.
- */
+// built-in search engines plus the ones you add, %s in the url is the search
+// each can have a keyword, "w electron" searches Wikipedia if its keyword is w
 'use strict';
 const log = require('./log');
 
@@ -56,7 +41,7 @@ function byId(id) {
     return all().find(e => e.id === id) || BUILT_INS[0];
 }
 
-/** Add or update a custom engine. Returns the stored record. */
+// returns the stored record
 function upsert({ id, name, keyword, url, suggest }) {
     if (!isUsable({ name, url }))
         throw new Error('A search engine needs a name and a URL containing %s');
@@ -90,11 +75,11 @@ function buildUrl(engine, query) {
 
 const bareHost = (host) => host.toLowerCase().replace(/^www\./, '');
 const withoutTrailingSlash = (pathname) => pathname.replace(/\/$/, '');
-// Google sends you to your country's site: google.ca, google.co.uk.
+// google.ca, google.co.uk etc.
 const GOOGLE = /^google\.[a-z]{2,3}(\.[a-z]{2})?$/;
 const MARK = 'northstarquery';
 
-/** What was searched for on this result page, or null: buildUrl in reverse. */
+// the reverse of buildUrl, null if it isn't a results page
 function queryOf(rawUrl) {
     let page;
     try { page = new URL(rawUrl); }
@@ -117,7 +102,7 @@ function queryFrom(engine, page) {
     const param = [...shape.searchParams].find(([, value]) => value === MARK)?.[0];
     if (param)
         return withoutTrailingSlash(page.pathname) === withoutTrailingSlash(shape.pathname) ? page.searchParams.get(param)?.trim() || null : null;
-    // The words are part of the path: site.example/find/%s
+    // the search is part of the path, e.g. site.example/find/%s
     const [before, after] = shape.pathname.split(MARK);
     if (after === undefined || !page.pathname.startsWith(before) || !page.pathname.endsWith(after))
         return null;
@@ -126,19 +111,14 @@ function queryFrom(engine, page) {
     catch { return null; }
 }
 
-/**
- * Turn typed text into a search URL.
- *
- * `input` is assumed to already be known NOT to be a URL (the omnibox decides
- * that). Returns { url, engine, query, viaKeyword }.
- */
+// returns { url, engine, query, viaKeyword }
+// doesn't check if `input` is a url, the omnibox does that first
 function resolve(input, defaultEngineId) {
     const text = String(input || '').trim();
     const fallback = byId(defaultEngineId);
     if (!text)
         return { url: buildUrl(fallback, ''), engine: fallback, query: '', viaKeyword: false };
-    // `<keyword> <rest>` — only when there IS a rest, so typing a bare "g"
-    // searches for "g" rather than opening an empty Google.
+    // a bare "g" should search for "g", not open an empty Google
     const space = text.indexOf(' ');
     if (space > 0) {
         const head = text.slice(0, space).toLowerCase();
