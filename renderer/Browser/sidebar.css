@@ -177,7 +177,7 @@ html[data-tabbar="side"][data-compact="on"] #compact-edge {
   width: var(--shell-pad); z-index: 910;
   -webkit-app-region: no-drag;
 }
-/* room for the traffic lights: 14 (x in window-manager.js) + 52 + 18 */
+/* room for the traffic lights: 14 (x in features/windows/traffic-lights.js) + 52 + 18 */
 html[data-platform="darwin"][data-tabbar="side"] .lead-cluster { padding-left: 84px; }
 
 #tab-bar.merge-target::after {

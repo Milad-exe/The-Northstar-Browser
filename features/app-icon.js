@@ -7,7 +7,7 @@ const log = require('./log');
 let cached = null;
 
 // logo-win.png is padded for the taskbar's square slot
-// window-manager uses the same file per platform, change both
+// windows/new-window.js uses the same file per platform, change both
 const ICON_FILE = process.platform === 'win32' ? 'logo-win.png' : 'logo.png';
 
 function icon() {

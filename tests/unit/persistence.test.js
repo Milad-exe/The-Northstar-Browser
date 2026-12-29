@@ -226,7 +226,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         const p = new (loadPersistence())();
         const bounds = { x: 10, y: 20, width: 800, height: 600 };
         const writes = await countWrites(settingsFile(dir), () => {
-            // same as _persistWindowBounds in window-manager.js
+            // same as _persistWindowBounds in features/windows/bounds.js
             p.set('windowBounds', bounds);
             p.set('windowState', { bounds, normalBounds: bounds, isMaximized: false, isFullScreen: false });
         });

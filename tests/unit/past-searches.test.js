@@ -11,7 +11,8 @@ const DAY = 86400000;
 
 module.exports = ({ test, assert, root, path, fs, electronStub }) => {
     const resolve = (rel) => require.resolve(path.join(root, rel));
-    const FRESH = ['features/past-searches', 'features/history', 'features/json-store', 'features/window-manager'];
+    const FRESH = ['features/past-searches', 'features/history', 'features/json-store', 'features/window-manager',
+        'features/windows/new-window', 'features/windows/bounds', 'features/windows/session', 'features/windows/traffic-lights'];
 
     // the shared stubs are only swapped while loading, other tests run in between
     function setUp(spaces) {

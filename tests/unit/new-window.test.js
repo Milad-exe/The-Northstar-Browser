@@ -90,8 +90,10 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
         for (const [file, exports] of Object.entries(stubs))
             swap(require.cache, at(file), { id: at(file), filename: at(file), loaded: true, exports });
         const id = at('features/window-manager.js');
-        swap(require.cache, id, undefined);
-        delete require.cache[id];
+        for (const file of [id, ...['new-window', 'bounds', 'session', 'traffic-lights'].map((name) => at(`features/windows/${name}.js`))]) {
+            swap(require.cache, file, undefined);
+            delete require.cache[file];
+        }
         try {
             const WindowManager = require(id);
             const windowManager = new WindowManager();
