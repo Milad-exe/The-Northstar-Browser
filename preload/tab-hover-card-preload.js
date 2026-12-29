@@ -1,7 +1,5 @@
 const { contextBridge, ipcRenderer } = require('electron');
-// SANDBOXED, like every overlay preload: electron IPC only, no shared modules
-// (CLAUDE.md invariant 13). Theme + catalogue so the card matches the app the
-// instant it shows.
+// inlined since a sandboxed preload can only require electron
 try {
     contextBridge.exposeInMainWorld('northstarI18n', {
         getSync: () => { try { return ipcRenderer.sendSync('i18n-sync') || {}; } catch { return {}; } },
@@ -21,14 +19,14 @@ ipcRenderer.on('theme-changed', (_e, theme) => {
     if (theme && theme !== 'default') document.documentElement.setAttribute('data-theme', theme);
     else document.documentElement.removeAttribute('data-theme');
 });
-// The card: main sends what to show; the page answers with the size it needs.
+// the page answers with the size it needs
 contextBridge.exposeInMainWorld('hoverCard', {
     onData: (fn) => ipcRenderer.on('hovercard:data', (_e, d) => fn(d)),
     reportSize: (s) => ipcRenderer.send('hovercard:size', s),
 });
-// Overlay enter/exit motion (P1-6).
+// main hides the view once leave-done comes back
 contextBridge.exposeInMainWorld('overlayAnim', {
     onEnter: (fn) => ipcRenderer.on('overlay:enter', () => fn()),
     onLeave: (fn) => ipcRenderer.on('overlay:leave', () => fn()),
-    leaveDone: () => { try { ipcRenderer.send('overlay:leave-done'); } catch (e) { /* gone */ } },
+    leaveDone: () => { try { ipcRenderer.send('overlay:leave-done'); } catch (e) { /* view is gone */ } },
 });

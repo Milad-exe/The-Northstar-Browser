@@ -1,7 +1,7 @@
 'use strict';
-// Wrapped in an IIFE so the early return below is valid in a module-less script.
+// IIFE so the early return works
 (() => {
-    // Skip our own renderer pages.
+    // skip our own renderer pages
     if (location.protocol === 'file:')
         return;
     const SELECTORS = [
@@ -32,11 +32,6 @@
     function remove() {
         document.getElementById('__northstar-adblock')?.remove();
     }
-    // ── Check setting at page load ────────────────────────────────────────────────
-    // Optimistic: inject immediately (blocking is on by default), then confirm with
-    // ONE async round trip and undo if the user disabled blocking or shielded this
-    // site. The old version made two SYNC IPC calls here — every frame of every
-    // page blocked its document-start on main-process round trips.
     try {
         const { ipcRenderer } = require('electron');
         if (document.readyState === 'loading') {
@@ -49,7 +44,6 @@
             .then((on) => { if (on === false)
             remove(); })
             .catch(() => { });
-        // Live toggle — main process broadcasts when the setting changes.
         ipcRenderer.on('adblock-set-enabled', (_e, value) => {
             if (value)
                 inject();

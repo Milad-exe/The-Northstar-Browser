@@ -1,19 +1,14 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
-// The catalogue, so this panel's labels follow the language setting. Inlined
-// rather than required from a shared module: overlay preloads are SANDBOXED
-// (only the chrome window sets sandbox:false), and a sandboxed preload can
-// require 'electron' and nothing else.
+// inlined since a sandboxed preload can only require electron
 try {
     contextBridge.exposeInMainWorld('northstarI18n', {
         getSync: () => { try { return ipcRenderer.sendSync('i18n-sync') || {}; } catch { return {}; } },
     });
 }
 catch { }
-/* The theme, same bootstrap the other overlay preloads carry. Read synchronously
-   so the first paint is already right, then FOLLOW 'theme-changed' — that message
-   carries this window's SPACE theme. Reading only the global setting (as before)
-   left the panel in the stock palette while the chrome wore the space's theme. */
+// sync, so the first paint already has the right theme
+// then follow theme-changed, that one carries the space's theme and not just the global setting
 try {
     const settings = ipcRenderer.sendSync('settings-get-sync');
     if (settings && settings.theme && settings.theme !== 'default') {
@@ -24,7 +19,7 @@ try {
             document.addEventListener('DOMContentLoaded', applyTheme);
     }
 }
-catch (e) { /* no settings yet: the default palette is the right fallback */ }
+catch (e) { /* no settings yet, the default theme is fine */ }
 ipcRenderer.on('theme-changed', (_e, theme) => {
     if (theme && theme !== 'default')
         document.documentElement.setAttribute('data-theme', theme);

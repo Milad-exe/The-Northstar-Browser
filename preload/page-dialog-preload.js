@@ -1,7 +1,5 @@
 const { contextBridge, ipcRenderer } = require('electron');
-// SANDBOXED, like every overlay preload: electron IPC only, no shared modules
-// (CLAUDE.md invariant 13). The page dialog card (renderer/PageDialog/,
-// features/page-dialogs.js).
+// inlined since a sandboxed preload can only require electron
 try {
     contextBridge.exposeInMainWorld('northstarI18n', {
         getSync: () => { try { return ipcRenderer.sendSync('i18n-sync') || {}; } catch { return {}; } },
@@ -23,13 +21,12 @@ ipcRenderer.on('theme-changed', (_e, theme) => {
 });
 contextBridge.exposeInMainWorld('jsDialog', {
     onData: (fn) => ipcRenderer.on('dialog:data', (_e, d) => fn(d)),
-    // A sign-in answers with its username as `text` and its password.
+    // for a sign-in, `text` is the username
     answer: (ok, text, password) => ipcRenderer.send('dialog:answer', !!ok, text == null ? null : String(text), password == null ? null : String(password)),
-    // The card's height, so the view is no taller than the card.
     size: (h) => ipcRenderer.send('dialog:size', Number(h) || 0),
 });
 contextBridge.exposeInMainWorld('overlayAnim', {
     onEnter: (fn) => ipcRenderer.on('overlay:enter', () => fn()),
     onLeave: (fn) => ipcRenderer.on('overlay:leave', () => fn()),
-    leaveDone: () => { try { ipcRenderer.send('overlay:leave-done'); } catch (e) { /* gone */ } },
+    leaveDone: () => { try { ipcRenderer.send('overlay:leave-done'); } catch (e) { /* view is gone */ } },
 });

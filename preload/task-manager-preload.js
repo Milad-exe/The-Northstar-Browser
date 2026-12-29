@@ -1,13 +1,12 @@
 const { contextBridge, ipcRenderer } = require('electron');
-// SANDBOXED, like every overlay preload: electron IPC only, no shared modules.
+// inlined since a sandboxed preload can only require electron
 try {
     contextBridge.exposeInMainWorld('northstarI18n', {
         getSync: () => { try { return ipcRenderer.sendSync('i18n-sync') || {}; } catch { return {}; } },
     });
 }
 catch { }
-// The theme id, so the page matches the app the instant it shows; the
-// colours themselves arrive as injected CSS (features/theme-runtime.js).
+// just the theme id, the colors come in as injected CSS
 try {
     const settings = ipcRenderer.sendSync('settings-get-sync');
     if (settings && settings.theme && settings.theme !== 'default') {

@@ -1,10 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
-// These bridges belong to the Settings page alone. The tab's main process keeps
-// it from navigating anywhere else (features/tabs.js), and this is the second
-// lock: any other document that ends up running this preload gets nothing.
+// Settings page only, any other page that ends up with this preload gets nothing
 const IS_SETTINGS = location.protocol === 'file:' && /\/renderer\/Settings\/index\.html$/i.test(location.pathname);
 const expose = (name, api) => { if (IS_SETTINGS) contextBridge.exposeInMainWorld(name, api); };
-// macOS frosted-glass flag (Settings runs with this preload).
 try {
     if (process.platform === 'darwin') {
         const mark = () => document.documentElement.setAttribute('data-vibrancy', 'true');
@@ -47,7 +44,6 @@ expose('northstarSettings', {
     shortcutSheet: () => ipcRenderer.invoke('shortcuts-sheet'),
     shortcutRecording: (on) => ipcRenderer.invoke('shortcuts-recording', !!on),
 });
-// Spell check (features/spellcheck.js): on/off, languages, custom dictionary.
 expose('northstarSpellcheck', {
     state: () => ipcRenderer.invoke('spellcheck:state'),
     set: (patch) => ipcRenderer.invoke('spellcheck:set', patch),
@@ -60,8 +56,7 @@ expose('northstarProfiles', {
     update: (id, patch) => ipcRenderer.invoke('profiles:update', id, patch),
     onSpacesChanged: (cb) => ipcRenderer.on('profiles:changed', () => cb()),
 });
-// Profiles — the sign-in a space uses (Settings › Profiles). Internally named
-// containers; "Default" is the shared one every new space starts on.
+// called containers in the code
 expose('northstarLogins', {
     list: () => ipcRenderer.invoke('containers:profiles'),
     create: (name) => ipcRenderer.invoke('containers:createNamed', name),
@@ -71,15 +66,11 @@ expose('northstarLogins', {
     onChanged: (cb) => ipcRenderer.on('login-profiles:changed', () => cb()),
 });
 expose('northstarAppearance', {
-    // { appearance, mode, accents, tints } — Halo's options and what is chosen.
     get: () => ipcRenderer.invoke('appearance-get'),
-    // A wheel colour (#rrggbb) or curated id → { id, name, dark, light, custom }:
-    // the accent each mode would wear.
+    // v: hex color or a preset id, returns the accent for both modes
     accent: (v) => ipcRenderer.invoke('appearance-accent', v),
     onChanged: (fn) => ipcRenderer.on('appearance-changed', (_e, now) => fn(now)),
 });
-// Search engines, per-site zoom, import/export, updates, diagnostics — the
-// Settings page is the only surface that manages these.
 expose('northstarEngines', {
     list: () => ipcRenderer.invoke('engines:list'),
     save: (engine) => ipcRenderer.invoke('engines:save', engine),
@@ -117,8 +108,7 @@ expose('userData', {
     gpuLaunchedWith: () => ipcRenderer.invoke('gpu:launched-with'),
     relaunch: () => ipcRenderer.invoke('app:relaunch'),
 });
-// Import from another browser, run inline on Settings > Import & export
-// (ipc/import-wizard.js). Detection never exposes on-disk paths.
+// never sends the paths on disk
 expose('northstarImport', {
     sources: () => ipcRenderer.invoke('import-wizard:sources'),
     run: (id, types) => ipcRenderer.invoke('import-wizard:run', id, types),

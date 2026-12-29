@@ -1,22 +1,9 @@
 'use strict';
-/**
- * Page shims — registered on every browsing session as a FRAME preload
- * (features/page-dialogs.js attachSession), so it runs in each web frame's
- * isolated world before the page's scripts. SANDBOXED: require('electron')
- * only (CLAUDE.md invariant 13).
- *
- * 1. alert / confirm / prompt become Northstar's tab-modal card
- *    (features/page-dialogs.js, renderer/PageDialog/) instead of Electron's
- *    native message box (and prompt(), which Electron does not support at
- *    all). The call blocks the page exactly as the real one does: a
- *    synchronous IPC that main answers when the card is.
- * 2. Notification becomes Northstar's own toast (features/page-notify.js):
- *    the site named as sender, its icon, a click that brings up the window
- *    and the tab, and the site's stored decision checked again in main.
- *
- * Both are installed with contextBridge.executeInMainWorld, so nothing new
- * is left on the page's window and a page CSP cannot block it.
- */
+// sandboxed, so electron is the only thing it can require
+// swaps alert/confirm/prompt and Notification for our own (features/page-dialogs.js,
+// features/page-notify.js)
+// Electron has no prompt() at all, and the sync IPC blocks the page just like the real ones
+// goes through executeInMainWorld so the page's CSP can't block it
 const { contextBridge, ipcRenderer } = require('electron');
 
 (function () {
@@ -30,7 +17,6 @@ const { contextBridge, ipcRenderer } = require('electron');
         try { return ipcRenderer.sendSync('page-dialog:open', String(kind), message == null ? '' : String(message), value == null ? '' : String(value)); }
         catch (e) { console.error(e); return null; }
     };
-    // Notification: page → main (show / close), main → page (show/click/close/error).
     const notifyListeners = [];
     ipcRenderer.on('page-notify:event', (_e, id, what) => {
         for (const fn of notifyListeners) {
@@ -52,7 +38,7 @@ const { contextBridge, ipcRenderer } = require('electron');
                         Object.defineProperty(fn, 'name', { value: name });
                         Object.defineProperty(window, name, { value: fn, writable: true, configurable: true, enumerable: true });
                     }
-                    catch (e) { /* the page's own definition stays */ }
+                    catch (e) { /* keep the page's own */ }
                 };
                 define('alert', function alert(message) { askFn('alert', arguments.length ? String(message) : '', ''); });
                 define('confirm', function confirm(message) { return askFn('confirm', arguments.length ? String(message) : '', '') === true; });
@@ -128,7 +114,7 @@ const { contextBridge, ipcRenderer } = require('electron');
                 try {
                     Object.defineProperty(window, 'Notification', { value: Notification, writable: true, configurable: true });
                 }
-                catch (e) { /* left as the engine's */ }
+                catch (e) { /* keep the built-in one */ }
             },
             args: [ask, notify],
         });

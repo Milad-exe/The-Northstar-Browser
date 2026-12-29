@@ -1,6 +1,5 @@
 const { contextBridge, ipcRenderer } = require('electron');
-// SANDBOXED, like every overlay preload: electron IPC only, no shared modules.
-// The catalogue + theme so the prompt matches the app the instant it shows.
+// inlined since a sandboxed preload can only require electron
 try {
     contextBridge.exposeInMainWorld('northstarI18n', {
         getSync: () => { try { return ipcRenderer.sendSync('i18n-sync') || {}; } catch { return {}; } },
@@ -20,15 +19,14 @@ ipcRenderer.on('theme-changed', (_e, theme) => {
     if (theme && theme !== 'default') document.documentElement.setAttribute('data-theme', theme);
     else document.documentElement.removeAttribute('data-theme');
 });
-// The hang prompt itself (P2-3): the host that stalled, and the two choices.
 contextBridge.exposeInMainWorld('hangPrompt', {
     onData: (fn) => ipcRenderer.on('hang:data', (_e, d) => fn(d)),
     wait: () => ipcRenderer.send('hang:wait'),
     stop: () => ipcRenderer.send('hang:stop'),
 });
-// Overlay enter/exit motion (P1-6).
+// main hides the view once leave-done comes back
 contextBridge.exposeInMainWorld('overlayAnim', {
     onEnter: (fn) => ipcRenderer.on('overlay:enter', () => fn()),
     onLeave: (fn) => ipcRenderer.on('overlay:leave', () => fn()),
-    leaveDone: () => { try { ipcRenderer.send('overlay:leave-done'); } catch (e) { /* gone */ } },
+    leaveDone: () => { try { ipcRenderer.send('overlay:leave-done'); } catch (e) { /* view is gone */ } },
 });

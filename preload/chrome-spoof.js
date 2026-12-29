@@ -1,35 +1,17 @@
 "use strict";
-/**
- * chrome-spoof.js
- *
- * Registered via session.registerPreloadScript({ type: 'frame' }) so it runs
- * in every frame's ISOLATED world before page scripts execute. We inject a
- * <script> tag to patch the MAIN world.
- *
- * UA strategy: we present as Chrome in HTTP headers (user-agent.js) because
- * the engine really is Chromium. The JS environment must therefore look like
- * real Chrome, not like Electron:
- *  - navigator.userAgentData → must report a browser brand beside "Chromium"
- *    (Electron reports only "Chromium", which Cloudflare treats as headless).
- *    That brand is "Northstar" — never "Google Chrome" (see user-agent.js).
- *  - window.chrome           → must exist with the usual surface (runtime, etc.)
- *  - navigator.plugins       → must be non-empty (empty list = automation signal)
- *  - process                 → must not leak Electron/Node into the page world
- *
- * navigator.webdriver is intentionally left alone: with the
- * `disable-blink-features=AutomationControlled` switch it is already `false`,
- * exactly like real Chrome. Redefining it is itself detectable.
- */
+// runs in every frame before the page's scripts, and patches the main world to match our user agent
+// Cloudflare treats a browser that only reports "Chromium" as headless, so userAgentData lists
+// "Northstar" too
+// window.chrome has to exist, an empty plugins list looks automated, and `process` can't leak into
+// the page
+// leave navigator.webdriver alone, it's already false and redefining it is detectable
 (function () {
     'use strict';
-    // Spoof WEB pages only. In chrome-extension:// frames (popups, options
-    // pages) and our own file:// UI, Chromium's real extension bindings must
-    // install chrome.* themselves — spoofing there makes the native bindings
-    // system fail with "Failed to create API on Chrome object".
+    // web pages only, in extension pages this breaks the real chrome.* bindings ("Failed to create
+    // API on Chrome object")
     if (location.protocol !== 'http:' && location.protocol !== 'https:')
         return;
-    // The Chrome Web Store gets REAL native webstore bindings from Chromium —
-    // replacing window.chrome there breaks them the same way.
+    // the store gets native webstore bindings, replacing window.chrome breaks those too
     if (location.hostname === 'chromewebstore.google.com' ||
         location.hostname === 'chrome.google.com')
         return;
@@ -139,9 +121,7 @@
   } catch (_) {}
 
 })();`;
-    // webFrame.executeJavaScript runs in the MAIN world and is not subject to
-    // the page's CSP — strict sites (Google, Cloudflare) block inline <script>
-    // tags, which would silently skip the patch exactly where it matters.
+    // not subject to the page's CSP, strict sites block an inline <script>
     let injected = false;
     try {
         const { webFrame } = require('electron');

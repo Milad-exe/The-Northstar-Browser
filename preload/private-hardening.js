@@ -1,11 +1,10 @@
 'use strict';
-// Wrapped in an IIFE so the early return below is valid in a module-less script.
+// IIFE so the early return works
 (() => {
-    // Skip our own renderer pages
+    // skip our own renderer pages
     if (location.protocol === 'file:')
         return;
-    // Preload scripts run in an isolated world — prototype patches here don't affect
-    // the page's world.  Injecting a <script> tag is the standard way to reach world 0.
+    // a preload runs in an isolated world, a <script> tag is how the patches reach the page
     const PATCH = `(function () {
     if (window.__inkPrivH) return;
     window.__inkPrivH = true;
@@ -70,10 +69,7 @@
         s.remove();
         return true;
     }
-    // The preload can run before the document has a root element (initial
-    // about:blank, some subframes). Waiting for DOMContentLoaded would be too
-    // late — page scripts would already have run unpatched — so watch for the
-    // root to appear; it's inserted before any page script can execute.
+    // there may be no root element yet, and by DOMContentLoaded the page's scripts have already run
     if (!injectNow()) {
         try {
             new MutationObserver((_m, obs) => { if (injectNow())
