@@ -9,7 +9,6 @@ const i18n = require('./i18n');
 const preloadForPage = require('./tabs/preload-for-page');
 const pageGround = require('./tabs/page-ground');
 const { isTrustedInternalUrl } = require('./ipc-guard');
-const path = require('path');
 const UserAgent = require('./user-agent');
 const containers = require('./containers');
 const profiles = require('./profiles');
@@ -291,8 +290,8 @@ class Tabs {
     }
     /** A page view for a tab: its session (private, a container, or its
      *  space's profile), preload, UA, background, extensions and page menu.
-     *  Shared by createLazyTab and rebindWorkspaceSession. */
-    _buildPageView(url, { makePrivate = false, container = null, workspace = this.profileId } = {}) {
+     *  `blank` loads the empty page into it, before anything listens. */
+    _buildPageView(url, { makePrivate = false, container = null, workspace = this.profileId, blank = false } = {}) {
         const webPrefs = {
             autoplayPolicy: 'user-gesture-required',
             preload: preloadForPage(url),
@@ -326,6 +325,8 @@ class Tabs {
             tab.privateSession = webPrefs.session; // wiped when the tab closes
         }
         this.mainWindow.contentView.addChildView(tab);
+        if (blank)
+            this._loadBlank(tab);
         this.raiseFloatingViews();
         tab.setVisible(false); // Do not show initially
         UserAgent.setupTab(tab);
@@ -651,43 +652,7 @@ class Tabs {
         // to normal tabs. Two tabs in different containers can hold independent
         // logins to the same site without one clobbering the other.
         const container = (!makePrivate && containerId != null) ? String(containerId) : null;
-        const webPrefs = {
-            autoplayPolicy: 'user-gesture-required',
-            preload: path.join(__dirname, '../preload/preload.js'),
-            contextIsolation: true,
-            nodeIntegration: false,
-            scrollBounce: true, // see createTab()
-            navigateOnDragDrop: true, // see createTab()
-        };
-        if (makePrivate) {
-            webPrefs.session = this._getPrivateSession();
-            webPrefs.v8CacheOptions = 'none';
-        }
-        else if (container) {
-            webPrefs.session = containers.get(container);
-        }
-        else {
-            webPrefs.session = profiles.sessionFor(this.profileId);
-        }
-        const tab = new WebContentsView({ webPreferences: webPrefs });
-        try { tab.setBorderRadius(this._pageRadius()); } catch (e) { log.debug('tabs', 'page corners', e); }
-        if (makePrivate) {
-            tab.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
-            tab.privateSession = webPrefs.session; // wiped when the tab closes
-        }
-        this.mainWindow.contentView.addChildView(tab);
-        this._loadBlank(tab);
-        this.raiseFloatingViews();
-        UserAgent.setupTab(tab);
-        this._applyTabBackground(tab, 'newtab');
-        // Registered against the host for this tab's own session, so lazy tabs in
-        // any space get extensions too. Private tabs stay out.
-        if (!makePrivate)
-            extensions.addTab(tab.webContents, this.mainWindow);
-        this._watchPageMenu(tab);
-        const bounds = this.getTabBounds();
-        tab.setBounds(bounds);
-        tab.setVisible(false);
+        const tab = this._buildPageView('newtab', { makePrivate, container, blank: true });
         tabRecord.add(this, tabIndex, tab, {
             workspace: this.profileId, container, private: makePrivate, lastActive: Date.now(),
         });
