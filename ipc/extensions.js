@@ -333,8 +333,8 @@ function installGapHandlers(ctx) {
     // Chrome's tree is rooted at '0' with fixed folders beneath it; ours is a
     // flat top level. '1' is presented as the bar so extensions that hardcode
     // the well-known ids (most of them do) land somewhere sensible.
-    const ROOT_ID = '0';
-    const BAR_ID = '1';
+    // The tree itself is ext-events.js's, so its events and these agree.
+    const { ROOT_ID, BAR_ID, flatten } = extEvents;
     const bmStore = (e) => {
         needPerm(e, 'bookmarks');
         return wm.bookmarksFor(profileIdOf(e));
@@ -344,41 +344,7 @@ function installGapHandlers(ctx) {
         try { require('./utils').broadcastBookmarksChanged(webContents); }
         catch (e) { log.debug('extensions', 'broadcastBookmarks', e); }
     };
-    const toNode = (item, parentId, index) => {
-        const node = {
-            id: String(item.id),
-            parentId,
-            index,
-            title: item.title || '',
-            dateAdded: item.addedAt || 0,
-        };
-        if (item.type === 'folder') {
-            node.children = (item.children || [])
-                .filter(c => c.type !== 'divider')
-                .map((c, i) => toNode(c, String(item.id), i));
-            node.dateGroupModified = item.addedAt || 0;
-        }
-        else {
-            node.url = item.url;
-        }
-        return node;
-    };
-    const barNode = async (e) => {
-        const items = await bmStore(e).getAll();
-        return {
-            id: BAR_ID,
-            parentId: ROOT_ID,
-            index: 0,
-            title: 'Bookmarks Bar',
-            children: items.filter(i => i.type !== 'divider').map((i, idx) => toNode(i, BAR_ID, idx)),
-        };
-    };
-    const flatten = (node, out = []) => {
-        out.push(node);
-        for (const c of node.children || [])
-            flatten(c, out);
-        return out;
-    };
+    const barNode = async (e) => extEvents.barNode(bmStore(e));
     const findNode = async (e, id) => {
         const bar = await barNode(e);
         return flatten(bar).find(n => n.id === String(id)) || null;
