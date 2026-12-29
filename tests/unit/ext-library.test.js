@@ -195,6 +195,27 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
         assert.deepStrictEqual(s.asked, [], 'no tab was granted');
     });
 
+    test('chrome.windows.create opens the addresses it was given, its own files by name', async () => {
+        const asked = [], win = new Win();
+        const { library } = setup(newSession(), { openWindow: (options) => { asked.push(options); return win; } });
+        const extension = { id: 'aaa', url: 'chrome-extension://aaa/' };
+        const create = (details) => library.host.ctx.router.handlers.get('windows.create').callback({ type: 'frame', extension }, details);
+        assert.strictEqual((await create({ url: 'popup.html', type: 'popup' })).id, win.id);
+        await create({ url: ['https://a.example/x', '/b.html'] });
+        await create({});
+        await create();
+        assert.strictEqual(await create({ url: 'https://a.example/', incognito: true }), null, 'a private window is not described');
+        assert.deepStrictEqual(asked, [
+            { urls: ['chrome-extension://aaa/popup.html'], private: false },
+            { urls: ['https://a.example/x', 'chrome-extension://aaa/b.html'], private: false },
+            { urls: [], private: false }, { urls: [], private: false },
+            { urls: ['https://a.example/'], private: true },
+        ]);
+        for (const url of ['javascript:alert(1)', 'data:text/html,x', 'chrome://settings', 'http://'])
+            await assert.rejects(create({ url }), /Invalid url/, url);
+        assert.strictEqual(asked.length, 5);
+    });
+
     test('right-click items of extensions become rows, and can be changed', () => {
         const s = setup(), win = new Win(), page = new Page(s.session);
         const params = { pageURL: 'https://site.example/', mediaType: 'none' };

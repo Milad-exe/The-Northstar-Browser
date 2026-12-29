@@ -156,7 +156,9 @@ class Extensions {
             openTab: (details, from) => this._createTab(details, from),
             selectTab: (wc) => this._selectTab(wc),
             closeTab: (wc) => this._removeTab(wc),
-            openWindow: () => this.wm.createWindow().window,
+            openWindow: ({ urls, private: isPrivate }) => this.wm.createWindow(1000, 700, {
+                urls, private: isPrivate, profile: this._spaceOf(session),
+            }).window,
             closeWindow: (win) => { try { win.close(); }
                 catch (e) { log.debug('extensions', '_makeHost', e); } },
             popupOpened: (popup) => this._trackPopup(popup),
@@ -546,6 +548,11 @@ class Extensions {
         if (details.url)
             wd.tabs.loadUrl(idx, details.url);
         return [wd.tabs.tab(idx)?.view.webContents, wd.window];
+    }
+    /** The Space whose own session this is, or null (a Profile's). */
+    _spaceOf(session) {
+        const profiles = require('./profiles');
+        return profiles.list().find(p => profiles.sessionFor(p.id) === session)?.id ?? null;
     }
     /** The profile a new tab in `tabs` needs to be signed in as the extension
      *  asking for it is; null when the space's own is that one. */

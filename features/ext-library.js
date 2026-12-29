@@ -16,7 +16,7 @@
  *
  * `browser` is what the library may ask of us:
  *   openTab(details, session) → [page, window]   selectTab(page)   closeTab(page)
- *   openWindow() → window                        closeWindow(window)
+ *   openWindow({ urls, private }) → window       closeWindow(window)
  *   clicked(extensionId, page)                   popupOpened(popup)
  *   target(chromePage) → { library, page, window } for that window's toolbar
  *
@@ -35,6 +35,7 @@
 const log = require('./log');
 const nativeHosts = require('./native-hosts');
 const workerGuard = require('./ext-worker-guard');
+const { isBlockedProtocol } = require('./url-security');
 
 const isFn = (v) => typeof v === 'function';
 const isA = (type) => (v) => v instanceof type;
@@ -56,6 +57,7 @@ const NEEDS = {
     'toolbar icons': { 'api.browserAction.handleCRXRequest': isFn },
     'waking extension workers': { 'ctx.router.sendEvent': isFn, 'ctx.router.listeners': isA(Map) },
     'changing right-click items': { 'api.contextMenus.menus': isA(Map) },
+    'opening windows': { 'ctx.router.handlers#windows.create': handler },
     'looking for desktop apps': { 'ctx.router.handlers#runtime.connectNative': handler, 'api.runtime.hostMap': (v) => !!v },
 };
 
@@ -93,7 +95,7 @@ class Library {
             createTab: (details) => browser.openTab(details, session),
             selectTab: (page) => browser.selectTab(page),
             removeTab: (page) => browser.closeTab(page),
-            createWindow: async () => browser.openWindow(),
+            createWindow: async (details) => browser.openWindow({ urls: details?.url || [], private: false }),
             removeWindow: (window) => browser.closeWindow(window),
         });
         this.host.on?.('browser-action-popup-created', (popup) => browser.popupOpened(popup));
@@ -109,6 +111,8 @@ class Library {
             this._routeButtons();
         if (this.has('waking extension workers'))
             this._deliverThroughGuard();
+        if (this.has('opening windows'))
+            this._openWindowsOnTheirPages();
         if (this.has('looking for desktop apps'))
             this._rememberMissingApps();
     }
@@ -265,6 +269,27 @@ class Library {
             throw new Error(`Cannot find menu item with id ${itemId}`);
         const { id, onclick, ...rest } = changes || {};
         Object.assign(item, rest);
+    }
+
+    // ── Windows ──────────────────────────────────────────────────────────────
+    /* chrome.windows.create: the library passes its addresses on as they were
+       written, and 'popup.html' means one of the extension's own files. */
+    _openWindowsOnTheirPages() {
+        const create = this.host.ctx.router.handlers.get('windows.create');
+        const open = create.callback;
+        create.callback = async (event, details) => {
+            const urls = [details?.url || []].flat().map((url) => {
+                const full = URL.canParse(url, event.extension.url) ? new URL(url, event.extension.url).href : '';
+                if (!full || /^chrome:/.test(full) || isBlockedProtocol(full))
+                    throw new Error(`Invalid url: "${url}".`);
+                return full;
+            });
+            if (!details?.incognito)
+                return open(event, { ...details, url: urls });
+            // Extensions do not see private windows: opened, and not described.
+            this.browser.openWindow({ urls, private: true });
+            return null;
+        };
     }
 
     // ── Workers and desktop apps ─────────────────────────────────────────────
