@@ -12,7 +12,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         // (tabOrder only) code read — so a regression to the unscoped filter fails
         // this test rather than passing silently.
         const shown = [];
-        const tm = tabsWith({ 0: { workspace: '1' }, 1: { workspace: '1' }, 2: { workspace: '2' }, 3: { workspace: '2' } }, {
+        const tabs = tabsWith({ 0: { workspace: '1' }, 1: { workspace: '1' }, 2: { workspace: '2' }, 3: { workspace: '2' } }, {
             spaceId: '1',
             activeTabIndex: 0,
             tabOrder: [0, 1, 2, 3],
@@ -23,16 +23,16 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
             showTab(i) { shown.push(i); this.activeTabIndex = i; },
         });
         const sut = Object.create(Shortcuts.prototype);
-        sut.tabManager = tm;
+        sut.tabs = tabs;
 
         assert.deepStrictEqual(sut._orderedTabIndexes(), [0, 1], 'only space 1 tabs cycle');
 
         sut.switchToNextTab();                       // 0 -> 1
-        assert.strictEqual(tm.activeTabIndex, 1);
+        assert.strictEqual(tabs.activeTabIndex, 1);
         sut.switchToNextTab();                        // 1 -> wraps to 0, NOT into space 2
-        assert.strictEqual(tm.activeTabIndex, 0);
+        assert.strictEqual(tabs.activeTabIndex, 0);
         sut.switchToPreviousTab();                    // 0 -> wraps to 1
-        assert.strictEqual(tm.activeTabIndex, 1);
+        assert.strictEqual(tabs.activeTabIndex, 1);
 
         sut.switchToTabByNumber(3);                   // space 1 has 2 tabs → no-op
         assert.ok(!shown.includes(2) && !shown.includes(3), 'never activates another space’s tab');
@@ -45,7 +45,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
     test('tab shortcuts follow the drawn (visual) order', () => {
         const Shortcuts = require(path.join(root, 'features/shortcuts'));
         const shown = [];
-        const tm = tabsWith({ 0: { workspace: '1' }, 1: { workspace: '1' }, 2: { workspace: '1' }, 3: { workspace: '2' }, 4: { workspace: '1' } }, {
+        const tabs = tabsWith({ 0: { workspace: '1' }, 1: { workspace: '1' }, 2: { workspace: '1' }, 3: { workspace: '2' }, 4: { workspace: '1' } }, {
             spaceId: '1',
             activeTabIndex: 0,
             tabOrder: [0, 1, 2, 3, 4],
@@ -57,11 +57,11 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
             showTab(i) { shown.push(i); this.activeTabIndex = i; },
         });
         const sut = Object.create(Shortcuts.prototype);
-        sut.tabManager = tm;
+        sut.tabs = tabs;
         assert.deepStrictEqual(sut._orderedTabIndexes(), [2, 1, 0, 4]);
         sut.switchToTabByNumber(1);
-        assert.strictEqual(tm.activeTabIndex, 2, 'Ctrl+1 is the top drawn tab');
+        assert.strictEqual(tabs.activeTabIndex, 2, 'Ctrl+1 is the top drawn tab');
         sut.switchToNextTab();
-        assert.strictEqual(tm.activeTabIndex, 1, 'Ctrl+Tab walks down the drawn list');
+        assert.strictEqual(tabs.activeTabIndex, 1, 'Ctrl+Tab walks down the drawn list');
     });
 };

@@ -42,11 +42,11 @@ const FIND_MEDIA = `(a) => {
 
 class TabContextMenu {
     tab; // the TabView the menu was opened on
-    tabManager; // Tabs instance
+    tabs; // Tabs instance
     contextTemplate; // Electron MenuItem template being built
-    constructor(tab, params, tabManager) {
+    constructor(tab, params, tabs) {
         this.tab = tab;
-        this.tabManager = tabManager;
+        this.tabs = tabs;
         this.contextTemplate = [];
         // Spelling suggestions come first when right-clicking a misspelled word
         this.addSpellcheckItems(params);
@@ -98,7 +98,7 @@ class TabContextMenu {
         const tab = this.tabIndex();
         return tab === null
             ? { ...commands.menuItem(id, { surface: 'pageMenu' }), ...onGlance }
-            : commands.menuItem(id, { tabs: this.tabManager, tab, surface: 'pageMenu' });
+            : commands.menuItem(id, { tabs: this.tabs, tab, surface: 'pageMenu' });
     }
     hasHighlightedText(params) {
         return typeof params.selectionText === 'string' && params.selectionText.trim().length > 0;
@@ -111,12 +111,12 @@ class TabContextMenu {
     }
     /** Open `url` behind this page, as private and signed in as the page is. */
     openInNewTab(url) {
-        return this.tabManager.openFromPage(this.tab, url);
+        return this.tabs.openFromPage(this.tab, url);
     }
     /** Open a link in a NEW Northstar window (optionally a private one). */
     openInWindow(url, makePrivate) {
         const safe = sanitizeUrl(url);
-        const windowManager = this.tabManager.windowManager;
+        const windowManager = this.tabs.windowManager;
         if (!windowManager) {
             log.warn('tab-context-menu', 'no window manager; cannot open a window');
             return;
@@ -127,7 +127,7 @@ class TabContextMenu {
     defaultEngine() {
         try {
             const engines = require('./search-engines');
-            const id = this.tabManager.persistence?.get('searchEngine') || 'google';
+            const id = this.tabs.persistence?.get('searchEngine') || 'google';
             return engines.byId(id) || engines.byId('google');
         }
         catch (e) {
@@ -150,7 +150,7 @@ class TabContextMenu {
         if (isRealPage) {
             this.sep();
             this.contextTemplate.push(
-                this.command('savePage', { click: () => downloadManager.savePage(this.tabManager.mainWindow, wc) }),
+                this.command('savePage', { click: () => downloadManager.savePage(this.tabs.mainWindow, wc) }),
                 this.command('print', { click: () => wc.print() }),
                 ...this.readerItem());
             this.sep();
@@ -166,14 +166,14 @@ class TabContextMenu {
         const i = this.tabIndex();
         if (i === null)
             return [];
-        const on = this.tabManager.tab(i)?.reading;
+        const on = this.tabs.tab(i)?.reading;
         if (!on && !this.tab._readerable)
             return [];
         return [this.command('toggleReader')];
     }
     /* The tab's index in its Tabs, or null (a glance view is not a tab). */
     tabIndex() {
-        for (const [i, { view: t }] of this.tabManager?.records || [])
+        for (const [i, { view: t }] of this.tabs?.records || [])
             if (t === this.tab) return i;
         return null;
     }
@@ -193,7 +193,7 @@ class TabContextMenu {
         // Web pages also get their source (Ctrl+U), in the same group.
         if (!internal && withSource) {
             this.sep();
-            this.contextTemplate.push(this.command('viewSource', { click: () => this.tabManager.openSource(this.tab) }));
+            this.contextTemplate.push(this.command('viewSource', { click: () => this.tabs.openSource(this.tab) }));
         }
         if (internal && !process.argv.includes('--dev'))
             return;
@@ -301,12 +301,12 @@ class TabContextMenu {
             // Glance: a floating preview of the link over the current page (Esc to
             // close, ⌘/Ctrl+Enter to open it as a full tab).
             label: 'Glance at link',
-            click: () => this.tabManager.openGlance(sanitizeUrl(url)),
+            click: () => this.tabs.openGlance(sanitizeUrl(url)),
         }] : []), ...(opens && !isPrivate && this.tabIndex() !== null ? [{
             // Split the link beside the page you are on — the browser has split
             // view, and a link is the most common thing you want beside a page.
             label: 'Open link beside this page',
-            click: () => this.tabManager.splitWithActive(this.openInNewTab(url)),
+            click: () => this.tabs.splitWithActive(this.openInNewTab(url)),
         }] : []), ...(opens && !isPrivate ? [{
             // A NORTHSTAR window. This used to call shell.openExternal, which
             // handed the link to whatever your default browser is — the one
@@ -339,13 +339,13 @@ class TabContextMenu {
                 try {
                     // Bookmarks are per-space, so it has to be THIS window's
                     // store — the same one the star and the bar write to.
-                    const windowManager = this.tabManager.windowManager;
-                    const store = windowManager?.bookmarksFor(this.tabManager.spaceId || '1');
+                    const windowManager = this.tabs.windowManager;
+                    const store = windowManager?.bookmarksFor(this.tabs.spaceId || '1');
                     if (!store)
                         return;
                     const url = sanitizeUrl(params.linkURL);
-                    await store.add(url, params.linkText || url, String(this.tabManager.spaceId || '1'));
-                    this.tabManager.mainWindow.webContents.send('bookmarks-changed');
+                    await store.add(url, params.linkText || url, String(this.tabs.spaceId || '1'));
+                    this.tabs.mainWindow.webContents.send('bookmarks-changed');
                 }
                 catch (e) { log.warn('tab-context-menu', 'bookmark link failed', e); }
             },
@@ -452,7 +452,7 @@ class TabContextMenu {
         try {
             const { dialog, app } = require('electron');
             const path = require('path');
-            const r = await dialog.showSaveDialog(this.tabManager.mainWindow, {
+            const r = await dialog.showSaveDialog(this.tabs.mainWindow, {
                 defaultPath: path.join(app.getPath('downloads'), name),
                 filters: [{ name: 'PNG image', extensions: ['png'] }],
             });

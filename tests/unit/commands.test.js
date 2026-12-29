@@ -78,7 +78,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
     }
 
     test('every bound command has a handler, and no platform binds a key twice', () => {
-        const sut = Object.assign(Object.create(Shortcuts.prototype), { tabManager: {}, mainWindow: {} });
+        const sut = Object.assign(Object.create(Shortcuts.prototype), { tabs: {}, mainWindow: {} });
         const handlers = sut.commandHandlers();
         for (const platform of Object.keys(GOLDEN)) {
             const rows = commands.bindingsFor(platform);
