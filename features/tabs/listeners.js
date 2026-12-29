@@ -24,6 +24,7 @@ const i18n = require('../i18n');
 const log = require('../log');
 const focusReturn = require('../focus-return');
 const lifecycle = require('../lifecycle');
+const { isBlockedProtocol } = require('../url-security');
 const zoom = require('../zoom');
 const { internalTokenFor } = require('./internal-page');
 const { hooksOf } = require('./live-page');
@@ -128,14 +129,11 @@ module.exports = {
         // Block dangerous protocol navigations (javascript:, data:, vbscript:) initiated
         // by page scripts or injected links.
         const blockDangerousNav = (event, url) => {
-            try {
-                const proto = new URL(url).protocol;
-                if (proto === 'javascript:' || proto === 'data:' || proto === 'vbscript:') {
-                    event.preventDefault();
-                }
-            }
-            catch (e) { log.debug('tabs', 'blockDangerousNav', e); }
+            if (isBlockedProtocol(url))
+                event.preventDefault();
         };
+        // What a page may open elsewhere: a real address that runs no code.
+        const mayOpen = (url) => URL.canParse(url) && !isBlockedProtocol(url);
         // Ctrl+mouse wheel zooms, a step per notch, through the same path as
         // Ctrl+= / Ctrl+- (clamped, remembered per site). Electron reports the
         // gesture but zooms nothing itself, so the wheel did nothing.
@@ -324,16 +322,9 @@ module.exports = {
             catch (e) { log.debug('tabs', 'did-create-window', e); }
         });
         tab.webContents.setWindowOpenHandler(({ url, disposition, features }) => {
-            // Block dangerous protocols outright, whatever the disposition.
-            try {
-                const proto = new URL(url).protocol;
-                if (proto === 'javascript:' || proto === 'data:' || proto === 'vbscript:') {
-                    return { action: 'deny' };
-                }
-            }
-            catch {
+            // Whatever the disposition.
+            if (!mayOpen(url))
                 return { action: 'deny' };
-            }
             const isPopup = disposition === 'new-popup' ||
                 (typeof features === 'string' && features.trim().length > 0);
             if (isPopup) {
@@ -379,14 +370,8 @@ module.exports = {
         // DevTools frontend is a separate webContents, so they never reach the
         // window-open handler above). Route them into a new tab like any link.
         page.on('devtools-open-url', (_event, url) => {
-            try {
-                const proto = new URL(url).protocol;
-                if (proto === 'javascript:' || proto === 'data:' || proto === 'vbscript:')
-                    return;
-            }
-            catch {
+            if (!mayOpen(url))
                 return;
-            }
             setImmediate(() => {
                 const isPriv = this.tab(tabIndex)?.private;
                 const newIndex = this.createTab(tabIndex, false, isPriv);

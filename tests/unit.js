@@ -41,7 +41,7 @@ const tabsWith = require('./unit/tabs-with');
 const { add: addTab } = require(path.join(root, 'features/tabs/tab-record'));
 const userData = require(path.join(root, 'features/user-data'));
 const NavigationHistory = require(path.join(root, 'features/navigation-history'));
-const { sanitizeUrl, isSafeExternal } = require(path.join(root, 'features/url-security'));
+const { sanitizeUrl, isBlockedProtocol, isSafeExternal } = require(path.join(root, 'features/url-security'));
 const updates = require(path.join(root, 'features/updates'));
 const searchEngines = require(path.join(root, 'features/search-engines'));
 const defaultBrowser = require(path.join(root, 'features/default-browser'));
@@ -205,6 +205,13 @@ test('a new entry after going back truncates the forward branch', () => {
 test('sanitizeUrl refuses javascript: and data: urls', () => {
     assert.notStrictEqual(sanitizeUrl('javascript:alert(1)'), 'javascript:alert(1)');
     assert.notStrictEqual(sanitizeUrl('data:text/html,<script>x</script>'), 'data:text/html,<script>x</script>');
+});
+
+test('isBlockedProtocol knows the addresses that run code, and nothing else', () => {
+    for (const url of ['javascript:alert(1)', 'JavaScript:x', ' data:text/html,x', 'vbscript:x'])
+        assert.strictEqual(isBlockedProtocol(url), true, url);
+    for (const url of ['https://example.com', 'file:///x', 'about:blank', 'mailto:a@b.example', 'data', 'plain text', '', null, undefined])
+        assert.strictEqual(isBlockedProtocol(url), false, String(url));
 });
 
 test('sanitizeUrl keeps ordinary web urls intact', () => {

@@ -6,10 +6,17 @@
  *                Allows http, https, file: (internal app pages), about:, view-source:.
  *                Returns 'about:blank' for anything that could execute code.
  *
+ * isBlockedProtocol — for an address a page asks to go to or open.
+ *
  * isSafeExternal — for shell.openExternal.
  *                  Only http and https are safe to hand to the OS.
  */
 const BLOCKED_PROTOCOLS = new Set(['javascript:', 'data:', 'vbscript:']);
+/** Would `url` run code instead of opening something? False for text that is no address. */
+function isBlockedProtocol(url) {
+    try { return BLOCKED_PROTOCOLS.has(new URL(url).protocol); }
+    catch { return false; }
+}
 function sanitizeUrl(url, { allowData = false } = {}) {
     if (!url || typeof url !== 'string')
         return 'about:blank';
@@ -38,4 +45,4 @@ function isSafeExternal(url) {
     }
 }
 
-module.exports = { sanitizeUrl, isSafeExternal };
+module.exports = { sanitizeUrl, isBlockedProtocol, isSafeExternal };
