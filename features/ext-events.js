@@ -28,9 +28,6 @@ function setWindowManager(wm) { _wm = wm; }
 function addWorker(sw, profileId) {
     workers.set(sw, String(profileId || '1'));
 }
-function dropWorker(sw) {
-    workers.delete(sw);
-}
 /**
  * Spaces worth computing events for: those with a live service worker, plus
  * those with an extension page open. Pages alone are enough — a popup can hold
@@ -67,6 +64,10 @@ function activeProfiles() {
 function broadcast(channel, data, profileId, perm) {
     const allowed = (extId, session) => !perm || hasPermission(extId, perm, session);
     for (const [sw, pid] of [...workers]) {
+        if (sw.isDestroyed()) {
+            workers.delete(sw);
+            continue;
+        }
         if (profileId != null && pid !== String(profileId))
             continue;
         let extId = null;
@@ -112,9 +113,8 @@ function historyVisited(url, title, profileId) {
         return;
     broadcast('ext:history.visited', toHistoryItem({ url, title, timestamp: new Date().toISOString() }), profileId, 'history');
 }
+/** `info`: { allHistory, urls }, as chrome.history.onVisitRemoved has it. */
 function historyRemoved(info, profileId) {
-    if (!workers.size)
-        return;
     broadcast('ext:history.visitRemoved', info, profileId, 'history');
 }
 
@@ -221,7 +221,7 @@ async function primeBookmarks(profileId) {
 }
 
 module.exports = {
-    setWindowManager, addWorker, dropWorker, broadcast, activeProfiles,
+    setWindowManager, addWorker, broadcast, activeProfiles,
     toHistoryItem, historyVisited, historyRemoved,
     toNode, barNode, flatten, bookmarksChanged, primeBookmarks,
     ROOT_ID, BAR_ID,

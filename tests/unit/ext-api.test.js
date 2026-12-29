@@ -151,6 +151,26 @@ module.exports = ({ test, assert, root, path }) => {
         ]);
     });
 
+    test('chrome.history: what you delete is told to workers that may know, and a gone worker is forgotten', () => {
+        const extEvents = require(path.join(root, 'features/ext-events'));
+        const lifecycle = require(path.join(root, 'features/lifecycle'));
+        const worker = (permissions, gone = false) => ({
+            heard: [], isDestroyed: () => gone, scope: `chrome-extension://${EXT}/`, send(...args) { this.heard.push(args); },
+            session: { extensions: { getExtension: () => ({ manifest: { permissions } }) } },
+        });
+        const may = worker(['history']), mayNot = worker([]), elsewhere = worker(['history']), gone = worker(['history'], true);
+        for (const [sw, space] of [[may, '7'], [mayNot, '7'], [elsewhere, '8'], [gone, '9']])
+            extEvents.addWorker(sw, space);
+        lifecycle.emit('history-removed', { allHistory: false, urls: ['https://a.example/'], profileId: '7' });
+        assert.deepStrictEqual(may.heard, [['ext:history.visitRemoved', { allHistory: false, urls: ['https://a.example/'] }]]);
+        assert.deepStrictEqual([mayNot.heard, elsewhere.heard, gone.heard], [[], [], []]);
+        const spaces = extEvents.activeProfiles();
+        assert.deepStrictEqual(['7', '8', '9'].map((id) => spaces.has(id)), [true, true, false]);
+        for (const sw of [may, mayNot, elsewhere])
+            sw.isDestroyed = () => true;
+        extEvents.historyRemoved({ allHistory: true, urls: [] });
+    });
+
     test('chrome.windows: private windows are not told of', async () => {
         const win = (id) => ({
             id, isDestroyed: () => false, getPosition: () => [5, 6], getSize: () => [800, 600], isMinimized: () => false,

@@ -13,6 +13,8 @@ const zoom = require('./zoom');
 const searchEngines = require('./search-engines');
 const i18n = require('./i18n');
 const log = require('./log');
+const { isSafeExternal } = require('./url-security');
+const lifecycle = require('./lifecycle');
 const { isOverlayOf, overlayViewsOf } = require('./overlay-registry');
 const overlayMenu = require('./overlay-menu');
 const { setTabsOnTop } = require('./overlay-bounds');
@@ -143,13 +145,24 @@ class WindowManager {
     /** Clear every Space's history and past searches since `sinceMs` (0 = all). */
     async clearHistoryEverywhere(sinceMs) {
         const spaces = profiles.list().map(p => p.id);
-        const cleared = await Promise.all(spaces.map(id => this.historyFor(id).clearSince(sinceMs)));
+        const cleared = await Promise.all(spaces.map(id => this._clearHistoryOf(id, sinceMs)));
         // Spaces deleted before their history went with them left files behind.
         if (!sinceMs) {
             const leftover = await History.leftoverSpaces(path.dirname(this.history.file), spaces);
             await Promise.all(leftover.map(id => this.deleteSpaceHistory(id)));
         }
         return cleared.every(Boolean);
+    }
+    async _clearHistoryOf(profileId, sinceMs) {
+        const store = this.historyFor(profileId);
+        const before = sinceMs ? await store.loadHistory() : [];
+        if (!await store.clearSince(sinceMs))
+            return false;
+        const kept = new Set((await store.loadHistory()).map(e => e.url));
+        const urls = before.map(e => e.url).filter(url => !kept.has(url));
+        if (!sinceMs || urls.length)
+            lifecycle.emit('history-removed', { allHistory: !sinceMs, urls, profileId });
+        return true;
     }
     /** A Space was deleted: its history and past searches go with it. */
     async deleteSpaceHistory(id) {

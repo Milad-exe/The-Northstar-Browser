@@ -8,6 +8,7 @@
  * below, or next to its owner), not a branch in settings-set.
  */
 const log = require('../features/log');
+const lifecycle = require('../features/lifecycle');
 const { loginWithGoogle } = require('../features/google-auth');
 const privacy = require('../features/privacy');
 const searchEngines = require('../features/search-engines');
@@ -207,7 +208,11 @@ function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
     ipcMain.handle('settings-clear-history', async (_e) => {
         if (!trusted(_e, 'settings-clear-history'))
             return false;
-        return wm.historyFor(wm.profileOf(_e.sender)).clearHistory();
+        const profileId = wm.profileOf(_e.sender);
+        const cleared = await wm.historyFor(profileId).clearHistory();
+        if (cleared)
+            lifecycle.emit('history-removed', { allHistory: true, urls: [], profileId });
+        return cleared;
     });
     // Clear browsing data in every Space and Profile, across a time range.
     // Note: Electron can't scope cookies/cache/site-data to a time range, so

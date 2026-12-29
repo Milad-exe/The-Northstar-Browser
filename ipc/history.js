@@ -5,6 +5,7 @@
  * (writes happen inside Features/tabs.js as pages load).
  */
 const log = require('../features/log');
+const lifecycle = require('../features/lifecycle');
 const { isPlaceholderTitle, isSearchResultUrl } = require('../features/history');
 const { addressParts } = require('../features/suggest');
 function register(ipcMain, { wm }) {
@@ -61,7 +62,11 @@ function register(ipcMain, { wm }) {
     });
     ipcMain.handle('remove-history-entry', async (_e, url, timestamp) => {
         try {
-            return await wm.historyFor(wm.profileOf(_e.sender)).removeFromHistory(url, timestamp);
+            const profileId = wm.profileOf(_e.sender);
+            const removed = await wm.historyFor(profileId).removeFromHistory(url, timestamp);
+            if (removed)
+                lifecycle.emit('history-removed', { allHistory: false, urls: [url], profileId });
+            return removed;
         }
         catch (err) {
             log.warn('history', 'remove-history-entry', err);

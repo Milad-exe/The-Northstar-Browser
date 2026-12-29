@@ -165,6 +165,20 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         assert.deepStrictEqual(files(), ['browsing-history-p2.json', 'browsing-history.json', 'past-searches-notes.json']);
     }, ['1', '2']);
 
+    alone('history: clearing says what went, space by space', async ({ make, WindowManager }) => {
+        const said = [];
+        require(path.join(root, 'features/lifecycle')).on('history-removed', (e) => { if (e.profileId.startsWith('told')) said.push(e); });
+        const wm = Object.create(WindowManager.prototype);
+        const [one, two] = make(() => ['told1', 'told2'].map((id) => { wm.historyFor('1'); return wm.historyFor(id); }));
+        const HOUR = 3600e3;
+        await one.importEntries([{ url: 'https://old.example/', lastVisit: Date.now() - DAY }, { url: 'https://new.example/', lastVisit: Date.now() - HOUR }]);
+        await two.importEntries([{ url: 'https://old.example/', lastVisit: Date.now() - DAY }]);
+        await wm.clearHistoryEverywhere(Date.now() - 2 * HOUR);
+        assert.deepStrictEqual(said.splice(0), [{ allHistory: false, urls: ['https://new.example/'], profileId: 'told1' }]);
+        await wm.clearHistoryEverywhere(0);
+        assert.deepStrictEqual(said.map((e) => [e.allHistory, e.urls, e.profileId]).sort(), [[true, [], 'told1'], [true, [], 'told2']]);
+    }, ['told1', 'told2']);
+
     // ── What was searched for, from the results page ─────────────────────────
 
     test('search engines: a results page gives back its search, and other pages none', () => {

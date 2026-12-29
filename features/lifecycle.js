@@ -29,6 +29,7 @@
  *   media-state        { tabs, index, playing }    a tab's media started/paused
  *   page-navigated     { tabs, webContents, url }  a tab's page loaded or navigated
  *   history-visited    { url, title, profileId }   a real visit was recorded
+ *   history-removed    { allHistory, urls, profileId }  you deleted history (all of it, or `urls`)
  *   page-card-changed  { tabs }                    the active page card moved or changed
  *   layout-start       { tabs }                    resizeAllTabs, before measuring the page
  *   page-placed        { tabs }                    resizeAllTabs, the page views are placed
@@ -111,6 +112,9 @@ const SUBSCRIBERS = [
     // extension recorded through the API.
     ['history-visited', ({ url, title, profileId }) => require('./ext-events').historyVisited(url, title, profileId),
         { level: 'debug', scope: 'tabs', message: 'addToHistory' }],
+    // …and onVisitRemoved for history YOU delete, not just an extension.
+    ['history-removed', ({ allHistory, urls, profileId }) => require('./ext-events').historyRemoved({ allHistory, urls }, profileId),
+        { scope: 'extensions', message: 'history removed' }],
     // Match the page-dialog card to the active tab (features/page-dialogs.js).
     ['page-card-changed', ({ tabs }) => require('./page-dialogs').refresh(tabs.getWindowData()),
         { scope: 'tabs', message: 'page dialog refresh' }],
