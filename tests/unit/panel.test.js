@@ -265,7 +265,7 @@ module.exports = ({ test, assert, root, path, electronStub, tabsWith }) => {
     test('every panel has its place in the overlay list, and its files', () => {
         const fs = require('fs');
         const registry = fs.readFileSync(path.join(root, 'features/overlay-registry.js'), 'utf8');
-        const files = [...fs.readdirSync(path.join(root, 'ipc')).map((f) => 'ipc/' + f), 'features/permission-ui.js'];
+        const files = [...fs.readdirSync(path.join(root, 'ipc'), { recursive: true }).filter((f) => f.endsWith('.js')).map((f) => 'ipc/' + f), 'features/permission-ui.js'];
         const found = files.flatMap((f) => [...fs.readFileSync(path.join(root, f), 'utf8').matchAll(/definePanel\(\{([\s\S]*?)\n\}\)/g)].map((m) => m[1]));
         assert.strictEqual(found.length, 10);
         for (const src of found) {

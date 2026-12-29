@@ -1,6 +1,6 @@
 'use strict';
 /**
- * The chrome.* APIs this browser adds for extensions (ipc/extensions.js): which
+ * The chrome.* APIs this browser adds for extensions (ipc/ext-api/): which
  * channels exist, that each asks the caller's manifest first, and what
  * chrome.bookmarks answers. The handlers are driven as an extension page would
  * drive them, over a stand-in ipcMain.
@@ -39,7 +39,8 @@ module.exports = ({ test, assert, root, path }) => {
         const stubs = {
             'features/extensions': { setGapHandlers() { }, onChanged() { } },
         };
-        const fresh = [...Object.keys(stubs), 'features/ext-events', 'ipc/extensions'].map((rel) => [resolve(rel), require.cache[resolve(rel)]]);
+        const fresh = [...Object.keys(stubs), 'features/ext-events', 'ipc/extensions',
+            ...['index', 'windows', 'tab-capture', 'history', 'bookmarks', 'devtools'].map((name) => `ipc/ext-api/${name}`)].map((rel) => [resolve(rel), require.cache[resolve(rel)]]);
         for (const [id] of fresh) delete require.cache[id];
         for (const [rel, exports] of Object.entries(stubs))
             require.cache[resolve(rel)] = { id: resolve(rel), filename: resolve(rel), loaded: true, exports };

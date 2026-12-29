@@ -1,6 +1,6 @@
 /**
  * Manifest-permission checks for the chrome.* APIs this browser adds itself
- * (the gap layer in ipc/extensions.js, the event fan-out in ext-events.js,
+ * (the gap layer in ipc/ext-api/, the event fan-out in ext-events.js,
  * declarativeNetRequest in dnr.js).
  *
  * electron-chrome-extensions enforces permissions for the APIs IT implements;
