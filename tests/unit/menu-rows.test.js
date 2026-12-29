@@ -1,6 +1,4 @@
 'use strict';
-// Rows that once did nothing, or did it in the wrong place: what a menu offers
-// for what was clicked, and where a page opened from one ends up.
 module.exports = ({ test, assert, root, path, tabsWith }) => {
     const PageMenu = require(path.join(root, 'features/tab-context-menu'));
     const organize = require(path.join(root, 'features/tabs/organize'));
@@ -11,7 +9,6 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         webContents: { getURL: () => url, getZoomFactor: () => 1, isDestroyed: () => false, stop() { }, loadURL() { }, once() { } },
         ...more,
     });
-    /** The labels of the page menu for a click described by `params`. */
     const labels = (view, params, more = {}) => {
         const tabs = tabsWith({ 1: { url: 'https://a.example/', view } }, { activeTabIndex: 1, ...more });
         return new PageMenu(view, { editFlags: {}, ...params }, tabs).getTemplate().filter((r) => r.label).map((r) => r.label);
@@ -73,7 +70,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         assert.deepStrictEqual((await menu.clickedFrame({ x: 300, y: 200 })).at, { x: 150, y: 100, left: 0, top: 0 });
     });
 
-    /** Folder f1 holds f2, which holds f3; tab 1 in f1, tab 2 in f3, tab 3 loose. */
+    // f1 > f2 > f3, tab 1 is in f1, tab 2 in f3 and tab 3 in none
     const foldersIn = (more = {}) => tabsWith({
         1: { folder: 'f1', workspace: '1', url: 'https://a.example/', view: pageView() },
         2: { folder: 'f3', workspace: '1', url: 'https://b.example/', view: pageView() },
@@ -90,7 +87,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         assert.deepStrictEqual(tabs.folders.map((f) => [f.id, f.workspace, f.parent]),
             [['f0', '1', undefined], ['f1', '2', undefined], ['f2', '2', 'f1'], ['f3', '2', 'f2']]);
         assert.deepStrictEqual([1, 2, 3].map((i) => tabs.tab(i).workspace), ['2', '2', '1']);
-        // One already left behind by an older version is drawn, not lost.
+        // older versions could leave one behind
         const drawn = stripOrder.childrenByParent([{ id: 'f2', parent: 'gone' }, { id: 'f3', parent: 'f2' }]);
         assert.deepStrictEqual([...drawn].map(([p, l]) => [p, l.map((f) => f.id)]), [[null, ['f2']], ['f2', ['f3']]]);
     });
@@ -107,7 +104,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         const tabs = foldersIn({ splitPair: [3, 1] });
         assert.strictEqual(tabs.unloadTab(3), false);
         assert.strictEqual(tabs.unloadTab(1), false);
-        tabs.splitPair = [1, 2]; // a split you are not looking at
+        tabs.splitPair = [1, 2]; // a split that isn't on screen
         assert.strictEqual(tabs.unloadTab(1), true);
     });
 

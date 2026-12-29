@@ -1,8 +1,4 @@
 'use strict';
-/**
- * Opening a window (createWindow in features/window-manager.js): its size, what
- * it listens for and in which order, what it opens on, and what closing it saves.
- */
 const { EventEmitter } = require('events');
 
 const LISTENS = [
@@ -16,7 +12,6 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
     const at = (file) => require.resolve(path.join(root, file));
     const AREA = { x: 0, y: 0, width: 1920, height: 1040 };
 
-    /** Run `body(kit)` with a WindowManager whose windows, tabs and timers are stand-ins. */
     function withManager(body, { settings = {}, saved = [], locked = false } = {}) {
         const did = [], timers = [];
         class Page extends EventEmitter {
@@ -108,7 +103,7 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
             };
             windowManager.historyFor = (space) => `history ${space}`;
             windowManager._addSavedTabs = (tabs, rows) => rows.map((row) => { const i = tabs.add(row.url); Object.assign(tabs.tab(i), { workspace: row.workspace || '1' }); return i; });
-            /** Open a window; `loaded` lets its chrome finish loading. */
+            // loaded = the chrome has finished loading
             const open = (args = [], loaded = true) => {
                 did.length = 0;
                 const windowRecord = windowManager.createWindow(...args);
@@ -119,7 +114,6 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
         }
         finally { undo.reverse().forEach((fn) => fn()); }
     }
-    /** What a window opened with `options` does once its chrome has loaded. */
     const opensOn = (options, more) => withManager(({ open, did }) => { open([800, 600, options]); return [...did]; }, more);
     const READY = ['shortcuts on', 'repaint'];
 

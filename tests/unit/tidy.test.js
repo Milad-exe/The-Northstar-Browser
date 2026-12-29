@@ -1,11 +1,10 @@
 'use strict';
-// Tidy (features/tabs/tidy.js): what it offers, what it never touches, and undo.
 module.exports = ({ test, assert, root, path, tabsWith }) => {
     const { TabTidier, IDLE_MS } = require(path.join(root, 'features/tabs/tidy'));
     const record = require(path.join(root, 'features/tabs/tab-record'));
     const { TabArchiver } = require(path.join(root, 'features/tabs/archive'));
 
-    /** A stub Tabs holding `urls` in strip order as tabs 1, 2, …; the last is active. */
+    // tabs 1, 2, ... in the order of urls, the last one is active
     const setup = (urls, over = {}) => {
         const now = Date.now();
         const ids = urls.map((_, i) => i + 1);
@@ -53,7 +52,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
     test('tidy: duplicates keep the copy used last, the active tab and other logins', () => {
         const { t, tidy } = setup(['https://a.com/', 'https://a.com/', 'https://b.com/', 'https://b.com/']);
         t.updateTab(1, { lastActive: 5 }); t.updateTab(2, { lastActive: 9 });
-        assert.deepStrictEqual(tidy.plan().duplicates, [1, 3]); // 2 is newer; 4 is on screen
+        assert.deepStrictEqual(tidy.plan().duplicates, [1, 3]); // 2 is newer and 4 is on screen
         t.updateTab(1, { container: 'work' });
         assert.deepStrictEqual(tidy.plan().duplicates, [3], 'the same page signed in as someone else is not a duplicate');
     });
@@ -80,7 +79,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
     test('tidy: idle counts from the last look, across a restart', () => {
         const { t, tidy } = setup(['https://a.com/', 'https://b.com/', 'https://c.com/']);
         assert.deepStrictEqual(tidy.plan().idle, []);
-        tidy.seen.set(1, Date.now() - 3 * IDLE_MS); // restored, not opened since
+        tidy.seen.set(1, Date.now() - 3 * IDLE_MS); // restored, but not opened since
         assert.deepStrictEqual(tidy.plan().idle, [1]);
     });
 
@@ -101,7 +100,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         t.updateTab(1, { folder: 'f9', label: 'Mine' }); age(t, 1); age(t, 2);
         assert.strictEqual(tidy.run('idle'), 2);
         assert.deepStrictEqual([urlsOf(t), shelf.items.length], [['https://c.com/'], 2]);
-        t.spaceId = '2'; // looking at another space when you undo
+        t.spaceId = '2'; // in another space when you undo
         const order = tidy.undo();
         assert.deepStrictEqual(urlsOf(t), ['https://a.com/', 'https://b.com/', 'https://c.com/']);
         assert.deepStrictEqual(order, t.tabOrder);

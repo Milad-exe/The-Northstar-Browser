@@ -1,5 +1,4 @@
 'use strict';
-// Site as an app (features/site-apps.js): launch arguments and the icon file.
 module.exports = ({ test, assert, root, path, electronStub }) => {
     let sa;
     try { sa = require(path.join(root, 'features/site-apps')); }

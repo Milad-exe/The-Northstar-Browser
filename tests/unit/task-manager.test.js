@@ -1,7 +1,4 @@
 'use strict';
-// Task manager rows (features/task-manager.js buildRows): one per process,
-// named by what runs in it, heaviest first, asleep tabs last; only a tab's
-// process can be ended.
 module.exports = ({ test, assert, root, path }) => {
     const { buildRows } = require(path.join(root, 'features/task-manager'));
     const metric = (pid, type, kb, cpu = 0, extra = {}) => ({ pid, type, memory: { workingSetSize: kb }, cpu: { percentCPUUsage: cpu }, ...extra });

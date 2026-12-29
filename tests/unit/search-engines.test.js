@@ -1,9 +1,7 @@
 'use strict';
-/** Search engines: keywords, addresses, the user's own. */
 module.exports = ({ test, assert, root, path }) => {
     const searchEngines = require(path.join(root, 'features/search-engines'));
 
-    // ── Search engines ───────────────────────────────────────────────────────────
     const fakePersistence = (initial = []) => {
         let stored = initial;
         return { get: () => stored, set: (_k, v) => { stored = v; } };

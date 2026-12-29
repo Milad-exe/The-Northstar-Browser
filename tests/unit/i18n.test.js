@@ -1,10 +1,8 @@
 'use strict';
-/** Translations. */
 module.exports = ({ test, assert, root, path }) => {
     const chromeI18n = require(path.join(root, 'renderer/lib/i18n'));
     const i18n = require(path.join(root, 'features/i18n'));
 
-    // ── Localisation ─────────────────────────────────────────────────────────────
     test('every English string has a Spanish counterpart', () => {
         const en = require(path.join(root, 'locales/en.json')).strings;
         const es = require(path.join(root, 'locales/es.json')).strings;

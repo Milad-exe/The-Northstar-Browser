@@ -1,11 +1,5 @@
 'use strict';
-/**
- * Two messages from pages of the browser's own: the site panel's cookies and
- * "Clear cookies and site data" (ipc/site-info.js), and a new divider in the
- * bookmarks (ipc/bookmarks.js).
- */
 module.exports = ({ test, assert, root, path, electronStub }) => {
-    /** The handlers an ipc/ module registers. */
     function handlersOf(file, deps) {
         const handlers = {};
         require(path.join(root, file)).register({ handle: (channel, fn) => { handlers[channel] = fn; }, on() { } }, deps);

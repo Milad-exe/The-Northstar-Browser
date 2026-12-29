@@ -1,12 +1,7 @@
 'use strict';
-/** Which tabs are put to sleep, and which never. */
 module.exports = ({ test, assert, root, path, tabsWith }) => {
     const { add: addTab } = require(path.join(root, 'features/tabs/tab-record'));
 
-    // ── Tab sleeping (the collaborator, in isolation) ────────────────────────────
-    // The point of making TabSleeper a collaborator rather than a mixin: it can be
-    // exercised against a stub Tabs, with no Electron and no real window. These pin
-    // the scan's "never sleep" rules.
     const { TabSleeper } = require('../../features/tabs/sleep');
 
     function stubTabs(overrides = {}) {
@@ -75,10 +70,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         assert.strictEqual(s.timer, null, 'a destroyed window stops the scan');
     });
 
-    // The protections (P0-5): each is a flag or a synchronous lookup,
-    // and each must fail SAFE (keep the tab awake). One idle background web tab,
-    // stale for an hour, that would otherwise be slept — made ineligible one reason
-    // at a time.
+    // one tab that would be put to sleep, each test adds a reason not to
     function staleTab(overrides = {}) {
         const t = stubTabs(overrides);
         const tab = t._mk(overrides.tabProps || {});

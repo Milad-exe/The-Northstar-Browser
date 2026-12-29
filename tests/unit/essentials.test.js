@@ -1,17 +1,10 @@
 'use strict';
-/** Essentials. */
 module.exports = ({ test, assert, root, path, tabsWith }) => {
     const { add: addTab } = require(path.join(root, 'features/tabs/tab-record'));
 
-    // ── Essentials ───────────────────────────────────────────────────────────────
-    // An Essential IS a tab: the tile is the tab's only representation, so every
-    // one of these is a way the tile and the tab can come apart. The methods take
-    // no Electron (they are a mixin over the Tabs instance), so a hand-made `this`
-    // is enough to pin what clicking a tile does.
     const essentialRules = require(path.join(root, 'features/tabs/essential-rules'));
     const essentialsMixin = require(path.join(root, 'features/tabs/essentials'));
-    // The stored Essentials are read lazily through features/profiles; stub it so
-    // these never touch (or invent) a profiles.json on disk.
+    // stubbed so the tests never create a real spaces file
     let STORED_ESSENTIALS = [];
     const id = require.resolve(path.join(root, 'features/spaces'));
     const realSpaces = require.cache[id];
@@ -33,7 +26,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
             mainWindow: { webContents: { send: (ch, payload) => t.sent.push({ ch, payload }) } },
             createTab() {
                 const i = t._next++;
-                addTab(t, i, {}, { workspace: t.spaceId });   // createTab opens a BLANK tab
+                addTab(t, i, {}, { workspace: t.spaceId });   // createTab opens a blank tab
                 t.tabOrder.push(i);
                 t.activeTabIndex = i;
                 return i;
@@ -46,7 +39,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
             },
             loadUrl(i, url) { t.loads.push([i, url]); t.updateTab(i, { url }); },
             showTab(i) { t.shown.push(i); t.activeTabIndex = i; },
-            // A tab that already exists — a restored one, or one the user opened.
+            // restored or opened by the user
             seed(url, space = spaceId) {
                 const i = t.createTab();
                 t.updateTab(i, { workspace: space, url });
@@ -157,7 +150,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
             const t = fakeTabs();
             const idx = t.openEssential(KEY, 'https://mail.example.com/');
             t.updateTab(idx, { url: 'https://mail.example.com/message/9' });
-            // What buildSerializableState() writes instead of the live url.
+            // what gets saved instead of the current url
             assert.strictEqual(t._essentialHomeOfTab(idx), 'https://mail.example.com/');
         }
         finally { STORED_ESSENTIALS = []; }
@@ -182,7 +175,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         assert.strictEqual(R.keyOfBinding(R.bindingKey('3', key)), key);
     });
 
-    // The stub is for the tests above only.
+    // only needed for the tests above
     if (realSpaces)
         require.cache[id] = realSpaces;
     else

@@ -1,7 +1,4 @@
 'use strict';
-// Blocking rules (features/dnr.js) are read at launch but their patterns are
-// compiled only when a request reaches them, and a ruleset whose file has not
-// changed is not read again for each space that loads the same extension.
 module.exports = ({ test, assert, path, root }) => {
     const fs = require('fs');
     const os = require('os');

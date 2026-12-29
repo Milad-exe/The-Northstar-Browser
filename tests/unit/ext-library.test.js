@@ -1,11 +1,9 @@
 'use strict';
-// The extension library as this browser uses it (features/ext-library.js), run
-// against the INSTALLED electron-chrome-extensions on stand-in sessions, pages
-// and windows: an update that moves a part we rely on fails here.
+// runs against the installed electron-chrome-extensions, so an update that breaks us fails here
 const EventEmitter = require('events');
 
 module.exports = ({ test, assert, root, path, electronStub }) => {
-    // The library copies electron's names when it loads: they must exist first.
+    // has to be set before the library loads, it copies these from electron
     const windows = [];
     class MenuItem { constructor(o) { Object.assign(this, { type: 'normal', enabled: true }, o); this.click = () => o.click?.(); } }
     class Menu { constructor() { this.items = []; } append(i) { this.items.push(i); } }

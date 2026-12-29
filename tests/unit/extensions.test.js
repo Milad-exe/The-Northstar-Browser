@@ -1,5 +1,4 @@
 'use strict';
-// Which tabs, windows and sessions extensions reach (features/extensions.js).
 const EventEmitter = require('events');
 
 module.exports = ({ test, assert, root, path, tabsWith }) => {

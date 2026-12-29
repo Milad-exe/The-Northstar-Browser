@@ -1,15 +1,6 @@
 'use strict';
-/** One icon set, in three sizes; addresses shown as names. */
 module.exports = ({ test, assert, root, path, fs }) => {
-    // ── displayUrl (ui-polish U1-5) ──────────────────────────────────────────────
-    // Show meaning, not data: host + the first path segment, no scheme, www. or
-    // query. One helper for the new-tab page, History and the address-bar dropdown.
 
-    // ── One icon set (premium finish) ────────────────────────────────────────────
-    // Every icon is an Iconaut two-tone icon (Keyline, its twin, for the few it
-    // lacks): a 24 grid, a 1.75 stroke with round ends, which ui.css draws at
-    // --icon-stroke whatever the size, over a soft tint. Another set pasted in
-    // shows as a different grid, a filled drawing or a different stroke.
     test('every icon is drawn from one set, as a line', () => {
         const files = [];
         (function walk(d) {
@@ -35,8 +26,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
             assert.match(fs.readFileSync(path.join(root, 'renderer/styles', f), 'utf8'), /--icon-stroke:\s*1\.3px[\s\S]*--icon-tint:\s*\.22;[\s\S]*--icon-tint-on:\s*\.55;[\s\S]*\.i-tint \{ fill-opacity: var\(--icon-tint\); \}/, f);
     });
 
-    // The interface face is a file: if it is missing or undeclared every page
-    // quietly falls back to the platform's face.
+    // a missing font is easy to overlook, the page just uses the system font
     test('the bundled fonts are declared and present', () => {
         for (const f of ['fonts.css', 'ui.css']) {
             const css = fs.readFileSync(path.join(root, 'renderer/styles', f), 'utf8');
@@ -49,7 +39,6 @@ module.exports = ({ test, assert, root, path, fs }) => {
                 assert.match(fs.readFileSync(path.join(root, 'renderer/styles', f), 'utf8'), new RegExp(`--${t}:\\s*'Geist',`), `${f} --${t}`);
     });
 
-    // Spaces are drawn as line icons, not colour emoji (premium finish).
     test('spaceGlyphs maps space emoji to line icons, ignoring variation selectors', () => {
         const g = require(path.join(root, 'renderer/lib/space-glyphs'));
         const profiles = require(path.join(root, 'features/spaces'));
@@ -58,7 +47,6 @@ module.exports = ({ test, assert, root, path, fs }) => {
         assert.ok(g.pathFor('✈️') && g.pathFor('✈'), 'with and without U+FE0F');
         assert.strictEqual(g.pathFor('🦊'), null, 'unmapped emoji fall back to text');
         assert.strictEqual(g.pathFor(''), null);
-        // The pickers offer drawn icons only, once each, and never these two.
         const keys = g.CHOICES.map(([e]) => e.replace(/️/g, ''));
         assert.ok(keys.every(k => g.pathFor(k)), 'every choice is drawn');
         assert.strictEqual(new Set(keys).size, keys.length, 'no duplicate choices');
@@ -83,8 +71,6 @@ module.exports = ({ test, assert, root, path, fs }) => {
         assert.strictEqual(displayUrl('not a url'), 'not a url');
         assert.strictEqual(displayUrl(''), '');
         assert.strictEqual(displayUrl(null), '');
-        // A row's two lines: title + displayUrl; no title → host as the title and
-        // the path as the secondary line (never the URL twice, never as a title).
         const { rowText } = require(path.join(root, 'renderer/lib/display-url'));
         assert.deepStrictEqual(rowText('Web browser', 'https://en.wikipedia.org/wiki/Web_browser?x=1'), { primary: 'Web browser', secondary: 'en.wikipedia.org/wiki' });
         assert.deepStrictEqual(rowText('', 'https://www.youtube.com/watch?v=1'), { primary: 'youtube.com', secondary: '/watch' });
@@ -93,7 +79,6 @@ module.exports = ({ test, assert, root, path, fs }) => {
         assert.deepStrictEqual(rowText('Settings', 'settings'), { primary: 'Settings', secondary: 'settings' });
     });
 
-    // Emphasis: one rule for the address-bar dropdown and the new-tab page.
     test('emphasis bolds the typed match on page rows, the completion on search rows', () => {
         const { emphasis } = require(path.join(root, 'renderer/lib/display-url'));
         const bold = (segs) => segs.filter(x => x.strong).map(x => x.text).join('|');
@@ -106,7 +91,6 @@ module.exports = ({ test, assert, root, path, fs }) => {
         assert.strictEqual(bold(emphasis('Hello', '', 'completion')), '', 'empty query → nothing bold');
     });
 
-    // Recently closed: tabs and hand-closed windows, newest first, each reopenable.
     test('recently closed lists tabs and windows newest first, and skips private', () => {
         const rc = require(path.join(root, 'features/recently-closed'));
         rc._closedWindows.length = 0;
@@ -114,7 +98,6 @@ module.exports = ({ test, assert, root, path, fs }) => {
             { url: 'https://a.com/', title: 'A', closedAt: 100 },
             { url: 'https://b.com/', title: 'B', closedAt: 300 },
         ] } };
-        // A window's saved state never holds its private tabs (tab-record.test.js).
         const fakeTabs = (rows, opts = {}) => ({
             isPrivateWindow: !!opts.privateWindow,
             buildSerializableState: () => ({ tabs: rows, activeIndex: rows.length - 1, profile: opts.space || '1', folders: [] }),
@@ -136,10 +119,6 @@ module.exports = ({ test, assert, root, path, fs }) => {
         rc._closedWindows.length = 0;
     });
 
-    // ── Three icon sizes ─────────────────────────────────────────────────────────
-    // 18 for a control's glyph, 14 for a small mark, 12 for an arrow or a close
-    // (--icon, --icon-sm, --icon-xs). Eleven sizes had crept in, one paste at a time.
-    // 28 and 40 are the system pages' illustrations.
     test('icons are drawn at one of three sizes', () => {
         const files = [];
         (function walk(d) {
@@ -156,8 +135,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
                 const w = /\bwidth="(\d+)"/.exec(tag)?.[1];
                 if (w && !['12', '14', '18', '28', '40'].includes(w)) odd.push(`${rel}: ${w}px svg`);
             }
-            // Allowed raw: the Windows caption glyphs (10px, as the OS draws them)
-            // and other browsers' own logos in the import list.
+            // Windows draws its caption icons at 10px, and the import list has its own logos
             if (f.endsWith('.css'))
                 for (const [, sel, w] of src.matchAll(/([^{}]*\bsvg[^{}]*)\{[^}]*\bwidth:\s*(\d+px)/g))
                     if (!/\.wc-btn|\.imp-icon/.test(sel)) odd.push(`${rel}: ${sel.trim()} ${w}`);

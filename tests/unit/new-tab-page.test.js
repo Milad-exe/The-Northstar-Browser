@@ -1,9 +1,5 @@
 'use strict';
-/** Addresses of the browser's own pages. */
 module.exports = ({ test, assert }) => {
-    // ── New-tab page routing (P2 pivot) ──────────────────────────────────────────
-    // northstar://home must resolve to the NewTab page, and the 'home' token must
-    // round-trip — without disturbing the 'newtab' blank-tab sentinel.
     const internalPage = require('../../features/tabs/internal-page');
     test('northstar://home routes to the new-tab page; the newtab sentinel is untouched', () => {
         assert.deepStrictEqual(internalPage.parseNorthstarUrl('northstar://home'), { type: 'home', section: null });
@@ -13,10 +9,8 @@ module.exports = ({ test, assert }) => {
         assert.strictEqual(internalPage.internalTokenFor('file:///x/renderer/NewTab/index.html'), 'home');
     });
 
-    // Back/forward onto an internal page: the history tree stores the bare token
-    // ('home'), and handing that to loadURL gave ERR_INVALID_URL — Back from a
-    // site you typed on the new-tab page landed on an error page. Pages on the
-    // general preload load in place; Settings (privileged preload) can't.
+    // history only has the token (e.g. 'home'), loadURL fails with ERR_INVALID_URL on that
+    // Settings can't load in place because it has its own preload
     test('history entries that are internal pages resolve to their file', () => {
         const h = internalPage.internalHistoryEntry('home');
         assert.strictEqual(h.type, 'home');

@@ -1,6 +1,4 @@
 'use strict';
-// Startup timing (features/startup-trace.js): the first mark of a name wins,
-// and the summary lists milestones in the order they happened.
 module.exports = ({ test, assert, root, path }) => {
     const trace = require(path.join(root, 'features/startup-trace'));
     test('startup trace keeps the first time of each milestone, in order', () => {

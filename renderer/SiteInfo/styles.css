@@ -1,7 +1,6 @@
 /* in a layer so the utility classes in the html still win */
 @layer components {
 
-
 *, *::before, *::after { box-sizing: border-box; }
 
 html { --panel-inset: 6px; } /* added to the shadow's padding, see html.casts-shadow */
@@ -11,8 +10,6 @@ body {
   background: transparent; color: var(--text);
   font-size: var(--fs-body); -webkit-font-smoothing: antialiased;
 }
-
-
 
 .conn {
   display: flex; align-items: center; gap: var(--sp-4);
@@ -66,7 +63,6 @@ body {
 
 body { user-select: none; -webkit-user-select: none; }
 input, textarea { user-select: text; -webkit-user-select: text; }
-
 
 .style-section { border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent); }
 .style-field {

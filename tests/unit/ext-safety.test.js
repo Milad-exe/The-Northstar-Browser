@@ -1,7 +1,5 @@
 'use strict';
-/** Extensions: permissions, signatures, rules, and how they stop. */
 module.exports = ({ test, assert, root, path, fs, electronStub }) => {
-    // ── Extension permissions: the APIs we add are gated on the manifest ─────────
     const extPerms = require(path.join(root, 'features/ext-permissions'));
 
     test('manifestHasPermission reads required permissions only', () => {
@@ -47,7 +45,6 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         assert.strictEqual(extPerms.hasActionGrant(ext, 41), false, 'navigating away ends the grant');
     });
 
-    // ── declarativeNetRequest: permission + redirect scheme guard ────────────────
     const dnr = require(path.join(root, 'features/dnr'));
 
     test('DNR redirects only to the web or the rule\'s own extension', () => {
@@ -88,7 +85,6 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         assert.strictEqual(dnr.exts.has(id), false);
     });
 
-    // ── .crx signatures decide the extension id ──────────────────────────────────
     const crxVerify = require(path.join(root, 'features/crx-verify'));
 
     function buildCrx3(zip, { keyPair, idKey = keyPair, tamper = false } = {}) {
@@ -139,7 +135,6 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         assert.ok(unsigned.warning);
     });
 
-    // ── chrome.proxy: an extension's proxy goes away with it ─────────────────────
     const extProxy = require(path.join(root, 'features/ext-proxy'));
 
     test('clearing an extension proxy restores the one beneath it, then the baseline', async () => {
@@ -159,7 +154,6 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         assert.strictEqual(calls.length, n, 'clearing twice touches nothing');
     });
 
-    // ── Install prompt wording ───────────────────────────────────────────────────
     test('the install prompt names what an extension can reach', () => {
         const { describePermissions } = require(path.join(root, 'features/extensions'));
         assert.deepStrictEqual(describePermissions({ theme: {} }), []);
@@ -171,9 +165,6 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         assert.deepStrictEqual(narrow, ['Read and change your data on mail.example.com']);
     });
 
-    // ── Extension worker guard ───────────────────────────────────────────────────
-    // The engine crashes when the app exits with an extension half loaded, or with
-    // one of its messages in flight: the quit unloads them all first.
     test('extensions: quitting lets a load finish, unloads every extension, then exits once', async () => {
         const { on, exit } = electronStub.app;
         const guardPath = path.join(root, 'features/ext-worker-guard');
@@ -193,7 +184,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
             };
             const { guardLoads } = require(guardPath);
             guardLoads(session);
-            guardLoads(session); // each window's host asks again
+            guardLoads(session); // every window does this
             electronStub.app.on = on; // other async tests run in between
             run.load = () => { session.extensions.loadExtension('dir').then(() => { run.next++; }); };
             return run;
@@ -225,7 +216,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         finally { electronStub.app.exit = exit; delete require.cache[require.resolve(guardPath)]; }
     });
 
-    // An error out of a listener in a worker's preload ends the whole process.
+    // otherwise the whole process dies
     test('extensions: a listener that throws stays contained in the worker', () => {
         const src = fs.readFileSync(path.join(root, 'preload/ext-polyfill.js'), 'utf8');
         const start = (globals) => {

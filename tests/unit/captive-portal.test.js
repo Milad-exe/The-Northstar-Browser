@@ -1,9 +1,5 @@
 'use strict';
-/** Network sign-in pages. */
 module.exports = ({ test, assert }) => {
-    // ── Captive portal ───────────────────────────────────────────────────────────
-    // The branches that matter are the ones you cannot reproduce at a desk: a
-    // portal that redirects, and a portal that answers 200 with its own page.
     const captive = require('../../features/captive-portal');
 
     test('a redirect means a portal, and its target is the sign-in page', () => {
@@ -24,7 +20,7 @@ module.exports = ({ test, assert }) => {
     });
 
     test('trailing whitespace in the probe body is still online', () => {
-        // Some middleboxes append a newline; that is not a portal.
+        // some proxies add a newline, that's not a login page
         assert.strictEqual(captive.classify(200, 'success\n').online, true);
     });
 

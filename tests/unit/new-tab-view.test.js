@@ -1,8 +1,4 @@
 'use strict';
-/**
- * How a new tab's page view is built (features/tabs.js): with which session,
- * and in which order it is placed, loaded and handed to extensions.
- */
 module.exports = ({ test, assert, root, path, electronStub }) => {
     const at = (file) => require.resolve(path.join(root, file));
     const steps = [];
@@ -23,7 +19,7 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
         setBackgroundColor() { steps.push('ground'); }
     }
 
-    /** features/tabs.js on the views above; the cached copy is put back. */
+    // with the stubs above, the cached module is restored afterwards
     function loadTabs() {
         const id = at('features/tabs.js');
         const cached = require.cache[id];
@@ -38,7 +34,6 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
     }
     const Tabs = loadTabs();
 
-    /** Run `make` against a window in space 1; what it did, and the tab it made. */
     function build(make, more = {}) {
         const swaps = [
             ['features/spaces.js', 'sessionFor', (space) => `space ${space}`],

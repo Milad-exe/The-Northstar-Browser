@@ -1,6 +1,4 @@
 'use strict';
-// The command bar in tab search (Ctrl+Shift+A): typed words find commands as
-// well as tabs, and every command it offers has a handler in a real window.
 module.exports = ({ test, assert, root, path }) => {
     const util = require(path.join(root, 'renderer/lib/util'));
     const commands = require(path.join(root, 'features/commands'));

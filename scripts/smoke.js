@@ -1,16 +1,5 @@
-/**
- * Smoke test — `npm run smoke`.
- *
- * Boots the built app with a CDP port, then verifies over the DevTools
- * protocol that the browser actually came up healthy:
- *   1. the chrome window loads
- *   2. its init sequence completed (omnibox + tab strip present, no aborts)
- *   3. no uncaught errors were logged in any renderer
- *   4. a new-tab page exists
- *   5. the extensions system registered its toolbar element
- *
- * Requires Node >= 22 (uses the global WebSocket). Exit code 0 = healthy.
- */
+// npm run smoke: starts the app and checks over the DevTools protocol that it came up fine
+// needs Node 22 for the global WebSocket
 const { spawn } = require('child_process');
 const http = require('http');
 const path = require('path');
@@ -51,24 +40,18 @@ function evalIn(target, expression) {
 async function main() {
     const app = spawn('npx', ['electron', '.', `--remote-debugging-port=${PORT}`, '--remote-allow-origins=*', '--enable-logging'],
         { cwd: ROOT, shell: process.platform === 'win32' });
-    // Judged line by line: stderr arrives in arbitrary chunks, and Chromium
-    // logs an extension's error as a multi-line block ("Extension Error:" then
-    // "Message: Uncaught …"), so a line is the extension's when it names a
-    // chrome-extension:// source or sits inside such a block.
+    // extension errors are logged over several lines, so remember when we're inside one
     let inExtensionBlock = false;
     app.stderr.on('data', (d) => {
         for (const raw of d.toString().split('\n')) {
             const line = raw.trim();
             if (!line)
                 continue;
-            if (/^\[\d+:\d+\//.test(line)) // a new log record starts
+            if (/^\[\d+:\d+\//.test(line)) // new log entry
                 inExtensionBlock = /extensions[\\/]browser[\\/]extensions_browser_client/.test(line);
             if (!/Uncaught/i.test(line))
                 continue;
-            // An error thrown INSIDE an installed extension is that extension's
-            // bug, not a sign the browser failed to boot — it is reported, but
-            // it does not fail the check the way an error in one of our own
-            // renderers does.
+            // a broken extension isn't our bug, so only report it
             const fromExtension = inExtensionBlock || /chrome-extension:\/\//.test(line);
             (fromExtension ? extensionErrors : uncaught).push(line);
         }
@@ -78,7 +61,6 @@ async function main() {
     const fail = (msg) => { console.error(`✗ ${msg}`); stopApp(); process.exit(1); };
     const pass = (msg) => console.log(`✓ ${msg}`);
 
-    // Wait for the chrome window target
     let targets = [];
     const t0 = Date.now();
     while (Date.now() - t0 < 30000) {
@@ -92,7 +74,7 @@ async function main() {
     if (!chrome) fail('chrome window never appeared');
     pass(`chrome window up in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 
-    // Give the renderer a moment to finish init + restore tabs
+    // time to finish init and restore the tabs
     await new Promise(r => setTimeout(r, 4000));
 
     const ui = await evalIn(chrome, `({
@@ -122,9 +104,7 @@ async function main() {
     process.exit(0);
 }
 
-/* npx runs under a shell on Windows, so app.kill() only ended the shell and
-   left Electron running — on the REAL profile, with its stdout pipe gone. Kill
-   the whole tree. */
+// on Windows app.kill() only ends the npx shell and Electron keeps running
 function killTree(child) {
     if (!child || child.exitCode !== null)
         return;

@@ -1,16 +1,6 @@
 'use strict';
-/**
- * Search and history data: the address bar's ranking (features/suggest.js via
- * ipc/omnibox.js), the History page's search (ipc/history.js), the new-tab
- * page's tiles, and how a visit is recorded
- * (features/history.js).
- *
- * The golden tests run each path over one fixed, seeded 2,000-entry history
- * and compare a hash of the whole output with the one the original code
- * produced, so a refactor that changes a single row, order or score fails.
- * To see what changed, run with SEARCH_GOLDEN=print: it prints every hash and
- * writes the outputs to the OS temp folder.
- */
+// compares a hash of the whole result, so any change in rows, order or score fails
+// SEARCH_GOLDEN=print prints the hashes and saves the full results to the temp folder
 const crypto = require('crypto');
 const os = require('os');
 const { pathToFileURL } = require('url');
@@ -26,8 +16,6 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
     const HOUR = 3600000;
     const PRINT = process.env.SEARCH_GOLDEN === 'print';
 
-    // ── Fixture ──────────────────────────────────────────────────────────────
-    // mulberry32: a tiny seeded PRNG, so the fixture is the same on every run.
     const rng = (seed) => () => {
         seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
         let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
@@ -73,7 +61,7 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
             if (r() < 0.15) e.typedCount = 1 + Math.floor(r() * 3);
             out.push(e);
         }
-        // A few broken rows a real file can hold.
+        // broken rows, these can be in a real file
         out.splice(17, 0, { url: '', title: 'no url', timestamp: new Date(NOW - 17 * HOUR).toISOString() });
         out.splice(40, 0, { url: 'https://github.com/x', title: 'bad time', timestamp: 'not a date', visitCount: 3 });
         out.splice(41, 0, null);
@@ -104,17 +92,14 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
         'github.com/', 'docs.rs/ser', 'article 12', 'zz-nomatch', 'a', 'path', 'login', 'café', 'ÜBER',
         'you', 'youtube.com', 'red', 'tokio', '  rust  ', 'http://', 'how to', 'shorts', 'localhost'];
 
-    // ── Harness ──────────────────────────────────────────────────────────────
     const sha = (v) => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 16);
-    // The tests here pin the clock, so they run one after another, never
-    // interleaved with each other.
+    // one after another, they change the clock
     let queue = Promise.resolve();
     const serial = (name, body) => test(name, () => {
         const run = queue.then(body);
         queue = run.catch(() => { });
         return run;
     });
-    /** Run fn with the clock (Date.now() and new Date()) pinned to `at`. */
     async function atTime(at, fn) {
         const RealDate = Date;
         globalThis.Date = class extends RealDate {
@@ -124,7 +109,7 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
         try { return await fn(); }
         finally { globalThis.Date = RealDate; }
     }
-    /** A History over `entries` that never touches the disk. */
+    // never written to disk
     function memoryHistory(entries) {
         const h = new History('-unit-search');
         h.initialized = true;
@@ -141,7 +126,7 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
             getWindowByWebContents: () => ({ tabs: tabsWith() }),
         };
     }
-    /** Register an ipc/* module against a fake ipcMain; returns channel → handler. */
+    // channel -> handler
     function handlersOf(mod, windowManager) {
         const h = {};
         mod.register({ handle: (ch, fn) => { h[ch] = fn; }, on: (ch, fn) => { h[ch] = fn; } }, { windowManager });
@@ -149,7 +134,6 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
     }
     const TRUSTED = { sender: { getURL: () => pathToFileURL(path.join(root, 'renderer/Browser/index.html')).href } };
 
-    // ── Outputs ──────────────────────────────────────────────────────────────
     async function omniboxRank(windowManager) {
         const ipc = handlersOf(omnibox, windowManager);
         const out = {};
@@ -194,7 +178,6 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
         assert.strictEqual(got, GOLDEN[name], `${name} output changed (run with SEARCH_GOLDEN=print)`);
     }
 
-    // ── A1: golden outputs ───────────────────────────────────────────────────
     serial('search golden: omnibox-rank rows', () => atTime(NOW, async () => {
         check('omniboxRank', await omniboxRank(fakeWindowManager(memoryHistory(makeHistory()))));
     }));
@@ -210,31 +193,31 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
         check('mostVisited', [util.mostVisited(h, 16), util.mostVisited(h, 8, new Set(['https://github.com/', 'https://www.youtube.com/']))]);
     }));
     serial('search golden: history-search ordering', () => atTime(NOW, async () => {
-        // A null row makes the whole search come back empty, so it is left out here.
+        // a null row makes the search return nothing, so it's left out
         check('historySearch', await historySearch(fakeWindowManager(memoryHistory(makeHistory().filter(Boolean)))));
     }));
     serial('search golden: addToHistory dedup, visits and typed counts', async () => {
         const h = memoryHistory(makeHistory().filter(Boolean).slice(0, 300));
         const steps = [
             ['add', 'https://github.com/', 'GitHub', null],
-            ['add', 'https://github.com/', 'github.com', null],              // placeholder keeps the old title
-            ['add', 'https://github.com/', 'GitHub', 'work', 'Work'],       // another profile: its own entry
+            ['add', 'https://github.com/', 'github.com', null],              // keeps the old title
+            ['add', 'https://github.com/', 'GitHub', 'work', 'Work'],       // other container, so it gets its own entry
             ['typed', 'https://www.example.com/'],
-            ['add', 'https://example.com/a', 'Example A', null],            // same site: typed
+            ['add', 'https://example.com/a', 'Example A', null],            // same site, counts as typed
             ['typed', 'https://typed.example/'],
-            ['add', 'https://other.example/', 'Other', null],               // different site: pending kept
-            ['add', 'https://typed.example/', 'Typed', null],               // then counts
-            ['add', 'https://www.google.com/search?q=x', 'x - Google', null], // never recorded
+            ['add', 'https://other.example/', 'Other', null],               // other site, still waiting
+            ['add', 'https://typed.example/', 'Typed', null],               // now it counts
+            ['add', 'https://www.google.com/search?q=x', 'x - Google', null], // never saved
             ['title', 'https://example.com/a', 'Example A, retitled', null],
-            ['title', 'https://github.com/', 'github.com', 'work'],         // placeholder: ignored
+            ['title', 'https://github.com/', 'github.com', 'work'],         // ignored
             ['add', 'https://new.example/', 'example.com', null],
             ['title', 'https://new.example/', 'New page', null],
             ['tick', 2 * 60000],
-            ['title', 'https://new.example/', 'New page (1)', null],         // too old to re-title
+            ['title', 'https://new.example/', 'New page (1)', null],         // too old to change its title
             ['add', 'https://example.com/a', '', null],
             ['typed', 'https://late.example/'],
             ['tick', 31000],
-            ['add', 'https://late.example/', 'Late', null],                 // typed window passed
+            ['add', 'https://late.example/', 'Late', null],                 // too long after typing
         ];
         let t = NOW;
         const log = [];

@@ -1,13 +1,11 @@
 'use strict';
-// The address bar, driven the way the chrome drives it: keys and text go in,
-// and what counts is what the field shows, the rows, and where it goes.
 module.exports = ({ test, assert, root, path }) => {
     const createAddressBar = require(path.join(root, 'renderer/lib/address-bar'));
     const { createSuggester, completeSite } = require(path.join(root, 'renderer/lib/address-suggestions'));
     const BUILT_INS = require(path.join(root, 'features/search-engines')).all();
     const pause = (ms = 5) => new Promise((r) => setTimeout(r, ms));
 
-    /** As much of an element as the bar uses. */
+    // only what the address bar needs
     function element(doc, more = {}) {
         const on = {}, classes = new Set(), parts = {};
         const base = {
@@ -22,7 +20,7 @@ module.exports = ({ test, assert, root, path }) => {
         return Object.defineProperties(base, Object.getOwnPropertyDescriptors(more));
     }
 
-    /** A bar on tab 1 at https://a.example/, and everything it did, in order. */
+    // address bar on tab 1 at https://a.example/, records everything it does
     function bar(options = {}) {
         const did = [], heard = {}, doc = { activeElement: null, createElement: () => ({ textContent: '' }) };
         const listen = (name) => (fn) => { heard[name] = fn; };
@@ -71,7 +69,7 @@ module.exports = ({ test, assert, root, path }) => {
                 await pause();
                 field.value = '';
                 for (const c of text) { field.value += c; fire('input', { inputType: 'insertText' }); }
-                await pause(state.delay + 140); // past the 100 ms between requests, also on a busy machine
+                await pause(state.delay + 140); // requests are 100 ms apart, plus some room for slow machines
             },
             key(name, held = {}) { const e = { key: name, preventDefault() { e.taken = true; }, ...held }; fire('keydown', e); return !!e.taken; },
             erase() { field.value = field.value.slice(0, -1); fire('input', { inputType: 'deleteContentBackward' }); },
@@ -159,7 +157,7 @@ module.exports = ({ test, assert, root, path }) => {
         b.key('ArrowDown');
         b.key('ArrowDown');
         assert.strictEqual(b.field.value, 'zebra one');
-        await pause(620); // past the point where stale rows are dropped
+        await pause(620); // old rows are dropped by now
         assert.deepStrictEqual(b.rows(), ['zebra', 'https://z.example/1', 'zebra one', 'zebra two']);
         assert.strictEqual(b.state.dropdown.active, 2);
     });
@@ -211,7 +209,7 @@ module.exports = ({ test, assert, root, path }) => {
     test('address bar: only your own engine is asked, and never from a private tab', async () => {
         const asked = async (options) => { const b = bar({ answer: ['zebra one'], ...options }); await b.type('zebra'); return [b.did.filter((d) => /^ask/.test(d)).join(), b.rows().length, b.state.dropdown.engine].join('|'); };
         assert.strictEqual(await asked({}), 'ask duckduckgo.com|2|DuckDuckGo');
-        // Google and Bing offer other browsers none, and nobody is asked instead.
+        // neither of them publishes suggestions, so nothing should be requested
         assert.strictEqual(await asked({ engine: 'google' }), '|1|Google');
         assert.strictEqual(await asked({ engine: 'bing' }), '|1|Bing');
         const engines = [...BUILT_INS, { id: 'mine', name: 'Mine', keyword: 'mm', url: 'https://mine.example/?q=%s' }];

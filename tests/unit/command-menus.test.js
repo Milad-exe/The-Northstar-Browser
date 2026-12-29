@@ -1,14 +1,11 @@
 'use strict';
-// A command in a menu (features/commands.js): what the row says, when it can be
-// used, and that picking it does what the command's key does.
 module.exports = ({ test, assert, root, path, tabsWith }) => {
     const fs = require('fs');
     const commands = require(path.join(root, 'features/commands'));
     const Shortcuts = require(path.join(root, 'features/shortcuts'));
     const organize = require(path.join(root, 'features/tabs/organize'));
 
-    /** A window: tabs 1 (pinned), 2, 3 in space 1, tab 4 in space 2, tab 5 an
-     *  Essential; 2 is on show. `did` collects what was done to them. */
+    // space 1 has tabs 1 (pinned), 2 (active) and 3, space 2 has tab 4, tab 5 is an Essential
     const windowWith = (more = {}) => {
         const did = [];
         const note = (what) => (...args) => { did.push([what, ...args].join(' ')); };

@@ -1,9 +1,7 @@
 'use strict';
-/** Which addresses and which senders are trusted. */
 module.exports = ({ test, assert, root, path }) => {
     const { sanitizeUrl, isBlockedProtocol, isSafeExternal } = require(path.join(root, 'features/url-security'));
 
-    // ── URL safety ───────────────────────────────────────────────────────────────
     test('sanitizeUrl refuses javascript: and data: urls', () => {
         assert.notStrictEqual(sanitizeUrl('javascript:alert(1)'), 'javascript:alert(1)');
         assert.notStrictEqual(sanitizeUrl('data:text/html,<script>x</script>'), 'data:text/html,<script>x</script>');
@@ -26,7 +24,6 @@ module.exports = ({ test, assert, root, path }) => {
         assert.strictEqual(isSafeExternal('javascript:alert(1)'), false);
     });
 
-    // ── IPC sender trust (privileged handlers) ────────────────────────────────────
     const { isTrustedInternalUrl } = require(path.join(root, 'features/ipc-guard'));
     const { pathToFileURL } = require('url');
     test('a file:// page inside the app root is a trusted internal sender', () => {
@@ -45,7 +42,6 @@ module.exports = ({ test, assert, root, path }) => {
         assert.strictEqual(isTrustedInternalUrl(outside), false);
     });
 
-    // ── Preload selection (privileged Settings preload) ──────────────────────────
     const preloadForPage = require(path.join(root, 'features/tabs/preload-for-page'));
     test('only the internal Settings page gets the privileged preload', () => {
         assert.ok(preloadForPage('settings').endsWith('settings-preload.js'));

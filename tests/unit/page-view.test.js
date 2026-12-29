@@ -1,8 +1,5 @@
 'use strict';
-/** A page's own view: its ground, its cursor, zoom, focus, dialogs, notices. */
 module.exports = ({ test, assert, root, path, fs }) => {
-    // ── A page view's ground ─────────────────────────────────────────────────────
-    // White before the first paint is a white flash on a dark theme.
     const pageGround = require(path.join(root, 'features/tabs/page-ground'));
     function groundTab() {
         const wc = new (require('events'))();
@@ -16,7 +13,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
         const t = groundTab();
         pageGround.apply(t, false);
         assert.strictEqual(t.color, pageGround.CLEAR, 'nothing painted yet');
-        pageGround.apply(t, false); // did-navigate: committed, still unpainted
+        pageGround.apply(t, false); // loaded but nothing drawn yet
         assert.strictEqual(t.color, pageGround.CLEAR);
         t.webContents.ipc.emit('page:painted');
         assert.strictEqual(t.color, pageGround.WHITE);
@@ -36,13 +33,10 @@ module.exports = ({ test, assert, root, path, fs }) => {
         assert.strictEqual(t.color, pageGround.CLEAR);
     });
 
-    // ── The arrow cursor ─────────────────────────────────────────────────────────
-    // The hand means "a link". The browser's own controls keep the arrow, as native
-    // ones do; only the rows that ARE links (history, new-tab page) take the hand.
     test('browser controls keep the arrow cursor', () => {
         const dirs = fs.readdirSync(path.join(root, 'renderer'), { withFileTypes: true }).filter(d => d.isDirectory() && d.name !== 'NewTab');
         const files = dirs.flatMap(d => fs.readdirSync(path.join(root, 'renderer', d.name)).filter(f => f.endsWith('.css')).map(f => `renderer/${d.name}/${f}`));
-        const LINKS = { 'renderer/styles/page.css': 1, 'renderer/styles/ui.css': 1 }; // .list-row; the .cursor-pointer utility
+        const LINKS = { 'renderer/styles/page.css': 1, 'renderer/styles/ui.css': 1 }; // .list-row and .cursor-pointer
         for (const f of files) {
             const css = fs.readFileSync(path.join(root, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
             const n = (css.match(/cursor:\s*pointer/g) || []).length;
@@ -50,7 +44,6 @@ module.exports = ({ test, assert, root, path, fs }) => {
         }
     });
 
-    // ── CEF parity: zoom steps, focus hand-back, page dialogs, notifications ─────
     {
         const zoomMod = require(path.join(root, 'features/zoom'));
         test('zoom steps walk the preset factors', () => {
@@ -64,7 +57,6 @@ module.exports = ({ test, assert, root, path, fs }) => {
             const lvl = zoomMod.stepLevel(0, 'in');
             assert.ok(Math.abs(Math.pow(1.2, lvl) - 1.1) < 1e-9, 'levels convert back to the factor');
             assert.strictEqual(zoomMod.stepLevel(lvl, 'out'), 0, '100% is level 0 exactly');
-            // Walking in and out lands on every preset in turn.
             let l = zoomMod.stepLevel(-100, 'out');
             const seen = [];
             for (let i = 0; i < 20; i++) { seen.push(Math.round(Math.pow(1.2, l) * 100)); l = zoomMod.stepLevel(l, 'in'); }
@@ -76,22 +68,22 @@ module.exports = ({ test, assert, root, path, fs }) => {
             const stamps = new Map();
             const stampOf = (id) => stamps.get(id);
             const C = [{ kind: 'chrome', id: 1 }, { kind: 'panel', id: 2 }, { kind: 'page', id: 3 }, { kind: 'page', id: 4 }];
-            // Typed in the address field (chrome), then the menu (9) took it.
+            // 1 = chrome, 2 = a panel, 3 and 4 = pages, 9 = the menu that closes
             stamps.set(3, 1); stamps.set(1, 2); stamps.set(9, 3);
             assert.strictEqual(fr.pickReturn(stampOf, 9, C).kind, 'chrome');
-            // The page had it, the panel took it.
+            // the page had it before
             stamps.clear(); stamps.set(1, 1); stamps.set(3, 2); stamps.set(9, 3);
             assert.strictEqual(fr.pickReturn(stampOf, 9, C).kind, 'page');
-            // Another panel still showing had it.
+            // another open panel had it before
             stamps.clear(); stamps.set(3, 1); stamps.set(2, 2); stamps.set(9, 3);
             assert.strictEqual(fr.pickReturn(stampOf, 9, C).id, 2);
-            // A click on the page closed the panel: it already has the keyboard.
+            // the page already has it, a click there closed the panel
             stamps.clear(); stamps.set(9, 1); stamps.set(4, 2);
             assert.strictEqual(fr.pickReturn(stampOf, 9, C), null);
-            // The panel never had the keyboard: nothing to hand back.
+            // the panel never had it
             stamps.clear(); stamps.set(1, 1);
             assert.strictEqual(fr.pickReturn(stampOf, 9, C), null);
-            // Nothing else ever had it: the page.
+            // nothing had it before, so the page gets it
             stamps.clear(); stamps.set(9, 1);
             assert.strictEqual(fr.pickReturn(stampOf, 9, C).kind, 'page');
         });

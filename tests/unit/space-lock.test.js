@@ -1,7 +1,4 @@
 'use strict';
-// Locked spaces (features/space-lock.js): space 1 never locks, a locked space
-// stays shut until unlocked, windows never open into one, and relocking moves
-// any window showing one back to space 1.
 module.exports = ({ test, assert, root, path }) => {
     const lock = require(path.join(root, 'features/space-lock'));
     const stub = (locked) => ({ getSpace: (id) => ({ id, name: 'S' + id, locked: locked.includes(String(id)) }), update() { } });

@@ -1,9 +1,7 @@
 'use strict';
-/** Bookmarks and passwords: reading and writing other programs' files. */
 module.exports = ({ test, assert, root, path }) => {
     const userData = require(path.join(root, 'features/user-data'));
 
-    // ── Bookmarks: Netscape HTML ─────────────────────────────────────────────────
     const CHROME_EXPORT = `<!DOCTYPE NETSCAPE-Bookmark-file-1>
 <META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">
 <TITLE>Bookmarks</TITLE>
@@ -60,7 +58,6 @@ module.exports = ({ test, assert, root, path }) => {
         assert.deepStrictEqual(userData.parseBookmarksHtml('<html><body>nothing</body></html>'), []);
     });
 
-    // ── Passwords: CSV ───────────────────────────────────────────────────────────
     test('password import reads name, url, username, password columns', () => {
         const rows = userData.parsePasswordCsv('name,url,username,password\nExample,https://example.com/login,alice,hunter2\n');
         assert.deepStrictEqual(rows, [{ origin: 'https://example.com', username: 'alice', password: 'hunter2' }]);

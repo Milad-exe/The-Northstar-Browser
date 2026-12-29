@@ -1,6 +1,4 @@
 'use strict';
-// Desktop apps an extension can't reach (features/native-hosts.js): looked for
-// once a minute, not on every request, and answered the same way in between.
 module.exports = ({ test, assert, path, root }) => {
     const native = require(path.join(root, 'features/native-hosts'));
     const tick = () => new Promise((r) => setImmediate(() => setImmediate(r)));

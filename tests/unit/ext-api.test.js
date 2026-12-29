@@ -1,10 +1,4 @@
 'use strict';
-/**
- * The chrome.* APIs this browser adds for extensions (ipc/ext-api/): which
- * channels exist, that each asks the caller's manifest first, and what
- * chrome.bookmarks answers. The handlers are driven as an extension page would
- * drive them, over a stand-in ipcMain.
- */
 const EXT = 'abcdefghijklmnopabcdefghijklmnop';
 
 const CHANNELS = [
@@ -24,8 +18,7 @@ const CHANNELS = [
     'ext:sidePanel.getOptions', 'ext:sidePanel.open', 'ext:sidePanel.setOptions', 'ext:sidePanel.setPanelBehavior',
     'ext:windows.getAll', 'ext:windows.getCurrent',
 ];
-// The permission each API asks for. Not listed: windows needs none, devtools goes
-// by its sender, and contextMenus asks only where the menu library is running.
+// windows needs no permission, devtools checks the sender and contextMenus depends on the library
 const PERMISSION = {
     bookmarks: 'bookmarks', history: 'history', dnr: 'declarativeNetRequest',
     identity: 'identity', proxy: 'proxy', sidePanel: 'sidePanel', getMediaStreamId: 'tabCapture',
@@ -34,7 +27,6 @@ const PERMISSION = {
 module.exports = ({ test, assert, root, path }) => {
     const resolve = (rel) => require.resolve(path.join(root, rel));
 
-    /** The registered handlers, for an extension whose manifest asks for `permissions`. */
     function setUp(permissions = [], { bookmarks = [], windows = [] } = {}) {
         const stubs = {
             'features/extensions': { setGapHandlers() { }, onChanged() { } },
@@ -71,7 +63,7 @@ module.exports = ({ test, assert, root, path }) => {
         finally {
             for (const [id, had] of fresh) { if (had) require.cache[id] = had; else delete require.cache[id]; }
         }
-        // The caller's own session holds its manifest, as in the browser.
+        // extensions are looked up in the caller's session
         const session = { extensions: { getExtension: () => ({ manifest: { permissions } }) } };
         return {
             handlers, twice, calls,

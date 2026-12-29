@@ -1,7 +1,4 @@
 'use strict';
-// Encryption off the main thread (features/crypto-worker.js): the worker's
-// output and encryption.js's are interchangeable, both ways, and small
-// payloads stay on the synchronous path.
 module.exports = ({ test, assert, root, path, fs, electronStub }) => {
     const os = require('os');
     test('crypto worker: big payloads round-trip with the main-thread format', async () => {

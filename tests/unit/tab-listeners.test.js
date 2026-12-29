@@ -1,12 +1,7 @@
 'use strict';
-/**
- * What a window listens for on a page (features/tabs/listeners.js): the order
- * it listens in, which addresses a page may not open, and where its new tabs,
- * windows and popups go.
- */
 const { EventEmitter } = require('events');
 
-// Several events have more than one listener, and those run in this order.
+// some events have several listeners, they have to run in this order
 const ORDER = [
     'on focus', 'on input-event',
     'on zoom-changed', 'on will-navigate', 'on will-redirect', 'on will-navigate', 'on did-navigate',
@@ -25,7 +20,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
     const { hooksOf } = require(path.join(root, 'features/tabs/live-page'));
     const turn = () => new Promise((r) => setImmediate(() => setImmediate(r)));
 
-    /** Tab 3 of a window, listened to; `opened` is what the page's links led to. */
+    // `opened` collects what the page's links opened
     function setUp(record = {}, more = {}) {
         const order = [];
         const wc = new EventEmitter();

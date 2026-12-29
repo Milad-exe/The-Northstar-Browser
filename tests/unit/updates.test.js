@@ -1,10 +1,8 @@
 'use strict';
-/** Update versions, and links the system hands over at launch. */
 module.exports = ({ test, assert, root, path }) => {
     const updates = require(path.join(root, 'features/updates'));
     const defaultBrowser = require(path.join(root, 'features/default-browser'));
 
-    // ── Update version comparison ────────────────────────────────────────────────
     test('version comparison orders releases correctly', () => {
         assert.strictEqual(updates.compareVersions('1.2.3', '1.2.2'), 1);
         assert.strictEqual(updates.compareVersions('1.2.3', '1.3.0'), -1);
@@ -18,7 +16,6 @@ module.exports = ({ test, assert, root, path }) => {
         assert.strictEqual(updates.compareVersions('garbage', '1.0.0'), 0, 'unparseable means "do not claim an update"');
     });
 
-    // ── Default browser: incoming link argv ──────────────────────────────────────
     test('an incoming link is picked out of argv', () => {
         assert.strictEqual(defaultBrowser.firstUrlIn(['/path/app', '--flag', 'https://example.com/x']), 'https://example.com/x');
         assert.strictEqual(defaultBrowser.firstUrlIn(['/path/app', '--flag']), null);

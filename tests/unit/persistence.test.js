@@ -1,19 +1,9 @@
 'use strict';
-/**
- * Persistence and settings (Workstream B): the settings file, the settings-set
- * side effects, and every small JSON store (site permissions, passwords,
- * containers, profiles, favicons).
- *
- * Every test runs against a throwaway userData directory under the OS temp dir
- * and a stand-in for features/encryption.js (same blob shape, reversible, no
- * key file), so nothing here reads or writes a real profile or key. Fixtures
- * are written in the format each store uses on disk today.
- */
+// uses a temp folder and fake encryption, so your real data isn't touched
+// the test files have the same format as the real ones
 const os = require('os');
 
-// ── Test plumbing ────────────────────────────────────────────────────────────
-
-/** Reversible stand-in for features/encryption.js with the real blob shape. */
+// same format as features/encryption.js, just not secret
 const fakeEncryption = {
     encrypt: (s) => JSON.stringify({ v: 1, iv: 'iv', tag: 'tag', data: Buffer.from(s, 'utf8').toString('base64') }),
     decrypt: (s) => {
@@ -33,12 +23,8 @@ const fakeEncryption = {
 module.exports = ({ test, assert, root, path, fs, electronStub }) => {
     const resolve = (rel) => require.resolve(path.join(root, rel));
 
-    /**
-     * Require `target` with `stubs` standing in for some of its dependencies.
-     * The target and every module in `fresh` load anew (so module-level state
-     * starts empty) and the require cache is put back afterwards, so no other
-     * test sees a stub or a second copy.
-     */
+    // loads everything in `fresh` again, so no state is left from other tests
+    // the require cache is restored afterwards
     function isolatedRequire(target, { stubs = {}, fresh = [] } = {}) {
         const saved = new Map();
         const remember = (id) => { if (!saved.has(id)) saved.set(id, require.cache[id]); };
@@ -50,7 +36,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         for (const rel of [target, ...fresh]) {
             let id;
             try { id = resolve(rel); }
-            catch { continue; } // a module that does not exist (yet) has nothing to reset
+            catch { continue; } // doesn't exist, so there's nothing to reset
             remember(id);
             delete require.cache[id];
         }
@@ -63,9 +49,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         }
     }
 
-    /** A fresh userData directory, and `fn` run with the Electron stub pointed
-     *  at it. App event listeners registered meanwhile are captured, so a test
-     *  can fire 'before-quit' itself. */
+    // collects the app listeners, so a test can fire 'before-quit' itself
     function withUserData(fn) {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-persist-test-'));
         const appEvents = {};
@@ -88,8 +72,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         catch (err) { cleanup(); throw err; }
     }
 
-    /* Async tests here swap process-wide stubs (userData path, app events,
-       fs.writeFileSync) across awaits, so they run one after another. */
+    // one after another, they replace globals across awaits
     let serialChain = Promise.resolve();
     const serialTest = (name, fn) => test(name, () => (serialChain = serialChain.then(fn, fn)));
 
@@ -106,8 +89,6 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         fs.mkdirSync(path.dirname(file), { recursive: true });
         fs.writeFileSync(file, text);
     };
-
-    // ── Settings (features/persistence.js) ───────────────────────────────────
 
     test('persistence: reads the current encrypted settings file and fills in defaults', () => withUserData(({ dir }) => {
         writeFixture(settingsFile(dir), fakeEncryption.encrypt(JSON.stringify({ theme: 'halo', sidebarWidth: 300 }, null, 2)));
@@ -222,11 +203,9 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         assert.strictEqual(readSettings(dir).sidebarWidth, 333);
     }));
 
-    /** Count synchronous writes to one file while `fn` runs, then for `ticks`
-     *  more turns of the event loop. */
+    // ticks = how many event loop turns to keep counting
     async function countWrites(file, fn, ticks = 3) {
-        // Writes are atomic (temp file renamed over the target), so a write
-        // to `file` is a rename onto it.
+        // files are written to a temp file and renamed, so count the renames
         const real = fs.renameSync;
         let writes = 0;
         fs.renameSync = function (from, target, ...rest) {
@@ -247,7 +226,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         const p = new (loadPersistence())();
         const bounds = { x: 10, y: 20, width: 800, height: 600 };
         const writes = await countWrites(settingsFile(dir), () => {
-            // window-manager._persistWindowBounds: two set() calls in a row.
+            // same as _persistWindowBounds in window-manager.js
             p.set('windowBounds', bounds);
             p.set('windowState', { bounds, normalBounds: bounds, isMaximized: false, isFullScreen: false });
         });
@@ -271,10 +250,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         assert.deepStrictEqual(readSettings(dir).siteZoom, { 'https://a.test': -2.5 });
     }));
 
-    // ── settings-set side effects (ipc/settings.js) ──────────────────────────
-
-    /** Register ipc/settings.js against stubs that record every side effect,
-     *  in order, into one log. */
+    // records all side effects in order
     function registerSettings() {
         const calls = [];
         const record = (entry) => calls.push(entry);
@@ -326,7 +302,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
             fresh: ['features/settings-bus'],
         });
         register(ipcMain, { windowManager: manager, webContents, nativeTheme: {}, app, focusMode });
-        calls.length = 0; // startup seeding is not under test here
+        calls.length = 0; // skip what happens at startup
         const set = (key, value, sender = { trusted: true }) => {
             calls.length = 0;
             const ok = handlers['settings-set']({ sender }, key, value);
@@ -386,8 +362,6 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         assert.ok(!('focus-address-bar' in handlers));
     });
 
-    // ── The bus and the store themselves ─────────────────────────────────────
-
     test('settings bus: handlers run in registration order, per key, and can be removed', () => {
         const bus = isolatedRequire('features/settings-bus');
         const seen = [];
@@ -426,8 +400,6 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         assert.deepStrictEqual(enc.load(null), { s: 1 });
     }));
 
-    // ── Site permissions (features/site-permissions.js) ──────────────────────
-
     test('site permissions: current encrypted file round-trips', () => withUserData(({ dir, fire }) => {
         const file = path.join(dir, 'site-permissions.dat');
         writeFixture(file, fakeEncryption.encrypt(JSON.stringify({
@@ -453,8 +425,6 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         assert.strictEqual(perms.hasAnyProtectionOff(), false);
     }));
 
-    // ── Passwords (features/password-store.js) ───────────────────────────────
-
     test('password store: current encrypted file round-trips', () => withUserData(({ dir, fire }) => {
         const file = path.join(dir, 'passwords.dat');
         writeFixture(file, fakeEncryption.encrypt(JSON.stringify({
@@ -475,8 +445,6 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         assert.strictEqual(onDisk.records[0].password, 'pw2');
         assert.deepStrictEqual(onDisk.never, ['https://never.test', 'https://other.test']);
     }));
-
-    // ── Containers (features/containers.js) ──────────────────────────────────
 
     const containerStubs = {
         'features/private-session': { setup: () => { } },
@@ -506,8 +474,6 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         assert.deepStrictEqual(containers.list(), []);
     }));
 
-    // ── Profiles / spaces (features/spaces.js) ─────────────────────────────
-
     test('profiles: current plain JSON file round-trips, legacy essential `container` becomes `profile`', () => withUserData(({ dir, fire }) => {
         const file = path.join(dir, 'northstar', 'profiles.json');
         const personal = { id: '1', name: 'Personal', color: '#e0894a', emoji: '🏠', essentials: [], container: 'default' };
@@ -532,9 +498,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         assert.strictEqual(onDisk.list[0].name, 'Personal');
     }));
 
-    // ── Favicons (features/favicon-store.js) ─────────────────────────────────
-
-    /** An electron `net` stand-in that answers every request with a tiny PNG. */
+    // answers everything with a tiny PNG
     function fakeNet() {
         const { EventEmitter } = require('events');
         return {

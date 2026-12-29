@@ -1,28 +1,22 @@
 'use strict';
-// Commands, key bindings and the shortcut matcher (Workstream E).
-//  - The golden tables pin, per platform, every bound accelerator in its
-//    registration order (the first match wins) and the hint every menu shows.
-//  - The precompiled matcher (Shortcuts.findShortcut) is checked against a
-//    frozen copy of the original string matcher over a corpus of keystrokes.
+// the tables below list every shortcut per platform, in the order they're registered (first match wins)
 module.exports = ({ test, assert, root, path, tabsWith }) => {
     const Shortcuts = require(path.join(root, 'features/shortcuts'));
     const commands = require(path.join(root, 'features/commands'));
 
-    /** Run `fn` with process.platform set to `platform`. */
     const onPlatform = (platform, fn) => {
         const real = Object.getOwnPropertyDescriptor(process, 'platform');
         Object.defineProperty(process, 'platform', { value: platform, configurable: true });
         try { return fn(); }
         finally { Object.defineProperty(process, 'platform', real); }
     };
-    /** A window's shortcut set as WindowManager builds it, on `platform`. */
+    // same as WindowManager does it
     const shortcutsOn = (platform) => onPlatform(platform, () => {
         const sut = new Shortcuts({ on() { } }, {}, null);
         sut.registerAllShortcuts();
         return sut;
     });
 
-    // ── E1: golden accelerator tables ────────────────────────────────────────
     const SHARED_HEAD = [
         'CmdOrCtrl+T', 'CmdOrCtrl+Alt+T', 'CmdOrCtrl+Alt+I', 'CmdOrCtrl+N', 'CmdOrCtrl+Shift+N',
         'CmdOrCtrl+Shift+P', 'CmdOrCtrl+W',
@@ -94,7 +88,6 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         assert.strictEqual(sut.shortcuts.get('Ctrl+F4'), sut.shortcuts.get('CmdOrCtrl+W'));
     });
 
-    // ── E1: the matcher's cases ──────────────────────────────────────────────
     const NONE = { meta: false, control: false, shift: false, alt: false };
     const CTRL = { ...NONE, control: true };
     const match = (input, accel) => Shortcuts.prototype.matchesAccelerator.call({}, input, accel);
@@ -144,8 +137,6 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         });
     });
 
-    // ── E2: the precompiled matcher agrees with the original string matcher ──
-    // A frozen copy of the matcher before E2, used as the oracle.
     function legacyMatches(input, accelerator) {
         const parts = accelerator.toLowerCase().split('+');
         const key = parts[parts.length - 1];
@@ -250,8 +241,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         assert.strictEqual(prevented, 1, 'only the shortcut that did not return false is consumed');
     });
 
-    // The engine crashes the whole browser when a brand-new tab's load is
-    // cancelled from inside the key press that asked for it.
+    // cancelling a new tab's load during the key press crashes Electron
     test('Esc and reload act on the tab only after the key press is over', async () => {
         const calls = [];
         let loading = true;
@@ -263,14 +253,13 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         assert.notStrictEqual(run.reload(), false);
         assert.notStrictEqual(run.hardReload(), false);
         assert.deepStrictEqual(calls, [], 'nothing runs during the key press');
-        tabs.activeTabIndex = 9; // the tab the key was pressed in, not the one after
+        tabs.activeTabIndex = 9; // not the tab the key was pressed in
         await new Promise((r) => setTimeout(r, 20));
         assert.deepStrictEqual(calls, ['stop', 'reload 4', 'reload 4 hard']);
         loading = false;
         assert.strictEqual(run.stop(), false, 'nothing loading: Esc goes to the page');
     });
 
-    // ── E3: menus show the same accelerator text, from the command table ─────
     const flatten = (items, out = []) => {
         for (const item of items) {
             if (item.accelerator !== undefined)
@@ -280,7 +269,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         }
         return out;
     };
-    /** Load a menu module fresh on `platform` (app-menu reads it at load). */
+    // app-menu reads the platform when it loads
     const freshOn = (platform, rel) => onPlatform(platform, () => {
         const file = require.resolve(path.join(root, rel));
         const saved = require.cache[file];
@@ -295,8 +284,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         const tabs = tabsWith({ 0: { view: tab } }, { navigationHistory: { canGoBack: () => false, canGoForward: () => false }, persistence: { get: () => 'google' } });
         const editable = { isEditable: true, editFlags: {}, selectionText: '', mediaType: 'none', x: 0, y: 0 };
         const selection = { isEditable: false, editFlags: {}, selectionText: 'hello', mediaType: 'none', x: 0, y: 0 };
-        // The page rows (Back, Reload, Print…) come only with a click on the
-        // page itself, not on a field or a selection (Chrome's menus).
+        // only for clicks on the page itself, not on a field or selected text
         const page = { isEditable: false, editFlags: {}, selectionText: '', mediaType: 'none', x: 0, y: 0 };
         return [editable, selection, page].flatMap((params) => flatten(new TabContextMenu(tab, params, tabs).getTemplate()));
     });

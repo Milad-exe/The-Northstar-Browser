@@ -1,30 +1,8 @@
-/**
- * Full distributable builder — `npm run dist [mac|win|linux|all ...]`.
- *
- * Builds each platform's installer SEPARATELY (one electron-builder run per
- * target) so every artifact gets its own clean pack + VMP signature. Widevine
- * VMP signing (castlabs EVS) runs automatically inside electron-builder via the
- * hooks in scripts/vmp-sign.js — that's the signing DRM playback (Crunchyroll,
- * Netflix…) requires, and it's cloud-based so it works from any host OS.
- *
- * Usage:
- *   npm run dist              # every platform buildable on this host
- *   npm run dist mac          # just macOS  → dist/*.dmg
- *   npm run dist win linux    # Windows (.exe) + Linux (.AppImage)
- *
- * Host limits (electron-builder): a macOS .dmg can only be produced ON macOS;
- * Windows and Linux targets build from macOS or Linux. Targets that can't be
- * built on this host are skipped with a message.
- *
- * Signing is mandatory by default — if the castlabs EVS toolchain isn't set up
- * the build aborts before packing so you never ship an unsigned binary. Set
- * SKIP_VMP=1 to build unsigned (local testing only; DRM won't work).
- *
- * OS code signing (not required for DRM, off by default) is honored when the
- * standard electron-builder env vars are present: CSC_LINK / CSC_KEY_PASSWORD
- * (Windows Authenticode, macOS codesign) and APPLE_ID / APPLE_APP_SPECIFIC_
- * PASSWORD / APPLE_TEAM_ID (macOS notarization).
- */
+// npm run dist [mac|win|linux|all] [x64|arm64|universal]
+// one electron-builder run per target, so each one gets its own signature
+// a .dmg can only be built on macOS
+// set SKIP_VMP=1 to build w/o signing, DRM playback won't work then
+// code signing uses electron-builder's usual env vars (CSC_LINK, APPLE_ID etc.)
 'use strict';
 
 const { execFileSync, spawnSync } = require('child_process');
@@ -37,9 +15,7 @@ const HOST = process.platform; // 'darwin' | 'win32' | 'linux'
 const ROOT = path.join(__dirname, '..');
 const STAMP = path.join(ROOT, 'build-stamp.json');
 
-// Stamp the commit + build time into the pack so the shipped app can report
-// exactly which build it is (see features/build-info.js). Packed because it sits
-// at the project root; removed again after the build.
+// lets the app report its exact build, see features/build-info.js. removed again after the build
 function writeBuildStamp() {
     let commit = 'unknown';
     try { commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: ROOT }).toString().trim(); }
@@ -55,12 +31,7 @@ function clearBuildStamp() {
     try { fs.unlinkSync(STAMP); } catch (e) { /* already gone */ }
 }
 
-// Default archs target what castlabs publishes and what users run: macOS is
-// Apple Silicon only (arm64 — we don't ship Intel), Windows/Linux ship x64.
-// Override all platforms with a bare `x64` / `arm64` / `universal` token.
-//
-// vmp: whether the platform gets a Widevine VMP signature. Linux can't —
-// castlabs EVS only signs macOS .app / Windows .exe (see scripts/vmp-sign.js).
+// vmp is false for Linux because EVS can only sign macOS and Windows builds
 const PLATFORMS = {
     mac:   { label: 'macOS',   target: Platform.MAC,     ext: '.dmg',      buildableOn: ['darwin'],                   arch: ['arm64'], vmp: true },
     win:   { label: 'Windows', target: Platform.WINDOWS, ext: '.exe',      buildableOn: ['darwin', 'linux', 'win32'], arch: ['x64'],   vmp: true },
@@ -75,9 +46,7 @@ function resolvePython() {
     return null;
 }
 
-// Preflight: without the castlabs EVS module every build silently produces an
-// UNSIGNED binary (the hook warns but continues). Catch that here so a "release"
-// build can't quietly ship broken DRM.
+// the signing hook only warns, so w/o this check you'd ship a build where DRM is broken
 function assertSigningReady() {
     if (process.env.SKIP_VMP === '1') {
         console.warn('\n⚠  SKIP_VMP=1 — building WITHOUT VMP signing. DRM video will not work.\n');
@@ -97,8 +66,7 @@ function assertSigningReady() {
     }
 }
 
-// Watch this build's stdout/stderr for the vmp-sign hook's markers so the final
-// summary can report signing truthfully, without touching vmp-sign.js.
+// looks for the signing hook's output, so the summary can say if it worked
 async function buildWatchingSignature(platform, archNames) {
     const archs = archNames.map(a => Arch[a] ?? Arch.x64);
     const target = platform.target.createTarget(null, ...archs);
@@ -112,8 +80,6 @@ async function buildWatchingSignature(platform, archNames) {
     process.stdout.write = (c, ...a) => { sniff(c.toString()); return origOut(c, ...a); };
     process.stderr.write = (c, ...a) => { sniff(c.toString()); return origErr(c, ...a); };
     try {
-        // --publish (npm run release): upload installers + latest.yml to a DRAFT
-        // GitHub release (needs GH_TOKEN). Publish the draft on GitHub to ship it.
         const publish = process.argv.includes('--publish') ? 'always' : 'never';
         const artifacts = await builder.build({ targets: target, publish });
         return { artifacts, ...seen };
@@ -140,7 +106,6 @@ async function main() {
 
     assertSigningReady();
     writeBuildStamp();
-    // Every build carries the current dependency licences (scripts/notices.js).
     require('./notices').write();
 
     const results = [];

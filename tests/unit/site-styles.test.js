@@ -1,6 +1,4 @@
 'use strict';
-// Site styles (features/site-styles.js) are filed by host: lower-case, no
-// "www.", web pages only — so www.example.com and example.com share one.
 module.exports = ({ test, assert, root, path }) => {
     const { hostOf } = require(path.join(root, 'features/site-styles'));
     test('site styles file by host without www, web pages only', () => {

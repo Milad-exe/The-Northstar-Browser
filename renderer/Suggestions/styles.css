@@ -85,7 +85,6 @@ body {
 .item:hover .secondary .strong,
 .item.active .secondary .strong { color: var(--text); }
 
-
 body { user-select: none; -webkit-user-select: none; }
 input, textarea { user-select: text; -webkit-user-select: text; }
 

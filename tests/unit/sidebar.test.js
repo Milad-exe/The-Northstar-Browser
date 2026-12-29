@@ -1,12 +1,7 @@
 'use strict';
-/** Sidebar width, and the words on shortcuts and permission chips. */
 module.exports = ({ test, assert, root, path }) => {
     const chromeUtil = require(path.join(root, 'renderer/lib/util'));
 
-    // ── Sidebar clamp ────────────────────────────────────────────────────────────
-    // The drag in the chrome and the main process (which takes over once the
-    // pointer is over the page view) MUST agree, or the sidebar keeps shrinking on
-    // screen after the page has stopped moving.
     test('the sidebar clamp stops at its minimum however far you drag', () => {
         assert.strictEqual(chromeUtil.clampSidebarWidth(40, 1440), 178);
         assert.strictEqual(chromeUtil.clampSidebarWidth(-500, 1440), 178);
@@ -31,9 +26,6 @@ module.exports = ({ test, assert, root, path }) => {
         assert.strictEqual(chromeUtil.clampSidebarWidth(256, 1440), 256);
     });
 
-    // ── Shortcut hint format (ui-polish U1-1) ────────────────────────────────────
-    // One format for every menu: Ctrl+Shift+N on Windows/Linux, ⇧⌘N on macOS,
-    // built from an Electron accelerator string in one place.
     test('formatAccelerator renders one hint format per platform', () => {
         const { formatAccelerator: f } = require(path.join(root, 'renderer/lib/keys'));
         assert.strictEqual(f('CmdOrCtrl+Shift+N', 'win32'), 'Ctrl+Shift+N');
@@ -48,14 +40,12 @@ module.exports = ({ test, assert, root, path }) => {
         assert.strictEqual(f('F11', 'win32'), 'F11');
         assert.strictEqual(f('', 'win32'), '');
         assert.strictEqual(f(null, 'win32'), '');
-        // Electron templates carry their accelerator into the overlay's rows.
         const { toRows } = require(path.join(root, 'features/overlay-menu'));
         const rows = toRows([{ label: 'Reload', accelerator: 'CmdOrCtrl+R' }, { label: 'Plain' }, { type: 'separator' }]);
         assert.strictEqual(rows[0].accelerator, 'CmdOrCtrl+R');
         assert.ok(!('accelerator' in rows[1]));
     });
 
-    // ── Permission chip wording (chrome-ux P2-2) ─────────────────────────────────
     test('permission chip names what was decided', () => {
         const { chipText } = require(path.join(root, 'renderer/lib/permission-icons'));
         assert.strictEqual(chipText('camera', true), 'Camera allowed');
@@ -73,10 +63,6 @@ module.exports = ({ test, assert, root, path }) => {
         assert.strictEqual(chromeUtil.brandColor([]), null);
     });
 
-    // ── Shortcut rebinds (P1-7) ──────────────────────────────────────────────────
-    // Compact moves off Ctrl+Shift+C (inspect element) to Ctrl+\. The
-    // produced-character matcher keys off input.key, so pin the new combo and that
-    // the old one no longer fires it.
     test('compact mode binds to Ctrl+\\, not Ctrl+Shift+C', () => {
         const Shortcuts = require(path.join(root, 'features/shortcuts'));
         const match = (input, accel) => Shortcuts.prototype.matchesAccelerator.call({}, input, accel);

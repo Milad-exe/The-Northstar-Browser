@@ -1,6 +1,4 @@
 'use strict';
-// "Reload every…" (features/tabs/auto-reload.js): offered intervals only,
-// one timer per tab, and a tick never throws away unsaved input.
 module.exports = ({ test, assert, root, path, tabsWith }) => {
     const { AutoReloader, CHOICES } = require(path.join(root, 'features/tabs/auto-reload'));
     const fakeTab = (extra = {}) => {

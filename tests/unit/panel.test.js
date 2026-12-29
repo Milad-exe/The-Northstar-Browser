@@ -1,7 +1,4 @@
 'use strict';
-// Pop-up panels (features/panel.js) and what closes them by clicking away
-// (features/popup-dismiss.js), on stand-in windows: a view here is its
-// webContents' events, its bounds and whether it shows.
 const EventEmitter = require('events');
 
 module.exports = ({ test, assert, root, path, electronStub, tabsWith }) => {
@@ -66,7 +63,7 @@ module.exports = ({ test, assert, root, path, electronStub, tabsWith }) => {
         webContents: { getAllWebContents: () => surfaces },
         BrowserWindow: { getAllWindows: () => windows.map((windowRecord) => windowRecord.window) },
     });
-    // On these stand-ins, not the copies other tests may have loaded.
+    // load them again with the stubs, other tests may have loaded them already
     const mine = ['focus-return', 'overlay-view', 'popup-dismiss', 'panel', 'permission-ui', 'tab-hover-card', '../ipc/ctxmenu'].map((f) => path.join(root, 'features', f + '.js'));
     const kept = mine.map((f) => [f, require.cache[f]]);
     for (const f of mine)
@@ -99,14 +96,14 @@ module.exports = ({ test, assert, root, path, electronStub, tabsWith }) => {
         ask: definePanel({ ...spec, name: 'ask', field: 'permView', unasked: true, keys: true }),
     };
     const fields = { kept: 'downloadsPanel', fresh: 'menu', about: 'siteInfoView', offer: 'passwordPrompt', ask: 'permView' };
-    /** The tests run one after another: they share the one keyboard. */
+    // one after another, they share the keyboard focus
     let turn = Promise.resolve();
     const it = (name, fn) => test(name, () => (turn = turn.catch(() => { }).then(async () => {
         const view = new View();
         const windowRecord = { window: new Win(), page: view.webContents, tabs: tabsWith({ 1: { view } }, { activeTabIndex: 1 }) };
         windows.push(windowRecord);
         windowRecord.page.focus();
-        /** Open one as the app does; its page loads a moment later. */
+        // its page loads a bit later, like in the app
         const open = async (kind, options = {}) => {
             const opening = kinds[kind].open(windowRecord, { anchor: BUTTON, ...options });
             const wc = windowRecord[fields[kind]].webContents;
@@ -196,7 +193,7 @@ module.exports = ({ test, assert, root, path, electronStub, tabsWith }) => {
 
     it('one that comes by itself leaves the keyboard, and a press you made too soon to see it', async ({ windowRecord, page, chrome, open, up }) => {
         const opening = kinds.offer.open(windowRecord);
-        windowRecord.passwordPrompt.webContents.focus(); // The engine does this as the view is made
+        windowRecord.passwordPrompt.webContents.focus(); // Electron does this when it creates the view
         await nap(5);
         assert.ok(page.isFocused());
         windowRecord.passwordPrompt.webContents.emit('did-finish-load');
@@ -264,7 +261,7 @@ module.exports = ({ test, assert, root, path, electronStub, tabsWith }) => {
 
     it('the tab hover card never takes the keyboard, not even while it is made', async ({ windowRecord, page, chrome }) => {
         const load = Wc.prototype.loadFile;
-        Wc.prototype.loadFile = function () { this.focus(); }; // as a page does when it starts to load
+        Wc.prototype.loadFile = function () { this.focus(); }; // a page does this when it starts to load
         try { hoverCard.show(windowRecord, { rect: BUTTON, active: true }); }
         finally { Wc.prototype.loadFile = load; }
         const card = windowRecord.hoverCard.webContents;

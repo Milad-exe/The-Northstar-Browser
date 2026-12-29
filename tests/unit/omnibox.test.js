@@ -1,9 +1,7 @@
 'use strict';
-/** The address bar: what counts as an address, what it offers, its list. */
 module.exports = ({ test, assert, root, path }) => {
     const chromeUtil = require(path.join(root, 'renderer/lib/util'));
 
-    // ── Omnibox helpers (renderer/lib/util.js) ───────────────────────────────────
     test('typed text is classified as a URL or a search', () => {
         for (const url of ['https://example.com', 'example.com', 'example.co.uk/path', 'localhost:3000', 'sub.domain.io'])
             assert.strictEqual(chromeUtil.looksLikeUrl(url), true, `${url} should look like a URL`);
@@ -36,23 +34,22 @@ module.exports = ({ test, assert, root, path }) => {
 
     test('the active row survives a re-render by identity, not index', () => {
         const prev = [
-            { type: 'action', query: 'you' },   // base row (index 0)
-            { url: 'https://youtube.com/' },     // index 1 — the row the user arrowed to
+            { type: 'action', query: 'you' },   // base row
+            { url: 'https://youtube.com/' },     // selected with the arrow keys
             { url: 'https://you.com/' },
         ];
-        // A later merge reorders the list; the active url is now at index 2.
+        // same rows in a different order, the active one is now at 2
         const next = [
             { type: 'action', query: 'you' },
             { type: 'google', query: 'you tube' },
-            { url: 'https://youtube.com/' },     // same identity, moved
+            { url: 'https://youtube.com/' },     // same row, new position
         ];
         assert.strictEqual(chromeUtil.reindexActive(prev, 1, next), 2, 'follows the url across a merge');
-        // The active row is gone from the next list → fall back to the base row.
+        // the active row is gone, so go back to the first one
         const gone = [{ type: 'action', query: 'you' }, { url: 'https://other.com/' }];
         assert.strictEqual(chromeUtil.reindexActive(prev, 1, gone), 0);
-        // Nothing was active → base row.
+        // nothing was active
         assert.strictEqual(chromeUtil.reindexActive(prev, -1, next), 0);
-        // Empty next list → no selection.
         assert.strictEqual(chromeUtil.reindexActive(prev, 1, []), -1);
     });
 
@@ -68,8 +65,6 @@ module.exports = ({ test, assert, root, path }) => {
     });
 
     test('toNavigableUrl resolves typed text the same way the omnibox commits it', () => {
-        // One rule, so the new-tab page and the omnibox can't drift. Real URLs pass through; a bare domain gets https; a northstar:// or
-        // file:// scheme passes; anything else becomes a search.
         const E = [{ id: 'google', url: 'https://www.google.com/search?q=%s' }];
         const nav = (t) => chromeUtil.toNavigableUrl(t, E, 'google');
         assert.strictEqual(nav('https://a.com/p'), 'https://a.com/p');
@@ -78,14 +73,12 @@ module.exports = ({ test, assert, root, path }) => {
         assert.strictEqual(nav('file:///tmp/x'), 'file:///tmp/x');
         assert.strictEqual(nav('hello world'), 'https://www.google.com/search?q=hello%20world');
         assert.strictEqual(nav('   '), '', 'blank resolves to nothing');
-        // A leading ? forces a search (Ctrl+E), even for something address-shaped.
+        // a leading ? always searches
         assert.strictEqual(nav('?example.com'), 'https://www.google.com/search?q=example.com');
         assert.strictEqual(nav('? two words'), 'https://www.google.com/search?q=two%20words');
         assert.strictEqual(nav('?'), '', 'a bare ? is nothing to search');
     });
 
-    // New-tab page: suggestions under the field and the most-visited tiles. Local
-    // only (no network), open tabs first so tab search lives in the NTP field.
     test('ntpSuggestions ranks open tabs, then bookmarks, then history, deduped', () => {
         const sources = {
             tabs: [{ index: 4, url: 'https://github.com/x', title: 'GitHub repo' }],
@@ -103,9 +96,6 @@ module.exports = ({ test, assert, root, path }) => {
         assert.strictEqual(chromeUtil.ntpSuggestions('g', sources, 2).length, 2, 'limit holds');
     });
 
-    // Ctrl+Shift+A: the NTP's tab-search mode lists every open tab before you type
-    //, filters as you do, and keeps two tabs on the same
-    // page apart — each row is its own tab.
     test('tabSearchRows lists all tabs blank, filters typed, keeps duplicates', () => {
         const tabs = [
             { index: 1, url: 'https://a.com/', title: 'Alpha' },
@@ -119,8 +109,6 @@ module.exports = ({ test, assert, root, path }) => {
         assert.ok(chromeUtil.tabSearchRows('', tabs).every(r => r.kind === 'tab'));
     });
 
-    // NTP shortcut tiles (Phase 4): your own tiles first and always shown, then the
-    // space's Essentials, then most-visited to fill — minus any you hid.
     test('ntpTiles orders custom, essentials, frequent; hidden only hides the rest', () => {
         const cfg = { tiles: [{ url: 'https://mine.com/', title: 'Mine' }, { url: 'https://hid.com/', title: 'Kept' }], hidden: ['https://hid.com/', 'https://e2.com/', 'https://f2.com/'] };
         const sources = {
@@ -144,10 +132,7 @@ module.exports = ({ test, assert, root, path }) => {
         assert.strictEqual(chromeUtil.tileUrl(''), '');
     });
 
-    // Drag-reorder sends only the tabs the sidebar draws (this space, no
-    // Essentials). reorderTabs demanded EVERY tab, so with two spaces a drag was
-    // silently dropped. mergeOrder lays the drawn tabs into their own slots and
-    // leaves every other tab where it was.
+    // a drag only sends the visible tabs, the others have to stay where they are
     test('mergeOrder reorders a subset in place, other tabs keep their slots', () => {
         assert.deepStrictEqual(chromeUtil.mergeOrder([0, 1, 2, 3, 4], [4, 1, 3]), [0, 4, 2, 1, 3]);
         assert.deepStrictEqual(chromeUtil.mergeOrder([0, 1, 2], [2, 1, 0]), [2, 1, 0], 'a full order is taken as-is');
@@ -156,9 +141,6 @@ module.exports = ({ test, assert, root, path }) => {
         assert.deepStrictEqual(chromeUtil.mergeOrder([0, 1], []), [0, 1]);
     });
 
-    // Error page copy (ui-polish U0-2): plain language, then what to do. Codes
-    // are the engine's net errors (did-fail-load errorCode). No bare "404" here — a
-    // network failure is not an HTTP status.
     test('errorCopy maps net error codes to plain-language copy', () => {
         const c = (code) => chromeUtil.errorCopy(code);
         for (const code of [-105, -3]) assert.strictEqual(c(code).title, 'This site can’t be found');
@@ -195,31 +177,21 @@ module.exports = ({ test, assert, root, path }) => {
     });
 
     test('throttle fires on the leading edge and suppresses the immediate follow-up', () => {
-        // The omnibox remote pass (P0-2) must hit the network on the first keystroke
-        // (leading edge), then NOT again for a burst of fast keystrokes inside the
-        // window. Synchronously observable: the first call runs now, the rest don't.
+        // the first call runs right away, the others wait
         let calls = 0;
         const t = chromeUtil.throttle(() => calls++, 100);
-        t('a'); // leading edge → runs immediately
-        t('b'); // within the window → deferred, not run now
+        t('a'); // runs now
+        t('b'); // has to wait
         t('c');
         assert.strictEqual(calls, 1, 'only the leading call runs synchronously');
-        t.cancel(); // drop the pending trailing call so no timer outlives the test
+        t.cancel(); // otherwise the timer keeps running after the test
         assert.strictEqual(calls, 1, 'cancel leaves the leading call as the only one');
     });
 
-    // ── The omnibox dropdown ─────────────────────────────────────────────────────
-    // The one overlay that still casts a shadow, so the one whose view has to make
-    // room for it. The three numbers below live in ipc/suggestions.js and again as
-    // the body padding in renderer/Suggestions/styles.css — they have drifted apart
-    // twice, and each time the shadow came back as a hard band at the view's edge.
     const suggestions = require(path.join(root, 'ipc/suggestions'));
 
     test('the dropdown lands exactly on the address field', () => {
-        // `bounds` is where the CARD goes; the view grows around it and must never
-        // move it. The card used to sit 4px low, because the page padded the top
-        // for a shadow gutter that main had not accounted for — so the gap under
-        // the field was drawn twice.
+        // bounds is for the card, the view around it is bigger
         const field = { left: 256, top: 46, width: 1100 }; // .omnibox rect, +4px
         const v = suggestions.itemBounds(field, 4);
         const { PAD_X, PAD_BOTTOM } = suggestions;
@@ -229,28 +201,24 @@ module.exports = ({ test, assert, root, path }) => {
     });
 
     test('the dropdown view has room for its shadow on the sides and below', () => {
-        /* The view is a constant height now, so the gutter is whatever is left
-           under the card — and the case that has to still fit is the FULLEST one,
-           eight rows, where there is least room to spare. */
+        // eight rows leave the least room
         const v = suggestions.itemBounds({ left: 256, top: 46, width: 400 }, 8);
         const { PAD_X, PAD_BOTTOM, ITEM_HEIGHT } = suggestions;
-        const fullCardH = 8 * ITEM_HEIGHT + 8; // rows + the card's own padding
+        const fullCardH = 8 * ITEM_HEIGHT + 8; // rows plus padding
         assert.strictEqual(v.height - fullCardH, PAD_BOTTOM, 'a full list still leaves the whole shadow');
         assert.ok(PAD_X >= 20 && PAD_BOTTOM >= 26,
             'sized from the measured reach of 0 6px 16px — shrinking these clips it');
     });
 
     test('the dropdown keeps the field\'s left edge even at the window edge', () => {
-        // Clamping x to 0 for a field near the left edge shifted the card right of
-        // the field instead. The part that hangs off the window is only shadow.
+        // only the shadow can go past the window's edge
         const v = suggestions.itemBounds({ left: 4, top: 46, width: 300 }, 2);
         assert.strictEqual(v.x + suggestions.PAD_X, 4, 'card still starts on the field');
         assert.ok(v.x < 0, 'the view is allowed off-window; nobody can see shadow there');
     });
 
     test('a full dropdown fits without scrolling', () => {
-        // The list is capped at 8 rows in renderer.js; the panel has to leave room
-        // for all of them plus the gutter, or the last row scrolls.
+        // renderer.js shows at most 8 rows
         const { ITEM_HEIGHT, LIST_CHROME, MAX_HEIGHT } = suggestions;
         assert.strictEqual(MAX_HEIGHT, 8 * ITEM_HEIGHT + LIST_CHROME);
         const v = suggestions.itemBounds({ left: 256, top: 46, width: 400 }, 8);
@@ -258,18 +226,13 @@ module.exports = ({ test, assert, root, path }) => {
     });
 
     test('the dropdown is the same height whatever it is showing', () => {
-        /* It used to be sized to the result count, so the box resized on every
-           keystroke and its edge moved under the cursor while you typed. One
-           result or eight, the surface holds still. */
+        // the size can't depend on the number of rows, it would jump while you type
         const at = (n) => suggestions.itemBounds({ left: 256, top: 46, width: 400 }, n).height;
         const heights = new Set([at(0), at(1), at(3), at(8), at(50)]);
         assert.strictEqual(heights.size, 1, 'the panel resized with its contents');
         assert.strictEqual(at(1), suggestions.MAX_HEIGHT, 'and it is the height that fits a full list');
     });
 
-    // ── Address-bar suggestion engine (features/suggest.js) ─────────────────────
-    // Mirrors the native build's ns_core::suggest tests one for one, so the two
-    // engines are pinned to the same answers.
     {
         const sg = require(path.join(root, 'features/suggest'));
         const { SOURCE } = sg;
@@ -341,7 +304,7 @@ module.exports = ({ test, assert, root, path }) => {
             assert.ok(!isSuggestUrl('https://duckduckgo.com/html/?q=rust'));
             assert.ok(!isSuggestUrl('https://evil.example/complete/search?q=x'));
             assert.ok(!isSuggestUrl('http://duckduckgo.com/ac/?q=x'));
-            // Not offered to other browsers: asked of nobody without permission.
+            // not a published address, so it isn't allowed
             assert.ok(!isSuggestUrl('https://suggestqueries.google.com/complete/search?q=x'));
             assert.ok(!isSuggestUrl('https://api.bing.com/osjson.aspx?query=x'));
         });
@@ -354,15 +317,15 @@ module.exports = ({ test, assert, root, path }) => {
             await h.addToHistory('https://a.example/', '');
             let e = h.cache[0];
             assert.deepStrictEqual([e.visitCount, e.typedCount || 0, e.title], [2, 0, 'A']);
-            // Typed in the address bar; the site redirected to www.
+            // the site redirects to www
             h.noteTyped('http://a.example/');
             await h.addToHistory('https://www.a.example/', 'A');
             assert.strictEqual(h.cache[0].typedCount, 1);
-            // The note is used up.
+            // only counts once
             await h.addToHistory('https://www.a.example/', 'A');
             e = h.cache[0];
             assert.deepStrictEqual([e.visitCount, e.typedCount], [2, 1]);
-            // An old entry without counts reads as one visit.
+            // old entries have no counts, so that's one visit
             h.cache = [{ url: 'https://b.example/', title: 'B', timestamp: new Date().toISOString() }];
             await h.addToHistory('https://b.example/', 'B');
             assert.strictEqual(h.cache[0].visitCount, 2);

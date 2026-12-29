@@ -1,5 +1,4 @@
 'use strict';
-// Your own keys (features/commands.js setOverrides / shortcutSheet).
 module.exports = ({ test, assert, root, path }) => {
     const c = require(path.join(root, 'features/commands'));
     const reset = () => c.setOverrides({});

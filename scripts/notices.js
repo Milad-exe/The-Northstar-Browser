@@ -1,13 +1,5 @@
-/**
- * Third-party notices — `node scripts/notices.js` (also run by scripts/dist.js).
- *
- * MIT, ISC, BSD, Apache and the rest are permissive on one condition: their
- * copyright and licence text travel with every copy, binaries included. A user
- * never sees node_modules inside app.asar, so this collects every PRODUCTION
- * dependency's licence (from package-lock.json, dev tools excluded) plus what
- * npm can't see — the fonts, the Iconaut icon paths and the engine — into one
- * THIRD_PARTY_NOTICES.txt that ships in the app and opens from Settings › About.
- */
+// collects the licenses of everything we ship into THIRD_PARTY_NOTICES.txt
+// node scripts/notices.js, also runs as part of npm run dist
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -17,7 +9,7 @@ const OUT = path.join(ROOT, 'THIRD_PARTY_NOTICES.txt');
 const LICENSE_FILE = /^(licen[cs]e|copying|notice)(\.(md|txt|markdown))?$/i;
 const RULE = '-'.repeat(78);
 
-// Assets that aren't npm packages. Their licence texts live beside them.
+// not npm packages, so they have to be listed by hand
 const MANUAL = [
     {
         name: 'Geist and Geist Mono fonts',
@@ -61,7 +53,7 @@ function mit(copyright) {
         'SOFTWARE.\n';
 }
 
-/** Production packages from the lockfile: path → { name, version }. */
+// path -> { name, version }
 function productionPackages() {
     const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'));
     const out = [];
@@ -74,7 +66,7 @@ function productionPackages() {
         const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
         out.push({ dir, name: pkg.name || rel.replace(/^.*node_modules\//, ''), version: pkg.version, pkg });
     }
-    // One entry per name@version (hoisting can leave duplicates).
+    // the same version can be installed more than once
     const seen = new Set();
     return out.filter(p => { const k = `${p.name}@${p.version}`; if (seen.has(k)) return false; seen.add(k); return true; })
         .sort((a, b) => a.name.localeCompare(b.name));
@@ -92,8 +84,7 @@ function licenseText(p) {
     const texts = files.map(f => fs.readFileSync(path.join(p.dir, f), 'utf8').trim());
     if (texts.length)
         return texts.join(`\n\n`);
-    // A package that ships no licence file still carries its terms: rebuild
-    // the MIT text from its declared author — the condition is the same.
+    // no license file in the package, so use the standard MIT text with its author
     if (/^MIT$/i.test(licenseOf(p.pkg))) {
         const author = typeof p.pkg.author === 'string' ? p.pkg.author : p.pkg.author?.name;
         return mit(`Copyright (c) ${author || `the ${p.name} authors`}`).trim();
@@ -118,8 +109,8 @@ function build() {
 
 function write() {
     const text = build();
-    // Unchanged apart from line endings (a Windows checkout has CRLF): leave
-    // the file alone, or every build marks it modified in git for nothing.
+    // a Windows checkout has CRLF, so ignore line endings or git shows the file
+    // as changed after every build
     let current = null;
     try { current = fs.readFileSync(OUT, 'utf8'); }
     catch (e) { if (e.code !== 'ENOENT') throw e; }

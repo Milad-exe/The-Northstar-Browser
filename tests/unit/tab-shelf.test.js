@@ -1,17 +1,15 @@
 'use strict';
-// The tab shelf (features/tab-shelf.js), auto-archive (features/tabs/archive.js)
-// and the rows tab search shows for them (renderer/lib/util.js shelfRows).
 module.exports = ({ test, assert, root, path, fs, electronStub, tabsWith }) => {
     const os = require('os');
     const util = require(path.join(root, 'renderer/lib/util'));
     const { TabArchiver, HOURS } = require(path.join(root, 'features/tabs/archive'));
 
-    // The shelf writes to userData: point it at a throwaway folder first.
+    // before loading it, it writes to userData
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-shelf-test-'));
     const savedGetPath = electronStub.app.getPath;
     electronStub.app.getPath = () => dir;
     const shelf = require(path.join(root, 'features/tab-shelf'));
-    shelf.list(); // resolve the store's path now, while it points at `dir`
+    shelf.list(); // makes it pick the path now, while it's still the temp folder
     electronStub.app.getPath = savedGetPath;
 
     test('shelf: archive keeps one row per page, newest first, web pages only', () => {
@@ -49,8 +47,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub, tabsWith }) => {
         assert.deepStrictEqual(shelf.spaceTabs(windowRecord), [{ url: 'https://one/', title: 'One' }]);
     });
 
-    // A stub Tabs for the archiver: tab 1 is idle and eligible unless a test
-    // says otherwise (`one`: its record's details).
+    // tab 1 is idle and can be archived, `one` overrides its fields
     const stubTabs = (over = {}, one = {}) => {
         const removed = [];
         const tabs = tabsWith({

@@ -1,16 +1,8 @@
 'use strict';
-/** Ctrl+Tab and Ctrl+1–9. */
 module.exports = ({ test, assert, root, path, tabsWith }) => {
-    // ── Tab cycling stays within the active space ────────────────────────────────
-    // The window keeps every space's tabs alive in one set of records; cycling (Ctrl+Tab,
-    // Ctrl+1–9) must never walk into another space's tabs — doing so switched the
-    // whole window's context to a space you were not in.
     test('tab cycling never leaves the current space', () => {
         const Shortcuts = require(path.join(root, 'features/shortcuts'));
-        // A fake tab manager with two spaces sharing one window, exposing the SAME
-        // surface both the correct (tabsInSpace) and the old buggy
-        // (tabOrder only) code read — so a regression to the unscoped filter fails
-        // this test rather than passing silently.
+        // two spaces in one window, so it fails when a space's tabs aren't kept apart
         const shown = [];
         const tabs = tabsWith({ 0: { workspace: '1' }, 1: { workspace: '1' }, 2: { workspace: '2' }, 3: { workspace: '2' } }, {
             spaceId: '1',
@@ -29,19 +21,15 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
 
         sut.switchToNextTab();                       // 0 -> 1
         assert.strictEqual(tabs.activeTabIndex, 1);
-        sut.switchToNextTab();                        // 1 -> wraps to 0, NOT into space 2
+        sut.switchToNextTab();                        // back to 0, not into space 2
         assert.strictEqual(tabs.activeTabIndex, 0);
-        sut.switchToPreviousTab();                    // 0 -> wraps to 1
+        sut.switchToPreviousTab();                    // 0 -> 1
         assert.strictEqual(tabs.activeTabIndex, 1);
 
-        sut.switchToTabByNumber(3);                   // space 1 has 2 tabs → no-op
+        sut.switchToTabByNumber(3);                   // space 1 only has two tabs
         assert.ok(!shown.includes(2) && !shown.includes(3), 'never activates another space’s tab');
     });
 
-    // ── Ctrl+1–9 / Ctrl+Tab follow the order the sidebar DRAWS ──────────────────
-    // Pinned tabs and folders are drawn first, which main's tabOrder doesn't know.
-    // The renderer reports its drawn order (tabs.visualOrder); cycling must follow
-    // it, still scoped to the space, with any unreported tab falling in after.
     test('tab shortcuts follow the drawn (visual) order', () => {
         const Shortcuts = require(path.join(root, 'features/shortcuts'));
         const shown = [];
@@ -49,7 +37,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
             spaceId: '1',
             activeTabIndex: 0,
             tabOrder: [0, 1, 2, 3, 4],
-            visualOrder: [2, 3, 1, 0, 99],   // 3 is another space's, 99 is gone, 4 unreported
+            visualOrder: [2, 3, 1, 0, 99],   // 3 is in another space, 99 doesn't exist and 4 is missing
             tabsInSpace(id) {
                 const key = String(id);
                 return this.tabOrder.filter(i => this.tab(i)?.workspace === key);

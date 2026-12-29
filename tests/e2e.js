@@ -1,28 +1,14 @@
-/**
- * Northstar end-to-end suite (Playwright + Electron).
- *
- *   node tests/e2e.js            # full suite
- *   node tests/e2e.js --quick    # skip the big site battery
- *
- * Launches the app (plain JS, no build step) with the
- * NORTHSTAR_TEST hook and drives the real UI + real tab pipeline. Verifies the
- * Firefox-inspired behaviours: omnibox URL/search detection, tab lifecycle,
- * window.open popups vs tabs, HTTPS upgrade, tracker blocking, permission
- * block-by-default, private-session isolation — plus load timing to catch the
- * "sites slow / not loading" regression.
- */
+// end-to-end tests, runs the real app with Playwright
+// node tests/e2e.js, add --quick to skip the big list of sites
 const { _electron: electron } = require('playwright');
 const path = require('path');
 const os = require('os');
 const ROOT = path.join(__dirname, '..');
 const QUICK = process.argv.includes('--quick');
-// Isolated but PERSISTENT profile: never touches (or locks) the user's real
-// Northstar profile, yet keeps its own disk cache / DNS warm between runs so
-// load timings are realistic (a fresh profile is cache-cold and misleadingly
-// slow). Its own dir ⇒ its own single-instance lock.
+// its own profile, so your real one isn't touched
+// kept between runs because an empty cache makes the load times useless
 const USER_DATA = path.join(os.tmpdir(), 'northstar-e2e-profile');
 
-// ── tiny harness ──────────────────────────────────────────────────────────────
 let passed = 0, failed = 0, skipped = 0;
 const fails = [];
 function ok(name, extra)   { passed++; console.log(`  ✓ ${name}${extra ? '  ' + extra : ''}`); }
@@ -30,8 +16,7 @@ function bad(name, why)    { failed++; fails.push(`${name} — ${why}`); console
 function skip(name, why)   { skipped++; console.log(`  – ${name} (skipped: ${why})`); }
 function section(t)        { console.log(`\n── ${t} ${'─'.repeat(Math.max(0, 60 - t.length))}`); }
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-// A check fails by throwing or returning false. A returned string is only the
-// note printed beside the tick, so `cond ? note : problem` always passes: use must().
+// a check only fails when it throws or returns false, a returned string is just printed
 function must(cond, why) { if (!cond) throw new Error(why); }
 async function check(name, fn) {
     try { const r = await fn(); if (r === false) bad(name, 'assertion false'); else ok(name, typeof r === 'string' ? r : ''); }
@@ -46,9 +31,6 @@ const SITES = [
     'https://www.nytimes.com', 'https://web.whatsapp.com', 'https://www.twitch.tv',
     'https://outlook.live.com',
 ];
-
-// ── main-process helpers (run via app.evaluate) ────────────────────────────────
-// Each helper is a standalone fn; Playwright injects the electron module first.
 
 function m_tabsHandle(el) {
     const t = global.__northstarTest;
@@ -103,8 +85,7 @@ function m_activeUrl(el) {
     try { return tabs.tab(tabs.activeTabIndex).view.webContents.getURL(); } catch { return ''; }
 }
 
-// Arm a one-shot watcher for the next navigation START on the active tab, so a
-// search URL is captured even if the target page later times out.
+// catches the start of a navigation, so it still works when the page times out
 function m_armNavWatch(el) {
     const tabs = global.__northstarTest.windowManager.getPrimaryWindow().tabs;
     const wc = tabs.tab(tabs.activeTabIndex).view.webContents;
@@ -117,7 +98,6 @@ function m_armNavWatch(el) {
 }
 function m_getNavWatch(el) { return global.__navWatch || ''; }
 
-// Run arbitrary JS in the active tab's page, return result.
 async function m_evalInActive(el, { code, gesture }) {
     const tabs = global.__northstarTest.windowManager.getPrimaryWindow().tabs;
     const wc = tabs.tab(tabs.activeTabIndex).view.webContents;
@@ -129,7 +109,7 @@ function m_privacyStats(el) {
     catch (e) { return { error: e.message }; }
 }
 
-// Resolve the Browser-chrome page (not an extension bg page / web-store popup).
+// not an extension's background page
 async function getChromePage(app) {
     for (let i = 0; i < 50; i++) {
         for (const p of app.windows()) {
@@ -141,9 +121,6 @@ async function getChromePage(app) {
     return app.firstWindow();
 }
 
-// ── omnibox driving (renderer/page) ────────────────────────────────────────────
-// Load with one retry on a transient network error (timeouts / connection
-// resets are the network, not the app — don't let them redden the suite).
 async function navMeasureRetry(app, url, timeoutMs) {
     let r = await app.evaluate(m_navMeasure, { url, timeoutMs, fresh: true });
     if (r.status !== 'ok' && /TIMEOUT|ERR_CONNECTION|ERR_NETWORK|ERR_TIMED_OUT/.test(r.status + ' ' + (r.fail || ''))) {
@@ -164,17 +141,13 @@ async function omniboxNavigate(page, text) {
 (async () => {
     console.log(`Northstar E2E  (quick=${QUICK})`);
     const app = await electron.launch({ cwd: ROOT, args: ['.', `--user-data-dir=${USER_DATA}`], env: { ...process.env, NORTHSTAR_TEST: '1' } });
-    // Capture Chromium stderr so we can assert the profile is healthy (no cache /
-    // service-worker lock errors — the "Access is denied (0x5)" class of failure).
+    // for the profile check below (cache and service worker errors)
     const stderr = [];
     try { app.process().stderr.on('data', (d) => stderr.push(d.toString())); } catch {}
 
-    // ── Cold start: measure a load in the first ~1s, while adblock is parsing ──
     section('Cold start (load during adblock parse)');
     await check('test hook present', async () => {
-        // The main-process evaluate context is transiently torn down in the
-        // first ~300ms of startup; tolerate the throw and keep polling until the
-        // test hook is live (same intent as retrying on a non-ok result).
+        // evaluate can throw while the app is still starting
         for (let i = 0; i < 40; i++) { try { const h = await app.evaluate(m_tabsHandle); if (h.ok) return true; } catch {} await new Promise(r => setTimeout(r, 100)); }
         return false;
     });
@@ -182,9 +155,8 @@ async function omniboxNavigate(page, text) {
     await check('cold load example.com', async () => cold.status === 'ok' ? `${cold.ms}ms` : false);
 
     const page = await getChromePage(app);
-    await new Promise(r => setTimeout(r, 4000)); // let startup fully settle
+    await new Promise(r => setTimeout(r, 4000)); // let startup settle
 
-    // ── Site battery ──────────────────────────────────────────────────────────
     section('Site battery (real tab pipeline)');
     const battery = QUICK ? SITES.slice(0, 4) : SITES;
     const times = [];
@@ -194,14 +166,13 @@ async function omniboxNavigate(page, text) {
         const netErr = /TIMEOUT|ERR_CONNECTION|ERR_NETWORK|ERR_TIMED_OUT|ERR_NAME_NOT_RESOLVED/.test(r.status + ' ' + (r.fail || ''));
         if (r.status === 'ok' && r.vis) { times.push(r.ms); ok(url.replace('https://', ''), detail); }
         else if (netErr) skip(url.replace('https://', ''), `network — ${r.status}${r.fail ? ' ' + r.fail : ''}`);
-        else bad(url.replace('https://', ''), `${r.status} ${detail}`); // real app-level failure (crash / not visible / wrong size)
+        else bad(url.replace('https://', ''), `${r.status} ${detail}`); // crashed, not visible or the wrong size
     }
     if (times.length) {
         const sorted = [...times].sort((a, b) => a - b);
         console.log(`    load times  min:${sorted[0]}ms  median:${sorted[Math.floor(sorted.length / 2)]}ms  max:${sorted[sorted.length - 1]}ms`);
     }
 
-    // ── Omnibox (Firefox URL/search detection) ────────────────────────────────
     section('Omnibox URL / search detection');
     await check('bare domain -> https navigate', async () => {
         await omniboxNavigate(page, 'github.com');
@@ -214,8 +185,7 @@ async function omniboxNavigate(page, text) {
         return false;
     });
     await check('search terms -> search engine', async () => {
-        // Capture the navigation START (formatted search URL) so a slow/blocked
-        // search page doesn't mask the fact the omnibox did the right thing.
+        // only the start matters here, the search page itself can be slow
         await app.evaluate(m_armNavWatch);
         await omniboxNavigate(page, 'hello wonderful world');
         for (let i = 0; i < 40; i++) {
@@ -229,14 +199,14 @@ async function omniboxNavigate(page, text) {
     });
 
     await check('that search is remembered and offered again, but not in private', async () => {
-        // The check above stops when the search starts; it is kept once its page is there.
+        // saved only once its page is there
         let kept = [];
         for (let i = 0; i < 40 && !kept.length; i++) {
             kept = await app.evaluate(() => global.__northstarTest.windowManager.historyFor('1').pastSearches('hello', 3));
             await sleep(100);
         }
         must(kept.includes('hello wonderful world'), 'the search was not remembered: ' + JSON.stringify(kept));
-        // The rows as the dropdown draws them, for "hello w" typed on this tab.
+        // the rows shown after typing "hello w"
         const rowsHere = async () => {
             await page.click('#searchBar');
             await page.fill('#searchBar', '');
@@ -290,7 +260,6 @@ async function omniboxNavigate(page, text) {
         }, from);
     });
 
-    // ── Tab lifecycle ─────────────────────────────────────────────────────────
     section('Tab lifecycle');
     const before = await app.evaluate(m_state);
     await check('createTab increments count', async () => {
@@ -302,11 +271,10 @@ async function omniboxNavigate(page, text) {
         return r.n1 === r.n0 - 1;
     });
 
-    // ── Tabs on top ─────────────────────────────────────────────
     section('Tabs on top');
     {
         const chrome = await getChromePage(app);
-        // Set, not assumed: this profile outlives a run (the default is pinned in persistence.test.js).
+        // set it here since the profile is kept between runs
         await app.evaluate(() => global.__northstarTest.windowManager.setTabBarSide('top'));
         await sleep(800);
         await check('the page sits exactly on its card', async () => {
@@ -321,7 +289,7 @@ async function omniboxNavigate(page, text) {
             return `at ${page.x},${page.y}`;
         });
         await check('the app menu opens below the toolbar, not over it', async () => {
-            // On a tab of its own: a site's permission prompt takes focus, which closes the menu.
+            // in its own tab, a permission prompt would take the focus and close the menu
             const own = await app.evaluate(() => global.__northstarTest.windowManager.getPrimaryWindow().tabs.createTab(undefined, true, false));
             await sleep(800);
             const bar = await chrome.evaluate(() => Math.round(document.getElementById('utility-bar').getBoundingClientRect().bottom));
@@ -335,7 +303,7 @@ async function omniboxNavigate(page, text) {
             return `menu ${top}, toolbar ends ${bar}`;
         });
     }
-    // Everything from here to Essentials is about the sidebar.
+    // the rest until Essentials needs the sidebar
     await app.evaluate(() => global.__northstarTest.windowManager.setTabBarSide('side'));
     await sleep(800);
 
@@ -370,9 +338,6 @@ async function omniboxNavigate(page, text) {
         });
     }
 
-    // ── Sidebar context menus ─────────────────────────────────────────────────
-    // Every menu ITEM worked; what was broken was reaching them — right-clicking
-    // the rail's background opened nothing, which is where "New folder" lives.
     section('Sidebar context menus');
     {
         const chrome = await getChromePage(app);
@@ -400,7 +365,7 @@ async function omniboxNavigate(page, text) {
         });
         await check('a tab row opens the tab menu', async () => {
             const rows = await ctxRows('.tab-button');
-            // U1-2: the tab menu's close row is "Close" (its hint, Ctrl+W, sits in the trailing column).
+            // no shortcut in the label, that's in its own column
             return rows.includes('Close') ? `${rows.length} items` : false;
         });
         await check('right-clicking a tab\'s × opens that same menu', async () => {
@@ -425,7 +390,8 @@ async function omniboxNavigate(page, text) {
                 const shown = windowRecord.tabs.persistence.get('bookmarkBarVisible');
                 if (!shown) chromeWc.send('toggle-bookmark-bar');
                 await pause(300);
-                windowRecord.tabs.tab(windowRecord.tabs.activeTabIndex)?.view.webContents.focus(); // where a menu leaves it
+                // where the focus is after closing a menu
+                windowRecord.tabs.tab(windowRecord.tabs.activeTabIndex)?.view.webContents.focus();
                 chromeWc.send('bookmark-new-folder-prompt');
                 await pause(700);
                 const keyboard = chromeWc.isFocused();
@@ -457,7 +423,7 @@ async function omniboxNavigate(page, text) {
             const keys = await menu.evaluate(() => document.querySelector('[data-command="history"] .sc').textContent);
             for (let again = 0; again < 2; again++) {
                 menu = menu || await open();
-                await menu.click('[data-command="history"]').catch(() => {}); // the menu closes under the click
+                await menu.click('[data-command="history"]').catch(() => {}); // clicking closes the menu
                 await sleep(700);
                 menu = null;
             }
@@ -473,15 +439,12 @@ async function omniboxNavigate(page, text) {
                 throw new Error(JSON.stringify({ keys, tabs }));
             return keys;
         });
-        // The toolbar's pill names the space, so the rail has no header for it.
         await check('the space header is hidden; the toolbar pill opens the space menu', async () => {
             const hidden = await chrome.evaluate(() => getComputedStyle(document.getElementById('space-header')).display === 'none');
             const avatar = await ctxRows('#profile-btn');
             return hidden && avatar.length > 3 ? `${avatar.length} items` : false;
         });
-        // The space menu is shared by the pill and the foot avatar; its actions
-        // live in renderer/lib/spaces.js and space-dialog.js, not with the menu. When
-        // they drifted apart, every row that used them silently threw.
+        // these fail silently when their handler is missing
         await check('the space menu\'s rows actually do something', async () => {
             const invoke = async (label) => {
                 await chrome.evaluate(() => {
@@ -499,7 +462,6 @@ async function omniboxNavigate(page, text) {
                 await sleep(900);
                 return ok;
             };
-            // Both open the one space dialog: "Edit space" / "New space".
             const dialogTitle = () => chrome.evaluate(() => {
                 const el = document.getElementById('profile-rename-modal');
                 return el && !el.classList.contains('hidden') ? document.getElementById('prf-title').textContent : '';
@@ -518,7 +480,7 @@ async function omniboxNavigate(page, text) {
 
         await check('menu copy is sentence case', async () => {
             const rows = await ctxRows('.tab-button');
-            // A second capital inside a label means Title Case ("Close Tab").
+            // e.g. "Close Tab"
             const titled = rows.filter(r => /^[A-Z][a-z]+ [A-Z][a-z]/.test(r));
             must(rows.length, 'the tab menu did not open');
             must(!titled.length, `Title Case: ${titled.join(', ')}`);
@@ -526,10 +488,6 @@ async function omniboxNavigate(page, text) {
         });
     }
 
-    // ── Sidebar resize clamp ──────────────────────────────────────────────────
-    // The chrome draws the sidebar; main positions the page view. If their
-    // clamps disagree the sidebar keeps shrinking on screen after the page has
-    // stopped moving, which is what a drag past the minimum used to look like.
     section('Sidebar resize');
     {
         const chrome = await getChromePage(app);
@@ -537,9 +495,7 @@ async function omniboxNavigate(page, text) {
             css: await chrome.evaluate(() => Math.round(document.getElementById('tab-bar').getBoundingClientRect().width)),
             card: (await app.evaluate(() => global.__northstarTest.windowManager.getPrimaryWindow().tabs.getTabBounds())).x,
         });
-        // Mid-drag, main follows the OS cursor (ipc/tabs-sidebar.js polls it), so
-        // the drag has to move one too: left to the real mouse, the result
-        // depends on where it happens to be parked.
+        // main polls the real cursor during a drag (ipc/tabs-sidebar.js), so it has to be faked
         const moveCursor = (x) => app.evaluate(({ screen }, x) => {
             const win = global.__northstarTest.windowManager.getPrimaryWindow().window;
             global.__realCursorPoint ??= screen.getCursorScreenPoint;
@@ -583,18 +539,12 @@ async function omniboxNavigate(page, text) {
                 if (wide.css <= narrow.css) throw new Error(`never widened: ${narrow.css} -> ${wide.css}`);
                 return together(wide);
             });
-            await dragTo([256]); // back to the default for the sections below
+            await dragTo([256]); // back to the default
         } finally {
             await releaseCursor();
         }
     }
 
-    // ── The page card's gutters ───────────────────────────────────────────────
-    // The chrome paints the card's backdrop and main positions the native view
-    // inside it. When they disagree the difference shows as a missing gutter —
-    // compact mode had none on the left, because the rule that removes it says
-    // "the sidebar provides the left gutter" and in compact mode there is no
-    // sidebar.
     section('Page card gutters');
     {
         const chrome = await getChromePage(app);
@@ -616,12 +566,11 @@ async function omniboxNavigate(page, text) {
             const css = await chrome.evaluate(() => {
                 const box = (id) => document.getElementById(id).getBoundingClientRect();
                 const bar = box('utility-bar'), row = box('new-tab-btn'), list = box('tabs-container');
-                // Windows: where the system's own min/max/close begin.
+                // where Windows' own buttons start
                 const buttons = Math.round(navigator.windowControlsOverlay?.getTitlebarAreaRect().right || 0);
                 return { x: Math.round(bar.x), right: Math.round(bar.right), buttons, under: row.top >= list.bottom, gap: Math.round(innerHeight - row.bottom) };
             });
-            // There the toolbar stops short of them, by the frame's own gap, so
-            // they rest on the window and never on a page's colour.
+            // on Windows the toolbar ends right before the window buttons
             const win32 = process.platform === 'win32';
             const right = win32 ? css.buttons - 6 : page.x + page.width;
             if (win32 && !(css.buttons > page.x && css.buttons < page.x + page.width))
@@ -635,8 +584,7 @@ async function omniboxNavigate(page, text) {
             if (!g.agree) throw new Error(`chrome ${g.cssLeft} vs page ${g.nativeLeft}`);
             return `both at ${g.nativeLeft}`;
         });
-        // Through the bridge, not the button: in compact mode the toolbar
-        // collapses, so the button that got us here is no longer clickable.
+        // not with the button, it can't be clicked in compact mode
         await chrome.evaluate(() => window.tabsUI.toggleCompact());
         await sleep(1000);
         await check('compact: the card has the same gutter on both sides', async () => {
@@ -649,9 +597,6 @@ async function omniboxNavigate(page, text) {
         await sleep(800);
     }
 
-    // ── Bookmark bar overflow ─────────────────────────────────────────────────
-    // "» N" used to open a list drawn in the chrome document, which the page's
-    // native view covers. It must be a view of its own, on top.
     section('Bookmark bar overflow');
     {
         const chrome = await getChromePage(app);
@@ -689,9 +634,6 @@ async function omniboxNavigate(page, text) {
         await sleep(400);
     }
 
-    // ── Essentials are tabs ───────────────────────────────────────────────────
-    // An Essential is not a bookmark that spawns tabs: it owns one, you can
-    // browse away inside it, and only "go back to its page" returns it.
     section('Essentials');
     {
         const chrome = await getChromePage(app);
@@ -722,8 +664,7 @@ async function omniboxNavigate(page, text) {
             t.loadUrl(t.activeTabIndex, 'https://www.wikipedia.org');
         });
         await sleep(3000);
-        // From another tab: clicking the Essential you are already in is the
-        // "take me back" gesture, which sends it home instead.
+        // has to start in another tab, clicking the active Essential sends it back to its home page
         await app.evaluate(() => {
             const t = global.__northstarTest.windowManager.getPrimaryWindow().tabs;
             t.showTab(t.tabOrder.find(i => i !== t.activeTabIndex && t.records.has(i)));
@@ -765,7 +706,6 @@ async function omniboxNavigate(page, text) {
                     const w = global.__northstarTest.windowManager.getPrimaryWindow();
                     return { open: !!w.hoverCardOpen, ...w.hoverCard?.getBounds() };
                 });
-                // With the bookmark bar out, the name fits in the chrome itself.
                 const own = await chrome.evaluate(() => {
                     const l = document.querySelector('.hover-label.shown');
                     return l && { open: true, x: l.offsetLeft, y: l.offsetTop };
@@ -817,7 +757,6 @@ async function omniboxNavigate(page, text) {
         await chrome.evaluate((u) => window.essentials.remove(u, null), KEY);
         await sleep(500);
 
-        // ── Home screen toggles ───────────────────────────────────────────────
         section('Home screen');
         await check('the Tabs toggle makes the field search open tabs, and nothing else', async () => {
             const [idx, home] = await app.evaluate(() => {
@@ -845,7 +784,7 @@ async function omniboxNavigate(page, text) {
             await page.fill('#q', 'example.com');
             await page.keyboard.type('zz');
             await sleep(300);
-            await page.keyboard.press('Enter'); // no match: not an address to visit
+            await page.keyboard.press('Enter'); // no match
             await sleep(500);
             const missed = await state();
             await page.fill('#q', 'toggle');
@@ -863,7 +802,6 @@ async function omniboxNavigate(page, text) {
                 throw new Error(JSON.stringify({ found, missed, active, idx }));
         });
 
-        // ── Moving tabs between windows ───────────────────────────────────────────
         section('Moving tabs');
         await check('a torn-off tab keeps its name, pin and history; a private one gets a private window', async () => {
             const got = await app.evaluate(async ({ ipcMain }) => {
@@ -980,7 +918,7 @@ async function omniboxNavigate(page, text) {
                 await nap(500);
                 const page = t.tab(i).view.webContents, had = new Set(t.records.keys());
                 const press = (keyCode, modifiers = []) => page.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
-                press('Escape'); // closed the glance; a tab has nothing to close
+                press('Escape'); // the first one closed the glance
                 await nap(300);
                 const stays = t.records.has(i) && !page.isDestroyed() && page.getURL() === url + 'peek';
                 page.focus();
@@ -995,7 +933,6 @@ async function omniboxNavigate(page, text) {
                 throw new Error(JSON.stringify(got));
         });
 
-        // ── Tidy ──────────────────────────────────────────────────────────────────
         section('Tidy');
         await check('the sidebar heading closes duplicates and undo puts them back in place', async () => {
             const urls = ['https://tidy.example/a', 'https://other.example/', 'https://tidy.example/a'];
@@ -1031,9 +968,6 @@ async function omniboxNavigate(page, text) {
     await app.evaluate(() => global.__northstarTest.windowManager.setTabBarSide('top'));
     await sleep(600);
 
-    // ── Page context menu ─────────────────────────────────────────────────────
-    // Built in main from the click's params, so it can be built and INVOKED
-    // here without a real right-click.
     section('Page context menu');
     {
         const template = (params) => app.evaluate((_el, p) => {
@@ -1149,7 +1083,7 @@ async function omniboxNavigate(page, text) {
                 const space = String(windowRecord.tabs.spaceId || '1');
                 return global.__northstarTest.windowManager.bookmarksFor(space)[op](url, space);
             }, [op, URL]);
-            // This profile outlives a run, and a link already stored is not added twice.
+            // the profile is kept between runs, and the same link isn't added twice
             await store('remove');
             must(!await store('has'), 'could not clear the last run\'s bookmark');
             await template({ ...BASE, linkURL: URL, linkText: 'Mark' });
@@ -1161,7 +1095,6 @@ async function omniboxNavigate(page, text) {
         });
     }
 
-    // ── window.open: popups vs tabs (the fix) ─────────────────────────────────
     section('window.open — popups vs tabs');
     await app.evaluate(m_navMeasure, { url: 'https://example.com', timeoutMs: 20000, fresh: true });
     await check('window.open(features) -> real popup window', async () => {
@@ -1177,9 +1110,6 @@ async function omniboxNavigate(page, text) {
         return false;
     });
 
-    // ── Prefetching pages ─────────────────────────────────────────────────────
-    // The spare process the engine starts beside a prefetch ended the browser once
-    // an extension's worker was given it (main.js, PrefetchUseContentRefactor).
     section('Prefetching pages');
     await check('a prefetched link is fetched without a spare process', async () => {
         const asked = [];
@@ -1206,7 +1136,6 @@ async function omniboxNavigate(page, text) {
         finally { server.closeAllConnections?.(); server.close(); }
     });
 
-    // ── Privacy: HTTPS upgrade + tracker blocking ─────────────────────────────
     section('Privacy protections');
     await check('http:// upgraded to https://', async () => {
         const r = await app.evaluate(m_navMeasure, { url: 'http://example.com', timeoutMs: 20000, fresh: true });
@@ -1220,17 +1149,10 @@ async function omniboxNavigate(page, text) {
         return (state.blocked > 0) ? `blocked=${state.blocked} domains=${state.domains}` : false;
     });
 
-    // ── Permissions: block-by-default (Firefox-style) ─────────────────────────
-    // NB: the app deliberately reports permissions.query() as available for
-    // undecided camera/mic/geo so the site will make the request that triggers
-    // the doorhanger. So we assert on the real signals instead: notifications
-    // sit at 'default' (never auto-granted) and a live geolocation request does
-    // NOT auto-resolve with coordinates (it is blocked/prompted).
     section('Permissions (block-by-default)');
     await app.evaluate(m_navMeasure, { url: 'https://example.com', timeoutMs: 20000, fresh: true });
     await check('notification request is prompted, not auto-granted', async () => {
-        // Firefox-style: the request must reach the doorhanger, so it does not
-        // resolve to 'granted' on its own within a short window.
+        // still waiting for an answer, so it can't be granted yet
         const r = await app.evaluate(m_evalInActive, { code:
             `Promise.race([Notification.requestPermission(), new Promise(res=>setTimeout(()=>res('pending'),2500))])`,
             gesture: true });
@@ -1245,7 +1167,6 @@ async function omniboxNavigate(page, text) {
         return r;
     });
 
-    // ── Private session isolation ─────────────────────────────────────────────
     section('Private session isolation');
     await check('private tab uses a separate session partition', async () => {
         const r = await app.evaluate((el) => {
@@ -1261,24 +1182,22 @@ async function omniboxNavigate(page, text) {
         return (!r.same && r.isPriv) ? 'isolated' : false;
     });
 
-    // ── Single-instance lock ──────────────────────────────────────────────────
     section('Single-instance lock');
     await check('second launch is rejected (exits, no rival process)', async () => {
         const { spawn } = require('child_process');
-        const electronPath = require('electron'); // path to the electron binary
+        const electronPath = require('electron');
         const child = spawn(electronPath, ['.', `--user-data-dir=${USER_DATA}`], { cwd: ROOT, stdio: 'ignore' });
         const code = await new Promise((res) => {
             const to = setTimeout(() => { try { child.kill(); } catch {} res('HUNG'); }, 15000);
             child.on('exit', (c) => { clearTimeout(to); res(c === null ? 'signal' : c); });
             child.on('error', () => { clearTimeout(to); res('spawn-error'); });
         });
-        // The rival must exit on its own (lock denied). 'HUNG' = it kept running = lock broken.
-        // A crash or a failed spawn is not a rejection, so only a clean exit counts.
+        // the second instance has to quit on its own
+        // a crash doesn't throw, so check the exit code
         must(code === 0, `ended with ${code}`);
         return `exited(${code})`;
     });
 
-    // ── Profile health (cache / service-worker locks) ─────────────────────────
     section('Profile health');
     await check('no disk-cache / service-worker lock errors', async () => {
         const blob = stderr.join('');
@@ -1286,7 +1205,6 @@ async function omniboxNavigate(page, text) {
         must(!hits.length, `${hits.length} error(s): ${hits.slice(0, 2).join('; ')}`);
     });
 
-    // ── summary ───────────────────────────────────────────────────────────────
     section('Summary');
     console.log(`  passed:${passed}  failed:${failed}  skipped:${skipped}`);
     if (fails.length) { console.log('\n  FAILURES:'); fails.forEach(f => console.log('   - ' + f)); }

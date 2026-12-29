@@ -1,7 +1,6 @@
 /* in a layer so the utility classes in the html still win */
 @layer components {
 
-
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 html, body {
@@ -109,7 +108,6 @@ html[data-vibrancy="true"], html[data-vibrancy="true"] body {
   min-height: var(--row-h); cursor: default;
 }
 .radio-row:first-of-type { margin-top: var(--sp-4); }
-
 
 .radio-label { font-size: var(--fs-body); color: var(--text); }
 

@@ -1,5 +1,4 @@
 'use strict';
-// "Always mute this site" (features/site-mute.js).
 module.exports = ({ test, assert, root, path, tabsWith }) => {
     const sm = require(path.join(root, 'features/site-mute'));
     const store = () => { const d = {}; return { get: (k) => d[k], set: (k, v) => { d[k] = v; } }; };

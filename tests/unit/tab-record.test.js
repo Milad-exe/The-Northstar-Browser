@@ -1,13 +1,11 @@
 'use strict';
-// The tab record (features/tabs/tab-record.js) and moving tabs between windows
-// (features/tab-move.js): what comes along, and what may never happen.
 module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
     const record = require(path.join(root, 'features/tabs/tab-record'));
     const move = require(path.join(root, 'features/tab-move'));
     const lock = require(path.join(root, 'features/space-lock'));
     const NavigationHistory = require(path.join(root, 'features/navigation-history'));
 
-    /** A window's tabs, with the parts of Tabs a record touches. */
+    // only the parts of Tabs that are used here
     const window = (over = {}) => {
         const t = tabsWith({}, {
             spaceId: '1', isPrivateWindow: false, activeTabIndex: -1, next: 1, sent: [], closed: [], split: null,
@@ -26,7 +24,7 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
                     { url, workspace: space, private: !!priv, container });
                 const at = after === -1 ? 0 : after == null ? t.tabOrder.length : t.tabOrder.indexOf(after) + 1;
                 t.tabOrder.splice(at, 0, i);
-                // As createTab: a tab opened beside one in a folder joins it.
+                // same as createTab, a tab opened next to one in a folder goes into it too
                 if (after > 0) t.updateTab(i, { folder: t.tab(after).folder });
                 t.navigationHistory.initializeTab(i, url);
                 return i;
@@ -52,7 +50,6 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
         });
         return t;
     };
-    /** A tab with every detail set. */
     const full = (t, extra = {}) => {
         const i = t._add('normal', { url: 'https://b.example/', ...extra });
         t.navigationHistory.restoreTab(i, [{ url: 'https://a.example/', title: 'A' }, { url: 'https://b.example/', title: 'B' }, { url: 'https://c.example/', title: 'C' }], 1);
@@ -63,7 +60,6 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
         t.tab(i).view.webContents.setAudioMuted(true); t.autoReload.set(i, 60);
         return i;
     };
-    /** What a tab has, in the terms of the agreed table. */
     const has = (t, i) => ({
         history: t.navigationHistory.getHistory(i).entries.length === 3 && t.navigationHistory.getCurrentUrl(i) === 'https://b.example/',
         scroll: t.tab(i).scroll === 400,
@@ -143,8 +139,7 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
         assert.deepStrictEqual([left, t.tabOrder], [[], []]);
     });
 
-    // ── Moving between windows ──────────────────────────────────────────────
-    /** Run `fn` with a profiles module that knows spaces 1–3; 3 is locked. */
+    // spaces 1 to 3, where 3 is locked
     const withSpaces = (fn) => {
         const stub = { getSpace: (id) => (['1', '2', '3'].includes(String(id)) ? { id, name: 'S' + id, locked: String(id) === '3' } : null) };
         const id = require.resolve(path.join(root, 'features/spaces'));
@@ -261,7 +256,7 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
         assert.strictEqual(ring(), 'page\'s own');
     });
 
-    // A listener put straight on the page would stay behind when its tab moves.
+    // a listener directly on the page would stay in the old window
     test('tab listeners go through hooksOf, so a page can change windows', () => {
         for (const f of ['features/tabs/listeners.js', 'features/tabs/page-tint.js', 'features/tabs.js']) {
             const src = fs.readFileSync(path.join(root, f), 'utf8');
@@ -273,14 +268,13 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
         const t = window();
         const i = t._add('normal', { url: 'https://a.example/' });
         record.forget(t, i);
-        t.updateTab(i, { url: 'https://late.example/' }); // a page event after the close
+        t.updateTab(i, { url: 'https://late.example/' }); // arrives after the tab was closed
         assert.strictEqual(t.tab(i), undefined);
         const j = t._add('normal', {});
         assert.throws(() => t.updateTab(j, { lable: 'x' }), TypeError);
     });
 
-    // Each detail once had a list of its own (tabs.tabMap, tabs.tabUrls, …).
-    // They are gone, and `tabs?.tabMap?.get(i)` would fail without a word.
+    // these are gone, and tabs?.tabMap?.get(i) would fail silently
     test('no code uses the old per-tab lists', () => {
         const old = /\b(tabMap|tabUrls|tabProfiles|tabContainers|privateTabs|pinnedTabs|pinnedHome|tabLabels|tabIcons|tabFolders|tabScroll|tabLastActive|readerMode|readerArticles|readerOriginal|tabSearchFrom)\b/;
         const files = ['main.js', ...['features', 'ipc'].flatMap(d => fs.readdirSync(path.join(root, d), { recursive: true }).map(f => path.join(d, f)))]
@@ -307,7 +301,7 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
         finally { rc._closedWindows.splice(0, Infinity, ...before); }
     }));
 
-    // Last: it settles later, holding the stand-in profiles until then.
+    // has to be last, it uses the stub until it's done
     test('going to a locked space asks first; a refusal changes nothing', () => withSpaces(async () => {
         const windowRecord = recordOf(window());
         let retried = 0;

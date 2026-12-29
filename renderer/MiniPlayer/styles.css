@@ -1,7 +1,6 @@
 /* in a layer so the utility classes in the html still win */
 @layer components {
 
-
 *, *::before, *::after { box-sizing: border-box; }
 
 body {

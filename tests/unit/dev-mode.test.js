@@ -1,6 +1,4 @@
 'use strict';
-// Developer mode for local pages (features/dev-mode.js): which hosts count,
-// console-error counting, and that sleep and archive leave dev tabs alone.
 module.exports = ({ test, assert, root, path }) => {
     const dev = require(path.join(root, 'features/dev-mode'));
     test('dev mode: local hosts only', () => {

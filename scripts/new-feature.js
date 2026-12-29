@@ -1,23 +1,8 @@
 #!/usr/bin/env node
 'use strict';
-/**
- * Scaffold a new feature — `node scripts/new-feature.js <name> [--panel]`.
- *
- * Writes the boilerplate the same shape every feature already uses, so a new
- * one starts from the house pattern rather than a copy-paste of whatever file
- * you happened to open:
- *
- *   features/<name>.js   main-process logic (a small module with an init hook)
- *   ipc/<name>.js        register(ipcMain, deps) — auto-loaded, no main.js edit
- *   preload snippet      printed for you to paste into preload/preload.js
- *
- * With --panel it also writes a renderer/<Name>/ overlay (html + css + a
- * sandboxed preload) and prints the one line to add to features/overlay-
- * registry.js so the view raises and resolves correctly.
- *
- * Nothing here touches main.js: ipc/index.js loads every ipc/*.js that exports
- * register(), so the handlers are live as soon as the file exists.
- */
+// node scripts/new-feature.js <name> [--panel]
+// creates features/<name>.js and ipc/<name>.js, --panel adds a renderer/<Name>/ page with its own preload
+// prints what you still have to add by hand
 const fs = require('fs');
 const path = require('path');
 
@@ -47,7 +32,6 @@ function write(rel, contents) {
     return true;
 }
 
-// ── features/<name>.js ───────────────────────────────────────────────────────
 write(`features/${kebab}.js`, `'use strict';
 /**
  * ${Pascal} — main-process logic.
@@ -70,7 +54,6 @@ function doSomething(input) {
 module.exports = { doSomething };
 `);
 
-// ── ipc/<name>.js ────────────────────────────────────────────────────────────
 write(`ipc/${kebab}.js`, `'use strict';
 /**
  * IPC — ${kebab}. Auto-loaded by ipc/index.js; no edit to main.js.
@@ -94,14 +77,12 @@ function register(ipcMain, { windowManager }) {
 module.exports = { register };
 `);
 
-// ── preload snippet ──────────────────────────────────────────────────────────
 const bridge = `
 // ── ${Pascal} ──
 exposeInternal('${camel}', {
     do: (input) => ipcRenderer.invoke('${kebab}:do', input),
 });`;
 
-// ── optional overlay panel ───────────────────────────────────────────────────
 if (PANEL) {
     write(`renderer/${Pascal}/index.html`, `<!doctype html>
 <html lang="en">
@@ -144,7 +125,6 @@ contextBridge.exposeInMainWorld('${camel}', {
 `);
 }
 
-// ── what's left, printed ─────────────────────────────────────────────────────
 console.log('\nAlmost there — two manual steps (both one-liners):\n');
 console.log('1. Add the bridge to preload/preload.js (near the other exposeInternal calls):');
 console.log(bridge.split('\n').map(l => '     ' + l).join('\n'));

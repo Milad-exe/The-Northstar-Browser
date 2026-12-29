@@ -1,22 +1,15 @@
 'use strict';
-/** The look: tokens, contrast, and what the CSS may not contain. */
 module.exports = ({ test, assert, root, path, fs }) => {
-    // ── CSS drift guard (ui-polish U1-8) ─────────────────────────────────────────
-    // Raw values in component CSS bypass the token system (and reduced motion, for
-    // durations). Durations must be tokens, full stop. Font sizes and radii are a
-    // RATCHET: each file may hold at most the count it had when the guard landed —
-    // fixing some lowers the number (then lower the baseline here); adding one
-    // fails. Comments are stripped first; radius 0 / 50% are allowed.
     test('no new raw font sizes, radii or durations in component CSS', () => {
-        const BASELINE = { // file: [max raw font-size, max raw border-radius]
+        const BASELINE = { // [raw font sizes, raw border radii] allowed per file
             'renderer/Browser/styles.css': [0, 22],
             'renderer/Menu/styles.css': [0, 0],
             'renderer/CtxMenu/styles.css': [0, 0],
-            'renderer/NewTab/styles.css': [0, 0], // U1-4: all tokens now
-            'renderer/Settings/styles.css': [1, 0], // the icon-only rail's font-size: 0
+            'renderer/NewTab/styles.css': [0, 0],
+            'renderer/Settings/styles.css': [1, 0], // font-size: 0 hides the labels when the sidebar only shows icons
             'renderer/styles/surface.css': [0, 0],
         };
-        // The focus-timer ring's dashoffset moves once per second: a clock, not motion.
+        // a clock, not an animation
         const DURATION_ALLOW = [/stroke-dashoffset 1s linear/];
         for (const [file, [maxFont, maxRadius]] of Object.entries(BASELINE)) {
             const css = fs.readFileSync(path.join(root, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -32,11 +25,6 @@ module.exports = ({ test, assert, root, path, fs }) => {
         }
     });
 
-    // ── color-scheme per theme (ui-polish U0-1) ──────────────────────────────────
-    // Native controls (radios, scrollbars, pickers) follow `color-scheme`, not our
-    // tokens. Without it a light theme kept dark-scheme natives and vice versa —
-    // the "unchecked radio looks checked" white disc (S1). Every derived theme's
-    // sheet carries its own mode; the CSS-backed default declares dark on :root.
     test('each theme sheet declares its color-scheme', () => {
         for (const f of ['renderer/styles/themes.css', 'renderer/styles/ui.css']) {
             const css = fs.readFileSync(path.join(root, f), 'utf8');
@@ -45,16 +33,10 @@ module.exports = ({ test, assert, root, path, fs }) => {
         }
     });
 
-    // ── Palette contrast ─────────────────────────────────────────────────────────
-    // A re-tone is easy to do by eye and easy to get wrong: the light themes had a
-    // tertiary ink and an accent that fell under 3:1 on their own shell. These read
-    // the shipped tokens out of ui.css (the file pages actually link) and hold every
-    // theme to a floor.
     const uiCss = fs.readFileSync(path.join(root, 'renderer/styles/ui.css'), 'utf8');
 
     function paletteOf(selector) {
-        // ui.css has several blocks per selector (`:root` carries the metrics as
-        // well as the palette) — take the one that defines --shell.
+        // there are several :root blocks, this takes the one with --shell
         const re = new RegExp(selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[^{]*\\{([\\s\\S]*?)\\n\\}', 'g');
         for (const m of uiCss.matchAll(re)) {
             if (!m[1].includes('--shell:'))
@@ -77,15 +59,12 @@ module.exports = ({ test, assert, root, path, fs }) => {
         return (x + 0.05) / (y + 0.05);
     }
 
-    /* Only two palettes are still written out in CSS: Slate (the default, at
-       :root) and private mode. Every other theme is derived at runtime, so the
-       same floors are checked against the registry further down instead of
-       against a stylesheet block. */
+    // only these two are in the CSS, the others are generated and checked below
     const THEMES = {
         slate: ':root',
         private: 'html[data-private-window="true"]',
     };
-    // [ink, ground, floor] — 4.5 for anything you read, 3 for marks and captions.
+    // [text, background, minimum contrast], 4.5 for text and 3 for icons and captions
     const PAIRS = [
         ['text', 'page', 4.5], ['text', 'surface', 4.5],
         ['text-2', 'shell', 4.5], ['text-2', 'surface', 4.5],
@@ -104,14 +83,6 @@ module.exports = ({ test, assert, root, path, fs }) => {
         });
     }
 
-    // ── The look (Halo) ──────────────────────────────────────────────────────────
-    // features/theme-derive.js began as a port of the Rust build's ns-theme crate
-    // (retired with the CEF build). HALO_SHA256 pins its output for the grid below
-    // (every curated accent and a set of wheel colours × both modes × every glow ×
-    // every tint, choose() and nearestAccent() over a 512-colour cube, migrate()
-    // and appearance round-trips), so any drift in the tables, the OKLCH maths or
-    // the string formatting is caught. A deliberate palette change updates it
-    // (last: the toggle knob, --accent-knob).
     const halo = require(path.join(root, 'features/theme-derive'));
     const HALO_SHA256 = '61b66cf12e1308ec98195cc624c4ba26c2917bdde00a685c9188b02e69156859';
 
@@ -141,7 +112,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
             const m = halo.migrate(id, customs);
             out.push(`migrate\t${id}\t${m ? m.join(',') : 'none'}`);
         }
-        // serde_json's Display: compact, keys sorted.
+        // same output as serde_json, compact with sorted keys
         const json = o => (o && typeof o === 'object' && !Array.isArray(o)
             ? '{' + Object.keys(o).sort().map(k => JSON.stringify(k) + ':' + json(o[k])).join(',') + '}' : JSON.stringify(o));
         for (const v of [{}, null, { mode: 'purple', accent: 4, glow: null }, { mode: 'system', accent: 'teal', glow: 'full', tint: 'warm' }, { mode: 'light', accent: '#FF8800', glow: 'off', tint: 'cool' }, { accent: ' blue ', tint: 'Warm' }])
@@ -166,7 +137,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
 
     test('the default look is exactly the stylesheet\'s own Halo', () => {
         const a = halo.defaultAppearance();
-        // Blue, and nothing glows unless asked to.
+        // the defaults
         assert.deepStrictEqual(halo.appearanceToJson(a), { mode: 'dark', accent: 'blue', glow: 'off', tint: 'neutral' });
         const s = halo.css('dark', a.accent, a.glow, a.tint);
         assert.ok(s.startsWith(halo.SELECTOR + '{'));
@@ -176,7 +147,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
         assert.ok(s.includes('--shell:#0e0e10;'));
         assert.ok(halo.css('dark', a.accent, 'subtle', a.tint).includes('--glow:rgba(76,141,246,0.6);'));
         assert.ok(halo.css('light', a.accent, 'off', a.tint).includes('--glow:rgba(31,104,224,0);'));
-        // The stylesheet blocks carry the same defaults the rule writes over them.
+        // the CSS has to have the same defaults
         for (const f of ['renderer/styles/themes.css', 'renderer/styles/ui.css']) {
             const css = fs.readFileSync(path.join(root, f), 'utf8');
             for (const [mode, sel] of [['dark', 'html[data-theme="halo"]:not('], ['light', 'html[data-theme="halo-light"]:not(']]) {
@@ -196,7 +167,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
         assert.strictEqual(c.id, '#ff8800');
         assert.ok(halo.isCustomChoice(c));
         assert.deepStrictEqual(halo.accentColors(c), { id: '#ff8800', name: 'Custom', dark: '#fd8700', light: '#a25400', custom: true });
-        // Light mode's accent holds white text; dark mode's glows.
+        // white text on the accent
         assert.ok(contrast(c.light.accent, '#ffffff') >= 4, c.light.accent);
         assert.ok(luminance(c.dark.accent) > 0.3, c.dark.accent);
         assert.strictEqual(halo.accentFromStored('#zz0000'), null);
@@ -240,7 +211,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
             assert.strictEqual(spaces[1].theme, 'coral', 'ember keeps its own accent');
             assert.strictEqual(spaces[2].theme, null, 'the same accent as the global one is not pinned');
             assert.strictEqual(spaces[3].theme, 'teal', 'a Halo accent is left alone');
-            // …and it runs once.
+            // only once
             store.s.theme = 'fog';
             themeRuntime.migrate();
             assert.strictEqual(store.s.appearance.accent, 'blue');

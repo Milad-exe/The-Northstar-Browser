@@ -1,9 +1,7 @@
 'use strict';
-/** A tab's Back/Forward tree, and how a step is taken. */
 module.exports = ({ test, assert, root, path, tabsWith }) => {
     const NavigationHistory = require(path.join(root, 'features/navigation-history'));
 
-    // ── Navigation history (back/forward tree) ───────────────────────────────────
     test('restoring a tab rebuilds a walkable back/forward tree', () => {
         const nav = new NavigationHistory();
         nav.restoreTab(7, [
@@ -42,10 +40,9 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         assert.strictEqual(nav.getCurrentUrl(3), 'https://d.example');
     });
 
-    // ── Back/forward: native bfcache fast-path vs loadURL fallback ────────────────
     const navMixin = require(path.join(root, 'features/tabs/navigation'));
     function navStub(nativeEntries, nativeActive) {
-        // A tab whose webContents records whether native history or loadURL was used.
+        // records if it used the native history or loadURL
         const calls = { loadURL: null, nativeBack: 0, nativeForward: 0 };
         let active = nativeActive;
         const nav = {
@@ -64,7 +61,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         const history = new NavigationHistory();
         history.initializeTab(1, 'https://a.example/');
         history.addEntry(1, 'https://b.example/');
-        history.addEntry(1, 'https://c.example/'); // tree now at C
+        history.addEntry(1, 'https://c.example/'); // now at C
         const tabs = tabsWith({ 1: { view: tab } }, {
             navigationHistory: history,
             _loadBlank: () => { },
@@ -73,7 +70,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         return { tabs, tab, calls };
     }
     test('back restores from the native cache when histories agree', () => {
-        // Native history mirrors the tree [A,B,C], active at C.
+        // the native history has the same entries, at C
         const { tabs, calls } = navStub(['https://a.example/', 'https://b.example/', 'https://c.example/'], 2);
         navMixin.goBack.call(tabs, 1);
         assert.strictEqual(calls.nativeBack, 1, 'used native goBack');
@@ -81,7 +78,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         assert.strictEqual(tabs.tab(1).url, 'https://b.example/', 'landed on the right url');
     });
     test('back falls back to loadURL when native history diverges', () => {
-        // Restored-tab shape: native history holds only the current entry.
+        // a restored tab only has its current page in the native history
         const { tabs, calls } = navStub(['https://c.example/'], 0);
         navMixin.goBack.call(tabs, 1);
         assert.strictEqual(calls.nativeBack, 0, 'did not use native goBack');
@@ -90,13 +87,12 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
     });
     test('forward restores from the native cache when histories agree', () => {
         const { tabs, calls } = navStub(['https://a.example/', 'https://b.example/', 'https://c.example/'], 2);
-        navMixin.goBack.call(tabs, 1); // → B (native)
-        navMixin.goForward.call(tabs, 1); // → C (native)
+        navMixin.goBack.call(tabs, 1); // -> B (native)
+        navMixin.goForward.call(tabs, 1); // -> C (native)
         assert.strictEqual(calls.nativeForward, 1, 'used native goForward');
         assert.strictEqual(tabs.tab(1).url, 'https://c.example/', 'landed on the right url');
     });
 
-    // ── Tab history: pages a web app pushes are their own steps ─────────────────
     test('tab history: a #fragment push is its own entry; a redirect-like change still folds', () => {
         const h = new NavigationHistory();
         h.initializeTab(1, 'newtab');
@@ -106,7 +102,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         assert.deepStrictEqual(h.getHistory(1).entries.map(e => e.data),
             ['newtab', 'https://app.example/p', 'https://app.example/p#a', 'https://app.example/p#b']);
         assert.strictEqual(h.goBack(1), 'https://app.example/p#a');
-        // Without `exact` (a full navigation), the old folding still applies.
+        // w/o `exact` similar entries are still merged
         const g = new NavigationHistory();
         g.initializeTab(2, 'newtab');
         g.addEntry(2, 'https://site.example/');

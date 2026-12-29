@@ -1,11 +1,5 @@
 'use strict';
-/**
- * Past searches: what is remembered, what is offered, and above all that
- * clearing history leaves none behind, in any space or any copy of a file.
- *
- * Every test has its own throwaway userData folder and a reversible stand-in
- * for the encryption, so no real profile or key is touched.
- */
+// every test has its own temp folder and fake encryption, so your real data isn't touched
 const os = require('os');
 const MARKED = 'sealed:';
 const fakeEncryption = {
@@ -19,9 +13,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
     const resolve = (rel) => require.resolve(path.join(root, rel));
     const FRESH = ['features/past-searches', 'features/history', 'features/json-store', 'features/window-manager'];
 
-    /** The modules under test with a stand-in encryption, and a userData folder
-     *  of their own. Other tests run between a test's awaits, so the shared
-     *  stubs are only swapped while loading, and inside make(). */
+    // the shared stubs are only swapped while loading, other tests run in between
     function setUp(spaces) {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-past-test-'));
         const stubs = {
@@ -44,7 +36,6 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
             }
         }
         const [{ PastSearches, looksPrivate }, History, , WindowManager] = modules;
-        /** Construct something whose files belong in this test's folder. */
         const make = (fn) => {
             const getPath = electronStub.app.getPath;
             electronStub.app.getPath = () => dir;
@@ -54,7 +45,6 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         return {
             dir, PastSearches, looksPrivate, History, WindowManager, make,
             files: () => fs.readdirSync(dir).sort(),
-            /** Everything in the folder's files, unsealed, as one text. */
             contents: () => fs.readdirSync(dir).map((f) => fakeEncryption.decrypt(fs.readFileSync(path.join(dir, f), 'utf8'))).join('\n'),
         };
     }
@@ -136,7 +126,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         await h.addToHistory('https://second.example/', 'Second');
         h.noteSearch('zebra crossing');
         h._searches._store.flushSync();
-        const writing = h._flush(); // a write already under way when you press Clear
+        const writing = h._flush(); // a write that was already running
         assert.ok(await h.clearHistory());
         await writing;
         assert.ok(!/example|zebra/.test(contents()), contents());
@@ -179,8 +169,6 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         assert.deepStrictEqual(said.map((e) => [e.allHistory, e.urls, e.spaceId]).sort(), [[true, [], 'told1'], [true, [], 'told2']]);
     }, ['told1', 'told2']);
 
-    // ── What was searched for, from the results page ─────────────────────────
-
     test('search engines: a results page gives back its search, and other pages none', () => {
         const engines = require(path.join(root, 'features/search-engines'));
         engines.init({ get: () => [
@@ -210,8 +198,6 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         }
         finally { engines.init({ get: () => [] }); }
     });
-
-    // ── Who is given them ────────────────────────────────────────────────────
 
     test('omnibox: past searches go to the browser\'s own pages only, and to no private window or tab', () => {
         const handlers = {};

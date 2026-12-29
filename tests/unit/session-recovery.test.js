@@ -1,6 +1,4 @@
 'use strict';
-// Tabs back after an unexpected close (features/session-recovery.js), and what a
-// native crash leaves in the log (features/crash-notes.js).
 const os = require('os');
 
 module.exports = ({ test, assert, root, path, fs }) => {
@@ -9,7 +7,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
     const closed = require(path.join(root, 'features/recently-closed'));
     const crash = require(path.join(root, 'features/crash-notes'));
 
-    /** A launch: a fresh copy of the module on `userData`. */
+    // a new copy of the module, like after a restart
     function launch(userData) {
         const savedEnc = require.cache[encId], saved = require.cache[id];
         const flip = (s) => Buffer.from(s, 'utf8').toString('base64');
@@ -106,7 +104,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
                 s.sut.record(1, null);
                 await new Promise(r => setTimeout(r, 40));
                 assert.strictEqual(fs.readFileSync(p.copy, 'utf8'), was, 'teardown does not rewrite it');
-                const next = launch(p.dir); // the quit never finished
+                const next = launch(p.dir); // the quit didn't finish
                 assert.strictEqual(next.crashed, false);
                 assert.strictEqual(next.sut.countTabsToOffer(windowRecord()), 0);
             });
@@ -114,7 +112,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
         finally { fs.rmSync(p.dir, { recursive: true, force: true }); }
     });
 
-    /** The least of a crash file the reader looks at: one module, one exception. */
+    // a minimal crash file, with one module and one exception
     function dump(code = 0xc0000005, more = {}) {
         const b = Buffer.alloc(8192);
         b.write('MDMP', 0, 'latin1');
@@ -126,7 +124,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
         const name = Buffer.from('C:\\Users\\someone\\Northstar.exe', 'utf16le');
         b.writeUInt32LE(name.length, 600); name.copy(b, 604);
         b.writeUInt32LE(code, 408); b.writeBigUInt64LE(0x7ff600001234n, 424);
-        // The engine's labels at 800: one module, whose second label is the process type unless `more` says.
+        // crashpad's labels at 800, the second one is the process type
         b.writeUInt32LE(0x43500001, 56); b.writeUInt32LE(800, 64);
         b.writeUInt32LE(900, 848);
         b.writeUInt32LE(1, 900); b.writeUInt32LE(950, 912);
@@ -170,14 +168,14 @@ module.exports = ({ test, assert, root, path, fs }) => {
             fs.writeFileSync(path.join(dir, 'reports', 'b.dmp'), 'cut short');
             crash._setDir(dir);
             const said = [], log = require(path.join(root, 'features/log')), error = log.error;
-            // Other async tests are running too, and log their own.
+            // other tests log errors at the same time
             log.error = (...a) => { if (a[0] === 'crash') said.push(a[1]); };
             try {
-                // Two passes at once, as when two pages go together: each file is told once.
+                // two at once, but each file should only be reported once
                 assert.deepStrictEqual(await Promise.all([crash.collect(), crash.collect()]), [2, 0]);
                 assert.strictEqual(said.length, 2);
                 assert.ok(said.some(s => s.startsWith('renderer process crashed at ')));
-                // A page put to sleep leaves a file too, and is not a crash.
+                // a sleeping page also leaves a file, that's not a crash
                 fs.writeFileSync(path.join(dir, 'reports', 'c.dmp'), dump(0x0517a7ed));
                 assert.strictEqual(await crash.collect(), 1);
                 assert.strictEqual(said.length, 2);

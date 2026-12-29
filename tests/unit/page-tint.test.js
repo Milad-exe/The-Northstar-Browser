@@ -39,7 +39,7 @@ module.exports = ({ test, assert, root, tabsWith }) => {
             assert.strictEqual(plain.color, '#00000000', 'the frame shows through');
             for (const w of [windowRecord('#f6f1e7'), windowRecord('#1b4d3e')])
                 assert.deepStrictEqual(captionOverlay(w, side), plain);
-            // A private window or tab is dark in either mode.
+            // private is always dark
             for (const w of [windowRecord(null, { isPrivateWindow: true }), windowRecord(null, {}, { isPrivate: true })])
                 assert.strictEqual(captionOverlay(w, side).symbolColor, '#d4d4da');
         }

@@ -1,15 +1,8 @@
 'use strict';
-/** Where panels and labels go, their shadow gutters and motion. */
 module.exports = ({ test, assert, root, path, fs }) => {
-    // ── Overlay placement ────────────────────────────────────────────────────────
-    // Panels used to invent their own geometry (six widths, four gaps, two
-    // hardcoded y values). These pin the one rule they all follow now.
     const { panelBounds, CARD_TOP, SHELL_PAD, SHELL_TOP, BAR_H } = require(path.join(root, 'features/overlay-bounds'));
     const fakeWin = (width = 1440, height = 900) => ({ getContentBounds: () => ({ x: 0, y: 0, width, height }) });
-    /* A control sitting in the toolbar, derived from the bar rather than written
-       out: these fixtures were literal pixels for a 40px bar, so shortening the bar
-       made them stop describing a toolbar button at all — and the tests failed for
-       the fixture's reason, not the code's. */
+    // calculated from the bar, so changing its height doesn't break the tests
     const CTRL = 32;
     const toolbarAnchor = (right, w = 30) => ({
         left: right - w, right,
@@ -29,9 +22,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
     });
 
     test('the theme panel opens beside the sidebar, level with the click', () => {
-        // Right-clicking a space is about that space, so its panel hangs off the
-        // rail at the point you clicked — not in the toolbar's shared corner, which
-        // is where an anchor-less panel goes.
+        // opens next to the sidebar where you clicked, not in the corner of the toolbar
         const RAIL = 256, CLICK_Y = 300;
         const b = panelBounds(fakeWin(), {
             anchor: { left: RAIL, right: RAIL, top: CLICK_Y, bottom: CLICK_Y },
@@ -39,8 +30,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
         });
         assert.strictEqual(b.x, RAIL, 'card starts on the rail edge');
         assert.strictEqual(b.y, CLICK_Y + SHELL_PAD, 'card sits just under the click');
-        // …and a click low enough that the panel would not fit flips it upward
-        // rather than squashing it.
+        // too low to fit, so it opens upwards
         const low = panelBounds(fakeWin(), {
             anchor: { left: RAIL, right: RAIL, top: 860, bottom: 880 },
             width: 340, height: 500, align: 'left',
@@ -50,10 +40,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
     });
 
     test('a tall panel slides to fit rather than being squashed', () => {
-        // The default window is 800x600. A 500px panel triggered from the middle of
-        // the sidebar fits neither below the click nor entirely above it, and the
-        // old behaviour — trim to whatever is left — left every control in the
-        // theme panel scrolled out of view.
+        // doesn't fit below or above here, but must not be cut off
         const small = { getContentBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }) };
         const b = panelBounds(small, {
             anchor: { left: 256, right: 256, top: 300, bottom: 300 },
@@ -107,10 +94,6 @@ module.exports = ({ test, assert, root, path, fs }) => {
         assert.strictEqual(b.y + b.height, 900 - SHELL_PAD);
     });
 
-    // ── Panel shadows ────────────────────────────────────────────────────────────
-    // A view clips at its bounds, so a panel's view is grown by the shadow's reach
-    // and its page padded back in by the same numbers. If the two part, the card
-    // moves off its anchor or the shadow ends in a hard band.
     const { withShadow, cardRect, inShadow, SHADOW_GUTTER } = require(path.join(root, 'features/overlay-bounds'));
 
     test('a panel view leaves the shadow its room and the card its place', () => {
@@ -143,32 +126,24 @@ module.exports = ({ test, assert, root, path, fs }) => {
             assert.ok(/<html[^>]*casts-shadow/.test(fs.readFileSync(path.join(root, p), 'utf8')), p);
     });
 
-    // ── Hover label placement (ui-polish U1-7) ───────────────────────────────────
-    // The chrome's own hover label replaces OS tooltips. The page is a native view
-    // stacked OVER the chrome, so a label must never land on the page card — it
-    // would be hidden. Try below, above, left, right; first that fits wins.
     test('placeHoverLabel keeps the label in the chrome, off the page card', () => {
         const { placeHoverLabel: place } = require(path.join(root, 'renderer/lib/hover-label'));
         const vp = { width: 1200, height: 800 };
-        const card = { left: 260, top: 48, right: 1192, bottom: 792 };     // side mode: page right of a 256px sidebar
+        const card = { left: 260, top: 48, right: 1192, bottom: 792 };     // page next to a 256px sidebar
         const size = { width: 120, height: 24 };
-        // A sidebar button: below is free chrome.
+        // below it is still the chrome
         let r = place({ left: 20, top: 100, right: 52, bottom: 132 }, size, vp, card, 6);
         assert.strictEqual(r.side, 'below'); assert.strictEqual(r.y, 138);
-        // A toolbar button over the card's top edge: below/above blocked → beside it.
+        // no room above or below, so next to it
         r = place({ left: 900, top: 10, right: 932, bottom: 42 }, size, vp, card, 6);
         assert.strictEqual(r.side, 'left', 'falls back to the side, inside the bar');
         assert.ok(r.x + size.width <= 900 - 6 + 0.01 && r.y + size.height <= 48, 'stays above the card');
-        // Near the viewport edge: x is clamped inside it.
         r = place({ left: 0, top: 100, right: 20, bottom: 120 }, { width: 200, height: 24 }, vp, null, 6);
         assert.ok(r.x >= 4, 'clamped to the left edge');
-        // Nowhere fits → null (the caller shows nothing rather than a hidden label).
+        // null = no label at all, better than a hidden one
         assert.strictEqual(place({ left: 600, top: 400, right: 640, bottom: 440 }, size, vp, { left: 0, top: 0, right: 1200, bottom: 800 }, 6), null);
     });
 
-    // ── Overlay enter/exit motion (P1-6) ─────────────────────────────────────────
-    // The class-sequencing is pure; the fade itself is CSS. Pin that a card reaches
-    // the shown state, and that exit always calls back (so a panel never hangs).
     const surfaceAnim = require('../../renderer/lib/surface-anim');
     function fakeCard() {
         const set = new Set();
@@ -184,7 +159,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
     }
     test('enterCard brings a card to its shown state', () => {
         const el = fakeCard();
-        surfaceAnim.enterCard(el); // no requestAnimationFrame in node → runs synchronously
+        surfaceAnim.enterCard(el); // no requestAnimationFrame in Node, so this runs right away
         assert.ok(el._has('surface-in'), 'transitions toward resting');
         assert.ok(!el._has('surface-enter'), 'start state is cleared');
     });
