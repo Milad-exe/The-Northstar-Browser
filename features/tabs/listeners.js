@@ -365,6 +365,11 @@ module.exports = {
                     },
                 };
             }
+            // A script address arrives here as about:blank. The page gets no
+            // handle on what we open (this is denied), so it could never fill
+            // it in: a blank tab, for nothing.
+            if (url === 'about:blank')
+                return { action: 'deny' };
             // Shift+click: a new window, as every browser does it.
             if (disposition === 'new-window' && this.windowManager) {
                 setImmediate(() => {
@@ -656,6 +661,10 @@ module.exports = {
                 code: String(errorCode),
                 desc: errorDescription || '',
             });
+            // A link that failed is a step away from the page it was on, as a
+            // typed address is (loadUrl adds that one): Back returns to it.
+            if (!nav.programmatic && validatedURL)
+                this.navigationHistory.addEntry(tabIndex, validatedURL);
             nav.programmatic = true;
             tab.webContents.loadFile(resolveAppFile('renderer/Error/index.html'), { search: '?' + params.toString() });
             // A failed http(s) load may mean a captive portal intercepted us

@@ -105,6 +105,28 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         assert.deepStrictEqual(await go({}, { isPrivateWindow: true }, 'new-window'), [{ window: { url: 'https://b.example/', private: true } }]);
     });
 
+    test('a script link, which arrives as a blank address, opens nothing', async () => {
+        const { wc, opened } = setUp();
+        for (const disposition of ['foreground-tab', 'background-tab', 'new-window'])
+            assert.deepStrictEqual(link(wc, 'about:blank', disposition), { action: 'deny' });
+        await turn();
+        assert.deepStrictEqual(opened, []);
+        assert.strictEqual(link(wc, 'about:blank', 'new-popup').action, 'allow', 'a popup is filled in by its page');
+    });
+
+    test('a link that failed is a step in the tab\'s history; one the app was loading is in it already', () => {
+        const added = [];
+        const { wc, view } = setUp({}, { navigationHistory: { addEntry: (index, url) => added.push([index, url]) } });
+        wc.loadFile = () => { };
+        const fail = (code, url, main = true) => { wc.emit('did-fail-load', {}, code, 'x', url, main); return added.splice(0); };
+        assert.deepStrictEqual(fail(-102, 'file:///gone.html'), [[3, 'file:///gone.html']]);
+        assert.strictEqual(view.isNavigatingProgrammatically(), true, 'the error page is ours');
+        assert.deepStrictEqual(fail(-102, 'file:///gone.html'), []);
+        view.setNavigatingProgrammatically(false);
+        assert.deepStrictEqual(fail(-3, 'file:///stopped.html'), [], 'stopped, not failed');
+        assert.deepStrictEqual(fail(-102, 'file:///frame.html', false), []);
+    });
+
     test('a real popup is let through, sandboxed', async () => {
         const { wc, opened } = setUp();
         const popup = {
