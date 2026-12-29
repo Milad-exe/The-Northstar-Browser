@@ -717,7 +717,6 @@ html[data-tabbar="side"] .space-header:focus-visible {
 html[data-tabbar="side"] .space-header:hover .space-chevron,
 html[data-tabbar="side"] .space-header:focus-visible .space-chevron,
 html[data-tabbar="side"] .space-header[aria-expanded="true"] .space-chevron { opacity: 1; }
-html[data-tabbar="side"][data-rail="on"] .space-header { display: none; }
 
 /* ── Folders (tab groups) ──────────────────────────────────────────────────── */
 html[data-tabbar="side"] .folder-header {
@@ -1028,41 +1027,6 @@ html[data-tabbar="side"][data-compact="on"] #compact-edge {
    #window-controls spacer reserves the lights, so the address bar below is free
    to sit at the edge. */
 html[data-platform="darwin"][data-tabbar="side"] .lead-cluster { padding-left: 84px; }
-
-/* Icon rail: drag the divider narrow to collapse tab rows to favicons only
-  . Labels, close buttons and the "New Tab" caption fall away; every
-   control centres in the strip. */
-html[data-tabbar="side"][data-rail="on"] #tab-bar { padding: 0 6px 8px; }
-html[data-tabbar="side"][data-rail="on"] #tabs-container { grid-template-columns: 1fr; justify-items: center; }
-html[data-tabbar="side"][data-rail="on"] .tab-button.pinned { grid-column: 1 / -1; width: 40px; min-width: 40px; height: 40px; justify-self: center; }
-html[data-tabbar="side"][data-rail="on"] .tab-button { justify-content: center; padding: 0; gap: 0; position: relative; }
-html[data-tabbar="side"][data-rail="on"] .tab-button .tab-title { display: none; }
-/* Hovering a tab swaps its favicon for an × in place (Chrome-style) — the icon
-   itself becomes the close target. */
-html[data-tabbar="side"][data-rail="on"] .tab-button .tab-close {
-  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
-  margin: 0; width: 20px; height: 20px; border-radius: 6px;
-  background: transparent; color: var(--text-2); opacity: 0;
-}
-html[data-tabbar="side"][data-rail="on"] .tab-button:hover .tab-favicon,
-html[data-tabbar="side"][data-rail="on"] .tab-button:hover:not(.has-favicon)::after { opacity: 0; }
-html[data-tabbar="side"][data-rail="on"] .tab-button:hover .tab-close { opacity: 1; }
-html[data-tabbar="side"][data-rail="on"] .tab-button .tab-close:hover { color: var(--danger); background: var(--hover); }
-html[data-tabbar="side"][data-rail="on"] .tab-favicon { width: 18px; height: 18px; }
-/* Tabs with no favicon (e.g. New Tab) still get a mark so the row isn't blank. */
-html[data-tabbar="side"][data-rail="on"] .tab-button:not(.has-favicon)::after {
-  content: ''; width: 7px; height: 7px; border-radius: 50%;
-  background: var(--text-3); opacity: 0.55;
-}
-html[data-tabbar="side"][data-rail="on"] .tab-button[data-container]::after { background: var(--accent); opacity: 1; }
-html[data-tabbar="side"][data-rail="on"] .essentials { grid-template-columns: 1fr; }
-html[data-tabbar="side"][data-rail="on"] #new-tab-btn { justify-content: center; padding: 0; }
-html[data-tabbar="side"][data-rail="on"] .tab-add-label { display: none; }
-/* Foot stacks: workspace avatars only, no names. */
-html[data-tabbar="side"][data-rail="on"] .sidebar-foot { flex-direction: column; gap: 4px; }
-html[data-tabbar="side"][data-rail="on"] .sb-workspaces { flex-direction: column; flex: 0 0 auto; width: 100%; align-items: stretch; }
-html[data-tabbar="side"][data-rail="on"] .sb-ws { justify-content: center; padding: 0; }
-html[data-tabbar="side"][data-rail="on"] .sb-ws-name { display: none; }
 
 /* ── Sidebar foot: workspace switcher + settings (bottom bar) ──────────────── */
 .sidebar-foot { display: none; }
@@ -2480,7 +2444,7 @@ html[data-tabbar="side"][data-theme] .essentials {
 }
 html[data-tabbar="side"][data-theme] .essentials.is-many { grid-template-columns: repeat(3, 1fr); }
 .ess-slot { display: none; }
-html[data-tabbar="side"]:not([data-rail="on"]) .ess-slot {
+html[data-tabbar="side"][data-theme] .ess-slot {
   display: flex; align-items: center; justify-content: center; height: 41px; padding: 0;
   border: 1px dashed color-mix(in srgb, var(--text) 16%, transparent); border-radius: var(--frame-radius);
   background: transparent; color: color-mix(in srgb, var(--text) 38%, transparent); cursor: default;
@@ -2491,7 +2455,7 @@ html[data-tabbar="side"] .ess-slot:focus-visible { outline: 2px solid var(--acce
 .ess-slot svg { width: var(--icon); height: var(--icon); }
 /* The heading over the tab list. */
 .tabs-label { display: none; }
-html[data-tabbar="side"]:not([data-rail="on"]) .tabs-label {
+html[data-tabbar="side"][data-theme] .tabs-label {
   display: flex; align-items: flex-end; justify-content: space-between; flex: 0 0 38px; padding: 0 0 var(--sp-3) 11px;
   font-size: var(--fs-small); font-weight: 500; color: color-mix(in srgb, var(--text) 50%, transparent);
 }
@@ -2525,12 +2489,12 @@ html[data-tabbar="side"] #tabs-container {
   border-top: 1px solid transparent;
 }
 html[data-tabbar="side"] .list-scrolled #tabs-container { border-top-color: color-mix(in srgb, var(--text) 10%, transparent); }
-html[data-tabbar="side"]:not([data-rail="on"]) :is(.tab-button, .folder-header, .tab-button.pinned) {
+html[data-tabbar="side"][data-theme] :is(.tab-button, .folder-header, .tab-button.pinned) {
   height: calc(var(--row-h) + 2px); gap: var(--sp-4);
 }
-html[data-tabbar="side"]:not([data-rail="on"]) #new-tab-btn { height: var(--row-h); gap: var(--sp-4); }
-html[data-tabbar="side"]:not([data-rail="on"]) :is(.tab-button, .tab-button.pinned) { padding: 0 var(--sp-3) 0 var(--sp-4); }
-html[data-tabbar="side"]:not([data-rail="on"]) #new-tab-btn { padding: 0 var(--sp-4); }
+html[data-tabbar="side"][data-theme] #new-tab-btn { height: var(--row-h); gap: var(--sp-4); }
+html[data-tabbar="side"][data-theme] :is(.tab-button, .tab-button.pinned) { padding: 0 var(--sp-3) 0 var(--sp-4); }
+html[data-tabbar="side"][data-theme] #new-tab-btn { padding: 0 var(--sp-4); }
 html[data-tabbar="side"] .folder-header { padding-left: calc(var(--sp-4) + var(--depth, 0) * var(--icon)); }
 html[data-tabbar="side"] :is(.tab-button, .tab-button.pinned) .tab-title {
   font-size: var(--fs-small); font-weight: 500; text-overflow: clip;
@@ -2539,7 +2503,7 @@ html[data-tabbar="side"] :is(.tab-button, .tab-button.pinned) .tab-title {
 }
 html[data-tabbar="side"] :is(.folder-name, .tab-add-label) { font-size: var(--fs-small); font-weight: 500; }
 html[data-tabbar="side"] .tab-button:not(.active) { color: color-mix(in srgb, var(--text) 86%, transparent); }
-html[data-tabbar="side"]:not([data-rail="on"]) .tab-button:not(:hover):not(.active) .tab-close { display: none; }
+html[data-tabbar="side"][data-theme] .tab-button:not(:hover):not(.active) .tab-close { display: none; }
 html[data-tabbar="side"][data-theme][data-theme][data-theme] .tab-button.active.active {
   background: color-mix(in srgb, var(--text) 19%, var(--frame)); background-image: none; color: var(--text);
   box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--text) 16%, transparent);

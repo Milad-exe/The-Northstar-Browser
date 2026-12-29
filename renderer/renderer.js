@@ -1765,7 +1765,6 @@
         }
         function applySidebarWidth(w) {
             document.documentElement.style.setProperty('--sidebar-w', w + 'px');
-            document.documentElement.dataset.rail = w <= 56 ? 'on' : '';
         }
         function initSidebarResizer() {
             const handle = document.getElementById('sidebar-resizer');
