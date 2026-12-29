@@ -119,7 +119,7 @@ module.exports = {
         const home = this.tab(i)?.home;
         if (!home || !this.records.has(i))
             return false;
-        this.openUrlUserInitiated(i, home);
+        this.loadUrl(i, home);
         return true;
     },
     /* ✕ on a pinned tab: close the PAGE, keep the PIN. The tab goes back to its

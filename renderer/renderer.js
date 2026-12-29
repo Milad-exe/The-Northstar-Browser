@@ -1566,29 +1566,6 @@
                 updateScrollShadows();
             } }, 100);
         }
-        // First time an isolated tab ever appears, explain the dot once, then
-        // remember (persisted) so it never shows again.
-        let isoHintShownThisSession = false;
-        function maybeShowIsolationHint() {
-            if (isoHintShownThisSession)
-                return;
-            let seen = true;
-            try { seen = !!(window.northstarSettings.getSync() || {}).isolationHintSeen; }
-            catch (e) { window.northstarLog?.debug('renderer', 'maybeShowIsolationHint: ' + e); }
-            if (seen)
-                return;
-            isoHintShownThisSession = true;
-            try { window.northstarSettings.set('isolationHintSeen', true); }
-            catch (e) { window.northstarLog?.debug('renderer', 'maybeShowIsolationHint: ' + e); }
-            const el = document.getElementById('iso-hint');
-            if (!el)
-                return;
-            el.classList.remove('hidden');
-            let timer = null;
-            const dismiss = () => { el.classList.add('hidden'); clearTimeout(timer); };
-            el.querySelector('.iso-hint-close')?.addEventListener('click', dismiss, { once: true });
-            timer = setTimeout(dismiss, 7000);
-        }
         // The toolbar and active tab continue the page (features/tabs/page-tint.js).
         // Ink is whichever of black and white reads better on the colour.
         function applyPageTint() {

@@ -775,37 +775,6 @@ class Tabs {
             this.loadUrl(idx, url);
         return idx;
     }
-    // ── Autonomous isolation routing ──────────────────────────────────────────
-    // Decide how a user-opened url should be sessioned. Never re-routes something
-    // already in an instance (stickiness) or a private tab; only http(s) sites.
-    //   → { mode: 'default' | 'keep' | 'isolate' | 'ask' }
-    // Auto-isolation was removed with the profile concept: which cookie jar a
-    // tab uses is decided by its Space's Profile now, not by per-site rules.
-    resolveIsolation() {
-        return { mode: 'default' };
-    }
-    _routeTypedToInstance(index, url) {
-        const inst = containers.instanceForHost(url, this.profileId);
-        const orderPos = this.tabOrder.indexOf(index);
-        const insertAfter = orderPos > 0 ? this.tabOrder[orderPos - 1] : -1;
-        const newIdx = this.openInContainer(url, inst.id, insertAfter);
-        this.removeTab(index);
-        return newIdx;
-    }
-    // User-initiated open (typed URL / bookmark / history). Routes flagged sites
-    // into their isolated tenant instance (prompting the first time), else loads
-    // normally in place. THE entry point ipc/tabs-basic.js 'loadUrl' calls.
-    async openUrlUserInitiated(index, url) {
-        const r = this.resolveIsolation(index, url, this.tab(index)?.container || null);
-        if (r.mode === 'isolate')
-            return this._routeTypedToInstance(index, url);
-        if (r.mode === 'ask') {
-            const decision = await this._promptIsolate(this.tab(index)?.view?.webContents, url);
-            if (decision === 'isolate')
-                return this._routeTypedToInstance(index, url);
-        }
-        this.loadUrl(index, url);
-    }
     // A tab's instance is fixed at creation and never changes (its isolated
     // session is chosen then) — there is deliberately no "move tab to instance".
     // To use a different instance you open a NEW tab in it (openInContainer).

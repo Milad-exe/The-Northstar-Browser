@@ -17,7 +17,6 @@ const path = require('path');
 const hangPrompt = require('../hang-prompt');
 const { resolveAppFile, isAppFileUrl } = require('../../app-paths');
 const captivePortal = require('../captive-portal');
-const containers = require('../containers');
 // Northstar's own pages vs the user's files: app-paths.isAppFileUrl.
 const isAppFile = isAppFileUrl;
 const faviconStore = require('../favicon-store');
@@ -366,25 +365,9 @@ module.exports = {
             // keep it behind ('background-tab'). Every tab used to open behind,
             // so a target=_blank link looked as if it had done nothing.
             const foreground = disposition === 'foreground-tab';
-            setImmediate(async () => {
+            setImmediate(() => {
                 const isPriv = this.tab(tabIndex)?.private;
-                const srcContainer = this.tab(tabIndex)?.container || null;
-                const r = this.resolveIsolation(tabIndex, url, srcContainer);
-                if (r.mode === 'isolate') {
-                    this.openInContainer(url, containers.instanceForHost(url, this.profileId).id, tabIndex);
-                    return;
-                }
-                if (r.mode === 'ask') {
-                    const decision = await this._promptIsolate(this.tab(tabIndex)?.view?.webContents, url);
-                    if (decision === 'isolate') {
-                        this.openInContainer(url, containers.instanceForHost(url, this.profileId).id, tabIndex);
-                        return;
-                    }
-                    const ni = this.createTab(tabIndex, foreground, isPriv);
-                    this.loadUrl(ni, url);
-                    return;
-                }
-                // 'keep' carries the opener's instance; 'default' → default session.
+                const srcContainer = this.tab(tabIndex)?.container || null; // the opener's instance
                 const newIndex = this.createTab(tabIndex, foreground, isPriv, srcContainer);
                 this.loadUrl(newIndex, url);
             });

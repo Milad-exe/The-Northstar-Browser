@@ -62,9 +62,7 @@ function register(ipcMain, { wm }) {
     ipcMain.handle('switchTab', forWindow((wd, index) => {
         wd.tabs.showTab(index);
     }));
-    // User-initiated open (omnibox / bookmark / history): may auto-route a flagged
-    // site into its isolated tenant instance (openUrlUserInitiated), unlike the
-    // internal wd.tabs.loadUrl used for programmatic loads.
+    // User-initiated open (omnibox / bookmark / history).
     ipcMain.handle('loadUrl', (e, index, url) => {
         const wd = wm.getWindowByWebContents(e.sender);
         if (!wd)
@@ -72,7 +70,7 @@ function register(ipcMain, { wm }) {
         // A data: address TYPED into the browser's own bar or new-tab page
         // opens, as in other browsers; from anywhere else it stays blocked.
         const typed = e.sender === wd.window.webContents || isAppFileUrl(e.sender.getURL());
-        wd.tabs.openUrlUserInitiated(index, sanitizeUrl(url, { allowData: typed }));
+        wd.tabs.loadUrl(index, sanitizeUrl(url, { allowData: typed }));
         // Entered in the address field: the keyboard goes to the page, as in
         // other browsers (Space and Page Down scroll it at once).
         if (wd.tabs.activeTabIndex === index)

@@ -105,49 +105,6 @@ function createForUrl(url, space = '1') {
     return _create(_uniqueName(labelForUrl(url), space), url, space);
 }
 
-// The distinguishing subdomain of a host ("acme" from acme.successfactors.com),
-// ignoring a leading www. Empty when there's no tenant subdomain.
-function subdomainOf(host) {
-    try {
-        const sub = (parseTld(host, { allowPrivateDomains: true }).subdomain || '').replace(/^www\.?/, '');
-        return sub;
-    }
-    catch {
-        return '';
-    }
-}
-
-/**
- * Get (reuse or create) the AUTONOMOUS instance for a url's tenant — keyed by the
- * full hostname, so acme.successfactors.com always maps to one instance ("stay
- * signed in") while globex.successfactors.com gets its own. Named by tenant:
- * "SuccessFactors — acme", falling back to the site label + "· N".
- */
-function instanceForHost(url, space = '1') {
-    let host = null;
-    try { host = new URL(url).hostname; }
-    catch (e) { log.debug('containers', 'instanceForHost', e); }
-    if (!host)
-        return createForUrl(url, space);
-    const reg = load();
-    // Tenant-keyed WITHIN the space — Work's acme.foo.com container is separate
-    // from Personal's acme.foo.com container.
-    const existing = reg.list.find(x => x.tenantHost === host && (x.space || '1') === String(space));
-    if (existing)
-        return { ...existing };
-    const label = labelForUrl(url);
-    const sub = subdomainOf(host);
-    const c = _create(_uniqueName(sub ? `${label} — ${sub}` : label, space), url, space);
-    // Tag it tenant-keyed so a later open of the same host reuses it.
-    const rec = load().list.find(x => x.id === c.id);
-    if (rec) {
-        rec.tenantHost = host;
-        save();
-        return { ...rec };
-    }
-    return c;
-}
-
 function _create(name, site, space = '1') {
     const reg = load();
     const id = String(reg.nextId++);
@@ -290,4 +247,4 @@ function colorFor(id) {
     return COLORS[n % COLORS.length];
 }
 
-module.exports = { get, colorFor, list, meta, createForUrl, createNamed, adoptNamed, partitionOf, listNamed, instanceForHost, labelForUrl, update, remove, gc, COLORS };
+module.exports = { get, colorFor, list, meta, createForUrl, createNamed, adoptNamed, partitionOf, listNamed, labelForUrl, update, remove, gc, COLORS };
