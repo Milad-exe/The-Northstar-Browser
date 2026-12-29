@@ -61,7 +61,7 @@ const YOUTUBE_SPACE_FIX_JS = `
             if (document.fullscreenElement) {
                 document.exitFullscreen().catch(() => {});
             } else if (player && typeof player.exitFullscreen === 'function') {
-                try { player.exitFullscreen(); } catch (e) { log.debug('tabs', 'toggleYouTubeFullscreen', e); }
+                try { player.exitFullscreen(); } catch (e) { /* runs in the page, there's no log */ }
             } else {
                 const btn = document.querySelector('.ytp-fullscreen-button');
                 if (btn) btn.click();
