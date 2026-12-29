@@ -106,7 +106,7 @@
         function filterTabsByWorkspace() {
             for (const [idx, btn] of tabs) {
                 const ws = btn.dataset.ws || '1';
-                btn.classList.toggle('ws-hidden', ws !== activeWorkspace);
+                btn.classList.toggle('ws-hidden', ws !== spacesUi.active());
             }
         }
         let activeTabIndex = 0;
@@ -209,13 +209,6 @@
             document.getElementById('tp-cancel').addEventListener('click', close);
             input.addEventListener('keydown', onKey);
         }
-        // Assigned by initProfiles(); declared HERE, above the init sequence,
-        // because spaceContextMenu() — shared by the space pill and the foot
-        // avatars — is defined at module level and calls them, and a binding
-        // declared further down the file is in the temporal dead zone when
-        // init runs (see CLAUDE.md, invariant 2).
-        let openProfileModal = () => {};
-        let openCreateSpace = () => {};
         // ── DOM references ─────────────────────────────────────────────────────────
         const tabBar = document.getElementById('tab-bar');
         const tabsContainer = document.getElementById('tabs-container');
@@ -456,6 +449,22 @@
                 layoutFolders();
             },
         });
+        const spaceDialog = window.Northstar.createSpaceDialog({
+            openCtxMenu,
+            profilePickerRows,
+            loginProfiles: () => _loginProfiles,
+            setLoginProfiles: (list) => { _loginProfiles = list; },
+            pullContainers: () => pullContainers(),
+        });
+        const spacesUi = window.Northstar.createSpaces({
+            showSpaceTabs: filterTabsByWorkspace,
+            openCtxMenu,
+            commandHint,
+            commandRows,
+            spaceContextMenu,
+            newFolderInline,
+            dialog: spaceDialog,
+        });
         const initFocusModeAndPomodoro = window.Northstar.createFocusTimer({
             getPomSetting,
             releaseFocusToPage,
@@ -484,7 +493,8 @@
         initExtensions();
         initUtilityBarConfig();
         initReaderAndPip();
-        initProfiles();
+        spacesUi.init();
+        spaceDialog.init();
         initEssentials();
         tidyUi.init();
         initHoverLabel();
@@ -1528,7 +1538,7 @@
                     ['sep'],
                     /* The sidebar you right-clicked belongs to a space, so this
                        sets THAT space's accent — same as the space menu. */
-                    ['Customize look…', () => openThemePanel(activeWorkspace), '', { glyph: 'palette' }],
+                    ['Customize look…', () => openThemePanel(spacesUi.active()), '', { glyph: 'palette' }],
                 );
                 // A right-click on the title area (a drag region — Windows hands
                 // it to us instead of showing its system menu) also offers what
@@ -1797,9 +1807,7 @@
             } catch (e) { window.northstarLog?.debug('renderer', 'onSidebarWidth: ' + e); }
         }
         // ── Profiles ──────────────────────────────────────────────────────────────
-        // The toolbar badge shows this window's profile (coloured initial); click
-        // opens the native switcher menu (built in ipc/tabs.js). Rename via modal.
-        let activeWorkspace = '1';
+        // Spaces themselves: renderer/lib/spaces.js.
         // Multi-select: Cmd/Ctrl-click toggles a tab, Shift-click takes the range
         // from the last click. Bulk actions in the tab menu act on this set when
         // it holds more than one tab.
@@ -1824,7 +1832,6 @@
         function selectionFor(idx) {
             return selectedTabs.size > 1 && selectedTabs.has(idx) ? [...selectedTabs] : [idx];
         }
-        let _spacesCache = [];
         // Can this computer lock a space? Asked once, in the background.
         let _lockAvailable = false;
         try { window.profiles.lockAvailable?.().then((v) => { _lockAvailable = !!v; }).catch(() => { }); }
@@ -1858,507 +1865,6 @@
                 ['Manage profiles…', () => window.electronAPI.openSettingsTab('profiles'), '', { glyph: 'settings' }],
             ];
         }
-        /* The foot's space row shows AS MANY AS FIT, then how many it could
-           not. It used to be a horizontal scroller with its scrollbar hidden,
-           which meant that with nine spaces you saw four and reached the rest
-           by dragging a 162px strip sideways with no scrollbar to grab — the
-           worst way to do the thing the row exists for.
-
-           The overflow chip opens the same list the space pill in the head
-           opens, so every space is one click away instead of an unknown amount
-           of scrolling. The ACTIVE space is always in the visible set, even if
-           it would not have fitted, because the row's first job is showing
-           where you are. */
-        function fitSpaceRow(row, openList) {
-            if (!row)
-                return;
-            const chip = row.querySelector('.sb-ws-more');
-            const avatars = [...row.querySelectorAll('.sb-ws')];
-            if (!avatars.length)
-                return;
-            // Measure with everything shown, or a previous run's hiding sticks.
-            for (const a of avatars) a.style.display = '';
-            if (chip) chip.style.display = 'none';
-            const room = row.clientWidth;
-            const GAP = 4;
-            // Each avatar's own width: the active one is a wide pill with its
-            // name, the rest are icons. Sizing every slot like the first (the
-            // pill) hid a space that had room and showed a "+1" in its place.
-            const widths = avatars.map(a => a.getBoundingClientRect().width);
-            if (!room || !widths.some(Boolean))
-                return;
-            const total = widths.reduce((s, x) => s + x, 0) + GAP * (widths.length - 1);
-            if (total <= room) {
-                row.classList.remove('has-more');
-                return;
-            }
-            // The active space always shows; the others fill what is left in
-            // their order, leaving a slot for the chip.
-            const icon = Math.min(...widths.filter(Boolean));
-            const activeIdx = Math.max(0, avatars.findIndex(a => a.classList.contains('active')));
-            const shown = new Set([activeIdx]);
-            let used = widths[activeIdx] + GAP + icon;
-            avatars.forEach((_, i) => {
-                if (i === activeIdx || used + widths[i] + GAP > room) return;
-                shown.add(i);
-                used += widths[i] + GAP;
-            });
-            avatars.forEach((a, i) => { a.style.display = shown.has(i) ? '' : 'none'; });
-            const hidden = avatars.length - shown.size;
-            if (chip) {
-                chip.style.display = '';
-                chip.textContent = '+' + hidden;
-                chip.title = hidden + (hidden === 1 ? ' more space' : ' more spaces');
-                chip.onclick = (e) => { e.stopPropagation(); openList(chip); };
-            }
-            row.classList.add('has-more');
-        }
-
-        /* Re-fit when the row's width changes. Without this the row kept
-           whatever count it computed on the last render, so dragging the
-           sidebar narrower left three avatars in an 84px row — overflowing a
-           container with overflow:hidden, which clips them away and reads as
-           the foot losing its contents. The scroller this replaced had a
-           ResizeObserver; dropping it was the regression. */
-        function watchSpaceRow(row, openList) {
-            if (!row || row.dataset.fitBound)
-                return;
-            row.dataset.fitBound = '1';
-            try {
-                new ResizeObserver(() => fitSpaceRow(row, openList)).observe(row);
-            }
-            catch (e) { window.northstarLog?.debug('renderer', 'watchSpaceRow: ' + e); }
-        }
-
-        function initProfiles() {
-            const btn = document.getElementById('profile-btn');
-            const badge = document.getElementById('profile-badge');
-            const wsRow = document.getElementById('sb-workspaces');
-            // The foot row holds every space, so it runs out of width. Long-press
-            // expands it into a wrapping reorder grid (drag to set the order) and
-            // scrolling over the row switches spaces — both as upstream does.
-            function initSpaceRowGestures() {
-                const row = document.getElementById('sb-workspaces');
-                if (!row) return;
-                let pressTimer = null;
-                const armDrag = (on) => {
-                    for (const b of row.querySelectorAll('.sb-ws'))
-                        b.draggable = on;
-                };
-                row.addEventListener('pointerdown', () => {
-                    clearTimeout(pressTimer);
-                    pressTimer = setTimeout(() => {
-                        row.classList.add('reordering');
-                        armDrag(true);
-                    }, 450);
-                });
-                for (const ev of ['pointerup', 'pointerleave', 'pointercancel'])
-                    row.addEventListener(ev, () => clearTimeout(pressTimer));
-                // Click-away leaves the reorder grid.
-                document.addEventListener('pointerdown', (e) => {
-                    if (row.classList.contains('reordering') && !row.contains(e.target)) {
-                        row.classList.remove('reordering');
-                        armDrag(false);
-                    }
-                }, true);
-                let wheelLock = 0;
-                row.addEventListener('wheel', (e) => {
-                    e.preventDefault();
-                    const now = Date.now();
-                    if (now - wheelLock < 320) return;
-                    wheelLock = now;
-                    const ids = [..._spacesCache].map(p => p.id);
-                    const at = ids.indexOf(String(activeWorkspace));
-                    if (at < 0 || ids.length < 2) return;
-                    const next = ids[(at + (e.deltaY > 0 ? 1 : -1) + ids.length) % ids.length];
-                    window.profiles.switch(next);
-                }, { passive: false });
-                // Drag to reorder while the grid is open.
-                let dragId = null;
-                row.addEventListener('dragstart', (e) => {
-                    const b = e.target.closest('.sb-ws');
-                    if (!b || !row.classList.contains('reordering')) return;
-                    dragId = b.dataset.space;
-                    e.dataTransfer.effectAllowed = 'move';
-                });
-                row.addEventListener('dragover', (e) => {
-                    if (!dragId) return;
-                    e.preventDefault();
-                    const over = e.target.closest('.sb-ws');
-                    const dragged = row.querySelector(`.sb-ws[data-space="${CSS.escape(dragId)}"]`);
-                    if (!over || !dragged || over === dragged) return;
-                    const rect = over.getBoundingClientRect();
-                    row.insertBefore(dragged, (e.clientX < rect.left + rect.width / 2) ? over : over.nextSibling);
-                });
-                row.addEventListener('drop', (e) => {
-                    e.preventDefault();
-                    if (!dragId) return;
-                    dragId = null;
-                    window.profiles.reorder([...row.querySelectorAll('.sb-ws')].map(b => b.dataset.space));
-                });
-            }
-            // (openProfileModal / openCreateSpace are declared at module scope —
-            // spaceContextMenu() needs them and lives outside this function.
-            // Both open the one space dialog, wired below.)
-            const refresh = async () => {
-                let cur = null, all = [];
-                try { cur = await window.profiles.current(); }
-                catch (e) { window.northstarLog?.debug('renderer', 'refresh: ' + e); }
-                try { all = (await window.profiles.list()) || []; }
-                catch (e) { window.northstarLog?.debug('renderer', 'refresh: ' + e); }
-                _spacesCache = all; // menus need the space list without awaiting
-                if (cur) {
-                    // Restored tabs are tagged and filtered before this resolves, so
-                    // they get measured against the default workspace and all end up
-                    // hidden. Re-filter once the real one is known.
-                    const wsChanged = activeWorkspace !== cur.id;
-                    activeWorkspace = cur.id;
-                    if (wsChanged) filterTabsByWorkspace();
-                    if (badge) {
-                        badge.classList.toggle('has-emoji', !!cur.emoji);
-                        badge.classList.toggle('is-dot', !cur.emoji);
-                        if (cur.emoji && window.Northstar?.spaceGlyphs)
-                            window.Northstar.spaceGlyphs.render(badge, cur.emoji);
-                        else
-                            badge.textContent = cur.emoji || (cur.name || 'P').charAt(0);
-                        badge.style.setProperty('--pf-color', cur.color || '');
-                    }
-                    if (btn) {
-                        btn.title = `Space: ${cur.name}`;
-                        btn.style.setProperty('--pf-color', cur.color || ''); // the chip's tint
-                        const nm = document.getElementById('profile-name');
-                        if (nm) nm.textContent = cur.name || '';
-                    }
-                    const sh = document.getElementById('space-header');
-                    if (sh) {
-                        const nameEl = document.getElementById('space-name');
-                        if (nameEl)
-                            nameEl.textContent = cur.name || 'Space';
-                        const badgeEl = document.getElementById('space-badge');
-                        if (badgeEl) {
-                            badgeEl.classList.toggle('has-emoji', !!cur.emoji);
-                            badgeEl.classList.toggle('is-dot', !cur.emoji);
-                            if (window.Northstar?.spaceGlyphs)
-                                window.Northstar.spaceGlyphs.render(badgeEl, cur.emoji || '');
-                            else
-                                badgeEl.textContent = cur.emoji || '';
-                            badgeEl.style.setProperty('--pf-color', cur.color || '');
-                        }
-                        sh.title = cur.name || 'Space';
-                    }
-                }
-                // Avatar row: one per workspace, active one labelled.
-                if (wsRow) {
-                    /* Keep the "+N" chip: innerHTML = '' would delete it and
-                       fitSpaceRow would then have nothing to show the overflow
-                       with. It is re-appended after the avatars below. */
-                    const moreChip = wsRow.querySelector('.sb-ws-more');
-                    wsRow.innerHTML = '';
-                    for (const p of all) {
-                        const b = document.createElement('button');
-                        b.className = 'sb-ws' + (p.id === activeWorkspace ? ' active' : '');
-                        b.dataset.space = p.id;
-                        /* NOT draggable by default. It was unconditionally
-                           draggable, so any click that moved a pixel started an
-                           HTML5 drag — ghost image and all — on a control whose
-                           job is to switch spaces. Dragging is armed only while
-                           the long-press reorder grid is open (see
-                           initSpaceRowGestures), which is the only time it means
-                           anything. */
-                        b.draggable = false;
-                        b.title = p.name; // native hover label (survives foot overflow-scroll)
-                        // Every space keeps its emoji; inactive ones are greyed
-                        // out (CSS) rather than reduced to a dot.
-                        const av = document.createElement('span');
-                        av.className = 'profile-badge' + (p.emoji ? ' has-emoji' : ' is-dot');
-                        av.style.setProperty('--pf-color', p.color || '');
-                        // The emoji is drawn as its line icon (space-glyphs.js),
-                        // so the switcher wears the same ink as the gear beside it.
-                        if (p.emoji) {
-                            if (window.Northstar?.spaceGlyphs) window.Northstar.spaceGlyphs.render(av, p.emoji);
-                            else av.textContent = p.emoji;
-                        }
-                        b.appendChild(av);
-                        const nm = document.createElement('span');
-                        nm.className = 'sb-ws-name';
-                        nm.textContent = p.name || '';
-                        b.appendChild(nm);
-                        b.setAttribute('aria-label', p.name || 'Space');
-                        if (p.id === activeWorkspace) b.setAttribute('aria-current', 'true');
-                        b.addEventListener('click', () => { if (p.id !== activeWorkspace) window.profiles.switch(p.id); });
-                        b.addEventListener('dblclick', (e) => { e.preventDefault(); openProfileModal(p.id); });
-                        b.addEventListener('contextmenu', (e) => {
-                            e.preventDefault();
-                            spaceContextMenu(e.clientX, e.clientY, p.id);
-                        });
-                        wsRow.appendChild(b);
-                    }
-                    if (moreChip)
-                        wsRow.appendChild(moreChip);
-                    // Fit after layout — clientWidth is 0 until the row is laid out.
-                    const openList = (chip) => openSpaceList(chip, false);
-                    requestAnimationFrame(() => fitSpaceRow(wsRow, openList));
-                    watchSpaceRow(wsRow, openList);
-                }
-            };
-            initSpaceRowGestures();
-            refresh();
-            try { window.profiles.onChanged(refresh); }
-            catch (e) { window.northstarLog?.debug('renderer', 'refresh: ' + e); }
-            try { window.profiles.onForceSwitch((id) => window.profiles.switch(id)); }
-            catch (e) { window.northstarLog?.debug('renderer', 'refresh: ' + e); }
-            try {
-                window.profiles.onSwitched((id) => {
-                    activeWorkspace = String(id);
-                    filterTabsByWorkspace();
-                    refresh();
-                    // Essentials + bookmark bar reload via their own change events,
-                    // which main re-emits on switch (they're per-workspace now).
-                });
-            }
-            catch (e) { window.northstarLog?.debug('renderer', 'refresh: ' + e); }
-            // The toolbar's space button (top strip) is THE space switcher now
-            // that the name header is hidden: it opens the same list the header
-            // did — names, icons, Ctrl+Alt+N hints, rename, new space — and
-            // right-click gives the space's own menu, as the foot avatar does.
-            // (It used to open an older native-style "Workspace" menu.)
-            if (btn) {
-                btn.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    btn.setAttribute('aria-expanded', 'true');
-                    openSpaceList(btn, true);
-                });
-                btn.addEventListener('contextmenu', (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    spaceContextMenu(e.clientX, e.clientY, activeWorkspace);
-                });
-            }
-            // The space pill at the top of the rail: switch spaces, or make one.
-            // The same list the foot avatars offer, but named — which is what
-            // you want when you have more spaces than you can recognise by icon.
-            /* Every space, as a list. The head pill opens it downwards; the
-               foot's "+N" overflow chip opens the same list upwards, so the two
-               places that switch spaces answer identically. */
-            function openSpaceList(btn, below = true) {
-                const r = btn.getBoundingClientRect();
-                const rows = [];
-                for (const p of (_spacesCache || [])) {
-                    // The active space carries a trailing check ICON (the
-                    // overlay draws it), not a "  ✓" glued onto the name.
-                    // Emoji in the icon column, the space's number as its
-                    // Ctrl+Alt+N switch shortcut (P2-6) for the first nine.
-                    const n = (_spacesCache || []).indexOf(p) + 1;
-                    rows.push([p.name,
-                        () => { if (p.id !== activeWorkspace) window.profiles.switch(p.id); },
-                        '', { checked: p.id === activeWorkspace, icon: p.emoji || '', accelerator: (n >= 1 && n <= 9 && p.id !== activeWorkspace) ? commandHint('selectSpace' + n) : undefined }]);
-                }
-                if (rows.length)
-                    rows.push(['sep']);
-                rows.push(['Edit space…', () => openProfileModal(activeWorkspace)]);
-                rows.push(['New space…', () => openCreateSpace()]);
-                openCtxMenu(r.left, below ? r.bottom + 4 : r.top - 8, rows);
-            }
-            document.getElementById('space-header')?.addEventListener('click', (e) => {
-                const btn = e.currentTarget;
-                btn.setAttribute('aria-expanded', 'true');
-                openSpaceList(btn, true);
-            });
-            // Ctrl+Shift+M (P2-7): main routes the space-switcher shortcut here.
-            try {
-                window.profiles.onOpenSwitcher?.(() => {
-                    // The space header is hidden, so anchor to the space icon
-                    // that IS on screen: the toolbar's space button (top strip)
-                    // or the active avatar in the sidebar's foot, which opens
-                    // its menu upward.
-                    const shown = (el) => !!el && el.getClientRects().length > 0;
-                    const top = document.getElementById('profile-btn');
-                    const foot = document.querySelector('#sb-workspaces .sb-ws.active') || document.getElementById('sb-workspaces');
-                    const btn = shown(top) ? top : (shown(foot) ? foot : null);
-                    if (btn) {
-                        btn.setAttribute('aria-expanded', 'true');
-                        openSpaceList(btn, btn === top);
-                    }
-                });
-            }
-            catch (e) { window.northstarLog?.debug('renderer', 'onOpenSwitcher: ' + e); }
-            // Right-click it and you get what you get on the space's avatar in
-            // the foot — the pill is the space, so both surfaces of it answer
-            // the same way.
-            document.getElementById('space-header')?.addEventListener('contextmenu', (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                spaceContextMenu(e.clientX, e.clientY, activeWorkspace);
-            });
-            // The foot "+" opens a menu rather than creating a space outright —
-            // it's the create-anything affordance in the reference.
-            document.getElementById('sb-add-ws')?.addEventListener('click', async (e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                const cmd = await commandRows(['newTab']);
-                openCtxMenu(r.left, r.top - 8, [
-                    ['New space…', () => openCreateSpace()],
-                    ['New folder', () => newFolderInline()],
-                    ['sep'],
-                    cmd('newTab'),
-                ]);
-            });
-            document.getElementById('sb-settings')?.addEventListener('click', () => {
-                window.electronAPI.openSettingsTab();
-            });
-            // The sidebar-foot downloads button (#sb-downloads) is wired by
-            // renderer/lib/downloads-button.js alongside the toolbar one. Keeping both in
-            // one owner is what lets the auto-open / 5 s auto-close / progress ring
-            // behave identically whichever button the layout is showing (P1-4).
-            // The space dialog: one for a new space and an existing one (icon,
-            // name, profile). Esc, Cancel or a click outside leaves it with no
-            // change; a new space is made only on Create.
-            const modal = document.getElementById('profile-rename-modal');
-            const input = document.getElementById('prf-input');
-            const emojiBtn = document.getElementById('prf-emoji');
-            const picker = document.getElementById('prf-emoji-picker');
-            const titleEl = document.getElementById('prf-title');
-            const saveBtn = document.getElementById('prf-save');
-            const profileBtn = document.getElementById('prf-profile');
-            const profileVal = document.getElementById('prf-profile-val');
-            if (!modal || !input)
-                return;
-            // The space's icon is drawn (renderer/lib/space-glyphs.js), on the
-            // field and in the grid alike; the stored value is the icon's key.
-            const glyphs = window.Northstar?.spaceGlyphs;
-            const setEmojiField = (val) => {
-                emojiBtn.dataset.emoji = val || '';
-                if (glyphs) glyphs.render(emojiBtn, val || '');
-                else emojiBtn.textContent = val || '';
-                emojiBtn.classList.toggle('is-dot', !val);
-            };
-            // Build the picker grid once: a "dot" (no icon) option, then every
-            // drawn Iconaut icon.
-            if (picker && !picker.dataset.built) {
-                picker.dataset.built = '1';
-                const none = document.createElement('button');
-                none.type = 'button'; none.className = 'emoji-opt emoji-none';
-                none.setAttribute('aria-label', 'No icon (dot)'); none.tabIndex = -1;
-                none.addEventListener('click', () => { setEmojiField(''); picker.classList.add('hidden'); });
-                picker.appendChild(none);
-                for (const [e] of (glyphs ? glyphs.CHOICES : [])) {
-                    const b = document.createElement('button');
-                    b.type = 'button'; b.className = 'emoji-opt'; b.tabIndex = -1;
-                    glyphs.render(b, e);
-                    b.setAttribute('aria-label', glyphs.labelFor(e));
-                    b.addEventListener('click', () => { setEmojiField(e); picker.classList.add('hidden'); });
-                    picker.appendChild(b);
-                }
-                // One tab stop for the whole grid; arrows move within it.
-                window.Northstar?.keys?.rows(picker, {
-                    selector: '.emoji-opt',
-                    typeahead: false,
-                    onEscape: () => { picker.classList.add('hidden'); emojiBtn.focus(); },
-                });
-            }
-            emojiBtn?.addEventListener('click', (e) => { e.stopPropagation(); picker?.classList.toggle('hidden'); });
-            // The profile (who the space is signed in as): the shared Default
-            // unless another is picked. Applied on Save, like the rest.
-            let profileId = 'default';
-            const setProfile = (id, name) => {
-                profileId = id || 'default';
-                const known = (_loginProfiles || []).find(p => String(p.id) === String(profileId));
-                profileVal.textContent = name || known?.name || 'Default';
-            };
-            profileBtn?.addEventListener('click', async (e) => {
-                e.stopPropagation();
-                // currentTarget is cleared once dispatch ends: read the rect first.
-                const r = e.currentTarget.getBoundingClientRect();
-                try { const p = await window.containers.profiles(); if (Array.isArray(p) && p.length) _loginProfiles = p; }
-                catch (err) { window.northstarLog?.debug('renderer', 'space profile picker: ' + err); }
-                openCtxMenu(r.right - 8, r.bottom + 4, profilePickerRows(profileId, setProfile));
-            });
-            let editing = null;   // the space being edited; null while creating
-            let startProfile = 'default';
-            const isOpen = () => !modal.classList.contains('hidden');
-            const close = () => {
-                if (!isOpen())
-                    return;
-                modal.classList.add('hidden');
-                picker?.classList.add('hidden');
-                modal.dataset.editId = '';
-                editing = null;
-                // Bring the page (native view) back up from behind the chrome.
-                try { window.focusMode.overlayClose(); }
-                catch (e) { window.northstarLog?.debug('renderer', 'space dialog close: ' + e); }
-            };
-            const save = async () => {
-                const name = input.value.trim();
-                const emoji = emojiBtn?.dataset.emoji || '';
-                const id = editing;
-                close();
-                try {
-                    if (id) {
-                        const patch = { name, emoji };   // empty emoji: a coloured dot
-                        if (String(profileId) !== String(startProfile)) patch.container = profileId;
-                        await window.profiles.update(id, patch);
-                        if (patch.container) pullContainers();
-                        return;
-                    }
-                    const p = await window.profiles.create();
-                    if (!p?.id) return;
-                    const patch = { container: profileId, emoji };
-                    if (name) patch.name = name;
-                    await window.profiles.update(p.id, patch);
-                    pullContainers();
-                    window.profiles.switch(p.id);
-                }
-                catch (e) { window.northstarLog?.warn?.('renderer', 'space dialog save: ' + e); }
-            };
-            // id: the space to edit; null opens it for a new space.
-            const openSpaceDialog = async (id) => {
-                editing = id == null ? null : String(id);
-                modal.dataset.editId = editing || '';
-                let p = null;
-                if (editing) {
-                    try { p = ((await window.profiles.list()) || []).find(x => String(x.id) === editing); }
-                    catch (e) { window.northstarLog?.debug('renderer', 'space dialog: ' + e); }
-                }
-                titleEl.textContent = editing ? 'Edit space' : 'New space';
-                saveBtn.textContent = editing ? 'Save' : 'Create';
-                input.value = p?.name || '';
-                setEmojiField(p?.emoji || '');
-                startProfile = p?.container || 'default';
-                setProfile(startProfile);
-                picker?.classList.add('hidden');
-                modal.classList.remove('hidden');
-                // The page is a native view that paints OVER the chrome DOM, so
-                // collapse it while the dialog is up or it hides behind it; and
-                // take the keyboard, so Esc reaches the dialog.
-                try { window.focusMode.overlayOpen(); }
-                catch (e) { window.northstarLog?.debug('renderer', 'space dialog: ' + e); }
-                try { window.tabsUI.focusChrome(); }
-                catch (e) { window.northstarLog?.debug('renderer', 'space dialog focus: ' + e); }
-                input.focus(); input.select();
-            };
-            openProfileModal = (id) => openSpaceDialog(id);
-            openCreateSpace = () => openSpaceDialog(null);
-            try { window.profiles.onRename((id) => openSpaceDialog(id)); }
-            catch (e) { window.northstarLog?.debug('renderer', 'space dialog: ' + e); }
-            saveBtn?.addEventListener('click', save);
-            document.getElementById('prf-cancel')?.addEventListener('click', close);
-            input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
-            // Esc from anywhere in the dialog: closes the icon grid first if
-            // it is open, else leaves the dialog without a change.
-            document.addEventListener('keydown', (e) => {
-                if (e.key !== 'Escape' || !isOpen())
-                    return;
-                e.preventDefault();
-                e.stopPropagation();
-                if (picker && !picker.classList.contains('hidden')) { picker.classList.add('hidden'); emojiBtn.focus(); }
-                else close();
-            }, true);
-            modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
-            // A click in the card away from the icon field or grid closes the grid.
-            modal.querySelector('.ri-card')?.addEventListener('click', (e) => {
-                if (e.target !== emojiBtn && !e.target.closest('#prf-emoji-picker'))
-                    picker?.classList.add('hidden');
-            });
-        }
         // ── Tab DOM helpers ───────────────────────────────────────────────────────
         // Isolation is invisible except a small dot on tabs running in their own
         // isolated (per-tenant) session — see .tab-button[data-container] in CSS.
@@ -2372,7 +1878,7 @@
             btn.className = 'tab-button' + (essential ? ' is-essential' : '');
             btn.dataset.index = index;
             btn.dataset.ws = String(workspace);
-            if (String(workspace) !== activeWorkspace)
+            if (String(workspace) !== spacesUi.active())
                 btn.classList.add('ws-hidden');
             btn.draggable = false; // pointer-tracked drag below, not HTML5 DnD
             // The strip is ONE tab stop, not one per tab: Tab reaches the tab
@@ -3283,14 +2789,14 @@
          * thing, so a right-click on either has to offer the same actions.
          */
         function spaceContextMenu(x, y, id) {
-            const p = (_spacesCache || []).find(s => String(s.id) === String(id));
+            const p = spacesUi.list().find(s => String(s.id) === String(id));
             if (!p)
                 return;
             const rows = [];
-            if (p.id !== activeWorkspace)
+            if (p.id !== spacesUi.active())
                 rows.push(['Switch to this space', () => window.profiles.switch(p.id), '', { glyph: 'switch' }], ['sep']);
             rows.push(
-                ['Edit space…', () => openProfileModal(p.id), '', { glyph: 'edit' }],
+                ['Edit space…', () => spaceDialog.edit(p.id), '', { glyph: 'edit' }],
                 ['Customize look…', () => openThemePanel(p.id), '', { glyph: 'palette' }],
                 ['Unload space', () => window.tab.unloadWorkspace(p.id), '', { glyph: 'unload' }],
                 // Behind Windows Hello / Touch ID (features/space-lock.js). Not
@@ -3306,11 +2812,11 @@
                 // In the space this menu is for: go there first. A locked one that
                 // stays shut gets none.
                 ['New folder', async () => {
-                    if (String(p.id) !== String(activeWorkspace)) await window.profiles.switch(p.id);
+                    if (String(p.id) !== String(spacesUi.active())) await window.profiles.switch(p.id);
                     if (String((await window.profiles.current())?.id) === String(p.id)) newFolderInline();
                 }, '', { glyph: 'folderPlus' }],
-                ['New space…', () => openCreateSpace(), '', { glyph: 'spaces' }],
-                ...(_spacesCache.length > 1 && String(p.id) !== '1' ? [['sep'], ['Delete space', [
+                ['New space…', () => spaceDialog.create(), '', { glyph: 'spaces' }],
+                ...(spacesUi.list().length > 1 && String(p.id) !== '1' ? [['sep'], ['Delete space', [
                     // Wipes the space's logins and closes its tabs, so it asks
                     // rather than acting on one click.
                     [`Delete “${p.name}” and its data`, () => window.profiles.remove(p.id), 'danger'],
@@ -3320,8 +2826,8 @@
         }
         function showFolderMenu(x, y, id) {
             // Spaces other than the current one; the folder and its tabs move together.
-            const spaceRows = (_spacesCache || [])
-                .filter(p => String(p.id) !== String(activeWorkspace))
+            const spaceRows = spacesUi.list()
+                .filter(p => String(p.id) !== String(spacesUi.active()))
                 .map(p => [p.name, () => window.folders.move(id, p.id), '', p.emoji ? { icon: p.emoji } : { glyph: 'spaces' }]);
             // A folder's menu is about all of it, the folders inside included.
             const inside = (fid) => [fid, ...folderState.folders.filter(f => f.parent === fid).flatMap(f => inside(f.id))];
