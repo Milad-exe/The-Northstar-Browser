@@ -39,7 +39,7 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
             ['features/spaces.js', 'sessionFor', (space) => `space ${space}`],
             ['features/containers.js', 'getSession', (id) => `container ${id}`],
             ['features/containers.js', 'colorFor', () => null],
-            ['features/containers.js', 'meta', () => null],
+            ['features/containers.js', 'getContainer', () => null],
             ['features/private-session.js', 'createTabSession', () => 'private'],
             ['features/extensions.js', 'addTab', () => steps.push('extensions')],
         ].map(([file, name, fake]) => {

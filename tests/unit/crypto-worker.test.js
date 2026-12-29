@@ -16,7 +16,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
             assert.strictEqual(await cw.decryptAsync(enc.encrypt(big)), big, 'main thread → worker');
             const small = '{"a":1}';
             assert.strictEqual(enc.decrypt(await cw.encryptAsync(small)), small);
-            const tampered = JSON.parse(a); tampered.data = 'A' + tampered.data.slice(1);
+            const tampered = JSON.parse(a); tampered.data = (tampered.data[0] === 'A' ? 'B' : 'A') + tampered.data.slice(1);
             await assert.rejects(cw.decryptAsync(JSON.stringify(tampered)), 'a tampered blob is refused');
         }
         finally { electronStub.app.getPath = saved; }
