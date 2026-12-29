@@ -24,7 +24,7 @@ const SAMPLE = `(() => {
         const c = e && solid(getComputedStyle(e).backgroundColor);
         if (c) return c;
     }
-    // Nothing painted: the page shows the browser's own canvas, white unless it opted into dark.
+    // no background at all means white, unless the page supports dark mode
     const scheme = getComputedStyle(document.documentElement).colorScheme + ' ' + (document.querySelector('meta[name="color-scheme"]')?.content || '');
     const dark = /dark/.test(scheme) && (!/light/.test(scheme) || matchMedia('(prefers-color-scheme: dark)').matches);
     return dark ? null : 'rgb(255, 255, 255)';

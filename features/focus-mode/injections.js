@@ -166,9 +166,7 @@ function shortformScript(site) {
 
   if (!window.__inkAutoplayBlocked) {
     window.__inkAutoplayBlocked = true;
-    // _gesture tracks whether the NEXT play() was directly triggered by a user click.
-    // Reset whenever a video element appears (player init), so page-load autoplay is blocked
-    // even if a navigation gesture window is still open.
+    // true right after a click or key press, only then play() is allowed
     let _gesture = false;
     const _markGesture = () => {
       _gesture = true;
@@ -186,7 +184,7 @@ function shortformScript(site) {
     } catch (e) { }
     function _pauseVid(v) { try { v.removeAttribute('autoplay'); if (!v.paused) v.pause(); } catch (e) { } }
     document.querySelectorAll('video').forEach(_pauseVid);
-    // Watch for new videos — pause them AND reset gesture so player init can't ride a navigation click
+    // reset _gesture too, otherwise the click that opened the page also starts the video
     new MutationObserver(muts => muts.forEach(m => m.addedNodes.forEach(n => {
       if (!n || n.nodeType !== 1) return;
       if (n.tagName === 'VIDEO') { _gesture = false; _pauseVid(n); }

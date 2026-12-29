@@ -33,20 +33,12 @@ function write(rel, contents) {
 }
 
 write(`features/${kebab}.js`, `'use strict';
-/**
- * ${Pascal} — main-process logic.
- *
- * Keep the browser-facing surface here; ipc/${kebab}.js is only the wiring that
- * lets the renderer call in. Log errors through features/log rather than
- * swallowing them (CLAUDE.md invariant 11).
- */
 const log = require('./log');
 
-// Persisted settings must be declared in features/persistence.js DEFAULTS, or
-// Persistence.set() drops them silently (invariant 1).
+// settings have to be in DEFAULTS in features/persistence.js, otherwise set() drops them
 
 function doSomething(input) {
-    // TODO: real logic.
+    // TODO
     log.debug('${kebab}', 'doSomething', input);
     return { ok: true, echo: input };
 }
@@ -55,12 +47,7 @@ module.exports = { doSomething };
 `);
 
 write(`ipc/${kebab}.js`, `'use strict';
-/**
- * IPC — ${kebab}. Auto-loaded by ipc/index.js; no edit to main.js.
- *
- * \`deps\` carries { windowManager, ... } — the same object every ipc module gets. Resolve
- * the calling window with windowManager.getWindowByWebContents(_e.sender).
- */
+// ipc/index.js loads this on its own
 const log = require('../features/log');
 const ${camel} = require('../features/${kebab}');
 
@@ -78,7 +65,6 @@ module.exports = { register };
 `);
 
 const bridge = `
-// ── ${Pascal} ──
 exposeInternal('${camel}', {
     do: (input) => ipcRenderer.invoke('${kebab}:do', input),
 });`;
@@ -104,7 +90,7 @@ if (PANEL) {
 </html>
 `);
     write(`renderer/${Pascal}/styles.css`, `@layer components {
-  /* Specific to ${Pascal} only — the shared panel anatomy is in surface.css. */
+  /* the shared panel parts are in surface.css */
   #panel { min-width: 260px; }
 }
 `);
@@ -112,13 +98,11 @@ if (PANEL) {
 (() => {
     const api = window.${camel};
     if (!api) return;
-    // TODO: build the panel. Overlay preloads are sandboxed — this file runs in
-    // the panel's own page and talks to main only through \`api\`.
+    // TODO
 })();
 `);
     write(`preload/${kebab}-preload.js`, `const { contextBridge, ipcRenderer } = require('electron');
-// Overlay preloads are SANDBOXED: require('electron') and nothing else — no
-// relative modules, no node built-ins (CLAUDE.md invariant 13).
+// sandboxed, so electron is the only thing it can require
 contextBridge.exposeInMainWorld('${camel}', {
     do: (input) => ipcRenderer.invoke('${kebab}:do', input),
 });
@@ -130,7 +114,7 @@ console.log('1. Add the bridge to preload/preload.js (near the other exposeInter
 console.log(bridge.split('\n').map(l => '     ' + l).join('\n'));
 if (PANEL) {
     console.log(`\n2. If the panel is a WebContentsView overlay, add its view to`);
-    console.log(`   features/overlay-registry.js so it raises and resolves (invariant 4):`);
+    console.log(`   features/overlay-registry.js so it raises and resolves:`);
     console.log(`     windowRecord.${camel}Panel,   // in the windowRecord.* list inside overlayViewsOf()`);
     console.log(`\n   Create the view with preload preload/${kebab}-preload.js and`);
     console.log(`   loadFile(resolveAppFile('renderer/${Pascal}/index.html')).`);

@@ -9,7 +9,7 @@
     if (window.__inkPrivH) return;
     window.__inkPrivH = true;
 
-    // ── Canvas fingerprint noise ──────────────────────────────────────────────
+    // a bit of noise, so the canvas can't be used as a fingerprint
     var _gi = CanvasRenderingContext2D.prototype.getImageData;
     CanvasRenderingContext2D.prototype.getImageData = function (sx, sy, sw, sh) {
         var d = _gi.call(this, sx, sy, sw, sh);
@@ -22,7 +22,7 @@
         return d;
     };
 
-    // ── Navigator normalization ───────────────────────────────────────────────
+    // the same for everyone
     try {
         Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', { get: function () { return 4; }, configurable: true });
         Object.defineProperty(Navigator.prototype, 'deviceMemory',        { get: function () { return 8; }, configurable: true });
@@ -32,9 +32,7 @@
         Object.defineProperty(Navigator.prototype, 'webkitConnection',    { get: function () { return undefined; }, configurable: true });
     } catch (e) {}
 
-    // ── Block media device enumeration ────────────────────────────────────────
-    // enumerateDevices() reveals number/types of cameras and microphones — a
-    // stable fingerprinting signal.
+    // the list of cameras and mics can identify you
     try {
         if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
             Object.defineProperty(navigator.mediaDevices, 'enumerateDevices', {
@@ -44,9 +42,7 @@
         }
     } catch (e) {}
 
-    // ── WebRTC IP leak — JS-level defence-in-depth ────────────────────────────
-    // Session-level setWebRTCIPHandlingPolicy is the primary block; this clears
-    // STUN/TURN servers as a secondary layer.
+    // hides the real IP, on top of setWebRTCIPHandlingPolicy
     try {
         var _RTC = window.RTCPeerConnection;
         if (_RTC) {

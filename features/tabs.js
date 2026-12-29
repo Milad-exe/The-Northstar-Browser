@@ -58,7 +58,6 @@ const YOUTUBE_SPACE_FIX_JS = `
         const player = document.querySelector('#movie_player') ||
                        document.querySelector('.html5-video-player');
         if (isYouTubeFullscreen()) {
-            // Exit: try HTML5 API first, then player API, then button
             if (document.fullscreenElement) {
                 document.exitFullscreen().catch(() => {});
             } else if (player && typeof player.exitFullscreen === 'function') {
@@ -68,7 +67,6 @@ const YOUTUBE_SPACE_FIX_JS = `
                 if (btn) btn.click();
             }
         } else {
-            // Enter: try player requestFullscreen, then button
             if (player && typeof player.requestFullscreen === 'function') {
                 player.requestFullscreen().catch(() => {});
             } else {
@@ -95,7 +93,7 @@ const YOUTUBE_SPACE_FIX_JS = `
         if (isEditable(e.target) || isEditable(document.activeElement)) return;
         const video = document.querySelector('video');
         if (!video || !lastSpace) return;
-        // If YouTube already handled the spacebar, don't toggle again.
+        // YouTube may have handled the key already
         if (video.paused === lastSpace.wasPaused) {
             if (video.paused) video.play();
             else video.pause();

@@ -25,9 +25,7 @@
     const mainWorldScript = `(function () {
   'use strict';
 
-  // ── 1. navigator.userAgentData → engine + browser brands ──────────────────
-  // Must match the Sec-CH-UA header (features/user-agent.js brands()): the
-  // engine and this browser. Never "Google Chrome" — see the note there.
+  // has to match the Sec-CH-UA header, see features/user-agent.js
   try {
     const brands = [
       { brand: 'Chromium',    version: '${CHROME_MAJOR}' },
@@ -68,7 +66,6 @@
     });
   } catch (_) {}
 
-  // ── 2. window.chrome — must exist like in real Chrome ─────────────────────
   try {
     if (!window.chrome || !window.chrome.runtime) {
       const existing = window.chrome || {};
@@ -88,9 +85,7 @@
     }
   } catch (_) {}
 
-  // ── 3. navigator.plugins — non-empty list ─────────────────────────────────
-  // An empty plugins list is a well-known automation/headless signal.
-  // Chrome ships its internal PDF viewer plugins, so we mimic that.
+  // an empty list looks automated
   try {
     if (!navigator.plugins || navigator.plugins.length === 0) {
       const plugins = [
@@ -109,7 +104,6 @@
     }
   } catch (_) {}
 
-  // ── 4. Mask process.versions.electron ─────────────────────────────────────
   try {
     if (typeof process !== 'undefined' && process.versions && process.versions.electron) {
       Object.defineProperty(window, 'process', {

@@ -34,7 +34,6 @@ const EXTRACT_JS = `(() => {
       return JUNK.test(s);
     }
 
-    // Candidate roots, preferring semantic containers.
     const preferred = Array.from(document.querySelectorAll('article,[role="main"],main,[itemprop="articleBody"],.post-content,.entry-content,.article-body,.article-content,.post-body,.story-body'));
     const generic = Array.from(document.querySelectorAll('div,section')).filter(el => {
       const p = el.querySelectorAll('p').length;
@@ -57,11 +56,10 @@ const EXTRACT_JS = `(() => {
     }
     if (!best || bestScore < 400) return { ok: false };
 
-    // Clone and clean.
     const root = best.cloneNode(true);
     root.querySelectorAll(STRIP).forEach(n => n.remove());
     root.querySelectorAll('*').forEach(n => { if (isJunk(n)) n.remove(); });
-    // Un-lazy images and drop tiny/tracking ones.
+    // load lazy images right away, and drop tracking pixels
     root.querySelectorAll('img').forEach(img => {
       const real = img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || img.getAttribute('data-original') || img.currentSrc || img.src;
       if (real) img.setAttribute('src', real);
@@ -69,10 +67,8 @@ const EXTRACT_JS = `(() => {
       const w = parseInt(img.getAttribute('width')||'0',10);
       if ((w && w < 50) || /1x1|pixel|spacer|blank/.test(img.src)) img.remove();
     });
-    // Absolutize links/images against the document.
-    root.querySelectorAll('a[href]').forEach(a => { try { a.href = new URL(a.getAttribute('href'), location.href).href; a.target='_top'; } catch (_) { /* runs in the page — no main-process log here */ } });
-    root.querySelectorAll('img[src]').forEach(i => { try { i.src = new URL(i.getAttribute('src'), location.href).href; } catch (_) { /* runs in the page — no main-process log here */ } });
-    // Strip inline styles/handlers so the reader theme wins.
+    root.querySelectorAll('a[href]').forEach(a => { try { a.href = new URL(a.getAttribute('href'), location.href).href; a.target='_top'; } catch (_) { /* not a valid url */ } });
+    root.querySelectorAll('img[src]').forEach(i => { try { i.src = new URL(i.getAttribute('src'), location.href).href; } catch (_) { /* not a valid url */ } });
     root.querySelectorAll('[style]').forEach(n => n.removeAttribute('style'));
     root.querySelectorAll('*').forEach(n => { for (const a of Array.from(n.attributes)) { if (/^on/i.test(a.name)) n.removeAttribute(a.name); } });
 

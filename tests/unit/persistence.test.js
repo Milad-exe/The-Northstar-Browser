@@ -105,7 +105,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         assert.strictEqual(p.get('searchEngine'), 'bing');
     }));
 
-    test('persistence: set() drops keys that are not in DEFAULTS (invariant 1)', () => withUserData(({ dir, fire }) => {
+    test('persistence: set() drops keys that are not in DEFAULTS', () => withUserData(({ dir, fire }) => {
         const p = new (loadPersistence())();
         p.set('noSuchSetting', 42);
         p.set('sidebarWidth', 280);
