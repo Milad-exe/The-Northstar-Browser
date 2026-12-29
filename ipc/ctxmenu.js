@@ -238,15 +238,15 @@ function register(ipcMain, { windowManager }) {
         hideSubs(windowRecord, level);
         if (!windowRecord.ctxMenuOpen)
             return;
-        let ox = 0, oy = 0;
+        let offsetX = 0, offsetY = 0;
         const from = subLevelOf(windowRecord, _e.sender);
         if (from) {
-            try { const b = windowRecord.ctxSubs[from - 1].getBounds(); ox = b.x; oy = b.y; }
+            try { const b = windowRecord.ctxSubs[from - 1].getBounds(); offsetX = b.x; offsetY = b.y; }
             catch (e) { log.debug('ctxmenu', 'submenu origin', e); }
         }
         const r = raw.rect || {};
-        const num = (v) => (Number.isFinite(+v) ? +v : 0);
-        const rect = { left: num(r.left) + ox, right: num(r.right) + ox, top: num(r.top) + oy, bottom: num(r.bottom) + oy };
+        const toNumber = (v) => (Number.isFinite(+v) ? +v : 0);
+        const rect = { left: toNumber(r.left) + offsetX, right: toNumber(r.right) + offsetX, top: toNumber(r.top) + offsetY, bottom: toNumber(r.bottom) + offsetY };
         let cb;
         try { cb = windowRecord.window.getContentBounds(); }
         catch (e) { log.debug('ctxmenu', 'submenu bounds', e); return; }

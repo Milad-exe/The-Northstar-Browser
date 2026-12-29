@@ -4,11 +4,11 @@
 // process can be ended.
 module.exports = ({ test, assert, root, path }) => {
     const { buildRows } = require(path.join(root, 'features/task-manager'));
-    const m = (pid, type, kb, cpu = 0, extra = {}) => ({ pid, type, memory: { workingSetSize: kb }, cpu: { percentCPUUsage: cpu }, ...extra });
+    const metric = (pid, type, kb, cpu = 0, extra = {}) => ({ pid, type, memory: { workingSetSize: kb }, cpu: { percentCPUUsage: cpu }, ...extra });
 
     test('task manager names each process by what runs in it', () => {
         const rows = buildRows(
-            [m(1, 'Browser', 200 * 1024), m(2, 'GPU', 100 * 1024), m(3, 'Tab', 300 * 1024, 12.34), m(4, 'Tab', 50 * 1024), m(5, 'Utility', 10 * 1024, 0, { name: 'Network Service' })],
+            [metric(1, 'Browser', 200 * 1024), metric(2, 'GPU', 100 * 1024), metric(3, 'Tab', 300 * 1024, 12.34), metric(4, 'Tab', 50 * 1024), metric(5, 'Utility', 10 * 1024, 0, { name: 'Network Service' })],
             [{ pid: 3, kind: 'tab', title: 'Docs', url: 'https://d.com/' }, { pid: 4, kind: 'app' }],
             [{ title: 'Old', url: 'https://o.com/' }],
         );
@@ -22,7 +22,7 @@ module.exports = ({ test, assert, root, path }) => {
     });
 
     test('task manager groups tabs that share a process and marks private ones', () => {
-        const [r] = buildRows([m(9, 'Tab', 1024)], [
+        const [r] = buildRows([metric(9, 'Tab', 1024)], [
             { pid: 9, kind: 'tab', title: 'A', url: 'https://a/' },
             { pid: 9, kind: 'tab', title: 'Private tab', url: '', private: true },
         ]);

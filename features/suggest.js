@@ -160,14 +160,14 @@ function addressMatch(term, { host, path }) {
 }
 
 /** The typed words compiled for matching (see probe). */
-const probes = (ts) => ts.map((t, k) => probe(t, k === 0));
+const probes = (queryTerms) => queryTerms.map((t, k) => probe(t, k === 0));
 
 /** Score one candidate (with its prepared facts) against the typed words; null hides it. */
-function score(c, facts, ps) {
+function score(c, facts, queryProbes) {
     let quality = 0;
     let hostMatch = false;
-    for (let k = 0; k < ps.length; k++) {
-        const p = ps[k];
+    for (let k = 0; k < queryProbes.length; k++) {
+        const p = queryProbes[k];
         const m = k === 0 && p.term.includes('/') ? addressMatch(p.term, facts) : wordMatch(p, facts);
         if (m === 0)
             return null;
@@ -175,7 +175,7 @@ function score(c, facts, ps) {
             hostMatch = true;
         quality += m;
     }
-    quality /= ps.length;
+    quality /= queryProbes.length;
     if (quality < 5 && isLowValueMatch(c.url, 2))
         return null;
     const bonus = c.source === SOURCE.BOOKMARK ? 1.5 : c.source === SOURCE.TAB ? 1 : 0;
@@ -231,10 +231,10 @@ function displaces(r, prev) {
  * never changed.
  */
 function rank(query, candidates, limit) {
-    const ts = terms(query);
-    if (!ts.length)
+    const queryTerms = terms(query);
+    if (!queryTerms.length)
         return [];
-    const ps = probes(ts);
+    const queryProbes = probes(queryTerms);
     const known = historyTotals(candidates);
     const best = new Map(); // insertion order = first sight of each address
     for (const orig of candidates) {
@@ -243,7 +243,7 @@ function rank(query, candidates, limit) {
         const facts = prepare(orig);
         // History rows are scored as they are; only a matching one is copied.
         const c = orig.source === SOURCE.HISTORY ? orig : withHistory(orig, known.get(facts.key));
-        const s = score(c, facts, ps);
+        const s = score(c, facts, queryProbes);
         if (!s)
             continue;
         const r = { c: c === orig ? { ...orig } : c, score: s.score, hostMatch: s.hostMatch };

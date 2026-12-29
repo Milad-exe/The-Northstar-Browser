@@ -219,7 +219,7 @@
         if (!container)
             return;
         const backBtn = container.querySelector('.back-btn');
-        const hdr = container.querySelector('.folder-header');
+        const header = container.querySelector('.folder-header');
         if (backBtn) {
             if (nextNode) {
                 backBtn.querySelector('.back-label').textContent = parentTitle || rootData?.title || 'Folder';
@@ -302,9 +302,9 @@
         // folder-header is kept in DOM (hidden) for spring-nav compatibility.
         const backBtn = buildBackButton('');
         container.appendChild(backBtn);
-        const hdr = document.createElement('div');
-        hdr.className = 'folder-header hidden';
-        container.appendChild(hdr);
+        const header = document.createElement('div');
+        header.className = 'folder-header hidden';
+        container.appendChild(header);
         if (depth > 0) {
             const parentTitle = backStack.length
                 ? (backStack[backStack.length - 1]?.title || rootData.title)

@@ -40,43 +40,43 @@ function register(ipcMain, { windowManager }) {
     // The divider is a thin overlay view, so the pointer is over a PAGE view for
     // all but the first pixel of the drag. Same trick as the sidebar resizer:
     // watch the panes' raw input streams and drive the ratio from there.
-    function endSplitResize(t) {
-        if (!t?._splitResize)
+    function endSplitResize(tabs) {
+        if (!tabs?._splitResize)
             return;
-        for (const { wc, onInput } of t._splitResize)
+        for (const { wc, onInput } of tabs._splitResize)
             try { wc.removeListener('input-event', onInput); } catch (e) { log.debug('tabs', 'endSplitResize', e); }
-        t._splitResize = null;
+        tabs._splitResize = null;
     }
     ipcMain.on('split:resize-start', (_e) => {
         const windowRecord = windowOf(_e);
-        const t = windowRecord?.tabs;
-        if (!t?.splitPair)
+        const tabs = windowRecord?.tabs;
+        if (!tabs?.splitPair)
             return;
-        endSplitResize(t);
+        endSplitResize(tabs);
         const hooks = [];
-        t.splitPair.forEach((idx, i) => {
-            const wc = t.tab(idx)?.view?.webContents;
+        tabs.splitPair.forEach((idx, i) => {
+            const wc = tabs.tab(idx)?.view?.webContents;
             if (!wc)
                 return;
             // input.x/y are relative to that pane's own top-left corner — and the
             // pane moves as the ratio changes, so re-read its bounds every event.
             const onInput = (_ev, input) => {
                 if (input.type === 'mouseMove') {
-                    const pane = t._splitHalves()[i];
-                    const page = t.getTabBounds();
-                    const r = t.splitOrient === 'col'
+                    const pane = tabs._splitHalves()[i];
+                    const page = tabs.getTabBounds();
+                    const r = tabs.splitOrient === 'col'
                         ? (pane.y + input.y - page.y) / Math.max(1, page.height)
                         : (pane.x + input.x - page.x) / Math.max(1, page.width);
-                    t.setSplitRatio(r);
+                    tabs.setSplitRatio(r);
                 }
                 else if (input.type === 'mouseUp' || input.type === 'mouseLeave') {
-                    endSplitResize(t);
+                    endSplitResize(tabs);
                 }
             };
             try { wc.on('input-event', onInput); } catch (e) { log.debug('tabs', 'onInput', e); }
             hooks.push({ wc, onInput });
         });
-        t._splitResize = hooks.length ? hooks : null;
+        tabs._splitResize = hooks.length ? hooks : null;
     });
     ipcMain.on('split:resize-end', (_e) => {
         endSplitResize(windowOf(_e)?.tabs);

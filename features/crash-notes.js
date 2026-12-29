@@ -89,13 +89,13 @@ function parse(b) {
         const m = modules.find(x => addr >= x.base && addr < x.base + x.size);
         return m ? { module: m.name, offset: (addr - m.base).toString(16) } : null;
     };
-    const ex = streams.get(6);
-    if (!ex)
+    const exception = streams.get(6);
+    if (!exception)
         return null;
-    const thread = b.readUInt32LE(ex);
-    const site = where(b.readBigUInt64LE(ex + 24));
+    const thread = b.readUInt32LE(exception);
+    const site = where(b.readBigUInt64LE(exception + 24));
     const out = {
-        code: '0x' + b.readUInt32LE(ex + 8).toString(16).padStart(8, '0'),
+        code: '0x' + b.readUInt32LE(exception + 8).toString(16).padStart(8, '0'),
         at: site ? `${site.module}+0x${site.offset}` : 'unknown',
         process: null,
         about: '',
@@ -109,12 +109,12 @@ function parse(b) {
     }
     catch (e) { log.debug('crash', 'labels', e); }
     // How long that process had been running, when the file says.
-    const misc = streams.get(15);
-    if (misc && b.readUInt32LE(misc + 4) & 2)
-        out.age = Math.max(0, b.readUInt32LE(4 + 16) - b.readUInt32LE(misc + 12));
+    const miscInfo = streams.get(15);
+    if (miscInfo && b.readUInt32LE(miscInfo + 4) & 2)
+        out.age = Math.max(0, b.readUInt32LE(4 + 16) - b.readUInt32LE(miscInfo + 12));
     // Values on the crashing thread's stack that point into the same module.
     const threads = streams.get(3);
-    const context = b.readUInt32LE(ex + 164);
+    const context = b.readUInt32LE(exception + 164);
     if (process.arch !== 'x64' || !site || !threads || !context)
         return out;
     const rsp = b.readBigUInt64LE(context + X64_REGS + 4 * 8);

@@ -58,9 +58,9 @@ function inputKeys(input) {
 // Every modifier must match exactly, except that Plus ignores Shift (it is
 // Shift+= on most layouts) and so does Minus typed as '_'.
 function modifiersMatch(parsed, input) {
-    const mac = process.platform === 'darwin';
-    const wantsMeta = (parsed.cmdOrCtrl && mac) || parsed.cmd;
-    const wantsCtrl = (parsed.cmdOrCtrl && !mac) || parsed.ctrl;
+    const isMac = process.platform === 'darwin';
+    const wantsMeta = (parsed.cmdOrCtrl && isMac) || parsed.cmd;
+    const wantsCtrl = (parsed.cmdOrCtrl && !isMac) || parsed.ctrl;
     const shiftOk = parsed.shift
         ? input.shift === true
         : (input.shift === false ||

@@ -179,11 +179,11 @@ function register(ipcMain, { windowManager }) {
         const windowRecord = windowManager.getWindowByWebContents(e.sender);
         if (isPrivate(windowRecord) || !isSuggestUrl(url))
             return '';
-        const ctl = new AbortController();
-        const timer = setTimeout(() => ctl.abort(), SUGGEST_TIMEOUT_MS);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), SUGGEST_TIMEOUT_MS);
         try {
             const { net } = require('electron');
-            const res = await net.fetch(url, { signal: ctl.signal, cache: 'no-store', credentials: 'omit' });
+            const res = await net.fetch(url, { signal: controller.signal, cache: 'no-store', credentials: 'omit' });
             if (!res.ok)
                 return '';
             const buf = Buffer.from(await res.arrayBuffer());

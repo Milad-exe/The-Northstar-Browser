@@ -205,7 +205,7 @@ function definePanel(spec) {
         state.turn++;
         state.unwatch?.();
         state.unwatch = null;
-        const had = focusReturn.idOf(view);
+        const focusedId = focusReturn.webContentsIdOf(view);
         try {
             if (keepPage) {
                 windowRecord[field] = null;
@@ -223,7 +223,7 @@ function definePanel(spec) {
         if (to === 'page')
             focusReturn.refocusPage(windowRecord);
         else
-            focusReturn.handBack(windowRecord, had);
+            focusReturn.handBack(windowRecord, focusedId);
         return true;
     }
     /** You left it: pressed elsewhere, went to another tab or app. */

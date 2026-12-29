@@ -144,7 +144,7 @@
                Bookmark tab… is Ctrl+D / the star; Select all tabs stays on the
                tab-bar background menu and Ctrl/Shift-click. Hints show the
                shortcut for the same action (they act on the active tab). */
-            const sel = selectionFor(idx);
+            const selection = selectionFor(idx);
             // Some rows are only for a website, and a private tab never leaves
             // anything behind (an Essential, an app, a page in a profile).
             const isWebPage = /^https?:/i.test(await tabUrl(idx).catch(() => '') || '');
@@ -155,23 +155,23 @@
             const reloadSub = await reloadRows(idx);
             const openSub = openRows(idx, { isWeb: isWebPage, isPrivate });
             let siteMuteRow = null;
-            if (keepable && sel.length <= 1) {
+            if (keepable && selection.length <= 1) {
                 const on = !!(await window.tab.siteMuted?.(idx));
                 siteMuteRow = [on ? 'Unmute site' : 'Always mute site', () => window.tab.setSiteMuted?.(idx, !on), '', { glyph: on ? 'unmute' : 'mute' }];
             }
             // Closed together: the tabs after this one, as they are drawn.
             const drawn = [...document.querySelectorAll('#tabs-container .tab-button:not(.ws-hidden):not(.pinned):not(.is-essential)')].map(b => +b.dataset.index);
             const after = drawn.includes(idx) ? drawn.slice(drawn.indexOf(idx) + 1) : isPinned ? drawn : [];
-            const cmd = await commandRows(['newTab', 'reload', 'duplicateTab', 'togglePin', 'toggleMute', 'closeTab', 'closeOtherTabs'], idx, 'tabMenu');
+            const menuCommands = await commandRows(['newTab', 'reload', 'duplicateTab', 'togglePin', 'toggleMute', 'closeTab', 'closeOtherTabs'], idx, 'tabMenu');
             const rows = [
-                cmd('newTab'),
+                menuCommands('newTab'),
                 ['sep'],
-                cmd('reload'),
+                menuCommands('reload'),
                 ['Reload every', reloadSub, '', { glyph: 'reload', disabled: !isWebPage }],
                 // Right after this tab, with its history (Tabs.duplicateTab).
-                cmd('duplicateTab'),
-                cmd('togglePin'),
-                cmd('toggleMute'),
+                menuCommands('duplicateTab'),
+                menuCommands('togglePin'),
+                menuCommands('toggleMute'),
                 // Every tab on this site, now and later (features/site-mute.js).
                 ...(siteMuteRow ? [siteMuteRow] : []),
                 ['sep'],
@@ -181,14 +181,14 @@
                 ['Customize', customizeRows(btn, idx, e, isPinned), '', { glyph: 'edit' }],
                 ['sep'],
                 // Neutral, not red: a closed tab comes back with Ctrl+Shift+T.
-                sel.length > 1
-                    ? [`Close ${sel.length} tabs`,
-                        () => { for (const i of sel) closeTabPage(tabs.get(i), i); clearSelection(); }, '', { glyph: 'close' }]
-                    : cmd('closeTab'),
+                selection.length > 1
+                    ? [`Close ${selection.length} tabs`,
+                        () => { for (const i of selection) closeTabPage(tabs.get(i), i); clearSelection(); }, '', { glyph: 'close' }]
+                    : menuCommands('closeTab'),
                 ['Close others', [
                     [onTop ? 'Close tabs to the right' : 'Close tabs below',
                         () => { for (const i of after) window.tab.remove(i); }, '', { disabled: !after.length }],
-                    cmd('closeOtherTabs'),
+                    menuCommands('closeOtherTabs'),
                 ], '', { glyph: 'closeOthers' }],
                 // The same choices as the sidebar heading's Tidy.
                 ...(tidyRows.length ? [[text('tidy.menu', 'Tidy tabs'), tidyRows, '', { glyph: 'folder' }]] : []),

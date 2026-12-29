@@ -9,10 +9,10 @@
         }
         catch (e) { window.northstarLog?.debug('menu', 'i18n: ' + e); }
         const api = window.electronAPI;
-        const mac = api.platform === 'darwin';
+        const isMac = api.platform === 'darwin';
         // Shortcut hints in the ONE format every menu uses (U1-1):
         // renderer/lib/keys.js formatAccelerator — Ctrl+Shift+N / ⇧⌘N.
-        const fmt = (acc) => window.Northstar.keys.formatAccelerator(acc, mac ? 'darwin' : 'win32');
+        const formatShortcut = (accelerator) => window.Northstar.keys.formatAccelerator(accelerator, isMac ? 'darwin' : 'win32');
         const close = async () => { try {
             await api.closeMenu();
         }
@@ -29,7 +29,7 @@
             row.querySelector('.row-title').textContent = c.label;
             const keys = row.querySelector('.sc');
             if (keys)
-                keys.textContent = c.accelerator ? fmt(c.accelerator) : '';
+                keys.textContent = c.accelerator ? formatShortcut(c.accelerator) : '';
             row.querySelector('.check')?.classList.toggle('visible', !!c.checked);
             row.disabled = !c.enabled;
             row.addEventListener('click', async () => {

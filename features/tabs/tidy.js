@@ -44,28 +44,28 @@ class TabTidier {
 
     /** This space's tabs in strip order, without Essentials or private tabs. */
     _rows() {
-        const t = this.tabs;
-        if (t.isPrivateWindow)
+        const tabs = this.tabs;
+        if (tabs.isPrivateWindow)
             return [];
-        return t.tabsInSpace(t.spaceId).filter(i => !t.tab(i)?.private
-            && t.tab(i)?.searchFrom == null && t.essentialKeyOfTab(i) == null);
+        return tabs.tabsInSpace(tabs.spaceId).filter(i => !tabs.tab(i)?.private
+            && tabs.tab(i)?.searchFrom == null && tabs.essentialKeyOfTab(i) == null);
     }
 
     _blankClosable(i) {
-        const t = this.tabs;
-        return i !== t.activeTabIndex && !t.tab(i)?.pinned && !t.splitPair?.includes(i);
+        const tabs = this.tabs;
+        return i !== tabs.activeTabIndex && !tabs.tab(i)?.pinned && !tabs.splitPair?.includes(i);
     }
 
     plan(now = Date.now()) {
-        const t = this.tabs;
+        const tabs = this.tabs;
         const rows = this._rows();
-        const url = (i) => t.tab(i)?.url || '';
-        const canClose = (i) => (isBlank(url(i)) ? this._blankClosable(i) : t.archiver.closable(i, now));
+        const url = (i) => tabs.tab(i)?.url || '';
+        const canClose = (i) => (isBlank(url(i)) ? this._blankClosable(i) : tabs.archiver.closable(i, now));
 
         const same = new Map();
         for (const i of rows) {
             if (!isBlank(url(i)) && !isWebUrl(url(i))) continue;
-            const key = isBlank(url(i)) ? '' : `${t.tab(i)?.container || ''}|${url(i)}`;
+            const key = isBlank(url(i)) ? '' : `${tabs.tab(i)?.container || ''}|${url(i)}`;
             same.set(key, [...(same.get(key) || []), i]);
         }
         const duplicates = [];
@@ -81,12 +81,12 @@ class TabTidier {
 
         const gone = new Set(duplicates);
         const idle = rows.filter(i => !gone.has(i) && isWebUrl(url(i))
-            && this.seenAt(i) != null && this.seenAt(i) <= now - IDLE_MS && t.archiver.closable(i, now));
+            && this.seenAt(i) != null && this.seenAt(i) <= now - IDLE_MS && tabs.archiver.closable(i, now));
 
-        const loose = rows.filter(i => isWebUrl(url(i)) && !t.tab(i)?.pinned && !t.tab(i)?.folder);
+        const loose = rows.filter(i => isWebUrl(url(i)) && !tabs.tab(i)?.pinned && !tabs.tab(i)?.folder);
         const bySite = new Map();
         for (const i of loose) bySite.set(siteOf(url(i)), [...(bySite.get(siteOf(url(i))) || []), i]);
-        const folderOf = (name) => t.foldersForSpace(t.spaceId).find(f => !f.parent && f.name === name) || null;
+        const folderOf = (name) => tabs.foldersForSpace(tabs.spaceId).find(f => !f.parent && f.name === name) || null;
         let sites = [...bySite].filter(([name, list]) => name
             && (folderOf(name) || new Set(list.map(url)).size >= GROUP_MIN))
             .map(([name, tabs]) => ({ name, tabs, folder: folderOf(name)?.id || null }));
@@ -116,35 +116,35 @@ class TabTidier {
     }
 
     _group(sites, undo) {
-        const t = this.tabs;
+        const tabs = this.tabs;
         for (const s of sites) {
             let id = s.folder;
             if (!id) {
-                id = t.createFolder(s.name, t.spaceId);
+                id = tabs.createFolder(s.name, tabs.spaceId);
                 undo.folders.push(id);
             }
             for (const i of s.tabs) {
-                t.setTabFolder(i, id);
+                tabs.setTabFolder(i, id);
                 undo.moved.push({ i, to: id });
             }
         }
     }
 
     _close(list, toShelf, undo) {
-        const t = this.tabs;
+        const tabs = this.tabs;
         for (const i of list) {
-            const record = tabRecord.capture(t, i);
-            const entry = toShelf ? this.shelf.archive({ url: record.url, title: record.title, space: t.spaceId }) : null;
+            const record = tabRecord.capture(tabs, i);
+            const entry = toShelf ? this.shelf.archive({ url: record.url, title: record.title, space: tabs.spaceId }) : null;
             if (toShelf && !entry) continue;
-            const top = t.closedTabHistory.at(-1);
-            try { t.removeTab(i); }
+            const top = tabs.closedTabHistory.at(-1);
+            try { tabs.removeTab(i); }
             catch (e) {
                 log.warn('tidy', 'close', e);
                 if (entry) this.shelf.take(entry.id); // still open: don't list it twice
                 continue;
             }
             // Undo takes it off the "reopen closed tab" list again.
-            const closed = t.closedTabHistory.at(-1);
+            const closed = tabs.closedTabHistory.at(-1);
             undo.closed.push({ i, record, shelf: entry?.id || null, closed: closed !== top ? closed : null });
         }
     }
@@ -152,30 +152,30 @@ class TabTidier {
     /** Put the last run back. Returns the strip order to draw, or null. */
     undo() {
         const u = this.last;
-        const t = this.tabs;
+        const tabs = this.tabs;
         this.last = null;
         if (!u)
             return null;
         for (const m of u.moved)
-            if (t.records.has(m.i) && t.tab(m.i)?.folder === m.to) t.setTabFolder(m.i, null);
+            if (tabs.records.has(m.i) && tabs.tab(m.i)?.folder === m.to) tabs.setTabFolder(m.i, null);
         for (const id of u.folders)
-            if (![...t.records.values()].some(r => r.folder === id)) t.deleteFolder(id);
+            if (![...tabs.records.values()].some(r => r.folder === id)) tabs.deleteFolder(id);
 
         const back = new Map(); // closed index → its new one
         for (const c of u.closed) {
-            const i = tabRecord.open(t, c.record, { as: 'restore' });
+            const i = tabRecord.open(tabs, c.record, { as: 'restore' });
             back.set(c.i, i);
             if (c.shelf) this.shelf.take(c.shelf);
-            const at = c.closed ? t.closedTabHistory.indexOf(c.closed) : -1;
-            if (at >= 0) t.closedTabHistory.splice(at, 1);
+            const at = c.closed ? tabs.closedTabHistory.indexOf(c.closed) : -1;
+            if (at >= 0) tabs.closedTabHistory.splice(at, 1);
         }
         // The old order with each tab under its new number; tabs opened since
         // keep to the end, where they were added.
-        const order = u.order.map(i => back.get(i) ?? i).filter(i => t.records.has(i));
-        t.tabOrder = [...order, ...t.tabOrder.filter(i => !order.includes(i))];
-        t.broadcastFolders();
-        t.saveStateDebounced();
-        return [...t.tabOrder];
+        const order = u.order.map(i => back.get(i) ?? i).filter(i => tabs.records.has(i));
+        tabs.tabOrder = [...order, ...tabs.tabOrder.filter(i => !order.includes(i))];
+        tabs.broadcastFolders();
+        tabs.saveStateDebounced();
+        return [...tabs.tabOrder];
     }
 }
 

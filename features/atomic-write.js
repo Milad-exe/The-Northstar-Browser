@@ -11,7 +11,7 @@ const log = require('./log');
  * Replace a file so that a crash mid-write can never leave it empty or cut
  * short: write a sibling temp file, flush it to disk, then rename it over the
  * target (atomic on the same volume). The copy being replaced is kept as
- * `<file>.backup`, the fallback when the live file turns out unreadable.
+ * `<file>.bak`, the fallback when the live file turns out unreadable.
  * A plain writeFileSync truncates first, and a crash in that window left
  * settings.json at 0 bytes — every later launch then ran on defaults.
  */
@@ -75,12 +75,12 @@ let asyncWrites = 0; // names each temp file: two writes at once must not share 
  *  replace it. */
 async function atomicWriteFile(target, data, { stillWanted } = {}) {
     const tmp = `${target}.${process.pid}.${++asyncWrites}.tmp`;
-    const fh = await fs.promises.open(tmp, 'w');
+    const file = await fs.promises.open(tmp, 'w');
     try {
-        await fh.writeFile(data);
-        await fh.sync();
+        await file.writeFile(data);
+        await file.sync();
     }
-    finally { await fh.close(); }
+    finally { await file.close(); }
     try {
         if ((await fs.promises.stat(target)).size > 0)
             await fs.promises.copyFile(target, `${target}.bak`);
@@ -100,7 +100,7 @@ async function atomicWriteFile(target, data, { stillWanted } = {}) {
  * A store file that exists but could not be read or parsed is about to be
  * replaced by whatever the store saves next — usually an empty list. Keep a
  * copy beside it first (`<file>.unreadable-<time>`), so the data is never
- * destroyed by the fallback, and return the parsed backup (`<file>.backup`) when
+ * destroyed by the fallback, and return the parsed backup (`<file>.bak`) when
  * `parse` accepts it, else null.
  */
 function rescueUnreadable(file, parse, scope, err) {

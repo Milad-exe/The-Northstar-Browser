@@ -38,21 +38,21 @@
                 bar.innerHTML = '';
                 specs.forEach((spec, index) => {
                     const label = (spec && spec.label) || '';
-                    const ki = (spec && Number.isInteger(spec.keyIndex)) ? spec.keyIndex : -1;
+                    const keyIndex = (spec && Number.isInteger(spec.keyIndex)) ? spec.keyIndex : -1;
                     const btn = document.createElement('button');
                     btn.className = 'menu-bar-item';
                     btn.type = 'button';
                     btn.setAttribute('aria-haspopup', 'menu');
                     btn.dataset.index = String(index);
-                    if (ki >= 0) {
-                        btn.dataset.key = label[ki].toLowerCase();
+                    if (keyIndex >= 0) {
+                        btn.dataset.key = label[keyIndex].toLowerCase();
                         // The mnemonic letter, underlined — built from text nodes so
                         // the label is never treated as markup.
-                        if (ki > 0) btn.appendChild(document.createTextNode(label.slice(0, ki)));
+                        if (keyIndex > 0) btn.appendChild(document.createTextNode(label.slice(0, keyIndex)));
                         const u = document.createElement('u');
-                        u.textContent = label[ki];
+                        u.textContent = label[keyIndex];
                         btn.appendChild(u);
-                        btn.appendChild(document.createTextNode(label.slice(ki + 1)));
+                        btn.appendChild(document.createTextNode(label.slice(keyIndex + 1)));
                     }
                     else {
                         btn.textContent = label;

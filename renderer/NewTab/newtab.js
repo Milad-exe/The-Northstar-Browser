@@ -66,10 +66,10 @@
     const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
     function favicon(url) {
         const host = hostOf(url);
-        const fav = document.createElement('span');
+        const faviconEl = document.createElement('span');
         // No cached favicon (yet): a neutral globe, not the host's initial.
-        fav.className = 'ntp-fav ntp-fav-globe';
-        fav.setAttribute('aria-hidden', 'true');
+        faviconEl.className = 'ntp-fav ntp-fav-globe';
+        faviconEl.setAttribute('aria-hidden', 'true');
         if (host && window.faviconCache?.get) {
             window.faviconCache.get(host).then((data) => {
                 if (!data) return;
@@ -77,10 +77,10 @@
                 img.className = 'ntp-fav ntp-fav-img';
                 img.alt = '';
                 img.src = data;
-                fav.replaceWith(img);
+                faviconEl.replaceWith(img);
             }).catch((e) => log('favicon: ' + e));
         }
-        return fav;
+        return faviconEl;
     }
 
     // A suggestion row's icon: the address bar's glyph for the row type
@@ -142,10 +142,10 @@
     let seq = 0;            // guards the async history merge against stale replies
 
     // A command row's trailing hint: its shortcut in this platform's words.
-    const MAC = /Mac/i.test(navigator.platform || '');
+    const IS_MAC = /Mac/i.test(navigator.platform || '');
     function keyHint(acc) {
         if (!acc) return '';
-        return String(acc).replace(/CmdOrCtrl/g, MAC ? 'Cmd' : 'Ctrl').replace(/Escape$/, 'Esc').replace(/Plus$/, '+');
+        return String(acc).replace(/CmdOrCtrl/g, IS_MAC ? 'Cmd' : 'Ctrl').replace(/Escape$/, 'Esc').replace(/Plus$/, '+');
     }
     const KIND_LABEL = {
         tab: () => translate('ntp.switchTab', 'Switch to tab'),
@@ -508,10 +508,10 @@
             hidden: Array.isArray(v.hidden) ? v.hidden.filter(Boolean) : [],
         };
     }
-    let cfg = readCfg();
+    let config = readCfg();
     function saveCfg(next) {
-        cfg = next;
-        try { window.northstarSettings?.set?.('newTabPage', cfg); }
+        config = next;
+        try { window.northstarSettings?.set?.('newTabPage', config); }
         catch (e) { log('save settings: ' + e); }
         applySections();
         renderTiles();
@@ -549,12 +549,12 @@
         if (t.source === 'custom') {
             wrap.appendChild(iconButton('is-edit', translate('ntp.editShortcut', 'Edit shortcut'), '\u270E', () => openTileDialog(t)));
             wrap.appendChild(iconButton('is-remove', translate('ntp.remove', 'Remove'), '\u00D7', () =>
-                saveCfg({ ...cfg, tiles: cfg.tiles.filter(x => x.url !== t.url) })));
+                saveCfg({ ...config, tiles: config.tiles.filter(x => x.url !== t.url) })));
         }
         else {
             // Not yours to delete (an Essential, a frequent site) — just stop showing it.
             wrap.appendChild(iconButton('is-remove', translate('ntp.hide', 'Don\u2019t show'), '\u00D7', () =>
-                saveCfg({ ...cfg, hidden: [...cfg.hidden.filter(u => u !== t.url), t.url].slice(-200) })));
+                saveCfg({ ...config, hidden: [...config.hidden.filter(u => u !== t.url), t.url].slice(-200) })));
         }
         return wrap;
     }
@@ -573,14 +573,14 @@
         return b;
     }
     function renderTiles() {
-        const items = util.ntpTiles(cfg, {
+        const items = util.ntpTiles(config, {
             essentials: lastEssentials,
             frequent: lastFrequent,
         }, MAX_TILES);
         grid.innerHTML = '';
         for (const it of items) grid.appendChild(tile(it));
-        if (cfg.tiles.length < MAX_TILES) grid.appendChild(addTile());
-        linksSection.hidden = !cfg.shortcuts;
+        if (config.tiles.length < MAX_TILES) grid.appendChild(addTile());
+        linksSection.hidden = !config.shortcuts;
     }
     async function loadLinks(frequent) {
         lastFrequent = frequent || [];
@@ -617,11 +617,11 @@
             return;
         }
         const tileObj = { url, title: dlgName.value.trim() || hostOf(url) };
-        const others = cfg.tiles.filter(x => x.url !== url && (!editing || x.url !== editing.url));
+        const others = config.tiles.filter(x => x.url !== url && (!editing || x.url !== editing.url));
         let tiles;
         if (editing) {
             // Keep an edited tile where it was.
-            const at = cfg.tiles.findIndex(x => x.url === editing.url);
+            const at = config.tiles.findIndex(x => x.url === editing.url);
             tiles = [...others];
             tiles.splice(at < 0 ? tiles.length : Math.min(at, tiles.length), 0, tileObj);
         }
@@ -629,7 +629,7 @@
             tiles = [...others, tileObj];
         }
         dlg.close();
-        saveCfg({ ...cfg, tiles: tiles.slice(0, MAX_TILES), hidden: cfg.hidden.filter(u => u !== url) });
+        saveCfg({ ...config, tiles: tiles.slice(0, MAX_TILES), hidden: config.hidden.filter(u => u !== url) });
     });
 
     // ── Customise ─────────────────────────────────────────────────────────────
@@ -638,8 +638,8 @@
     const optShortcuts = document.getElementById('opt-shortcuts');
     const restoreBtn = document.getElementById('opt-restore');
     function syncPanel() {
-        optShortcuts.checked = !!cfg.shortcuts;
-        restoreBtn.hidden = cfg.hidden.length === 0;
+        optShortcuts.checked = !!config.shortcuts;
+        restoreBtn.hidden = config.hidden.length === 0;
     }
     function setPanel(open) {
         panel.hidden = !open;
@@ -652,11 +652,11 @@
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape' && !panel.hidden) { setPanel(false); custBtn.focus(); }
     });
-    optShortcuts.addEventListener('change', () => saveCfg({ ...cfg, shortcuts: optShortcuts.checked }));
-    restoreBtn.addEventListener('click', () => saveCfg({ ...cfg, hidden: [] }));
+    optShortcuts.addEventListener('change', () => saveCfg({ ...config, shortcuts: optShortcuts.checked }));
+    restoreBtn.addEventListener('click', () => saveCfg({ ...config, hidden: [] }));
     function applySections() {
-        linksSection.hidden = !cfg.shortcuts;
-        document.body.classList.toggle('ntp-minimal', !cfg.shortcuts);
+        linksSection.hidden = !config.shortcuts;
+        document.body.classList.toggle('ntp-minimal', !config.shortcuts);
     }
 
     async function loadAll() {
@@ -665,7 +665,7 @@
             update();
             return;
         }
-        cfg = readCfg(); // another NTP may have changed it
+        config = readCfg(); // another NTP may have changed it
         let frequent = [];
         if (!PRIVATE) {
             try {

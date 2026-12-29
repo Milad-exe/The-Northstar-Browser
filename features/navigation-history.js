@@ -5,10 +5,10 @@ class NavigationHistory {
         this.tabHistories = new Map();
     }
     initializeTab(tabIndex, initialUrl = 'newtab') {
-        const bst = new BinarySearchTree();
-        bst.insert(initialUrl, 0);
+        const tree = new BinarySearchTree();
+        tree.insert(initialUrl, 0);
         this.tabHistories.set(tabIndex, {
-            tree: bst,
+            tree,
             currentIndex: 0,
             maxIndex: 0,
             titles: new Map(), // history-entry index → page title
@@ -24,18 +24,18 @@ class NavigationHistory {
         const list = (entries || []).filter(e => e && (typeof e === 'string' || e.url));
         if (!list.length)
             return;
-        const bst = new BinarySearchTree();
+        const tree = new BinarySearchTree();
         const titles = new Map();
         list.forEach((entry, i) => {
             const url = typeof entry === 'string' ? entry : entry.url;
-            bst.insert(url, i);
+            tree.insert(url, i);
             const title = typeof entry === 'string' ? null : entry.title;
             if (title)
                 titles.set(i, title);
         });
         const pos = Math.max(0, Math.min(list.length - 1, Number(currentIndex) || 0));
         this.tabHistories.set(tabIndex, {
-            tree: bst,
+            tree,
             currentIndex: pos,
             maxIndex: list.length - 1,
             titles,

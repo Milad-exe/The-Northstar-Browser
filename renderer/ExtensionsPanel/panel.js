@@ -62,29 +62,29 @@
             const name = document.createElement('div');
             name.className = 'ext-name' + (ext.enabled ? '' : ' is-off');
             name.textContent = ext.name;
-            const ver = document.createElement('div');
-            ver.className = 'ext-sub';
+            const versionEl = document.createElement('div');
+            versionEl.className = 'ext-sub';
             // Waiting for a restart says only that: after the version it was
             // cut off in the narrow row, and it is what the user needs to know.
-            ver.textContent = ext.pending
+            versionEl.textContent = ext.pending
                 ? translate('ext.pending', 'Runs after a restart')
                 : 'v' + (ext.version || '?')
                     + (ext.enabled ? '' : ' · off')
                     + (ext.pinned ? '' : ' · unpinned');
             meta.appendChild(name);
-            meta.appendChild(ver);
+            meta.appendChild(versionEl);
             row.appendChild(meta);
             const control = (el, handler) => {
                 el.addEventListener('click', (e) => { e.stopPropagation(); handler(); });
                 return el;
             };
             // Pin / unpin — a real 26px button so it's an easy, unambiguous target.
-            const pin = document.createElement('button');
-            pin.className = 'surface-icon-btn ext-pin' + (ext.pinned ? ' is-pinned' : '');
-            pin.title = ext.pinned ? translate('ext.unpin', 'Pinned to the toolbar — click to unpin') : translate('ext.pin', 'Pin to the toolbar');
-            pin.innerHTML = PIN_SVG;
-            control(pin, () => window.extPanel.setPinned(ext.id, !ext.pinned));
-            row.appendChild(pin);
+            const pinBtn = document.createElement('button');
+            pinBtn.className = 'surface-icon-btn ext-pin' + (ext.pinned ? ' is-pinned' : '');
+            pinBtn.title = ext.pinned ? translate('ext.unpin', 'Pinned to the toolbar — click to unpin') : translate('ext.pin', 'Pin to the toolbar');
+            pinBtn.innerHTML = PIN_SVG;
+            control(pinBtn, () => window.extPanel.setPinned(ext.id, !ext.pinned));
+            row.appendChild(pinBtn);
             if (ext.optionsUrl && ext.enabled) {
                 const opts = document.createElement('button');
                 opts.className = 'surface-icon-btn';

@@ -373,8 +373,8 @@ const commandIds = () => Object.keys(COMMANDS);
  *   the active one). Without `tabs` the row is stateless: always enabled.
  */
 const describe = (id, { tabs = null, tab = null, surface, platform = process.platform } = {}) => {
-    const c = COMMANDS[id];
-    if (!c)
+    const command = COMMANDS[id];
+    if (!command)
         throw new Error(`no such command: ${id}`);
     const i = tabs ? tab ?? tabs.activeTabIndex : null;
     /* State is asked of live pages, and one can be closing under the menu. A
@@ -385,21 +385,21 @@ const describe = (id, { tabs = null, tab = null, surface, platform = process.pla
         try { return part(tabs, i); }
         catch (e) { log.debug('commands', id, e); return otherwise; }
     };
-    const own = surface === 'tabMenu' ? c.short ?? c.label : c.label;
-    const translated = c.key && own === c.label ? i18n.t(c.key) : null;
+    const own = surface === 'tabMenu' ? command.short ?? command.label : command.label;
+    const translated = command.key && own === command.label ? i18n.t(command.key) : null;
     const row = {
         id,
-        label: translated && translated !== c.key ? translated : ask(own, c.listed || id),
-        enabled: tabs ? !!ask(c.enabled, true) : true,
+        label: translated && translated !== command.key ? translated : ask(own, command.listed || id),
+        enabled: tabs ? !!ask(command.enabled, true) : true,
     };
     const keys = accelerator(id, { platform, surface });
     if (keys)
         row.accelerator = keys;
-    const glyph = ask(c.glyph, null);
+    const glyph = ask(command.glyph, null);
     if (glyph)
         row.glyph = glyph;
-    if (c.checked && tabs)
-        row.checked = !!ask(c.checked, false);
+    if (command.checked && tabs)
+        row.checked = !!ask(command.checked, false);
     return row;
 };
 

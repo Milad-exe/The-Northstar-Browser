@@ -28,7 +28,7 @@
         slept: () => translate('tm.kind.slept', 'Asleep'),
         other: () => '',
     };
-    const mb = (n) => `${n.toLocaleString()} MB`;
+    const formatMb = (n) => `${n.toLocaleString()} MB`;
 
     function render() {
         body.textContent = '';
@@ -51,7 +51,7 @@
             }
             const mem = document.createElement('td');
             mem.className = 'tm-num';
-            mem.textContent = r.kind === 'slept' ? '—' : mb(r.mem);
+            mem.textContent = r.kind === 'slept' ? '—' : formatMb(r.mem);
             const cpu = document.createElement('td');
             cpu.className = 'tm-num';
             cpu.textContent = r.kind === 'slept' ? '—' : `${r.cpu.toFixed(1)}%`;
@@ -62,7 +62,7 @@
         const sel = rows.find(r => r.pid != null && r.pid === selected);
         endBtn.disabled = !(sel && sel.canEnd);
         const sum = rows.reduce((a, r) => a + r.mem, 0);
-        total.textContent = translate('tm.total', 'Total memory: {mb}').replace('{mb}', mb(sum));
+        total.textContent = translate('tm.total', 'Total memory: {mb}').replace('{mb}', formatMb(sum));
     }
 
     async function refresh() {

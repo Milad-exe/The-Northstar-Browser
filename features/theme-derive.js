@@ -95,8 +95,8 @@ function lchHex(L, C, h) {
         }
         rgb = lchRgb(L, lo, h) || [L, L, L];
     }
-    const byte = v => Math.min(255, Math.max(0, Math.round(v * 255)));
-    return '#' + rgb.map(v => byte(v).toString(16).padStart(2, '0')).join('');
+    const toHexByte = v => Math.min(255, Math.max(0, Math.round(v * 255)));
+    return '#' + rgb.map(v => toHexByte(v).toString(16).padStart(2, '0')).join('');
 }
 
 // ── Modes ───────────────────────────────────────────────────────────────────
@@ -118,7 +118,7 @@ function resolveMode(pref, systemLight) {
 
 // ── Accents ─────────────────────────────────────────────────────────────────
 
-const ink = (accent, accent2, on) => ({ accent, accent2, on });
+const accentTone = (accent, accent2, on) => ({ accent, accent2, on });
 
 /** The accents, in picker order. Dark-mode accents sit at a calm chroma
     (about 0.13 at L 0.74, the rule `custom()` uses), so a selection reads as
@@ -126,14 +126,14 @@ const ink = (accent, accent2, on) => ({ accent, accent2, on });
     at that lightness it washed out to a pastel. Light-mode ones are deep enough to
     hold white text at 4.5:1 or better. */
 const ACCENTS = Object.freeze([
-    { id: 'magenta', name: 'Magenta', dark: ink('#ed86a4', '#ff9bb8', '#250e15'), light: ink('#d81b6a', '#b8155a', '#ffffff') },
-    { id: 'coral', name: 'Coral', dark: ink('#f18b73', '#ffa28c', '#250f09'), light: ink('#ae3f2b', '#963523', '#ffffff') },
-    { id: 'amber', name: 'Amber', dark: ink('#da9e3f', '#eeb154', '#201301'), light: ink('#965800', '#7d4a00', '#ffffff') },
-    { id: 'green', name: 'Green', dark: ink('#4cc493', '#61d8a6', '#021c11'), light: ink('#11865a', '#0d6f4a', '#ffffff') },
-    { id: 'teal', name: 'Teal', dark: ink('#15c5b1', '#3cd9c4', '#001b17'), light: ink('#007a6f', '#00665d', '#ffffff') },
-    { id: 'blue', name: 'Blue', dark: ink('#4c8df6', '#6ea5ff', '#06122a'), light: ink('#1f68e0', '#1857c0', '#ffffff') },
-    { id: 'violet', name: 'Violet', dark: ink('#af9af5', '#c1b0ff', '#171226'), light: ink('#6d4ae0', '#5b3bc4', '#ffffff') },
-    { id: 'graphite', name: 'Graphite', dark: ink('#e4e4e7', '#ffffff', '#111113'), light: ink('#3f3f46', '#27272a', '#ffffff') },
+    { id: 'magenta', name: 'Magenta', dark: accentTone('#ed86a4', '#ff9bb8', '#250e15'), light: accentTone('#d81b6a', '#b8155a', '#ffffff') },
+    { id: 'coral', name: 'Coral', dark: accentTone('#f18b73', '#ffa28c', '#250f09'), light: accentTone('#ae3f2b', '#963523', '#ffffff') },
+    { id: 'amber', name: 'Amber', dark: accentTone('#da9e3f', '#eeb154', '#201301'), light: accentTone('#965800', '#7d4a00', '#ffffff') },
+    { id: 'green', name: 'Green', dark: accentTone('#4cc493', '#61d8a6', '#021c11'), light: accentTone('#11865a', '#0d6f4a', '#ffffff') },
+    { id: 'teal', name: 'Teal', dark: accentTone('#15c5b1', '#3cd9c4', '#001b17'), light: accentTone('#007a6f', '#00665d', '#ffffff') },
+    { id: 'blue', name: 'Blue', dark: accentTone('#4c8df6', '#6ea5ff', '#06122a'), light: accentTone('#1f68e0', '#1857c0', '#ffffff') },
+    { id: 'violet', name: 'Violet', dark: accentTone('#af9af5', '#c1b0ff', '#171226'), light: accentTone('#6d4ae0', '#5b3bc4', '#ffffff') },
+    { id: 'graphite', name: 'Graphite', dark: accentTone('#e4e4e7', '#ffffff', '#111113'), light: accentTone('#3f3f46', '#27272a', '#ffffff') },
 ]);
 /** The accent a new profile starts with (and the fallback for an unknown
     one). Blue: a colour that reads as "selected" everywhere without being
@@ -263,7 +263,7 @@ function tokens(mode, accent, glow, tint) {
     const light = mode === 'light';
     const i = light ? accent.light : accent.dark;
     const g = light ? tint.light : tint.dark;
-    const [ga, wa] = glowAlphas(glow, mode);
+    const [glowAlpha, washAlpha] = glowAlphas(glow, mode);
     const wash = light ? 0.12 : 0.18;
     return [
         ['--shell', g.shell],
@@ -278,8 +278,8 @@ function tokens(mode, accent, glow, tint) {
         ['--accent-ink', i.on],
         ['--accent-knob', toggleKnobColor(i)],
         ['--accent-wash', rgba(i.accent, wash)],
-        ['--glow', rgba(i.accent, ga)],
-        ['--glow-wash', rgba(i.accent, wa)],
+        ['--glow', rgba(i.accent, glowAlpha)],
+        ['--glow-wash', rgba(i.accent, washAlpha)],
     ];
 }
 
@@ -303,12 +303,12 @@ function nearestAccent(hex) {
         return defaultAccent();
     if (ch[0] < 0.04)
         return graphite;
-    const hue = a => (chromaHue(a.dark.accent) || [0, 0])[1];
+    const hueOf = a => (chromaHue(a.dark.accent) || [0, 0])[1];
     let best = null, bestD = Infinity;
     for (const a of ACCENTS) {
         if (a.id === 'graphite')
             continue;
-        const d = hueDist(hue(a), ch[1]);
+        const d = hueDist(hueOf(a), ch[1]);
         if (d < bestD) { best = a; bestD = d; }   // min_by keeps the first of equals
     }
     return best || defaultAccent();

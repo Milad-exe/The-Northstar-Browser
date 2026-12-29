@@ -41,21 +41,21 @@ function baselineConfig() {
 
 /** Build Electron proxyRules from Chrome's fixed_servers shape. */
 function rulesFromFixedServers(rules = {}) {
-    const spec = (s) => {
+    const proxySpec = (s) => {
         if (!s)
             return null;
         const scheme = s.scheme && s.scheme !== 'http' ? `${s.scheme}://` : '';
         return `${scheme}${s.host}${s.port ? ':' + s.port : ''}`;
     };
     if (rules.singleProxy)
-        return spec(rules.singleProxy);
+        return proxySpec(rules.singleProxy);
     const parts = [];
     for (const [key, prefix] of [['proxyForHttp', 'http'], ['proxyForHttps', 'https'], ['proxyForFtp', 'ftp']]) {
-        const v = spec(rules[key]);
+        const v = proxySpec(rules[key]);
         if (v)
             parts.push(`${prefix}=${v}`);
     }
-    const fallback = spec(rules.fallbackProxy);
+    const fallback = proxySpec(rules.fallbackProxy);
     if (fallback)
         parts.push(fallback);
     return parts.join(';') || null;

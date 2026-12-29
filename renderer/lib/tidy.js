@@ -20,18 +20,18 @@
             const v = root.Northstar.i18n?.t(key);
             return (!v || v === key ? fallback : v).replace('{n}', n);
         };
-        const N = (key, n, one, many) => (n === 1 ? translate(`${key}.one`, one, n) : translate(`${key}.many`, many, n));
+        const plural = (key, n, one, many) => (n === 1 ? translate(`${key}.one`, one, n) : translate(`${key}.many`, many, n));
         // kind → [glyph, menu row, what it says afterwards]
         const KINDS = {
             duplicates: ['duplicate',
-                (n) => N('tidy.duplicates', n, 'Close 1 duplicate', 'Close {n} duplicates'),
-                (n) => N('tidy.duplicatesDone', n, 'Closed 1 duplicate.', 'Closed {n} duplicates.')],
+                (n) => plural('tidy.duplicates', n, 'Close 1 duplicate', 'Close {n} duplicates'),
+                (n) => plural('tidy.duplicatesDone', n, 'Closed 1 duplicate.', 'Closed {n} duplicates.')],
             idle: ['save',
-                (n) => N('tidy.idle', n, 'Put away 1 tab unused for a day', 'Put away {n} tabs unused for a day'),
-                (n) => N('tidy.idleDone', n, 'Put away 1 tab. Search tabs to find it again.', 'Put away {n} tabs. Search tabs to find them again.')],
+                (n) => plural('tidy.idle', n, 'Put away 1 tab unused for a day', 'Put away {n} tabs unused for a day'),
+                (n) => plural('tidy.idleDone', n, 'Put away 1 tab. Search tabs to find it again.', 'Put away {n} tabs. Search tabs to find them again.')],
             sites: ['folder',
-                (n) => N('tidy.sites', n, 'Group 1 tab by site', 'Group {n} tabs by site'),
-                (n) => N('tidy.sitesDone', n, 'Grouped 1 tab by site.', 'Grouped {n} tabs by site.')],
+                (n) => plural('tidy.sites', n, 'Group 1 tab by site', 'Group {n} tabs by site'),
+                (n) => plural('tidy.sitesDone', n, 'Grouped 1 tab by site.', 'Grouped {n} tabs by site.')],
         };
         async function run(kind) {
             const n = await root.tidy.run(kind);
@@ -61,7 +61,7 @@
                 const s = await root.tidy.summary();
                 if (!s)
                     return;
-                count.textContent = N('tidy.count', s.count, '1 tab', '{n} tabs');
+                count.textContent = plural('tidy.count', s.count, '1 tab', '{n} tabs');
                 count.hidden = !s.count;
                 btn.hidden = !rowsFor(s).length;
             };

@@ -12,8 +12,8 @@ const path = require('path');
 const { app, BrowserWindow, webContents: allWebContents } = require('electron');
 const log = require('./log');
 
-const W = 640;
-const H = 440;
+const PANEL_WIDTH = 640;
+const PANEL_HEIGHT = 440;
 
 let win = null;
 let windowManager = null;
@@ -29,7 +29,7 @@ function tabOf(wc) {
     return null;
 }
 
-const safe = (fn, fallback) => { try { return fn(); } catch { return fallback; } };
+const tryOr = (fn, fallback) => { try { return fn(); } catch { return fallback; } };
 
 /**
  * One row per OS process, newest numbers from app.getAppMetrics().
@@ -46,27 +46,27 @@ function buildRows(metrics, owners, slept = []) {
         byPid.get(o.pid).push(o);
     }
     const rows = [];
-    for (const m of metrics || []) {
+    for (const metric of metrics || []) {
         // Private memory (what the process alone holds), as Chromium's own
         // task manager shows it. Working set also counts pages shared with
         // every other renderer (~200 MB each here), so summing it overstated
         // the total several times over. Not every platform reports private
         // bytes; fall back to working set there.
-        const kb = m.memory?.privateBytes || m.memory?.workingSetSize || 0;
-        const mem = Math.round(kb / 1024); // KB → MB
-        const cpu = Math.round((m.cpu?.percentCPUUsage || 0) * 10) / 10;
-        const who = byPid.get(m.pid) || [];
-        const tabs = who.filter(o => o.kind === 'tab');
+        const kb = metric.memory?.privateBytes || metric.memory?.workingSetSize || 0;
+        const memoryMb = Math.round(kb / 1024); // KB → MB
+        const cpu = Math.round((metric.cpu?.percentCPUUsage || 0) * 10) / 10;
+        const owners = byPid.get(metric.pid) || [];
+        const tabs = owners.filter(o => o.kind === 'tab');
         let kind;
         let title;
-        if (m.type === 'Browser') { kind = 'browser'; title = 'Browser'; }
-        else if (m.type === 'GPU') { kind = 'gpu'; title = 'GPU process'; }
+        if (metric.type === 'Browser') { kind = 'browser'; title = 'Browser'; }
+        else if (metric.type === 'GPU') { kind = 'gpu'; title = 'GPU process'; }
         else if (tabs.length) { kind = 'tab'; title = tabs.map(t => t.title || t.url || 'Tab').join(', '); }
-        else if (who.length) { kind = 'app'; title = 'Browser interface'; }
-        else if (m.type === 'Utility') { kind = 'utility'; title = m.name || 'Utility'; }
-        else { kind = 'other'; title = m.serviceName || m.name || m.type || 'Process'; }
+        else if (owners.length) { kind = 'app'; title = 'Browser interface'; }
+        else if (metric.type === 'Utility') { kind = 'utility'; title = metric.name || 'Utility'; }
+        else { kind = 'other'; title = metric.serviceName || metric.name || metric.type || 'Process'; }
         rows.push({
-            pid: m.pid, kind, title, mem, cpu,
+            pid: metric.pid, kind, title, mem: memoryMb, cpu,
             tabs: tabs.length, private: tabs.some(t => t.private),
             url: tabs.length === 1 ? (tabs[0].url || '') : '',
             canEnd: kind === 'tab',
@@ -82,14 +82,14 @@ function buildRows(metrics, owners, slept = []) {
 function snapshot() {
     const owners = [];
     const slept = [];
-    for (const wc of safe(() => allWebContents.getAllWebContents(), [])) {
-        if (safe(() => wc.isDestroyed(), true))
+    for (const wc of tryOr(() => allWebContents.getAllWebContents(), [])) {
+        if (tryOr(() => wc.isDestroyed(), true))
             continue;
-        const pid = safe(() => wc.getOSProcessId(), 0);
+        const pid = tryOr(() => wc.getOSProcessId(), 0);
         const t = tabOf(wc);
         if (t) {
-            const url = t.windowRecord.tabs.tab(t.index)?.url || safe(() => wc.getURL(), '');
-            const title = safe(() => wc.getTitle(), '') || t.tab.lazyTitle || url;
+            const url = t.windowRecord.tabs.tab(t.index)?.url || tryOr(() => wc.getURL(), '');
+            const title = tryOr(() => wc.getTitle(), '') || t.tab.lazyTitle || url;
             const isPrivate = !!(t.windowRecord.tabs.tab(t.index)?.private || t.windowRecord.tabs.isPrivateWindow);
             // A private tab's address stays out of the list.
             const shown = isPrivate ? { title: 'Private tab', url: '' } : { title, url };
@@ -102,7 +102,7 @@ function snapshot() {
             owners.push({ pid, kind: 'app', title: '', url: '' });
         }
     }
-    return buildRows(safe(() => app.getAppMetrics(), []), owners, slept);
+    return buildRows(tryOr(() => app.getAppMetrics(), []), owners, slept);
 }
 
 /** End a tab's process, as Chrome's "End process": the tab shows its crash page. */
@@ -110,8 +110,8 @@ function endProcess(pid) {
     if (!Number.isInteger(pid))
         return false;
     let ended = false;
-    for (const wc of safe(() => allWebContents.getAllWebContents(), [])) {
-        if (safe(() => wc.isDestroyed(), true) || safe(() => wc.getOSProcessId(), 0) !== pid)
+    for (const wc of tryOr(() => allWebContents.getAllWebContents(), [])) {
+        if (tryOr(() => wc.isDestroyed(), true) || tryOr(() => wc.getOSProcessId(), 0) !== pid)
             continue;
         if (!tabOf(wc))
             return false; // only tab processes — never the browser's own interface
@@ -128,11 +128,11 @@ function open() {
         return win;
     }
     win = new BrowserWindow({
-        width: W, height: H, minWidth: 420, minHeight: 240,
+        width: PANEL_WIDTH, height: PANEL_HEIGHT, minWidth: 420, minHeight: 240,
         title: 'Task manager',
         autoHideMenuBar: true,
         show: false,
-        backgroundColor: safe(() => require('./theme-runtime').groundOf(null), undefined) || undefined,
+        backgroundColor: tryOr(() => require('./theme-runtime').groundOf(null), undefined) || undefined,
         icon: path.join(__dirname, process.platform === 'win32' ? '../logo-win.png' : '../logo.png'),
         webPreferences: {
             preload: path.join(__dirname, '..', 'preload', 'task-manager-preload.js'),

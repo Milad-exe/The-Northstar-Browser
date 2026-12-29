@@ -137,20 +137,20 @@
                 try { host.textContent = new URL(e.url.replace('%s', 'q')).hostname; }
                 catch { host.textContent = ''; }
                 row.appendChild(host);
-                const del = document.createElement('button');
-                del.className = 'del';
-                del.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.98 4.98L19.02 19.02M19.02 4.98L4.98 19.02"/></svg>';
-                del.title = e.builtIn ? 'Built-in engines cannot be removed' : `Remove ${e.name}`;
-                del.setAttribute('aria-label', del.title);
-                del.disabled = !!e.builtIn;
-                del.addEventListener('click', async () => {
+                const deleteBtn = document.createElement('button');
+                deleteBtn.className = 'del';
+                deleteBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.98 4.98L19.02 19.02M19.02 4.98L4.98 19.02"/></svg>';
+                deleteBtn.title = e.builtIn ? 'Built-in engines cannot be removed' : `Remove ${e.name}`;
+                deleteBtn.setAttribute('aria-label', deleteBtn.title);
+                deleteBtn.disabled = !!e.builtIn;
+                deleteBtn.addEventListener('click', async () => {
                     await window.northstarEngines.remove(e.id);
                     if (searchEngineSelect.value === e.id)
                         await save('searchEngine', 'google');
                     showToast(`Removed ${e.name}`);
                     renderEngines();
                 });
-                row.appendChild(del);
+                row.appendChild(deleteBtn);
                 engineList.appendChild(row);
             }
         }
@@ -324,7 +324,7 @@
             try { names = new Intl.DisplayNames([navigator.language || 'en'], { type: 'language' }); }
             catch (e) { window.northstarLog?.debug('settings', 'DisplayNames: ' + e); }
             const nameOf = (code) => { try { return (names && names.of(code)) || code; } catch { return code; } };
-            const chip = (label, onRemove, removeLabel) => {
+            const makeChip = (label, onRemove, removeLabel) => {
                 const el = document.createElement('span');
                 el.className = 'spell-chip' + (onRemove ? '' : ' auto');
                 const t = document.createElement('span');
@@ -350,10 +350,10 @@
                 langChips.innerHTML = '';
                 const chosen = state.automatic ? [] : state.languages;
                 if (state.automatic) {
-                    langChips.appendChild(chip('Automatic: ' + state.languages.map(nameOf).join(', ')));
+                    langChips.appendChild(makeChip('Automatic: ' + state.languages.map(nameOf).join(', ')));
                 }
                 for (const code of chosen) {
-                    langChips.appendChild(chip(nameOf(code), async () => {
+                    langChips.appendChild(makeChip(nameOf(code), async () => {
                         const next = chosen.filter(c => c !== code);
                         state = await spellApi.set({ languages: next });
                         renderLangs();
@@ -381,7 +381,7 @@
                 const words = await spellApi.words();
                 wordChips.innerHTML = '';
                 for (const w of words) {
-                    wordChips.appendChild(chip(w, async () => {
+                    wordChips.appendChild(makeChip(w, async () => {
                         await spellApi.removeWord(w);
                         renderWords();
                     }, 'Remove ' + w + ' from the dictionary'));
@@ -695,10 +695,10 @@
                         reveal.textContent = 'Show';
                     }
                 });
-                const del = document.createElement('button');
-                del.className = 'btn btn-danger btn-sm';
-                del.textContent = 'Remove';
-                del.addEventListener('click', async () => {
+                const deleteBtn = document.createElement('button');
+                deleteBtn.className = 'btn btn-danger btn-sm';
+                deleteBtn.textContent = 'Remove';
+                deleteBtn.addEventListener('click', async () => {
                     if (!confirm(`Remove the saved password for ${host}?`))
                         return;
                     await window.northstarPasswords.remove(entry.id);
@@ -707,7 +707,7 @@
                 controls.className = 'pw-controls';
                 controls.appendChild(secret);
                 controls.appendChild(reveal);
-                controls.appendChild(del);
+                controls.appendChild(deleteBtn);
                 row.appendChild(info);
                 row.appendChild(controls);
                 pwList.appendChild(row);
@@ -1111,15 +1111,15 @@
                 const pct = document.createElement('span');
                 pct.className = 'pct';
                 pct.textContent = r.percent + '%';
-                const del = document.createElement('button');
-                del.className = 'del';
-                del.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.98 4.98L19.02 19.02M19.02 4.98L4.98 19.02"/></svg>';
-                del.title = `Reset zoom for ${r.origin}`;
-                del.addEventListener('click', async () => {
+                const deleteBtn = document.createElement('button');
+                deleteBtn.className = 'del';
+                deleteBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.98 4.98L19.02 19.02M19.02 4.98L4.98 19.02"/></svg>';
+                deleteBtn.title = `Reset zoom for ${r.origin}`;
+                deleteBtn.addEventListener('click', async () => {
                     await window.northstarZoom.clear(r.origin);
                     renderZoom();
                 });
-                row.append(origin, pct, del);
+                row.append(origin, pct, deleteBtn);
                 zoomList.appendChild(row);
             }
         }
@@ -1145,22 +1145,22 @@
             try {
                 const v = await window.userData.versions();
                 // Front-and-centre: which build this actually is.
-                const av = document.getElementById('about-version');
-                if (av && (v.commit || v.mode)) {
+                const versionEl = document.getElementById('about-version');
+                if (versionEl && (v.commit || v.mode)) {
                     const bits = ['Version ' + (v.app || settings._version || '')];
                     if (v.commit && v.commit !== 'unknown') bits.push(v.commit);
                     if (v.mode) bits.push(v.mode);
-                    av.textContent = bits.join(' · ');
+                    versionEl.textContent = bits.join(' · ');
                 }
                 // Meaning, not data (ui-polish rule 4): readable labels and
                 // values, and nothing said twice (a dev build has no build date).
-                const OS = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' };
+                const OS_NAMES = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' };
                 const LABELS = {
                     app: ['Version'], commit: ['Commit'],
                     builtAt: ['Built', (x) => (x && x !== 'dev' ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(x)) : null)],
                     mode: ['Build', (x) => (x === 'dev' ? 'Development' : x ? x[0].toUpperCase() + x.slice(1) : null)],
                     electron: ['Electron'], chrome: ['Engine'], node: ['Node.js'],
-                    platform: ['Platform', (x) => { const [os, arch] = String(x).split(' '); return (OS[os] || os) + (arch ? ' (' + arch + ')' : ''); }],
+                    platform: ['Platform', (x) => { const [os, arch] = String(x).split(' '); return (OS_NAMES[os] || os) + (arch ? ' (' + arch + ')' : ''); }],
                 };
                 for (const [k, val] of Object.entries(v)) {
                     const [label, fmt] = LABELS[k] || [k];
@@ -1362,14 +1362,14 @@
             const search = document.getElementById('sc-search');
             if (!list || !window.northstarSettings.shortcutSheet)
                 return;
-            const mac = /Mac/i.test(navigator.platform);
+            const isMac = /Mac/i.test(navigator.platform);
             let sheet = [];
             let recording = null; // { id, index, button }
             const pretty = (a) => String(a).split('+').map((p) => ({
-                CmdOrCtrl: mac ? '⌘' : 'Ctrl', Cmd: '⌘', Ctrl: 'Ctrl', Alt: mac ? '⌥' : 'Alt', Shift: mac ? '⇧' : 'Shift',
+                CmdOrCtrl: isMac ? '⌘' : 'Ctrl', Cmd: '⌘', Ctrl: 'Ctrl', Alt: isMac ? '⌥' : 'Alt', Shift: isMac ? '⇧' : 'Shift',
                 Plus: '+', Escape: 'Esc', Left: '←', Right: '→', Up: '↑', Down: '↓', Delete: 'Del',
-            }[p] || p)).join(mac ? '' : '+');
-            const norm = (a) => String(a).split('+').map((p) => p.toLowerCase()).map((p) => (p === 'cmdorctrl' ? 'ctrl' : p)).sort().join('+');
+            }[p] || p)).join(isMac ? '' : '+');
+            const normalizeShortcut = (a) => String(a).split('+').map((p) => p.toLowerCase()).map((p) => (p === 'cmdorctrl' ? 'ctrl' : p)).sort().join('+');
             const overrides = () => ({ ...(settings.customShortcuts || {}) });
             async function load() {
                 try { sheet = await window.northstarSettings.shortcutSheet(); }
@@ -1451,7 +1451,7 @@
                     return;
                 }
                 keys[index] = a;
-                const other = sheet.find((r) => r.id !== id && r.keys.some((k) => norm(k) === norm(a)));
+                const other = sheet.find((r) => r.id !== id && r.keys.some((k) => normalizeShortcut(k) === normalizeShortcut(a)));
                 stopRecording();
                 await setKeys(id, [...new Set(keys)]);
                 showToast(other ? `${pretty(a)} now does "${row?.label}" instead of "${other.label}"` : `${row?.label}: ${pretty(a)}`);

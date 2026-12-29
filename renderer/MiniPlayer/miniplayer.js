@@ -3,7 +3,7 @@
 // top-level names out of the shared global scope.
 (() => {
     const api = window.miniPlayerApi;
-    const fmt = (s) => {
+    const formatTime = (s) => {
         s = Math.max(0, Math.floor(s || 0));
         const m = Math.floor(s / 60), sec = s % 60;
         return `${m}:${String(sec).padStart(2, '0')}`;
@@ -24,8 +24,8 @@
         last = s;
         const label = s.artist ? `${s.artist} — ${s.title}` : (s.title || 'Playing media…');
         document.getElementById('x-title').textContent = label;
-        document.getElementById('x-el').textContent = fmt(s.cur);
-        document.getElementById('x-rem').textContent = s.dur > 0 ? '-' + fmt(Math.max(0, s.dur - s.cur)) : '';
+        document.getElementById('x-el').textContent = formatTime(s.cur);
+        document.getElementById('x-rem').textContent = s.dur > 0 ? '-' + formatTime(Math.max(0, s.dur - s.cur)) : '';
         document.getElementById('x-fill').style.width = s.dur > 0 ? `${Math.min(100, (s.cur / s.dur) * 100)}%` : '0%';
         const art = document.getElementById('x-art');
         if (s.art) {

@@ -147,14 +147,14 @@ module.exports = {
     },
 
     /**
-     * Move the page view from `from` (its size is kept the whole way) to x = toX
+     * Move the page view from `from` (its size is kept the whole way) to x = targetX
      * over the motion, then `done()`. Instant when there is no motion (reduced
      * motion: the tokens are 0ms), no view, or a split.
      */
-    _animatePageX(from, toX, { ms, fn }, done) {
+    _animatePageX(from, targetX, { ms, fn }, done) {
         this._stopPageAnimation();
         const view = this._peekView();
-        if (!view || !ms || from.x === toX) {
+        if (!view || !ms || from.x === targetX) {
             done();
             return;
         }
@@ -170,7 +170,7 @@ module.exports = {
             try {
                 if (view.webContents.isDestroyed())
                     throw new Error('view gone');
-                view.setBounds({ ...from, x: Math.round(from.x + (toX - from.x) * fn(t)) });
+                view.setBounds({ ...from, x: Math.round(from.x + (targetX - from.x) * fn(t)) });
             }
             catch (e) {
                 log.debug('sidebar-peek', 'anim frame', e);

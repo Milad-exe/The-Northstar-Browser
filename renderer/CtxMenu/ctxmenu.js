@@ -188,9 +188,9 @@
                 b.disabled = true;
             // Icon column: reserved even when empty, so every label shares one
             // left edge. `icon` is TEXT (an emoji), never markup.
-            const ic = document.createElement('span');
-            ic.className = 'ctx-icon';
-            ic.setAttribute('aria-hidden', 'true');
+            const iconEl = document.createElement('span');
+            iconEl.className = 'ctx-icon';
+            iconEl.setAttribute('aria-hidden', 'true');
             // No icon named: the label picks one (menu-glyphs forLabel), so every
             // right-click menu carries icons — template menus included. The
             // menu bar's File/Edit/… dropdowns stay text, as menu bars are.
@@ -202,13 +202,13 @@
                 img.className = 'ctx-icon-img';
                 img.alt = '';
                 img.src = r.iconUrl;
-                ic.appendChild(img);
+                iconEl.appendChild(img);
             }
             else if (glyph && window.Northstar?.menuGlyphs?.[glyph]) {
                 // A named Iconaut icon (renderer/lib/menu-glyphs.js), drawn
                 // from the map so the row's data never becomes markup.
-                const NS = 'http://www.w3.org/2000/svg';
-                const svg = document.createElementNS(NS, 'svg');
+                const SVG_NS = 'http://www.w3.org/2000/svg';
+                const svg = document.createElementNS(SVG_NS, 'svg');
                 svg.setAttribute('viewBox', '0 0 24 24');
                 svg.setAttribute('fill', 'none');
                 svg.setAttribute('stroke', 'currentColor');
@@ -218,21 +218,21 @@
                 const [line, tint] = window.Northstar.menuGlyphs[glyph];
                 for (const [d, attrs] of [[tint, window.Northstar.menuGlyphs.TINT], [line, {}]]) {
                     if (!d) continue;
-                    const p = document.createElementNS(NS, 'path');
+                    const p = document.createElementNS(SVG_NS, 'path');
                     for (const k in attrs) p.setAttribute(k, attrs[k]);
                     p.setAttribute('d', d);
                     svg.appendChild(p);
                 }
-                ic.appendChild(svg);
+                iconEl.appendChild(svg);
             }
             else if (r.icon) {
                 // An emoji (a space, a container): drawn as its line icon when
                 // one exists (renderer/lib/space-glyphs.js), else monochrome text
                 // — a colour emoji beside line icons read as clip-art.
-                if (window.Northstar?.spaceGlyphs) window.Northstar.spaceGlyphs.render(ic, r.icon);
-                else ic.textContent = r.icon;
+                if (window.Northstar?.spaceGlyphs) window.Northstar.spaceGlyphs.render(iconEl, r.icon);
+                else iconEl.textContent = r.icon;
             }
-            b.appendChild(ic);
+            b.appendChild(iconEl);
             const label = document.createElement('span');
             label.className = 'row-title ctx-label';
             if (useMnemonics && r.__ki >= 0) {
@@ -330,8 +330,8 @@
                 none.addEventListener('click', () => { clear(); window.overlayMenu.pick({ emoji: '' }); });
                 grid.appendChild(none);
             }
-            for (const [e, kw] of data.emojis) {
-                if (needle && !kw.includes(needle)) continue;
+            for (const [e, keywords] of data.emojis) {
+                if (needle && !keywords.includes(needle)) continue;
                 const b = document.createElement('button');
                 b.className = 'emoji-opt';
                 if (glyphs) {
@@ -341,7 +341,7 @@
                 }
                 else {
                     b.textContent = e;
-                    b.title = kw.split(' ')[0];
+                    b.title = keywords.split(' ')[0];
                 }
                 b.addEventListener('click', () => { clear(); window.overlayMenu.pick({ emoji: e }); });
                 grid.appendChild(b);
@@ -461,14 +461,14 @@
     // ── Mnemonic / keyboard navigation for menu-bar dropdowns ────────────────
     const itemsOf = (menu) => menu ? [...menu.querySelectorAll('.ctx-menu-item')].filter(b => !b.disabled) : [];
     function selectIn(menu, i) {
-        const its = itemsOf(menu);
-        if (!its.length)
+        const items = itemsOf(menu);
+        if (!items.length)
             return;
-        const idx = (i + its.length) % its.length;
+        const idx = (i + items.length) % items.length;
         // Class-only selection — no .focus(). The overlay view already holds the
         // keyboard, and focusing individual rows left stray focus rings around.
-        its.forEach(b => b.classList.remove('kbd-sel'));
-        its[idx].classList.add('kbd-sel');
+        items.forEach(b => b.classList.remove('kbd-sel'));
+        items[idx].classList.add('kbd-sel');
     }
     /** Open the submenu of `button` (reusing the same builder the mouse uses) and
      *  select its first row. */
@@ -515,11 +515,11 @@
             // listen on the menu: the first arrow steps into it from an end.
             if (!useMnemonics && !chain[0].contains(document.activeElement)
                 && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-                const its = itemsOf(chain[0]);
-                if (its.length) {
+                const items = itemsOf(chain[0]);
+                if (items.length) {
                     e.preventDefault();
                     e.stopImmediatePropagation();
-                    its[e.key === 'ArrowDown' ? 0 : its.length - 1].focus();
+                    items[e.key === 'ArrowDown' ? 0 : items.length - 1].focus();
                 }
                 return;
             }
@@ -538,30 +538,30 @@
     // A submenu driven by keys the menu passed on.
     const subKey = (k) => {
         const menu = chain[0];
-        const its = itemsOf(menu);
-        const cur = its.findIndex(b => b.classList.contains('kbd-sel'));
-        const sel = cur >= 0 ? its[cur] : null;
-        if (k === 'ArrowDown') return selectIn(menu, cur === -1 ? 0 : cur + 1);
-        if (k === 'ArrowUp') return selectIn(menu, cur === -1 ? its.length - 1 : cur - 1);
+        const items = itemsOf(menu);
+        const selectedIndex = items.findIndex(b => b.classList.contains('kbd-sel'));
+        const selected = selectedIndex >= 0 ? items[selectedIndex] : null;
+        if (k === 'ArrowDown') return selectIn(menu, selectedIndex === -1 ? 0 : selectedIndex + 1);
+        if (k === 'ArrowUp') return selectIn(menu, selectedIndex === -1 ? items.length - 1 : selectedIndex - 1);
         if (k === 'Home') return selectIn(menu, 0);
-        if (k === 'End') return selectIn(menu, its.length - 1);
+        if (k === 'End') return selectIn(menu, items.length - 1);
         const go = (b) => (b.classList.contains('has-sub') ? openSubOf(b, menu) : b.click());
         if (k === 'ArrowRight') {
-            if (sel && sel.classList.contains('has-sub')) openSubOf(sel, menu);
+            if (selected && selected.classList.contains('has-sub')) openSubOf(selected, menu);
             return;
         }
         if (k === 'Enter' || k === ' ') {
-            if (sel) go(sel);
+            if (selected) go(selected);
             return;
         }
         if (k.length === 1) {
             const c = k.toLowerCase();
             const hit = useMnemonics
-                ? its.find(b => b.dataset.key === c)
-                : its.find(b => (b.textContent || '').trim().toLowerCase().startsWith(c));
+                ? items.find(b => b.dataset.key === c)
+                : items.find(b => (b.textContent || '').trim().toLowerCase().startsWith(c));
             if (!hit) return;
             if (useMnemonics) go(hit);
-            else selectIn(menu, its.indexOf(hit));
+            else selectIn(menu, items.indexOf(hit));
         }
     };
 
@@ -583,14 +583,14 @@
         if (!useMnemonics || !chain.length)
             return;
         const menu = chain[chain.length - 1];
-        const its = itemsOf(menu);
-        const cur = its.findIndex(b => b.classList.contains('kbd-sel'));
-        const sel = cur >= 0 ? its[cur] : null;
+        const items = itemsOf(menu);
+        const selectedIndex = items.findIndex(b => b.classList.contains('kbd-sel'));
+        const selected = selectedIndex >= 0 ? items[selectedIndex] : null;
         const k = e.key;
-        if (k === 'ArrowDown') { e.preventDefault(); selectIn(menu, cur === -1 ? 0 : cur + 1); return; }
-        if (k === 'ArrowUp') { e.preventDefault(); selectIn(menu, cur === -1 ? its.length - 1 : cur - 1); return; }
+        if (k === 'ArrowDown') { e.preventDefault(); selectIn(menu, selectedIndex === -1 ? 0 : selectedIndex + 1); return; }
+        if (k === 'ArrowUp') { e.preventDefault(); selectIn(menu, selectedIndex === -1 ? items.length - 1 : selectedIndex - 1); return; }
         if (k === 'ArrowRight') {
-            if (sel && sel.classList.contains('has-sub')) { e.preventDefault(); openSubOf(sel, menu); }
+            if (selected && selected.classList.contains('has-sub')) { e.preventDefault(); openSubOf(selected, menu); }
             return;
         }
         if (k === 'ArrowLeft') {
@@ -599,12 +599,12 @@
             return;
         }
         if (k === 'Enter' || k === ' ') {
-            if (sel) { e.preventDefault(); sel.classList.contains('has-sub') ? openSubOf(sel, menu) : sel.click(); }
+            if (selected) { e.preventDefault(); selected.classList.contains('has-sub') ? openSubOf(selected, menu) : selected.click(); }
             return;
         }
         // The access key: open a submenu row, or activate a leaf.
         if (k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-            const hit = its.find(b => b.dataset.key === k.toLowerCase());
+            const hit = items.find(b => b.dataset.key === k.toLowerCase());
             if (hit) {
                 e.preventDefault();
                 hit.classList.contains('has-sub') ? openSubOf(hit, menu) : hit.click();

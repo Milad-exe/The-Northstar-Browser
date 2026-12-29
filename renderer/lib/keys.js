@@ -103,25 +103,25 @@
      * features/shortcuts.js.
      */
     const KEY_NAMES = { plus: '+', left: '←', right: '→', up: '↑', down: '↓', return: 'Enter', enter: 'Enter', esc: 'Esc', escape: 'Esc', space: 'Space', delete: 'Del', tab: 'Tab', pageup: 'PgUp', pagedown: 'PgDn' };
-    function formatAccelerator(acc, platform) {
-        const parts = String(acc || '').split('+').map(p => p.trim());
+    function formatAccelerator(accelerator, platform) {
+        const parts = String(accelerator || '').split('+').map(p => p.trim());
         // A literal "+" key leaves an empty part ("Ctrl++"); keep it as the key.
         if (parts.length > 1 && parts[parts.length - 1] === '' ) { parts.pop(); parts[parts.length - 1] = 'Plus'; }
         if (!parts.length || !parts[0])
             return '';
-        const mac = platform === 'darwin';
+        const isMac = platform === 'darwin';
         const mods = { ctrl: false, alt: false, shift: false, cmd: false };
         let key = '';
         for (const raw of parts) {
             const p = raw.toLowerCase();
-            if (p === 'cmdorctrl' || p === 'commandorcontrol') mac ? (mods.cmd = true) : (mods.ctrl = true);
+            if (p === 'cmdorctrl' || p === 'commandorcontrol') isMac ? (mods.cmd = true) : (mods.ctrl = true);
             else if (p === 'cmd' || p === 'command' || p === 'meta' || p === 'super') mods.cmd = true;
             else if (p === 'ctrl' || p === 'control') mods.ctrl = true;
             else if (p === 'alt' || p === 'option' || p === 'altgr') mods.alt = true;
             else if (p === 'shift') mods.shift = true;
             else key = KEY_NAMES[p] || (raw.length === 1 ? raw.toUpperCase() : raw);
         }
-        if (mac)
+        if (isMac)
             return (mods.ctrl ? '⌃' : '') + (mods.alt ? '⌥' : '') + (mods.shift ? '⇧' : '') + (mods.cmd ? '⌘' : '') + key;
         return [mods.ctrl && 'Ctrl', mods.cmd && 'Win', mods.alt && 'Alt', mods.shift && 'Shift', key].filter(Boolean).join('+');
     }

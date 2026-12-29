@@ -6,7 +6,7 @@
         // Glyphs live in renderer/lib/permission-icons.js (shared with the chip).
         const ICONS = window.Northstar.permissionIcons;
         const iconEl = document.getElementById('icon');
-        const qEl = document.getElementById('q');
+        const questionEl = document.getElementById('q');
         const hostEl = document.getElementById('host');
         const rememberRow = document.getElementById('remember-row');
         const rememberEl = document.getElementById('remember');
@@ -44,7 +44,7 @@
             iconEl.innerHTML = ICONS[data.iconType] || ICONS.generic;
             // Callers may override the question + button labels (e.g. the isolate
             // doorhanger). Default to the permission "Allow this site to X?" form.
-            qEl.textContent = data.title || `Allow this site to ${data.action}?`;
+            questionEl.textContent = data.title || `Allow this site to ${data.action}?`;
             allowBtn.textContent = data.allowLabel || 'Allow';
             blockBtn.textContent = data.blockLabel || 'Block';
             hostEl.textContent = hostOf(data.origin);

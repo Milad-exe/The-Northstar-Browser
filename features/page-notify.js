@@ -22,7 +22,7 @@ const { Notification, nativeImage, app } = require('electron');
 const log = require('./log');
 
 const IMAGE_CAP = 1 << 20;
-let manager = null;
+let windowManager = null;
 /** key → { wc, page, toast } */
 const live = new Map();
 let nextKey = 1;
@@ -75,7 +75,7 @@ function tell(wc, page, what) {
 
 function tabOf(wc) {
     let windowRecord = null;
-    try { windowRecord = manager?.getWindowByWebContents(wc); }
+    try { windowRecord = windowManager?.getWindowByWebContents(wc); }
     catch (e) { log.debug('page-notify', 'window of', e); }
     if (!windowRecord?.tabs?.records)
         return null;
@@ -240,8 +240,8 @@ function close(e, page) {
 }
 
 let bound = false;
-function bind({ ipcMain, windowManager: windowManager }) {
-    manager = windowManager;
+function bind({ ipcMain, windowManager: manager }) {
+    windowManager = manager;
     if (bound)
         return;
     bound = true;

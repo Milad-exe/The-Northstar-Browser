@@ -51,10 +51,10 @@
                 catch (e) { window.northstarLog?.debug('renderer', 'essential brand: ' + e); }
             };
             const paintIcon = (tile, url) => {
-                const fb = tile.querySelector('.ess-fallback');
+                const fallback = tile.querySelector('.ess-fallback');
                 const img = document.createElement('img');
                 img.style.display = 'none';
-                img.addEventListener('load', () => { img.style.display = ''; fb.style.display = 'none'; paintBrand(tile, img); });
+                img.addEventListener('load', () => { img.style.display = ''; fallback.style.display = 'none'; paintBrand(tile, img); });
                 paintCachedFavicon(img, url);
                 tile.prepend(img);
             };
@@ -79,45 +79,45 @@
                 catch (e) { window.northstarLog?.debug('renderer', 'render: ' + e); }
                 grid.innerHTML = '';
                 grid.classList.toggle('is-many', items.length > 4);
-                for (const it of items) {
+                for (const item of items) {
                     const tile = document.createElement('button');
                     tile.className = 'essential-tile';
-                    tile.dataset.key = `${it.url}|${it.profile || ''}`;
-                    tile.title = it.title || it.url;
+                    tile.dataset.key = `${item.url}|${item.profile || ''}`;
+                    tile.title = item.title || item.url;
                     let letter = '•';
-                    try { letter = new URL(it.url).hostname.replace(/^www\./, '').charAt(0).toUpperCase(); }
+                    try { letter = new URL(item.url).hostname.replace(/^www\./, '').charAt(0).toUpperCase(); }
                     catch (e) { window.northstarLog?.debug('renderer', 'render: ' + e); }
-                    const fb = document.createElement('span');
-                    fb.className = 'ess-fallback';
+                    const fallback = document.createElement('span');
+                    fallback.className = 'ess-fallback';
                     // An IP or a bare host has no initial worth showing: the globe.
-                    if (/^[A-Z]$/.test(letter)) fb.textContent = letter;
-                    else fb.classList.add('globe');
-                    if (it.icon) {
+                    if (/^[A-Z]$/.test(letter)) fallback.textContent = letter;
+                    else fallback.classList.add('globe');
+                    if (item.icon) {
                         // A pinned icon overrides the site's favicon and never
                         // changes when the site's does.
-                        fb.textContent = it.icon;
-                        fb.classList.remove('globe');
-                        fb.classList.add('ess-icon');
-                        tile.appendChild(fb);
+                        fallback.textContent = item.icon;
+                        fallback.classList.remove('globe');
+                        fallback.classList.add('ess-icon');
+                        tile.appendChild(fallback);
                     }
                     else {
-                        tile.appendChild(fb);
-                        paintIcon(tile, it.url);
+                        tile.appendChild(fallback);
+                        paintIcon(tile, item.url);
                     }
-                    const rm = document.createElement('button');
-                    rm.className = 'ess-remove';
-                    rm.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.98 4.98L19.02 19.02M19.02 4.98L4.98 19.02"/></svg>';
+                    const removeBtn = document.createElement('button');
+                    removeBtn.className = 'ess-remove';
+                    removeBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.98 4.98L19.02 19.02M19.02 4.98L4.98 19.02"/></svg>';
                     /* ✕ means the same on every kind of tab: close the PAGE. On an
                        Essential that closes its tab and keeps the tile, ready to
                        open fresh; removing the Essential is in its menu. Shown
                        only while the Essential has a tab to close. */
-                    rm.setAttribute('aria-label', 'Close');
-                    rm.title = 'Close';
-                    rm.addEventListener('click', (e) => {
+                    removeBtn.setAttribute('aria-label', 'Close');
+                    removeBtn.title = 'Close';
+                    removeBtn.addEventListener('click', (e) => {
                         e.stopPropagation();
                         if (tile.dataset.tabIndex) window.tab.remove(Number(tile.dataset.tabIndex));
                     });
-                    tile.appendChild(rm);
+                    tile.appendChild(removeBtn);
                     // Click: focus an already-open tab of this site, else open one
                     // (profile-bound essentials reopen in their profile).
                     // An Essential IS a tab. Clicking it lands you in its tab —
@@ -127,7 +127,7 @@
                     // an Essential you had browsed away from opened a second
                     // copy of itself.
                     tile.addEventListener('click', () => {
-                        window.essentials.open(it.url, it.profile || null);
+                        window.essentials.open(item.url, item.profile || null);
                     });
                     // Middle-click closes its page, as on any tab.
                     tile.addEventListener('auxclick', (e) => {
@@ -139,44 +139,44 @@
                     // rather than the tab strip's unpin.
                     tile.addEventListener('contextmenu', (ev) => {
                         ev.preventDefault(); ev.stopPropagation();
-                        let homeHost = it.home || it.url;
-                        try { homeHost = new URL(it.home || it.url).hostname.replace(/^www\./, ''); }
+                        let homeHost = item.home || item.url;
+                        try { homeHost = new URL(item.home || item.url).hostname.replace(/^www\./, ''); }
                         catch (e) { window.northstarLog?.debug('renderer', 'essential menu: ' + e); }
                         const open = tile.dataset.tabIndex ? Number(tile.dataset.tabIndex) : null;
                         // The tab's own state: the tile shows it only while sound plays.
                         const muted = open !== null && tabs.get(open)?.dataset.muted === '1';
                         openCtxMenu(ev.clientX, ev.clientY, [
-                            [`Go back to ${homeHost}`, () => window.essentials.goHome(it.url, it.profile || null)],
+                            [`Go back to ${homeHost}`, () => window.essentials.goHome(item.url, item.profile || null)],
                             // The page its tab is on, so only while it has one.
-                            ['Use this page as its page', () => window.essentials.setHome(it.url, it.profile || null, null), '', { disabled: open === null }],
+                            ['Use this page as its page', () => window.essentials.setHome(item.url, item.profile || null, null), '', { disabled: open === null }],
                             ['Set its page…', () => {
-                                const current = it.home || it.url;
+                                const current = item.home || item.url;
                                 promptForText('Page to go back to', current, (v) => {
                                     if (v && v !== current)
-                                        window.essentials.setHome(it.url, it.profile || null, v);
+                                        window.essentials.setHome(item.url, item.profile || null, v);
                                 });
                             }],
                             ['sep'],
-                            ['Open in a new tab', () => (it.profile ? window.tab.openInContainer(it.profile, it.url)
-                                : window.browserBookmarks.openInNewTab(it.url, true))],
+                            ['Open in a new tab', () => (item.profile ? window.tab.openInContainer(item.profile, item.url)
+                                : window.browserBookmarks.openInNewTab(item.url, true))],
                             /* Renaming is cosmetic — the url stays the identity key, so
                                a tile can be called "Mail" without re-pointing it or
                                orphaning the tab it owns. */
                             ['Rename…', () => {
-                                const current = it.title || it.url;
+                                const current = item.title || item.url;
                                 promptForText('Name for this essential', current, (v) => {
                                     if (v != null && v !== current)
-                                        window.essentials.rename(it.url, it.profile || null, v);
+                                        window.essentials.rename(item.url, item.profile || null, v);
                                 });
                             }],
                             ['Change icon…', () => openEmojiPicker(ev.clientX, ev.clientY,
-                                (emo) => window.essentials.setIcon(it.url, it.profile || null, emo), true)],
-                            ['Bookmark', () => window.browserBookmarks.add(it.url, it.title || '')],
+                                (emo) => window.essentials.setIcon(item.url, item.profile || null, emo), true)],
+                            ['Bookmark', () => window.browserBookmarks.add(item.url, item.title || '')],
                             ...(open !== null ? [['sep'],
                                 [muted ? 'Unmute' : 'Mute', () => window.tab.toggleMute(open), '', { glyph: muted ? 'unmute' : 'mute' }],
                                 ['Close', () => window.tab.remove(open), '', { glyph: 'close' }]] : []),
                             ['sep'],
-                            ['Remove from Essentials', () => window.essentials.remove(it.url, it.profile || null)], // re-addable: neutral
+                            ['Remove from Essentials', () => window.essentials.remove(item.url, item.profile || null)], // re-addable: neutral
                         ]);
                     });
                     grid.appendChild(tile);

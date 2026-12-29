@@ -79,7 +79,7 @@ function pickReturn(stampOf, hiddenId, candidates) {
     return best;
 }
 
-function wcOf(view) {
+function webContentsOf(view) {
     try { return view?.webContents && !view.webContents.isDestroyed() ? view.webContents : null; }
     catch { return null; }
 }
@@ -91,9 +91,9 @@ function isShown(view) {
 
 function activePageWc(windowRecord) {
     if (windowRecord?.appView)
-        return wcOf(windowRecord.appView); // a site app's window: its one page
+        return webContentsOf(windowRecord.appView); // a site app's window: its one page
     const t = windowRecord?.tabs;
-    return wcOf(t?.tab(t.activeTabIndex)?.view);
+    return webContentsOf(t?.tab(t.activeTabIndex)?.view);
 }
 
 /** The keyboard goes to the active page, or the chrome when there is none. */
@@ -111,7 +111,7 @@ function refocusPage(windowRecord) {
 }
 
 /** A view's webContents id — take it BEFORE destroying a view, for handBack. */
-function idOf(view) {
+function webContentsIdOf(view) {
     try { return view?.webContents?.id ?? null; }
     catch { return null; }
 }
@@ -121,20 +121,20 @@ function idOf(view) {
 function handBack(windowRecord, view) {
     if (!windowRecord?.window || windowRecord.window.isDestroyed())
         return;
-    const hiddenId = typeof view === 'number' ? view : idOf(view);
+    const hiddenId = typeof view === 'number' ? view : webContentsIdOf(view);
     if (hiddenId == null)
         return;
     try {
         const chrome = windowRecord.window.webContents;
         const candidates = [{ kind: 'chrome', id: chrome.id, wc: chrome }];
         for (const v of overlayViewsOf(windowRecord)) {
-            const wc = wcOf(v);
+            const wc = webContentsOf(v);
             if (wc && wc.id !== hiddenId && isShown(v))
                 candidates.push({ kind: 'panel', id: wc.id, wc });
         }
         const page = activePageWc(windowRecord);
         for (const { view: t } of windowRecord.tabs?.records?.values() || []) {
-            const wc = wcOf(t);
+            const wc = webContentsOf(t);
             if (wc)
                 candidates.push({ kind: 'page', id: wc.id, wc: page || wc });
         }
@@ -149,4 +149,4 @@ function handBack(windowRecord, view) {
     catch (e) { log.debug('focus-return', 'hand back', e); }
 }
 
-module.exports = { bind, track, pickReturn, refocusPage, handBack, idOf, activePageWc };
+module.exports = { bind, track, pickReturn, refocusPage, handBack, webContentsIdOf, activePageWc };

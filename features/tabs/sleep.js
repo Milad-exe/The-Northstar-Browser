@@ -49,29 +49,29 @@ class TabSleeper {
      *  pinned tab, one playing/audible, one with DevTools open, an unloaded lazy
      *  tab, or a non-web page. */
     scan() {
-        const t = this.tabs;
-        if (!t.mainWindow || t.mainWindow.isDestroyed()) {
+        const tabs = this.tabs;
+        if (!tabs.mainWindow || tabs.mainWindow.isDestroyed()) {
             this.stop();
             return;
         }
-        const p = t.persistence;
+        const p = tabs.persistence;
         if (p && p.get('tabSleepEnabled') === false)
             return;
         const cutoff = Date.now() - this._sleepMinutes(p) * 60_000;
         const eligible = new Map(); // webContents → tab index
-        t.records.forEach(({ view: tab }, i) => {
-            if (i === t.activeTabIndex || tab.slept)
+        tabs.records.forEach(({ view: tab }, i) => {
+            if (i === tabs.activeTabIndex || tab.slept)
                 return;
             if (tab.lazyLoaded === false)
                 return; // not loaded — nothing to free
-            if (t.tab(i)?.pinned)
+            if (tabs.tab(i)?.pinned)
                 return;
-            const url = t.tab(i)?.url || '';
+            const url = tabs.tab(i)?.url || '';
             if (!/^https?:/i.test(url))
                 return; // only real web pages
             if (require('../dev-mode').isDevUrl(url))
                 return; // a local dev server's tab keeps its state
-            if ((t.tab(i)?.lastActive || 0) > cutoff)
+            if ((tabs.tab(i)?.lastActive || 0) > cutoff)
                 return;
             // Chrome-parity protections (discard_eligibility_policy.cc), cheapest
             // first and every one failing safe — flags set by the page lifecycle
@@ -84,7 +84,7 @@ class TabSleeper {
                 return; // kCapturingVideo/Audio/Display — camera/mic/screen live
             if (tab.dirty)
                 return; // kFormInteractions/kUserEdits — unsent typing on the page
-            const perms = t.sitePermissions;
+            const perms = tabs.sitePermissions;
             if (perms) {
                 const origin = perms.originOf(url);
                 if (origin && perms.state(origin, 'notifications') === 'allow')
@@ -119,14 +119,14 @@ class TabSleeper {
             for (const other of group) {
                 done.add(other);
                 const idx = eligible.get(other);
-                const tab = t.tab(idx)?.view;
+                const tab = tabs.tab(idx)?.view;
                 if (!tab)
                     continue;
                 tab.slept = true;
                 // Tell the chrome so the row shows the slept state (dotted
                 // ring, dimmed favicon). Optional-chained so the stub Tabs in
                 // the unit tests — no real webContents — is unaffected (P1-8).
-                try { t.mainWindow.webContents?.send('tab-slept', { index: idx }); }
+                try { tabs.mainWindow.webContents?.send('tab-slept', { index: idx }); }
                 catch (e) { log.debug('tab-sleep', 'tab-slept', e); }
             }
             try { wc.forcefullyCrashRenderer(); } // frees the whole renderer process

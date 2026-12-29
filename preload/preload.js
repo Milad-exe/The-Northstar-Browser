@@ -986,27 +986,27 @@ exposeInternal('urlUtils', {
             let lastPlayed = null;
             const watch = (m) => { if (m && !known.has(m)) { known.add(m); refs.add(new WeakRef(m)); } };
             const live = () => { const out = []; for (const r of refs) { const m = r.deref(); if (m) out.push(m); else refs.delete(r); } return out; };
-            const MP = window.HTMLMediaElement && HTMLMediaElement.prototype;
-            if (MP && typeof MP.play === 'function') {
-                const realPlay = MP.play;
-                define(MP, 'play', { play() { watch(this); lastPlayed = new WeakRef(this); return realPlay.apply(this, arguments); } }.play);
+            const mediaProto = window.HTMLMediaElement && HTMLMediaElement.prototype;
+            if (mediaProto && typeof mediaProto.play === 'function') {
+                const realPlay = mediaProto.play;
+                define(mediaProto, 'play', { play() { watch(this); lastPlayed = new WeakRef(this); return realPlay.apply(this, arguments); } }.play);
             }
             document.addEventListener('play', (e) => { if (e.target instanceof HTMLMediaElement) { watch(e.target); lastPlayed = new WeakRef(e.target); } }, true);
             const handlers = new Map();
             let position = null;
             const session = navigator.mediaSession;
             if (session) {
-                const SP = Object.getPrototypeOf(session);
-                const realSet = SP.setActionHandler;
+                const sessionProto = Object.getPrototypeOf(session);
+                const realSet = sessionProto.setActionHandler;
                 if (typeof realSet === 'function') {
-                    define(SP, 'setActionHandler', { setActionHandler(action, handler) {
+                    define(sessionProto, 'setActionHandler', { setActionHandler(action, handler) {
                         if (typeof handler === 'function') handlers.set(action, handler); else handlers.delete(action);
                         return realSet.apply(this, arguments);
                     } }.setActionHandler);
                 }
-                const realPos = SP.setPositionState;
+                const realPos = sessionProto.setPositionState;
                 if (typeof realPos === 'function') {
-                    define(SP, 'setPositionState', { setPositionState(state) {
+                    define(sessionProto, 'setPositionState', { setPositionState(state) {
                         position = state && typeof state.duration === 'number' ? { duration: state.duration, position: state.position || 0, rate: state.playbackRate || 1, at: performance.now() } : null;
                         return realPos.apply(this, arguments);
                     } }.setPositionState);
@@ -1031,23 +1031,23 @@ exposeInternal('urlUtils', {
             };
             const state = () => {
                 const m = primary();
-                const md = session && session.metadata;
-                if (!m && !md && !handlers.size) return null;
+                const metadata = session && session.metadata;
+                if (!m && !metadata && !handlers.size) return null;
                 let paused = m ? m.paused : true;
                 if (session && session.playbackState === 'playing') paused = false;
                 else if (session && session.playbackState === 'paused') paused = true;
-                let cur = m ? m.currentTime || 0 : 0;
-                let dur = m && isFinite(m.duration) ? m.duration || 0 : 0;
+                let currentTime = m ? m.currentTime || 0 : 0;
+                let duration = m && isFinite(m.duration) ? m.duration || 0 : 0;
                 if (position && position.duration > 0 && isFinite(position.duration)) {
-                    dur = position.duration;
+                    duration = position.duration;
                     const run = paused ? 0 : ((performance.now() - position.at) / 1000) * position.rate;
-                    cur = Math.min(dur, Math.max(0, position.position + run));
+                    currentTime = Math.min(duration, Math.max(0, position.position + run));
                 }
-                const art = md && md.artwork && md.artwork.length ? md.artwork[md.artwork.length - 1].src || null : null;
+                const art = metadata && metadata.artwork && metadata.artwork.length ? metadata.artwork[metadata.artwork.length - 1].src || null : null;
                 return {
-                    title: (md && md.title) || document.title || '',
-                    artist: (md && md.artist) || '',
-                    art, cur, dur,
+                    title: (metadata && metadata.title) || document.title || '',
+                    artist: (metadata && metadata.artist) || '',
+                    art, cur: currentTime, dur: duration,
                     vol: m && typeof m.volume === 'number' ? m.volume : 1,
                     paused,
                     canPrev: handlers.has('previoustrack'),
@@ -1055,7 +1055,7 @@ exposeInternal('urlUtils', {
                     canSeek: handlers.has('seekto') || !!(m && m.seekable && m.seekable.length),
                 };
             };
-            const act = (what, value) => {
+            const runAction = (what, value) => {
                 const m = primary();
                 switch (what) {
                     case 'toggle': {
@@ -1087,7 +1087,7 @@ exposeInternal('urlUtils', {
                     default: return false;
                 }
             };
-            Object.defineProperty(window, '__nsMedia', { value: Object.freeze({ state, act }), enumerable: false });
+            Object.defineProperty(window, '__nsMedia', { value: Object.freeze({ state, act: runAction }), enumerable: false });
         } });
     }
     catch (e) {

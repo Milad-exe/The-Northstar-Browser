@@ -112,19 +112,19 @@ function register(ipcMain, { windowManager, BrowserWindow, screen }) {
         dragTrack = null;
     };
     ipcMain.on('tab-drag-track', (_e, on, tabIndex) => {
-        const wd0 = windowOf(_e);
+        const senderRecord = windowOf(_e);
         if (!on) {
             stopDragTrack();
-            wd0?.tabs?.hideSplitDrop();
+            senderRecord?.tabs?.hideSplitDrop();
             return;
         }
         // Catch the drag the moment it leaves the strip for the page card: the
         // page is a native view, so only an overlay of our own can see it there.
-        try { wd0?.tabs?.showSplitDrop(Number(tabIndex)); }
+        try { senderRecord?.tabs?.showSplitDrop(Number(tabIndex)); }
         catch (e) { log.debug('tabs', 'tab-drag-track', e); }
         if (dragTrack)
             return;
-        const sourceRecord = wd0;
+        const sourceRecord = senderRecord;
         dragTrack = { raisedId: null, hoverTarget: null, timer: setInterval(() => {
                 try {
                     const p = screen.getCursorScreenPoint();

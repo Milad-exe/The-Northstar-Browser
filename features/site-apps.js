@@ -17,10 +17,10 @@ const fs = require('fs');
 const { app, BrowserWindow, WebContentsView, Menu, clipboard, nativeImage, shell } = require('electron');
 const log = require('./log');
 
-let manager = null;
+let windowManager = null;
 const open = new Map(); // id → BrowserWindow
 
-const persistence = () => manager?.persistence || null;
+const persistence = () => windowManager?.persistence || null;
 const list = () => {
     const v = persistence()?.get('siteApps');
     return Array.isArray(v) ? v.filter((a) => a && a.id && /^https?:/i.test(a.url)) : [];
@@ -233,7 +233,7 @@ function openApp(id) {
     // overlays (its menu, a site's permission prompt) can find this window.
     // Without it a permission request found no window and was refused.
     const windowRecord = { id: `app-${a.id}`, satellite: true, window: win, appView: view, spaceId: a.profile || '1' };
-    try { manager?.addSatellite?.(windowRecord); }
+    try { windowManager?.addSatellite?.(windowRecord); }
     catch (e) { log.warn('site-apps', 'register window', e); }
     wc.on('context-menu', (_e, params) => contextMenu(win, view, params, windowRecord));
     wc.on('before-input-event', (e, i) => {
@@ -281,8 +281,8 @@ function appIdIn(argv) {
 }
 
 /** Wire launches. Returns true if this cold start is an app launch. */
-function bind(windowManager) {
-    manager = windowManager;
+function bind(manager) {
+    windowManager = manager;
     app.on('second-instance', (_e, argv) => {
         const id = appIdIn(argv);
         if (id)

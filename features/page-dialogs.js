@@ -33,11 +33,11 @@ const { signalEnter } = require('./overlay-anim');
 const focusReturn = require('./focus-return');
 const { createOverlayView } = require('./overlay-view');
 
-const W = 420;
+const PANEL_WIDTH = 420;
 const H_MAX = 300; // the view's ceiling; the card reports its own height
 const H_MIN = 120;
 
-let manager = null;
+let windowManager = null;
 let nextId = 1;
 /** Waiting dialogs, oldest first: { id, wcId, wc, auth, data, reply(ok, text, password) }. */
 const pending = [];
@@ -94,10 +94,10 @@ function wcOfView(v) {
 
 /** The window and tab index showing `wc` as a tab, or null. */
 function tabOf(wc) {
-    if (!manager || !wc)
+    if (!windowManager || !wc)
         return null;
     let windowRecord = null;
-    try { windowRecord = manager.getWindowByWebContents(wc); }
+    try { windowRecord = windowManager.getWindowByWebContents(wc); }
     catch (e) { log.debug('page-dialogs', 'window of', e); }
     if (!windowRecord?.tabs?.records)
         return null;
@@ -147,13 +147,13 @@ function dropFor(wcId, refreshAfter = true) {
         pending.splice(pending.indexOf(d), 1);
         settle(d, false, null, null);
     }
-    if (refreshAfter && manager) {
-        for (const windowRecord of manager.windows?.values?.() || [])
+    if (refreshAfter && windowManager) {
+        for (const windowRecord of windowManager.windows?.values?.() || [])
             refresh(windowRecord);
     }
-    else if (manager) {
+    else if (windowManager) {
         // The tab's window may be closing; refresh on the next tick.
-        setImmediate(() => { for (const windowRecord of manager.windows?.values?.() || []) refresh(windowRecord); });
+        setImmediate(() => { for (const windowRecord of windowManager.windows?.values?.() || []) refresh(windowRecord); });
     }
 }
 
@@ -175,7 +175,7 @@ function boundsFor(windowRecord) {
     catch (e) { log.debug('page-dialogs', 'bounds', e); }
     if (!area)
         area = { x: 0, y: 0, ...windowRecord.window.getContentBounds() };
-    const width = Math.min(W, Math.max(240, area.width - 2 * SHELL_PAD));
+    const width = Math.min(PANEL_WIDTH, Math.max(240, area.width - 2 * SHELL_PAD));
     const want = windowRecord.pageDialogH || H_MAX;
     const height = Math.max(H_MIN, Math.min(want, H_MAX, area.height - 2 * SHELL_PAD));
     return {
@@ -417,8 +417,8 @@ function onLogin(event, wc, details, authInfo, callback) {
 
 let bound = false;
 /** Install the sources (once): the page IPC, every tab's unload and the app's 'login'. */
-function bind({ ipcMain, app, windowManager: windowManager }) {
-    manager = windowManager;
+function bind({ ipcMain, app, windowManager: manager }) {
+    windowManager = manager;
     if (bound)
         return;
     bound = true;

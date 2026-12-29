@@ -6,7 +6,7 @@
  *   • Chromium family — Chrome (+ Beta/Dev/Canary), Edge (+ Beta/Dev), Brave,
  *     Vivaldi, Opera, Opera GX, Chromium. Every profile is enumerated with its
  *     real display name (read from the browser's `Local State`), not just Default.
- *   • Firefox — every profile in spaces.ini, bookmarks AND history read from
+ *   • Firefox — every profile in profiles.ini, bookmarks AND history read from
  *     places.sqlite. The active default profile is surfaced first.
  *   • Safari (macOS only) — bookmarks from Bookmarks.plist (via `plutil`) and
  *     history from History.db.
@@ -72,21 +72,21 @@ function chromiumBrowsers() {
     const out = [];
     const add = (browser, base) => out.push({ browser, base });
     if (PLATFORM === 'win32') {
-        const L = process.env.LOCALAPPDATA || path.join(HOME, 'AppData', 'Local');
-        const R = process.env.APPDATA || path.join(HOME, 'AppData', 'Roaming');
-        add('Google Chrome', path.join(L, 'Google', 'Chrome', 'User Data'));
-        add('Chrome Beta', path.join(L, 'Google', 'Chrome Beta', 'User Data'));
-        add('Chrome Dev', path.join(L, 'Google', 'Chrome Dev', 'User Data'));
-        add('Chrome Canary', path.join(L, 'Google', 'Chrome SxS', 'User Data'));
-        add('Microsoft Edge', path.join(L, 'Microsoft', 'Edge', 'User Data'));
-        add('Edge Beta', path.join(L, 'Microsoft', 'Edge Beta', 'User Data'));
-        add('Edge Dev', path.join(L, 'Microsoft', 'Edge Dev', 'User Data'));
-        add('Brave', path.join(L, 'BraveSoftware', 'Brave-Browser', 'User Data'));
-        add('Brave Beta', path.join(L, 'BraveSoftware', 'Brave-Browser-Beta', 'User Data'));
-        add('Vivaldi', path.join(L, 'Vivaldi', 'User Data'));
-        add('Chromium', path.join(L, 'Chromium', 'User Data'));
-        add('Opera', path.join(R, 'Opera Software', 'Opera Stable'));
-        add('Opera GX', path.join(R, 'Opera Software', 'Opera GX Stable'));
+        const LOCAL_APP_DATA = process.env.LOCALAPPDATA || path.join(HOME, 'AppData', 'Local');
+        const ROAMING_APP_DATA = process.env.APPDATA || path.join(HOME, 'AppData', 'Roaming');
+        add('Google Chrome', path.join(LOCAL_APP_DATA, 'Google', 'Chrome', 'User Data'));
+        add('Chrome Beta', path.join(LOCAL_APP_DATA, 'Google', 'Chrome Beta', 'User Data'));
+        add('Chrome Dev', path.join(LOCAL_APP_DATA, 'Google', 'Chrome Dev', 'User Data'));
+        add('Chrome Canary', path.join(LOCAL_APP_DATA, 'Google', 'Chrome SxS', 'User Data'));
+        add('Microsoft Edge', path.join(LOCAL_APP_DATA, 'Microsoft', 'Edge', 'User Data'));
+        add('Edge Beta', path.join(LOCAL_APP_DATA, 'Microsoft', 'Edge Beta', 'User Data'));
+        add('Edge Dev', path.join(LOCAL_APP_DATA, 'Microsoft', 'Edge Dev', 'User Data'));
+        add('Brave', path.join(LOCAL_APP_DATA, 'BraveSoftware', 'Brave-Browser', 'User Data'));
+        add('Brave Beta', path.join(LOCAL_APP_DATA, 'BraveSoftware', 'Brave-Browser-Beta', 'User Data'));
+        add('Vivaldi', path.join(LOCAL_APP_DATA, 'Vivaldi', 'User Data'));
+        add('Chromium', path.join(LOCAL_APP_DATA, 'Chromium', 'User Data'));
+        add('Opera', path.join(ROAMING_APP_DATA, 'Opera Software', 'Opera Stable'));
+        add('Opera GX', path.join(ROAMING_APP_DATA, 'Opera Software', 'Opera GX Stable'));
     }
     else if (PLATFORM === 'darwin') {
         const A = path.join(HOME, 'Library', 'Application Support');
@@ -115,7 +115,7 @@ function chromiumBrowsers() {
     return out.filter(b => exists(b.base));
 }
 
-// The spaces inside one Chromium base, with their friendly display names.
+// The profiles inside one Chromium base, with their friendly display names.
 function chromiumProfiles(base) {
     let info = {};
     try {
@@ -420,9 +420,9 @@ function detectSources() {
    back to a bundled glyph (renderer) when the exe can't be found or off Windows. */
 function browserExe(browser) {
     if (PLATFORM !== 'win32') return null; // getFileIcon on the real exe is the win path; others fall back to the glyph
-    const PF = process.env.ProgramFiles || 'C:\\Program Files';
+    const PROGRAM_FILES = process.env.ProgramFiles || 'C:\\Program Files';
     const PF86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
-    const LA = process.env.LOCALAPPDATA || path.join(HOME, 'AppData', 'Local');
+    const LOCAL_APP_DATA = process.env.LOCALAPPDATA || path.join(HOME, 'AppData', 'Local');
     const rel = {
         'Google Chrome': ['Google\\Chrome\\Application\\chrome.exe'],
         'Chrome Beta': ['Google\\Chrome Beta\\Application\\chrome.exe'],
@@ -439,7 +439,7 @@ function browserExe(browser) {
         'Opera GX': ['Programs\\Opera GX\\opera.exe', 'Programs\\Opera GX\\launcher.exe'],
         'Firefox': ['Mozilla Firefox\\firefox.exe'],
     }[browser] || [];
-    for (const r of rel) for (const root of [PF, PF86, LA]) {
+    for (const r of rel) for (const root of [PROGRAM_FILES, PF86, LOCAL_APP_DATA]) {
         const p = path.join(root, r);
         if (exists(p)) return p;
     }

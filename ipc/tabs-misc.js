@@ -152,20 +152,20 @@ function register(ipcMain, { windowManager }) {
     // draws them — never another space's tabs.
     ipcMain.handle('tabs:list-open', (e) => {
         const windowRecord = windowOf(e);
-        const t = windowRecord?.tabs;
-        if (!t)
+        const tabs = windowRecord?.tabs;
+        if (!tabs)
             return [];
         let idxs;
         try { idxs = windowRecord.shortcuts?._orderedTabIndexes?.(); }
         catch (err) { log.debug('tabs', 'list-open order', err); }
         if (!Array.isArray(idxs))
-            idxs = t.tabsInSpace ? t.tabsInSpace(t.spaceId) : [...t.records.keys()];
+            idxs = tabs.tabsInSpace ? tabs.tabsInSpace(tabs.spaceId) : [...tabs.records.keys()];
         const out = [];
         for (const i of idxs) {
-            const url = String(t.tab(i)?.url || '');
+            const url = String(tabs.tab(i)?.url || '');
             if (!url || url === 'newtab' || url === 'home')
                 continue; // a blank tab / the new-tab page isn't a search target
-            const tab = t.tab(i)?.view;
+            const tab = tabs.tab(i)?.view;
             let title = '';
             try {
                 if (tab && tab.webContents && !tab.webContents.isDestroyed())
@@ -184,12 +184,12 @@ function register(ipcMain, { windowManager }) {
     // where the search began) and close the search page that sent this.
     ipcMain.handle('tabs:search-done', (e, index) => {
         const windowRecord = windowOf(e);
-        const t = windowRecord?.tabs;
-        if (!t)
+        const tabs = windowRecord?.tabs;
+        if (!tabs)
             return false;
-        for (const [i, { view: tab }] of t.records) {
+        for (const [i, { view: tab }] of tabs.records) {
             if (tab.webContents === e.sender)
-                return t.finishTabSearch(i, Number.isInteger(index) ? index : null);
+                return tabs.finishTabSearch(i, Number.isInteger(index) ? index : null);
         }
         return false;
     });
@@ -202,17 +202,17 @@ function register(ipcMain, { windowManager }) {
     });
     ipcMain.handle('tabs:run-command', (e, id) => {
         const windowRecord = windowOf(e);
-        const t = windowRecord?.tabs;
-        if (!t || typeof id !== 'string')
+        const tabs = windowRecord?.tabs;
+        if (!tabs || typeof id !== 'string')
             return false;
         if (!require('../features/commands').PALETTE.some(([cid]) => cid === id))
             return false;
         const run = windowRecord.shortcuts?.commandHandlers?.()[id];
         if (typeof run !== 'function')
             return false;
-        for (const [i, { view: tab }] of t.records) {
+        for (const [i, { view: tab }] of tabs.records) {
             if (tab.webContents === e.sender) {
-                t.finishTabSearch(i, null);
+                tabs.finishTabSearch(i, null);
                 break;
             }
         }

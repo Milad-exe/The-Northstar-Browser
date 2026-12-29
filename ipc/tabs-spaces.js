@@ -1,5 +1,5 @@
 /**
- * IPC handlers — allSpaces and the spaces (cookie jars) they use.
+ * IPC handlers — Spaces and the profiles (cookie jars) they use.
  *
  * Covers: the space list (current, rename, update, create, reorder, delete,
  * switch in place), the space switcher menu, and the named spaces
@@ -152,8 +152,8 @@ function register(ipcMain, { windowManager }) {
     });
     // ── Profiles: which cookie jar ("who you are signed in as") a space uses ──
     // Internally these are named containers; a space's binding is its
-    // `container` ('default' = the shared Default profile). The allSpaces
-    // themselves are called "spaces" in features/spaces.js — historical.
+    // `container` ('default' = the shared Default profile). The Spaces
+    // themselves live in features/spaces.js — historical.
     function rebindSpace(spaceId) {
         for (const w of windowManager.windows.values()) {
             try { w.tabs?.rebindSpaceSession?.(String(spaceId)); }

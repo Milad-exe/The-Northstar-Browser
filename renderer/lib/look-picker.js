@@ -13,7 +13,7 @@
    Callers redraw swatches only when the mode flips (their colours change);
    otherwise they move the selection with the returned set(). */
 (() => {
-    const NS = (window.Northstar = window.Northstar || {});
+    const Northstar = (window.Northstar = window.Northstar || {});
 
     /* One radio group over `buttons`; `pick(value)` runs on a choice. */
     function radio(group, buttons, value, pick) {
@@ -114,17 +114,17 @@
        colourfulness are picked, lightness is the app's (ns-theme `custom`:
        0.74 in dark, 0.53 in light). The preview uses the same numbers, so
        what the middle shows is what the browser will wear. */
-    const WL = 0.72;        // lightness of the stored colour
-    const WC = 0.2;         // the most colourful the control goes
+    const WHEEL_LIGHTNESS = 0.72;        // lightness of the stored colour
+    const WHEEL_CHROMA = 0.2;         // the most colourful the control goes
     const TONE_L = { dark: 0.74, light: 0.53 };
     // The ring and track show hues, not the accent: on white the accent's
     // deep lightness would read as browns and olives, so they sit lighter.
     const RING_L = { dark: 0.74, light: 0.66 };
-    const lin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-    const enc = (c) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
+    const srgbToLinear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+    const linearToSrgb = (c) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
     function hexToCh(hex) {
         const n = parseInt(hex.slice(1), 16);
-        const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => lin(v / 255));
+        const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => srgbToLinear(v / 255));
         const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
         const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
         const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
@@ -155,7 +155,7 @@
             }
             rgb = lchRgb(L, lo, h);
         }
-        return '#' + rgb.map((v) => Math.round(enc(Math.min(1, Math.max(0, v))) * 255).toString(16).padStart(2, '0')).join('');
+        return '#' + rgb.map((v) => Math.round(linearToSrgb(Math.min(1, Math.max(0, v))) * 255).toString(16).padStart(2, '0')).join('');
     }
 
     /* One drag-or-arrow slider on `el`: `fromPoint(e)` reads a pointer
@@ -228,23 +228,23 @@
         host.appendChild(wrap);
 
         const L = TONE_L[mode] || TONE_L.dark;
-        const RL = RING_L[mode] || RING_L.dark;
+        const ringLightness = RING_L[mode] || RING_L.dark;
         // The ring: every hue at full colour, at the mode's lightness.
         const stops = [];
         for (let h = 0; h <= 360; h += 10)
-            stops.push(lchHex(RL, WC, h));
+            stops.push(lchHex(ringLightness, WHEEL_CHROMA, h));
         ring.style.setProperty('--wheel', `conic-gradient(${stops.join(', ')})`);
 
         let { c, h } = hex && /^#[0-9a-f]{6}$/i.test(hex) ? hexToCh(hex) : { c: 0.15, h: 350 };
-        c = Math.min(c, WC);
-        const stored = () => lchHex(WL, c, h);
+        c = Math.min(c, WHEEL_CHROMA);
+        const stored = () => lchHex(WHEEL_LIGHTNESS, c, h);
         const show = () => {
             const tone = lchHex(L, c, h);
-            const t = c / WC;
+            const t = c / WHEEL_CHROMA;
             ring.style.setProperty('--h', `${h}deg`);
-            knob.style.setProperty('--sw', lchHex(RL, WC, h));
+            knob.style.setProperty('--sw', lchHex(ringLightness, WHEEL_CHROMA, h));
             core.style.setProperty('--sw', tone);
-            range.style.setProperty('--range', `linear-gradient(90deg, ${lchHex(RL, 0, h)}, ${lchHex(RL, WC, h)})`);
+            range.style.setProperty('--range', `linear-gradient(90deg, ${lchHex(ringLightness, 0, h)}, ${lchHex(ringLightness, WHEEL_CHROMA, h)})`);
             range.style.setProperty('--t', t);
             rknob.style.setProperty('--sw', tone);
             ring.setAttribute('aria-valuenow', String(Math.round(h)));
@@ -273,14 +273,14 @@
         slider(range, {
             fromPoint: (e) => {
                 const r = range.getBoundingClientRect();
-                c = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * WC;
+                c = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * WHEEL_CHROMA;
             },
             step: (key, big) => {
-                const d = (big ? 0.1 : 0.02) * WC;
+                const d = (big ? 0.1 : 0.02) * WHEEL_CHROMA;
                 if (key === 'ArrowLeft' || key === 'ArrowDown') c = Math.max(0, c - d);
-                else if (key === 'ArrowRight' || key === 'ArrowUp') c = Math.min(WC, c + d);
+                else if (key === 'ArrowRight' || key === 'ArrowUp') c = Math.min(WHEEL_CHROMA, c + d);
                 else if (key === 'Home') c = 0;
-                else if (key === 'End') c = WC;
+                else if (key === 'End') c = WHEEL_CHROMA;
                 else return false;
                 return true;
             },
@@ -314,5 +314,5 @@
         return ctl;
     }
 
-    NS.lookPicker = { segment, accents, tints, wheel, isHex };
+    Northstar.lookPicker = { segment, accents, tints, wheel, isHex };
 })();

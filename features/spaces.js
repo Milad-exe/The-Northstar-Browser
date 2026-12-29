@@ -31,35 +31,35 @@ const COLORS = ['#e0894a', '#4a9eff', '#3fbf7f', '#c86fe0', '#e05a7a', '#e0c341'
 const EMOJIS = ['🏠', '💼', '🎨', '🚀', '🌙', '🎧', '💡', '🔥'];
 const sessions = new Map(); // profile id → Electron Session (non-default only)
 
-let _reg = null; // { nextId, list: [{id,name,color,essentials:[{url,title,profile}]}] }
+let cachedRegistry = null; // { nextId, list: [{id,name,color,essentials:[{url,title,profile}]}] }
 const store = createJsonStore({
     name: 'profiles',
     file: () => path.join(app.getPath('userData'), 'northstar', 'profiles.json'),
-    serialize: () => _reg,
+    serialize: () => cachedRegistry,
     indent: 2,
 });
 
 function load() {
-    if (_reg)
-        return _reg;
+    if (cachedRegistry)
+        return cachedRegistry;
     const raw = store.load(null);
     if (raw && Array.isArray(raw.list) && raw.list.length) {
         // Carry the global essentials through — rebuilding from nextId+list
         // alone would drop them on every launch.
-        _reg = { nextId: Number(raw.nextId) || (raw.list.length + 1), list: raw.list };
+        cachedRegistry = { nextId: Number(raw.nextId) || (raw.list.length + 1), list: raw.list };
         if (Array.isArray(raw.essentials)) {
-            _reg.essentials = raw.essentials;
+            cachedRegistry.essentials = raw.essentials;
             // Essentials written before the rename use `container`.
-            for (const e of _reg.essentials)
+            for (const e of cachedRegistry.essentials)
                 if (e && e.container !== undefined && e.profile === undefined) { e.profile = e.container; delete e.container; }
         }
-        // After the essentials are back on _reg — this may save.
-        _adoptOwnJars(_reg.list);
-        return _reg;
+        // After the essentials are back on it — this may save.
+        _adoptOwnJars(cachedRegistry.list);
+        return cachedRegistry;
     }
-    _reg ={ nextId: 2, list: [{ id: '1', name: 'Personal', color: COLORS[0], emoji: EMOJIS[0], essentials: [], container: 'default' }] };
+    cachedRegistry ={ nextId: 2, list: [{ id: '1', name: 'Personal', color: COLORS[0], emoji: EMOJIS[0], essentials: [], container: 'default' }] };
     save();
-    return _reg;
+    return cachedRegistry;
 }
 
 /* Every space has a Profile (the cookie jar its tabs sign in with); a new one
@@ -88,7 +88,7 @@ function _adoptOwnJars(list) {
 
 function save() { store.save(); }
 
-function _find(id) { return load().list.find(p => p.id === String(id)) || null; }
+function findSpace(id) { return load().list.find(p => p.id === String(id)) || null; }
 
 /* `theme` is the space's own accent (a curated Halo accent id or a #rrggbb
    wheel colour), or null to follow the one chosen in Settings. `look` is the
@@ -96,9 +96,9 @@ function _find(id) { return load().list.find(p => p.id === String(id)) || null; 
    Settings. A window belongs to one space, so this is what that window wears —
    see features/theme-runtime.js. */
 const _look = (l) => (l && typeof l === 'object' && !Array.isArray(l) && Object.keys(l).length ? { ...l } : null);
-const _pub = (p) => ({ id: p.id, name: p.name, color: p.color, emoji: p.emoji || null, container: p.container || null, theme: p.theme || null, look: _look(p.look), locked: !!p.locked });
-function list() { return load().list.map(_pub); }
-function getSpace(id) { const p = _find(id); return p ? _pub(p) : null; }
+const publicFields = (p) => ({ id: p.id, name: p.name, color: p.color, emoji: p.emoji || null, container: p.container || null, theme: p.theme || null, look: _look(p.look), locked: !!p.locked });
+function list() { return load().list.map(publicFields); }
+function getSpace(id) { const p = findSpace(id); return p ? publicFields(p) : null; }
 
 function create(name) {
     const registry = load();
@@ -114,12 +114,12 @@ function create(name) {
     };
     registry.list.push(p);
     save();
-    return _pub(p);
+    return publicFields(p);
 }
 
 // Update a profile's name and/or emoji. Pass emoji '' to clear it (→ dot).
 function update(id, patch) {
-    const p = _find(id);
+    const p = findSpace(id);
     if (!p)
         return null;
     if (patch && typeof patch.name === 'string' && patch.name.trim())
@@ -152,7 +152,7 @@ function update(id, patch) {
         sessions.delete(String(id)); // drop the memoised session for this space
     }
     save();
-    return _pub(p);
+    return publicFields(p);
 }
 
 // Set the order spaces appear in (the foot row, and the switcher shortcuts).
@@ -169,13 +169,13 @@ function reorder(ids) {
 }
 
 function rename(id, name) {
-    const p = _find(id);
+    const p = findSpace(id);
     if (!p)
         return null;
     if (typeof name === 'string' && name.trim())
         p.name = name.trim().slice(0, 24);
     save();
-    return _pub(p);
+    return publicFields(p);
 }
 
 /**
@@ -189,7 +189,7 @@ function sessionFor(id) {
     // A space bound to a Profile takes that container's jar instead of its own,
     // so two spaces on the same container share one login set. Spaces created
     // before this existed have no binding and keep their own jar.
-    const bound = _find(key)?.container;
+    const bound = findSpace(key)?.container;
     if (bound) {
         if (bound === 'default')
             return session.defaultSession;
@@ -284,7 +284,7 @@ const ESSENTIALS_MAX = 12;
    binding or the two would not see each other's tiles. */
 function jarOf(id) {
     const key = String(id || '1');
-    const bound = _find(key)?.container;
+    const bound = findSpace(key)?.container;
     if (bound)
         return 'c:' + bound;
     return key === '1' ? 'c:default' : 's:' + key;

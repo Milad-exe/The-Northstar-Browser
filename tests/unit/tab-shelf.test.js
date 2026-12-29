@@ -33,7 +33,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub, tabsWith }) => {
         assert.strictEqual(shelf.saveSession('x', [{ url: 'northstar://settings' }]), null);
         const s = shelf.saveSession('  Uni  ', [{ url: 'https://a/', title: 'A' }, { url: 'about:blank' }, { url: 'https://b/', title: 'B' }]);
         assert.strictEqual(s.name, 'Uni');
-        assert.deepStrictEqual(s.tabs.map(t => t.url), ['https://a/', 'https://b/']);
+        assert.deepStrictEqual(s.tabs.map(tabs => tabs.url), ['https://a/', 'https://b/']);
         assert.strictEqual(shelf.find(s.id).name, 'Uni');
     });
 
@@ -53,7 +53,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub, tabsWith }) => {
     // says otherwise (`one`: its record's details).
     const stubTabs = (over = {}, one = {}) => {
         const removed = [];
-        const t = tabsWith({
+        const tabs = tabsWith({
             1: { url: 'https://old.com/', lastActive: 0, view: { lazyTitle: 'Old' }, ...one },
             9: { url: 'https://active.com/', lastActive: 0 },
         }, {
@@ -67,7 +67,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub, tabsWith }) => {
             removed,
             ...over,
         });
-        return t;
+        return tabs;
     };
     const fakeShelf = () => {
         const items = [];
@@ -77,9 +77,9 @@ module.exports = ({ test, assert, root, path, fs, electronStub, tabsWith }) => {
     test('auto-archive: closes idle tabs onto the shelf; off by default', () => {
         assert.deepStrictEqual([...HOURS], [0, 12, 24, 168]);
         const now = 100 * 3600_000;
-        const t = stubTabs();
+        const tabs = stubTabs();
         const s = fakeShelf();
-        assert.deepStrictEqual(new TabArchiver(t, s).scan(now), [1], 'idle tab archived, active kept');
+        assert.deepStrictEqual(new TabArchiver(tabs, s).scan(now), [1], 'idle tab archived, active kept');
         assert.deepStrictEqual(s.items, [{ url: 'https://old.com/', title: 'Old', space: '1' }]);
         const off = stubTabs({ persistence: { get: () => undefined } });
         assert.deepStrictEqual(new TabArchiver(off, fakeShelf()).scan(now), [], 'off unless chosen');

@@ -39,20 +39,20 @@
      * @param gap     space between control and label
      * @returns {x, y, side} or null
      */
-    function placeHoverLabel(anchor, size, vp, avoid, gap = 6) {
-        const cx = (anchor.left + anchor.right) / 2;
-        const cy = (anchor.top + anchor.bottom) / 2;
-        const clampX = (x) => Math.max(EDGE, Math.min(x, vp.width - size.width - EDGE));
-        const clampY = (y) => Math.max(EDGE, Math.min(y, vp.height - size.height - EDGE));
+    function placeHoverLabel(anchor, size, viewport, avoid, gap = 6) {
+        const centerX = (anchor.left + anchor.right) / 2;
+        const centerY = (anchor.top + anchor.bottom) / 2;
+        const clampX = (x) => Math.max(EDGE, Math.min(x, viewport.width - size.width - EDGE));
+        const clampY = (y) => Math.max(EDGE, Math.min(y, viewport.height - size.height - EDGE));
         const candidates = [
-            ['below', clampX(cx - size.width / 2), anchor.bottom + gap],
-            ['above', clampX(cx - size.width / 2), anchor.top - gap - size.height],
-            ['left', anchor.left - gap - size.width, clampY(cy - size.height / 2)],
-            ['right', anchor.right + gap, clampY(cy - size.height / 2)],
+            ['below', clampX(centerX - size.width / 2), anchor.bottom + gap],
+            ['above', clampX(centerX - size.width / 2), anchor.top - gap - size.height],
+            ['left', anchor.left - gap - size.width, clampY(centerY - size.height / 2)],
+            ['right', anchor.right + gap, clampY(centerY - size.height / 2)],
         ];
         for (const [side, x, y] of candidates) {
             const r = { left: x, top: y, right: x + size.width, bottom: y + size.height };
-            if (r.left < EDGE - 0.01 || r.top < EDGE - 0.01 || r.right > vp.width - EDGE + 0.01 || r.bottom > vp.height - EDGE + 0.01)
+            if (r.left < EDGE - 0.01 || r.top < EDGE - 0.01 || r.right > viewport.width - EDGE + 0.01 || r.bottom > viewport.height - EDGE + 0.01)
                 continue;
             if (intersects(r, avoid))
                 continue;

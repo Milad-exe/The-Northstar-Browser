@@ -200,8 +200,8 @@
             el.classList.add('space-glyph-text');
             return;
         }
-        const NS = 'http://www.w3.org/2000/svg';
-        const svg = document.createElementNS(NS, 'svg');
+        const SVG_NS = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(SVG_NS, 'svg');
         svg.setAttribute('viewBox', '0 0 24 24');
         svg.setAttribute('fill', 'none');
         svg.setAttribute('stroke', 'currentColor');
@@ -212,7 +212,7 @@
         const [line, tint] = icon;
         for (const [d, attrs] of [[tint, TINT], [line, {}]]) {
             if (!d) continue;
-            const path = document.createElementNS(NS, 'path');
+            const path = document.createElementNS(SVG_NS, 'path');
             for (const k in attrs) path.setAttribute(k, attrs[k]);
             path.setAttribute('d', d);
             svg.appendChild(path);

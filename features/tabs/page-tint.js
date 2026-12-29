@@ -36,7 +36,7 @@ const SAMPLE = `(() => {
     return dark ? null : 'rgb(255, 255, 255)';
 })()`;
 
-const byte = (n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
+const toHexByte = (n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
 
 /** '#rgb', '#rrggbb', '#rrggbbaa' or 'rgb(r, g, b)' → '#rrggbb', else null. */
 function parseColor(value) {
@@ -46,7 +46,7 @@ function parseColor(value) {
     if (/^#[0-9a-f]{6}([0-9a-f]{2})?$/.test(s))
         return s.slice(0, 7);
     const m = /^rgb\((\d{1,3}),\s*(\d{1,3}),\s*(\d{1,3})\)$/.exec(s);
-    return m ? '#' + m.slice(1).map(Number).map(byte).join('') : null;
+    return m ? '#' + m.slice(1).map(Number).map(toHexByte).join('') : null;
 }
 
 class PageTint {

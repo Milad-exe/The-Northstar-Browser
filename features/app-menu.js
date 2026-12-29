@@ -29,7 +29,7 @@ const log = require('./log');
 const commands = require('./commands');
 
 let windowManager = null;
-const mac = process.platform === 'darwin';
+const isMac = process.platform === 'darwin';
 
 function focusedRecord() {
     if (!windowManager)
@@ -106,23 +106,23 @@ function spacesSubmenu() {
 }
 
 function template({ live = false } = {}) {
-    const row = (id) => commandRow(id, live);
+    const commandRowFor = (id) => commandRow(id, live);
     const fileMenu = {
         label: 'File',
         submenu: [
-            row('newTab'), row('newWindow'), row('newPrivateWindow'),
+            commandRowFor('newTab'), commandRowFor('newWindow'), commandRowFor('newPrivateWindow'),
             SEPARATOR,
-            row('reopenClosedTab'), row('closeTab'),
+            commandRowFor('reopenClosedTab'), commandRowFor('closeTab'),
             SEPARATOR,
-            row('print'),
-            ...(mac ? [] : [SEPARATOR, { label: 'Exit', click: () => app.quit() }]),
+            commandRowFor('print'),
+            ...(isMac ? [] : [SEPARATOR, { label: 'Exit', click: () => app.quit() }]),
         ],
     };
     // Edit: on macOS the editMenu role gives the clipboard its key-equivalents
     // (needed there). On Windows/Linux Chromium already handles clipboard keys in
     // fields, so these are click-only (display-only accelerators) and act on the
     // focused webContents.
-    const editMenu = mac
+    const editMenu = isMac
         ? { role: 'editMenu' }
         : {
             label: 'Edit',
@@ -131,27 +131,27 @@ function template({ live = false } = {}) {
                 SEPARATOR,
                 editRow('cut'), editRow('copy'), editRow('paste'), editRow('selectAll'),
                 SEPARATOR,
-                row('find'),
+                commandRowFor('find'),
             ],
         };
     const viewMenu = {
         label: 'View',
         submenu: [
-            row('reload'),
+            commandRowFor('reload'),
             SEPARATOR,
-            row('zoomIn'), row('zoomOut'), row('zoomReset'),
+            commandRowFor('zoomIn'), commandRowFor('zoomOut'), commandRowFor('zoomReset'),
             SEPARATOR,
-            row('fullScreen'),
+            commandRowFor('fullScreen'),
         ],
     };
-    const historyMenu = { label: 'History', submenu: [row('back'), row('forward'), SEPARATOR, row('history')] };
-    const bookmarksMenu = { label: 'Bookmarks', submenu: [row('bookmarksPage'), row('toggleBookmarkBar')] };
+    const historyMenu = { label: 'History', submenu: [commandRowFor('back'), commandRowFor('forward'), SEPARATOR, commandRowFor('history')] };
+    const bookmarksMenu = { label: 'Bookmarks', submenu: [commandRowFor('bookmarksPage'), commandRowFor('toggleBookmarkBar')] };
     const toolsMenu = {
         label: 'Tools',
         submenu: [
-            row('settings'), row('passwords'), row('extensions'),
+            commandRowFor('settings'), commandRowFor('passwords'), commandRowFor('extensions'),
             SEPARATOR,
-            row('taskManager'), row('devTools'),
+            commandRowFor('taskManager'), commandRowFor('devTools'),
         ],
     };
     const helpMenu = {
@@ -172,11 +172,11 @@ function template({ live = false } = {}) {
     const spacesMenu = { label: 'Spaces', submenu: spacesSubmenu() };
 
     const browser = [fileMenu, editMenu, viewMenu, historyMenu, bookmarksMenu, spacesMenu, toolsMenu, helpMenu];
-    if (mac) {
+    if (isMac) {
         // The tab-switching Cmd+1-9 items DO register here — before-input-event
         // does not reliably receive them on macOS (the same reason the old menu
         // existed). Everything else in `browser` is display-only.
-        const keyed = (id) => ({ ...row(id), registerAccelerator: true });
+        const keyed = (id) => ({ ...commandRowFor(id), registerAccelerator: true });
         const tabsMenu = {
             label: 'Tabs',
             submenu: [

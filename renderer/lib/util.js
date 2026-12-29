@@ -455,8 +455,8 @@
      * of the last two. Deduped by url; each tile says where it came from.
      * cfg = { tiles:[{url,title}], hidden:[url] }; sources = { essentials, frequent }
      */
-    function ntpTiles(cfg, sources, max = 10) {
-        const hidden = new Set((cfg && cfg.hidden) || []);
+    function ntpTiles(config, sources, max = 10) {
+        const hidden = new Set((config && config.hidden) || []);
         const seen = new Set();
         const out = [];
         const add = (source, it, honourHidden) => {
@@ -467,7 +467,7 @@
             seen.add(it.url);
             out.push({ source, url: it.url, title: it.title || '' });
         };
-        for (const t of (cfg && cfg.tiles) || []) add('custom', t, false);
+        for (const t of (config && config.tiles) || []) add('custom', t, false);
         for (const e of (sources && sources.essentials) || []) add('essential', e, true);
         for (const f of (sources && sources.frequent) || []) add('frequent', f, true);
         return out;

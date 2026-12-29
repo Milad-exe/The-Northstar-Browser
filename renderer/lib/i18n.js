@@ -96,8 +96,8 @@
     function relative(when) {
         const then = when instanceof Date ? when : new Date(when);
         const secs = Math.round((then.getTime() - Date.now()) / 1000);
-        const abs = Math.abs(secs);
-        if (abs > 7 * 86400)
+        const absSecs = Math.abs(secs);
+        if (absSecs > 7 * 86400)
             return date(then);
         const units = [['second', 60], ['minute', 60], ['hour', 24], ['day', 7]];
         let value = secs, unit = 'second';

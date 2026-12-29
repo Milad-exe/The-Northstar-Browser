@@ -27,13 +27,13 @@
 function overlayViewsOf(windowRecord) {
     if (!windowRecord)
         return [];
-    const t = windowRecord.tabs || {};
+    const tabs = windowRecord.tabs || {};
     return [
         // Tab-owned, transient: split view furniture and the glance preview.
-        t.splitDivider, ...(t.splitHandles || []), t.splitDrop,
-        t.glanceBackdrop, t.glanceView, t.glanceBar,
+        tabs.splitDivider, ...(tabs.splitHandles || []), tabs.splitDrop,
+        tabs.glanceBackdrop, tabs.glanceView, tabs.glanceBar,
         // Find in page, scoped to the tab it was opened on.
-        t.findDialog?.view,
+        tabs.findDialog?.view,
         // Window-owned panels, created lazily and kept.
         windowRecord.sidePanel, windowRecord.sidePanelHeader, windowRecord.menu, windowRecord.suggestions,
         windowRecord.bookmarkPrompt, windowRecord.folderDropdown, windowRecord.downloadsPanel,

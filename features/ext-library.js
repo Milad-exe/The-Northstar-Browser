@@ -81,7 +81,7 @@ function missing(host) {
 const bySession = new Map(); // Electron session → Library
 const buttonsSeenBy = new Set(); // the chrome pages showing a toolbar, for every session
 
-const of = (session) => bySession.get(session) || null;
+const libraryFor = (session) => bySession.get(session) || null;
 
 class Library {
     constructor(session, browser, make) {
@@ -204,11 +204,11 @@ class Library {
        the buttons show and do goes to the library of the page in that window. */
     _routeButtons() {
         const { router } = this.host.ctx;
-        const ba = this.host.api.browserAction;
+        const browserAction = this.host.api.browserAction;
         const state = router.handlers.get('browserAction.getState');
         const activate = router.handlers.get('browserAction.activate');
         this.ownState = state.callback;
-        ba.observers = buttonsSeenBy;
+        browserAction.observers = buttonsSeenBy;
         state.callback = (event) => {
             const to = this.browser.target(event.sender);
             if (!to)
@@ -236,21 +236,21 @@ class Library {
 
     _click(details, { page, window }) {
         const { store } = this.host.ctx;
-        const ba = this.host.api.browserAction;
+        const browserAction = this.host.api.browserAction;
         if (page) {
             this.browser.clicked(details.extensionId, page);
-            ba.activateClick({ ...details, tabId: page.id });
+            browserAction.activateClick({ ...details, tabId: page.id });
             return;
         }
         // Over Settings or a private tab the popup still opens, but there is no
         // tab for it to work on. The library cannot open one without a tab, so
         // it gets a stand-in that carries the window and nothing else.
-        if (!ba.getPopupUrl(details.extensionId, -1))
+        if (!browserAction.getPopupUrl(details.extensionId, -1))
             return;
         const standIn = { id: -1 };
         store.tabToWindow.set(standIn, window);
         store.getActiveTabOfCurrentWindow = () => standIn;
-        try { ba.activateClick({ ...details, tabId: -1 }); }
+        try { browserAction.activateClick({ ...details, tabId: -1 }); }
         finally { delete store.getActiveTabOfCurrentWindow; }
     }
 
@@ -367,11 +367,11 @@ function serveIcons(session) {
         try { url = new URL(request.url); }
         catch { return new Response('Invalid URL', { status: 404 }); }
         const partition = url.searchParams.get('partition') || '_self';
-        const own = of(partition === '_self' ? session : sessions.fromPartition(partition));
+        const own = libraryFor(partition === '_self' ? session : sessions.fromPartition(partition));
         if (!own?.has('toolbar icons'))
             return new Response(null, { status: 404 });
         const page = webContents.fromId(Number(url.searchParams.get('tabId')) || -1);
-        const theirs = (page && of(page.session)) || own;
+        const theirs = (page && libraryFor(page.session)) || own;
         const icon = await theirs.host.api.browserAction.handleCRXRequest(request);
         if (icon.status === 200 || !url.searchParams.has('tabId'))
             return icon;
@@ -381,4 +381,4 @@ function serveIcons(session) {
     });
 }
 
-module.exports = { attach, of, serveIcons, missing };
+module.exports = { attach, of: libraryFor, serveIcons, missing };

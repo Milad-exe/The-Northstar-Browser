@@ -101,22 +101,22 @@ const list = () => {
 
 /** The web tabs of a window's active space, in the order the sidebar draws them. */
 function spaceTabs(windowRecord) {
-    const t = windowRecord?.tabs;
-    if (!t)
+    const tabs = windowRecord?.tabs;
+    if (!tabs)
         return [];
     let idxs = null;
     try { idxs = windowRecord.shortcuts?._orderedTabIndexes?.(); }
     catch { idxs = null; }
     if (!Array.isArray(idxs))
-        idxs = t.tabsInSpace ? t.tabsInSpace(t.spaceId) : [...t.records.keys()];
+        idxs = tabs.tabsInSpace ? tabs.tabsInSpace(tabs.spaceId) : [...tabs.records.keys()];
     const out = [];
     for (const i of idxs) {
-        if (t.tab(i)?.private)
+        if (tabs.tab(i)?.private)
             continue;
-        const url = String(t.tab(i)?.url || '');
+        const url = String(tabs.tab(i)?.url || '');
         if (!isWebUrl(url))
             continue;
-        const tab = t.tab(i)?.view;
+        const tab = tabs.tab(i)?.view;
         let title = tab?.lazyTitle || '';
         try { title = tab?.webContents?.getTitle?.() || title; }
         catch { /* keep the lazy title */ }
@@ -141,23 +141,23 @@ function saveSpace(windowRecord, now = Date.now()) {
  *  opens; a saved session opens all its tabs and stays saved. The first tab
  *  is shown; the rest load when you visit them. */
 function openEntry(windowRecord, id) {
-    const t = windowRecord?.tabs;
+    const tabs = windowRecord?.tabs;
     const entry = find(id);
-    if (!t || !entry)
+    if (!tabs || !entry)
         return false;
-    const tabs = entry.tabs || [entry];
+    const savedTabs = entry.tabs || [entry];
     let first = null;
-    for (const { url, title } of tabs) {
+    for (const { url, title } of savedTabs) {
         if (!isWebUrl(url))
             continue;
-        const idx = t.createLazyTab(url, title || url, false, false, false, true);
+        const idx = tabs.createLazyTab(url, title || url, false, false, false, true);
         if (first == null)
             first = idx;
     }
     if (!entry.tabs)
         take(id);
     if (first != null)
-        t.showTab(first);
+        tabs.showTab(first);
     return first != null;
 }
 

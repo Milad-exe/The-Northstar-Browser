@@ -24,7 +24,7 @@ const log = require('./log');
 let persistence = null;
 const live = new Set(); // persistent sessions only — private ones are throwaway
 
-const MAC = process.platform === 'darwin';
+const IS_MAC = process.platform === 'darwin';
 
 function config() {
     const c = (persistence && persistence.get('spellcheck')) || {};
@@ -52,7 +52,7 @@ function apply(sess) {
     const c = config();
     // Languages FIRST: setting them switches the checker back on, so the
     // on/off choice has to be the last word.
-    if (!MAC) {
+    if (!IS_MAC) {
         try {
             const available = sess.availableSpellCheckerLanguages || [];
             const chosen = c.languages.filter(l => !available.length || available.includes(l));
@@ -74,14 +74,14 @@ function state() {
     const c = config();
     const def = session.defaultSession;
     let active = [];
-    try { active = MAC ? [] : def.getSpellCheckerLanguages(); }
+    try { active = IS_MAC ? [] : def.getSpellCheckerLanguages(); }
     catch (e) { log.debug('spellcheck', 'getSpellCheckerLanguages', e); }
     return {
         enabled: c.enabled,
         automatic: !c.languages.length,
         languages: c.languages.length ? c.languages : active,
-        available: MAC ? [] : (def.availableSpellCheckerLanguages || []),
-        systemLanguages: MAC,
+        available: IS_MAC ? [] : (def.availableSpellCheckerLanguages || []),
+        systemLanguages: IS_MAC,
     };
 }
 

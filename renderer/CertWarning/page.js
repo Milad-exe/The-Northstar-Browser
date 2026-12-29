@@ -13,12 +13,12 @@ document.getElementById('proceed-host').textContent = host;
 document.getElementById('code').textContent = p.get('error') || '';
 document.title = (p.get('title') || 'Connection is not private');
 
-const fmt = (iso) => { if (!iso) return '—'; try { return window.Northstar.i18n.dateTime(iso); } catch { return iso; } };
+const formatDate = (iso) => { if (!iso) return '—'; try { return window.Northstar.i18n.dateTime(iso); } catch { return iso; } };
 const rows = [
   [translate('cert.issuedTo'), p.get('subject')],
   [translate('cert.issuedBy'), p.get('issuer')],
-  [translate('cert.validFrom'), fmt(p.get('validFrom'))],
-  [translate('cert.validTo'), fmt(p.get('validTo'))],
+  [translate('cert.validFrom'), formatDate(p.get('validFrom'))],
+  [translate('cert.validTo'), formatDate(p.get('validTo'))],
   [translate('cert.fingerprint'), fingerprint],
 ];
 const cert = document.getElementById('cert');

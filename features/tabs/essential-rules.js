@@ -34,13 +34,13 @@ function urlOfIdentity(key) {
  * The tile is global (the same one in every space); the tab it owns is not, or
  * clicking a tile in space B would show you the tab it opened in space A.
  */
-const SEP = '\u0000';
-function bindingKey(space, key) { return `${space || '1'}${SEP}${key}`; }
+const KEY_SEPARATOR = '\u0000';
+function bindingKey(space, key) { return `${space || '1'}${KEY_SEPARATOR}${key}`; }
 
 /** The identity half of a binding key — which Essential, whatever the space. */
 function keyOfBinding(composite) {
-    const cut = String(composite || '').indexOf(SEP);
-    return cut === -1 ? String(composite || '') : String(composite).slice(cut + SEP.length);
+    const cut = String(composite || '').indexOf(KEY_SEPARATOR);
+    return cut === -1 ? String(composite || '') : String(composite).slice(cut + KEY_SEPARATOR.length);
 }
 
 /** The registrable domain (eTLD+1) of a url, or '' if it has none. */

@@ -286,7 +286,7 @@ class History {
     async addToHistory(url, title, profile = null, profileName = null) {
         if (isSearchResultUrl(url))
             return;
-        const p = profile || null;
+        const profileKey = profile || null;
         // A visit is recorded the moment navigation commits, and at that point
         // webContents.getTitle() has not seen the document's <title> yet — it
         // returns Chromium's placeholder, which is the URL with the scheme
@@ -298,7 +298,7 @@ class History {
         // Dedup by URL *and profile* — the same page under two profiles (e.g. Gmail
         // as Work vs Personal) is treated as two distinct entries, not one.
         const byKey = this._entriesByKey();
-        const key = entryKey(url, p);
+        const key = entryKey(url, profileKey);
         const prev = byKey.get(key) || null;
         const at = prev ? history.indexOf(prev) : -1;
         if (at !== -1)
@@ -325,7 +325,7 @@ class History {
         }
         const entry = {
             url, title: kept, timestamp: new Date().toISOString(),
-            ...(p ? { profile: p, profileName: profileName || null } : {}),
+            ...(profileKey ? { profile: profileKey, profileName: profileName || null } : {}),
             visitCount: visits,
             ...(typed ? { typedCount: typed } : {}),
         };
@@ -341,20 +341,20 @@ class History {
      * already stored; original visit times are preserved. Returns the count added.
      */
     async importEntries(entries, profile = null) {
-        const p = profile || null;
+        const profileKey = profile || null;
         const history = await this.load();
         const seen = new Set(history.map(e => e.url + '|' + (e.profile || '')));
         let added = 0;
         for (const e of entries || []) {
             if (!e || !e.url || isSearchResultUrl(e.url))
                 continue;
-            const key = e.url + '|' + (p || '');
+            const key = e.url + '|' + (profileKey || '');
             if (seen.has(key))
                 continue;
             seen.add(key);
             const title = isPlaceholderTitle(e.title, e.url) ? '' : String(e.title || '').trim();
             const ts = e.lastVisit ? new Date(e.lastVisit).toISOString() : new Date().toISOString();
-            history.push({ url: e.url, title, timestamp: ts, ...(p ? { profile: p, profileName: null } : {}) });
+            history.push({ url: e.url, title, timestamp: ts, ...(profileKey ? { profile: profileKey, profileName: null } : {}) });
             added++;
         }
         history.sort((a, b) => (a.timestamp < b.timestamp ? 1 : -1)); // newest first
@@ -374,9 +374,9 @@ class History {
     async updateTitle(url, title, profile = null) {
         if (!url || isPlaceholderTitle(title, url))
             return false;
-        const p = profile || null;
+        const profileKey = profile || null;
         await this.load();
-        const entry = this._entriesByKey().get(entryKey(url, p));
+        const entry = this._entriesByKey().get(entryKey(url, profileKey));
         if (!entry || entry.title === String(title).trim())
             return false;
         // Already titled and no longer a fresh visit: the page is re-titling
@@ -528,15 +528,15 @@ function isSearchResultUrl(rawUrl) {
     try {
         const u = new URL(rawUrl);
         const host = u.hostname.toLowerCase();
-        const p = u.pathname.toLowerCase();
+        const profileKey = u.pathname.toLowerCase();
         const params = u.searchParams;
-        if (host.includes('google.') && (p.startsWith('/search') || p.startsWith('/url') || params.has('q')))
+        if (host.includes('google.') && (profileKey.startsWith('/search') || profileKey.startsWith('/url') || params.has('q')))
             return true;
-        if (host.includes('bing.com') && (p.startsWith('/search') || params.has('q')))
+        if (host.includes('bing.com') && (profileKey.startsWith('/search') || params.has('q')))
             return true;
         if (host.includes('duckduckgo.com') && params.has('q'))
             return true;
-        if (p.includes('/search') && params.has('q'))
+        if (profileKey.includes('/search') && params.has('q'))
             return true;
     }
     catch (e) { log.debug('history', 'isSearchResultUrl', e); }

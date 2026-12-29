@@ -181,14 +181,14 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
         let to = null;
         const s = setup(newSession(), { target: () => to });
         const press = () => s.call('browserAction.activate', { eventType: 'click', extensionId: 'aaa', tabId: 5 });
-        const { store } = s.library.host.ctx, ba = s.library.host.api.browserAction, opened = [];
-        ba.activateClick = () => opened.push(store.tabToWindow.get(store.getActiveTabOfCurrentWindow()));
+        const { store } = s.library.host.ctx, browserAction = s.library.host.api.browserAction, opened = [];
+        browserAction.activateClick = () => opened.push(store.tabToWindow.get(store.getActiveTabOfCurrentWindow()));
         press();
         assert.deepStrictEqual(s.call('browserAction.getState'), { actions: [] }, 'a private window has no buttons');
         to = { library: s.library, page: null, window: win };
         press();
         assert.deepStrictEqual(opened, [], 'an extension without a popup is not told of a click');
-        ba.getAction('aaa').popup = 'popup.html';
+        browserAction.getAction('aaa').popup = 'popup.html';
         press();
         assert.deepStrictEqual(opened, [win]);
         assert.strictEqual(store.getActiveTabOfCurrentWindow(), undefined, 'the stand-in is gone again');

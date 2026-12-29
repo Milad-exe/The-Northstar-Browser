@@ -159,42 +159,42 @@
             catch (e) { window.northstarLog?.debug('renderer', 'watchSpaceRow: ' + e); }
         }
 
-        function paintButton(cur) {
+        function paintButton(current) {
             const btn = document.getElementById('profile-btn');
             const badge = document.getElementById('profile-badge');
             if (badge) {
-                badge.classList.toggle('has-emoji', !!cur.emoji);
-                badge.classList.toggle('is-dot', !cur.emoji);
-                if (cur.emoji && window.Northstar?.spaceGlyphs)
-                    window.Northstar.spaceGlyphs.render(badge, cur.emoji);
+                badge.classList.toggle('has-emoji', !!current.emoji);
+                badge.classList.toggle('is-dot', !current.emoji);
+                if (current.emoji && window.Northstar?.spaceGlyphs)
+                    window.Northstar.spaceGlyphs.render(badge, current.emoji);
                 else
-                    badge.textContent = cur.emoji || (cur.name || 'P').charAt(0);
-                badge.style.setProperty('--pf-color', cur.color || '');
+                    badge.textContent = current.emoji || (current.name || 'P').charAt(0);
+                badge.style.setProperty('--pf-color', current.color || '');
             }
             if (btn) {
-                btn.title = `Space: ${cur.name}`;
-                btn.style.setProperty('--pf-color', cur.color || ''); // the chip's tint
+                btn.title = `Space: ${current.name}`;
+                btn.style.setProperty('--pf-color', current.color || ''); // the chip's tint
                 const name = document.getElementById('profile-name');
-                if (name) name.textContent = cur.name || '';
+                if (name) name.textContent = current.name || '';
             }
         }
-        function paintHeader(cur) {
-            const sh = document.getElementById('space-header');
-            if (sh) {
+        function paintHeader(current) {
+            const header = document.getElementById('space-header');
+            if (header) {
                 const nameEl = document.getElementById('space-name');
                 if (nameEl)
-                    nameEl.textContent = cur.name || 'Space';
+                    nameEl.textContent = current.name || 'Space';
                 const badgeEl = document.getElementById('space-badge');
                 if (badgeEl) {
-                    badgeEl.classList.toggle('has-emoji', !!cur.emoji);
-                    badgeEl.classList.toggle('is-dot', !cur.emoji);
+                    badgeEl.classList.toggle('has-emoji', !!current.emoji);
+                    badgeEl.classList.toggle('is-dot', !current.emoji);
                     if (window.Northstar?.spaceGlyphs)
-                        window.Northstar.spaceGlyphs.render(badgeEl, cur.emoji || '');
+                        window.Northstar.spaceGlyphs.render(badgeEl, current.emoji || '');
                     else
-                        badgeEl.textContent = cur.emoji || '';
-                    badgeEl.style.setProperty('--pf-color', cur.color || '');
+                        badgeEl.textContent = current.emoji || '';
+                    badgeEl.style.setProperty('--pf-color', current.color || '');
                 }
-                sh.title = cur.name || 'Space';
+                header.title = current.name || 'Space';
             }
         }
         /** Avatar row: one per workspace, active one labelled. */
@@ -222,16 +222,16 @@
                 b.title = p.name; // native hover label (survives foot overflow-scroll)
                 // Every space keeps its emoji; inactive ones are greyed
                 // out (CSS) rather than reduced to a dot.
-                const av = document.createElement('span');
-                av.className = 'profile-badge' + (p.emoji ? ' has-emoji' : ' is-dot');
-                av.style.setProperty('--pf-color', p.color || '');
+                const avatar = document.createElement('span');
+                avatar.className = 'profile-badge' + (p.emoji ? ' has-emoji' : ' is-dot');
+                avatar.style.setProperty('--pf-color', p.color || '');
                 // The emoji is drawn as its line icon (space-glyphs.js),
                 // so the switcher wears the same ink as the gear beside it.
                 if (p.emoji) {
-                    if (window.Northstar?.spaceGlyphs) window.Northstar.spaceGlyphs.render(av, p.emoji);
-                    else av.textContent = p.emoji;
+                    if (window.Northstar?.spaceGlyphs) window.Northstar.spaceGlyphs.render(avatar, p.emoji);
+                    else avatar.textContent = p.emoji;
                 }
-                b.appendChild(av);
+                b.appendChild(avatar);
                 const name = document.createElement('span');
                 name.className = 'sb-ws-name';
                 name.textContent = p.name || '';
@@ -254,21 +254,21 @@
             watchSpaceRow(wsRow, openList);
         }
         async function refresh() {
-            let cur = null, all = [];
-            try { cur = await window.profiles.current(); }
+            let current = null, all = [];
+            try { current = await window.profiles.current(); }
             catch (e) { window.northstarLog?.debug('renderer', 'refresh: ' + e); }
             try { all = (await window.profiles.list()) || []; }
             catch (e) { window.northstarLog?.debug('renderer', 'refresh: ' + e); }
             spaces = all;
-            if (cur) {
+            if (current) {
                 // Restored tabs are tagged and filtered before this resolves, so
                 // they get measured against the default workspace and all end up
                 // hidden. Re-filter once the real one is known.
-                const wsChanged = active !== cur.id;
-                active = cur.id;
+                const wsChanged = active !== current.id;
+                active = current.id;
                 if (wsChanged) showSpaceTabs();
-                paintButton(cur);
-                paintHeader(cur);
+                paintButton(current);
+                paintHeader(current);
             }
             paintRow();
         }

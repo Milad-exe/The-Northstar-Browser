@@ -94,17 +94,17 @@ function register(ipcMain, { windowManager }) {
     // ── Management (settings page) ────────────────────────────────────────────
     // These reveal/mutate stored credentials, so they answer ONLY the app's own
     // trusted internal pages — never web content, never a local file:// page.
-    const deny = (channel) => log.warn('passwords', `blocked ${channel} from untrusted sender`);
+    const logBlocked = (channel) => log.warn('passwords', `blocked ${channel} from untrusted sender`);
     ipcMain.handle('passwords-list', (_e) => {
-        if (!isTrustedInternalSender(_e.sender)) { deny('passwords-list'); return []; }
+        if (!isTrustedInternalSender(_e.sender)) { logBlocked('passwords-list'); return []; }
         return store.list();
     });
     ipcMain.handle('passwords-reveal', (_e, id) => {
-        if (!isTrustedInternalSender(_e.sender)) { deny('passwords-reveal'); return null; }
+        if (!isTrustedInternalSender(_e.sender)) { logBlocked('passwords-reveal'); return null; }
         return store.getPassword(id);
     });
     ipcMain.handle('passwords-delete', (_e, id) => {
-        if (!isTrustedInternalSender(_e.sender)) { deny('passwords-delete'); return false; }
+        if (!isTrustedInternalSender(_e.sender)) { logBlocked('passwords-delete'); return false; }
         return store.delete(id);
     });
 }

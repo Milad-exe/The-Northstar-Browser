@@ -57,19 +57,19 @@ class TabArchiver {
     /** Can tab `i` close without losing anything? (Pure checks on Tabs state;
      *  fails safe. Tidy asks this too: features/tabs/tidy.js.) */
     closable(i, now = Date.now()) {
-        const t = this.tabs;
-        const tab = t.tab(i)?.view;
-        if (!tab || i === t.activeTabIndex)
+        const tabs = this.tabs;
+        const tab = tabs.tab(i)?.view;
+        if (!tab || i === tabs.activeTabIndex)
             return false;
-        if (t.isPrivateWindow || t.tab(i)?.private || tab.isPrivate)
+        if (tabs.isPrivateWindow || tabs.tab(i)?.private || tab.isPrivate)
             return false;
-        if (t.tab(i)?.pinned)
+        if (tabs.tab(i)?.pinned)
             return false;
-        try { if (t.essentialKeyOfTab?.(i) != null) return false; }
+        try { if (tabs.essentialKeyOfTab?.(i) != null) return false; }
         catch { return false; }
-        if (t.splitPair && t.splitPair.includes(i))
+        if (tabs.splitPair && tabs.splitPair.includes(i))
             return false;
-        const url = t.tab(i)?.url || '';
+        const url = tabs.tab(i)?.url || '';
         if (!/^https?:/i.test(url))
             return false;
         if (require('../dev-mode').isDevUrl(url))
@@ -89,8 +89,8 @@ class TabArchiver {
 
     /** Archive every eligible idle tab. Returns the indexes archived. */
     scan(now = Date.now()) {
-        const t = this.tabs;
-        if (!t.mainWindow || t.mainWindow.isDestroyed?.()) {
+        const tabs = this.tabs;
+        if (!tabs.mainWindow || tabs.mainWindow.isDestroyed?.()) {
             this.stop();
             return [];
         }
@@ -99,18 +99,18 @@ class TabArchiver {
             return [];
         const cutoff = now - h * 3600_000;
         const done = [];
-        for (const i of [...t.records.keys()]) {
+        for (const i of [...tabs.records.keys()]) {
             if (!this.eligible(i, cutoff, now))
                 continue;
-            const tab = t.tab(i)?.view;
+            const tab = tabs.tab(i)?.view;
             let title = tab.lazyTitle || '';
             try { title = tab.webContents?.getTitle?.() || title; }
             catch (e) { log.debug('tab-archive', 'title', e); }
-            const entry = this.shelf.archive({ url: t.tab(i)?.url, title, space: t.tab(i)?.workspace ?? t.spaceId });
+            const entry = this.shelf.archive({ url: tabs.tab(i)?.url, title, space: tabs.tab(i)?.workspace ?? tabs.spaceId });
             if (!entry)
                 continue;
             try {
-                t.removeTab(i);
+                tabs.removeTab(i);
                 done.push(i);
             }
             catch (e) {

@@ -690,10 +690,10 @@
             window.tab.onTabRemoved?.(() => hide());
         }
         function initHoverLabel() {
-            const hl = window.Northstar?.hoverLabel;
-            if (!hl) return;
+            const hoverLabel = window.Northstar?.hoverLabel;
+            if (!hoverLabel) return;
             const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
-            hl.init({
+            hoverLabel.init({
                 content(el) {
                     const tab = el.closest('#tabs-container .tab-button, .essential-tile');
                     if (!tab || el.classList.contains('ess-remove') || el.closest('.tab-close, .tab-indicator')) return undefined; // controls inside a tab: their own tip
@@ -701,8 +701,8 @@
                     // can sit over the page; this label can't. Fall back to the
                     // label only if the card isn't available.
                     if (window.tabHoverCard) return null;
-                    const de = document.documentElement;
-                    if (de.dataset.tabbar !== 'top' && de.dataset.compact !== 'on') return null;
+                    const root = document.documentElement;
+                    if (root.dataset.tabbar !== 'top' && root.dataset.compact !== 'on') return null;
                     const title = tab.querySelector('.tab-title')?.textContent || '';
                     const url = String(tabUrls.get(parseInt(tab.dataset.index, 10)) || '');
                     return [title, /^https?:/i.test(url) ? hostOf(url) : ''];
@@ -1094,14 +1094,14 @@
             chip?.addEventListener('click', () => {
                 const r = chip.getBoundingClientRect();
                 const i = activeTabIndex;
-                const act = (a) => () => window.tab.devAction?.(i, a);
+                const devAction = (a) => () => window.tab.devAction?.(i, a);
                 const n = devErrors.get(i) || 0;
                 openCtxMenu(Math.round(r.left), Math.round(r.bottom + 4), [
-                    [n ? `Console · ${n} error${n === 1 ? '' : 's'}` : 'Console', act('console'), '', { glyph: 'code' }],
-                    ['Developer tools', act('devtools'), '', { accelerator: commandHint('devTools'), glyph: 'code' }],
-                    ['Hard reload', act('hard-reload'), '', { accelerator: commandHint('hardReload'), glyph: 'reload' }],
+                    [n ? `Console · ${n} error${n === 1 ? '' : 's'}` : 'Console', devAction('console'), '', { glyph: 'code' }],
+                    ['Developer tools', devAction('devtools'), '', { accelerator: commandHint('devTools'), glyph: 'code' }],
+                    ['Hard reload', devAction('hard-reload'), '', { accelerator: commandHint('hardReload'), glyph: 'reload' }],
                     ['sep'],
-                    ['Copy address', act('copy-url'), '', { glyph: 'duplicate' }],
+                    ['Copy address', devAction('copy-url'), '', { glyph: 'duplicate' }],
                 ]);
             });
             window.tab.onDevErrors?.(({ index, count }) => {
@@ -1381,17 +1381,17 @@
             // What a drop carries, as addresses: OS files as file://, a dragged
             // URL (link, image, address-bar text), or plain text — a URL opens,
             // any other text searches.
-            function dropUrls(dt) {
+            function dropUrls(dataTransfer) {
                 const out = [];
-                for (const f of (dt.files || [])) {
+                for (const f of (dataTransfer.files || [])) {
                     const p = window.urlUtils?.getPathForFile?.(f) || '';
                     if (p) out.push('file:///' + encodeURI(p.replace(/\\/g, '/').replace(/^\/+/, '')));
                 }
                 if (out.length) return out;
-                const uriList = dt.getData('text/uri-list');
+                const uriList = dataTransfer.getData('text/uri-list');
                 const first = uriList && uriList.split(/\r?\n/).map(s => s.trim()).find(s => s && !s.startsWith('#'));
                 if (first) return [addressBar.navigable(first)];
-                const text = (dt.getData('text/plain') || '').trim();
+                const text = (dataTransfer.getData('text/plain') || '').trim();
                 if (text && isNaN(text)) return [addressBar.navigable(text)];
                 return [];
             }
@@ -1413,16 +1413,16 @@
                 const p = side ? e.clientY : e.clientX;
                 const rows = [...tabsContainer.querySelectorAll('.tab-button, .folder-header')].filter(isShown);
                 if (!rows.length) return { gap: true, after: null, folder: null, line: null };
-                const lo = (r) => side ? r.top : r.left, hi = (r) => side ? r.bottom : r.right;
+                const startEdge = (r) => side ? r.top : r.left, endEdge = (r) => side ? r.bottom : r.right;
                 for (const el of rows) {
                     if (!el.classList.contains('tab-button')) continue;
-                    const r = el.getBoundingClientRect(), len = hi(r) - lo(r);
+                    const r = el.getBoundingClientRect(), len = endEdge(r) - startEdge(r);
                     // The middle half of a full tab, the middle third of a tile.
                     const edge = len * (len < 48 ? 0.33 : 0.25);
-                    if (p > lo(r) + edge && p < hi(r) - edge)
+                    if (p > startEdge(r) + edge && p < endEdge(r) - edge)
                         return { gap: false, tab: el };
                 }
-                let k = rows.findIndex(el => { const r = el.getBoundingClientRect(); return p < (lo(r) + hi(r)) / 2; });
+                let k = rows.findIndex(el => { const r = el.getBoundingClientRect(); return p < (startEdge(r) + endEdge(r)) / 2; });
                 if (k === -1) k = rows.length;
                 // Never inside the pinned block: a dropped tab is not pinned.
                 while (k < rows.length && rows[k].classList.contains('pinned')) k++;
@@ -1442,7 +1442,7 @@
                 // The line sits in the middle of the gap, across the row.
                 const bar = tabBar.getBoundingClientRect();
                 const pr = prevEl?.getBoundingClientRect(), nr = nextEl?.getBoundingClientRect();
-                const at = pr && nr ? (hi(pr) + lo(nr)) / 2 : pr ? hi(pr) + 2 : lo(nr) - 2;
+                const at = pr && nr ? (endEdge(pr) + startEdge(nr)) / 2 : pr ? endEdge(pr) + 2 : startEdge(nr) - 2;
                 // Sized off a full-width row (a folder tile or header may be inset).
                 const ref = [nextEl, prevEl].find(el => el && el.classList.contains('tab-button') && !el.classList.contains('in-folder'))?.getBoundingClientRect() || nr || pr;
                 const line = side
@@ -1465,8 +1465,8 @@
                 }
             }
             const clearDrop = () => paintDrop(null);
-            const isExternal = (dt) => {
-                const t = dt.types;
+            const isExternal = (dataTransfer) => {
+                const t = dataTransfer.types;
                 return t.includes('Files') || t.includes('text/uri-list') || t.includes('text/plain') || t.includes('text/html');
             };
             tabBar.addEventListener('dragover', (e) => {
@@ -1482,12 +1482,12 @@
             });
             document.addEventListener('dragend', clearDrop);
             tabBar.addEventListener('drop', async (e) => {
-                const dt = e.dataTransfer;
+                const dataTransfer = e.dataTransfer;
                 const spot = dropSpot(e);
                 clearDrop();
                 // Only genuine external content; a numeric-only payload is a stray
                 // id (e.g. a bookmark drag) — let it fall through untouched.
-                const urls = dropUrls(dt);
+                const urls = dropUrls(dataTransfer);
                 if (!urls.length) return;
                 e.preventDefault();
                 e.stopPropagation();
@@ -1543,7 +1543,7 @@
                 // Grouped as in the reference design doc. Only actions with a real
                 // implementation are listed — no placeholder rows.
                 const { clientX, clientY, fromFrame } = e;
-                const cmd = await commandRows(['toggleCompact', 'toggleTabBarSide', 'newTab', 'reopenClosedTab', 'reload',
+                const menuCommands = await commandRows(['toggleCompact', 'toggleTabBarSide', 'newTab', 'reopenClosedTab', 'reload',
                     'bookmarkPage', 'bookmarkAllTabs', 'minimize', 'closeWindow']);
                 const rows = [];
                 // Compact collapses the sidebar rail to icons; top mode has no
@@ -1551,20 +1551,20 @@
                 // mode. (Compact is a single on/off state, so it is one row, not
                 // a submenu that only ever held one child.)
                 if (document.documentElement.dataset.tabbar !== 'top')
-                    rows.push(cmd('toggleCompact'));
+                    rows.push(menuCommands('toggleCompact'));
                 // Switch the tab strip between the left sidebar and the top bar.
-                rows.push(cmd('toggleTabBarSide'));
+                rows.push(menuCommands('toggleTabBarSide'));
                 rows.push(
-                    cmd('newTab'),
+                    menuCommands('newTab'),
                     ['New folder', newFolderInline],
-                    cmd('reopenClosedTab'),
+                    menuCommands('reopenClosedTab'),
                     ['sep'],
                     // Reload and Bookmark act on the current tab only, so they
                     // don't say "selected" (several tabs can be selected).
                     ['Select all tabs', () => selectAllTabs()],
-                    cmd('reload'),
-                    cmd('bookmarkPage'),
-                    cmd('bookmarkAllTabs'),
+                    menuCommands('reload'),
+                    menuCommands('bookmarkPage'),
+                    menuCommands('bookmarkAllTabs'),
                     ['sep'],
                     /* The sidebar you right-clicked belongs to a space, so this
                        sets THAT space's accent — same as the space menu. */
@@ -1575,9 +1575,9 @@
                 if (fromFrame && window.windowControls && window.windowControls.platform !== 'darwin') {
                     const maxed = await window.windowControls.isMaximized();
                     rows.push(['sep'],
-                        cmd('minimize'),
+                        menuCommands('minimize'),
                         [maxed ? 'Restore' : 'Maximize', () => window.windowControls.maximize()],
-                        cmd('closeWindow'));
+                        menuCommands('closeWindow'));
                 }
                 openCtxMenu(clientX, clientY, rows);
             };
@@ -1644,9 +1644,9 @@
             catch (e) { window.northstarLog?.debug('renderer', 'initTabBarSide: ' + e); }
             try {
                 window.tabsUI.onTabBarSide((v) => {
-                    const was = document.documentElement.dataset.tabbar;
+                    const wasPeeking = document.documentElement.dataset.tabbar;
                     document.documentElement.dataset.tabbar = v === 'top' ? 'top' : 'side';
-                    if (was && was !== document.documentElement.dataset.tabbar)
+                    if (wasPeeking && wasPeeking !== document.documentElement.dataset.tabbar)
                         layoutFolders();
                     placeWindowControls();
                     updateTabWidths(tabs.size);
@@ -1678,7 +1678,7 @@
            motion tokens go to main with the request, so both halves share
            duration and curve. */
         function initSidebarPeek() {
-            const de = document.documentElement;
+            const root = document.documentElement;
             if (!window.tabsUI?.peekSidebar)
                 return;
             const edge = document.createElement('div');
@@ -1687,7 +1687,7 @@
             document.body.appendChild(edge);
             const DWELL = 70; // the pointer passing the edge is not a request
             let dwell = null, peeking = false, asking = false, animTimer = null;
-            const token = (name) => getComputedStyle(de).getPropertyValue(name).trim();
+            const token = (name) => getComputedStyle(root).getPropertyValue(name).trim();
             const tokenMs = (name) => {
                 const v = token(name), n = parseFloat(v);
                 return Number.isFinite(n) ? (v.endsWith('ms') ? n : n * 1000) : 0;
@@ -1699,7 +1699,7 @@
                 open: { ms: tokenMs('--dur-3'), ease: token('--ease') },
                 close: { ms: tokenMs('--dur-2'), ease: token('--ease-accel') },
             });
-            const canPeek = () => de.dataset.compact === 'on' && de.dataset.tabbar !== 'top';
+            const canPeek = () => root.dataset.compact === 'on' && root.dataset.tabbar !== 'top';
             edge.addEventListener('pointerenter', () => {
                 if (!canPeek() || peeking || asking)
                     return;
@@ -1719,29 +1719,29 @@
                     window.tabsUI.peekEnd();
             });
             window.tabsUI.onPeek((msg) => {
-                const was = peeking;
+                const wasPeeking = peeking;
                 peeking = !!msg?.on;
                 clearTimeout(dwell);
                 clearTimeout(animTimer);
                 // Compact mode itself is unchanged; only the layout follows.
                 if (peeking) {
-                    de.dataset.peek = 'on';
-                    de.dataset.peekAnim = 'open';
-                    de.dataset.compact = '';
+                    root.dataset.peek = 'on';
+                    root.dataset.peekAnim = 'open';
+                    root.dataset.compact = '';
                     updateTabWidths(tabs.size);
-                    animTimer = setTimeout(() => { delete de.dataset.peekAnim; }, tokenMs('--dur-3'));
+                    animTimer = setTimeout(() => { delete root.dataset.peekAnim; }, tokenMs('--dur-3'));
                     return;
                 }
-                if (!was && !de.dataset.peek)
+                if (!wasPeeking && !root.dataset.peek)
                     return;
-                delete de.dataset.peek;
+                delete root.dataset.peek;
                 // Compact switched off (Ctrl+\): main lays out at once, so no motion.
                 const ms = msg?.reason === 'compact toggled' ? 0 : tokenMs('--dur-2');
                 const settle = () => {
-                    delete de.dataset.peekAnim;
+                    delete root.dataset.peekAnim;
                     // Compact switched off meanwhile: the layout stays docked.
-                    if (!de.dataset.peek && window.__compactOn !== false)
-                        de.dataset.compact = 'on';
+                    if (!root.dataset.peek && window.__compactOn !== false)
+                        root.dataset.compact = 'on';
                     updateTabWidths(tabs.size);
                 };
                 if (!ms) {
@@ -1750,7 +1750,7 @@
                 }
                 // The column closes and the sidebar fades while main slides the
                 // page back; then compact's own layout takes over unchanged.
-                de.dataset.peekAnim = 'close';
+                root.dataset.peekAnim = 'close';
                 animTimer = setTimeout(settle, ms);
             });
         }
@@ -2137,16 +2137,16 @@
                     // under the cursor (the dragged tab is pointer-events:none).
                     if (!btn.classList.contains('pinned')) {
                         const el = document.elementFromPoint(ev.clientX, ev.clientY);
-                        const fh = el?.closest?.('.folder-header');
-                        const mem = el?.closest?.('.tab-button.in-folder');
-                        dropFolder = fh ? fh.dataset.folder
-                            : (mem && mem !== btn) ? (folderState.assign.get(+mem.dataset.index) || null)
+                        const folderHeader = el?.closest?.('.folder-header');
+                        const memberTab = el?.closest?.('.tab-button.in-folder');
+                        dropFolder = folderHeader ? folderHeader.dataset.folder
+                            : (memberTab && memberTab !== btn) ? (folderState.assign.get(+memberTab.dataset.index) || null)
                             : folderAtSlot(btn);
                         tabsContainer.querySelectorAll('.folder-header.drop-target').forEach(h => h.classList.remove('drop-target'));
                         if (dropFolder) tabsContainer.querySelector(`.folder-header[data-folder="${CSS.escape(dropFolder)}"]`)?.classList.add('drop-target');
                         // Spring-load: hold over a COLLAPSED folder and it opens, so a
                         // tab can be dropped among its tabs (Finder-style spring-loading).
-                        const overFolder = fh?.dataset.folder || null;
+                        const overFolder = folderHeader?.dataset.folder || null;
                         if (overFolder !== springId) {
                             springId = overFolder;
                             clearTimeout(springTimer); springTimer = null;
@@ -2581,7 +2581,7 @@
         }
         function openCtxMenu(x, y, rows) {
             lastCtxPoint = { x, y };
-            const serialize = (rs) => rs.map((r) => {
+            const serialize = (rows) => rows.map((r) => {
                 if (r[0] === 'sep') return { sep: true };
                 const sub = Array.isArray(r[1]) ? r[1] : null;
                 // r[3] is optional row flags: { checked } draws a trailing check,
@@ -2599,8 +2599,8 @@
                     ...(sub ? { sub: serialize(sub) } : {}),
                 };
             });
-            const resolve = (rs, path) => {
-                let cur = rs;
+            const resolve = (rows, path) => {
+                let cur = rows;
                 for (let i = 0; i < path.length; i++) {
                     const row = cur[path[i]];
                     if (!row) return null;
@@ -3388,7 +3388,7 @@
         // the dynamic '.hidden' logic (reader/pip/downloads still self-hide when
         // not applicable), so both must clear for a button to show.
         // ─────────────────────────────────────────────────────────────────────────
-        function applyUtilityBarConfig(cfg) {
+        function applyUtilityBarConfig(config) {
             // Inside the function: the init sequence at the top of the file runs
             // before top-level consts down here would be initialized (TDZ).
             const UTILITY_BAR_ITEMS = {
@@ -3400,7 +3400,7 @@
                 focus: 'focus-btn',
                 pomodoro: 'pomodoro-pill',
             };
-            const conf = cfg || {};
+            const conf = config || {};
             for (const [key, id] of Object.entries(UTILITY_BAR_ITEMS)) {
                 const el = document.getElementById(id);
                 if (el)
@@ -3410,9 +3410,9 @@
         function initUtilityBarConfig() {
             applyUtilityBarConfig(settings.utilityBar);
             if (window.northstarSettings?.onUtilityBarChanged) {
-                window.northstarSettings.onUtilityBarChanged((cfg) => {
-                    settings.utilityBar = cfg;
-                    applyUtilityBarConfig(cfg);
+                window.northstarSettings.onUtilityBarChanged((config) => {
+                    settings.utilityBar = config;
+                    applyUtilityBarConfig(config);
                 });
             }
         }

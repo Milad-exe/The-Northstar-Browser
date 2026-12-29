@@ -5,8 +5,8 @@
     // The tooltip's shortcut hint is platform-specific — mac glyphs read wrong
     // on Windows/Linux.
     if (openBtn) {
-        const mac = window.glanceBar?.platform === 'darwin';
-        openBtn.title = mac ? 'Expand into this tab (⌘↵)' : 'Expand into this tab (Ctrl+Enter)';
+        const isMac = window.glanceBar?.platform === 'darwin';
+        openBtn.title = isMac ? 'Expand into this tab (⌘↵)' : 'Expand into this tab (Ctrl+Enter)';
         openBtn.addEventListener('click', () => window.glanceBar?.promote());
     }
 })();
