@@ -1,0 +1,200 @@
+/* a single tab, whichever way the tabs are laid out */
+@layer components {
+.tab-button {
+  display: flex; align-items: center; gap: var(--sp-4);
+  padding: 0 var(--sp-3) 0 var(--sp-4);
+  height: var(--row-h); min-width: 132px; max-width: 220px;
+  border-radius: var(--r-md);
+  background: transparent; border: none;
+  color: var(--text-2);
+  font-family: var(--font); font-size: var(--fs-small); font-weight: 400;
+  letter-spacing: var(--tracking);
+  cursor: default;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease),
+              box-shadow var(--dur-1) var(--ease);
+  white-space: nowrap; flex-shrink: 1;
+  position: relative;
+}
+/* transform only, updateTabWidths sets the widths inline */
+.tab-button.tab-enter { opacity: 0; transform: scale(0.96); transform-origin: left center; }
+.tab-button.tab-enter-active {
+  transition: opacity var(--dur-2) var(--ease-decel), transform var(--dur-2) var(--ease-decel);
+}
+/* JS animates the size, this keeps the label from spilling out */
+.tab-button.leaving { overflow: hidden; pointer-events: none; }
+
+/* only while this class is on, so resizing and dragging stay instant */
+#tab-bar.relayout-anim .tab-button {
+  transition: width var(--dur-2) var(--ease), min-width var(--dur-2) var(--ease),
+              max-width var(--dur-2) var(--ease), background var(--dur-1) var(--ease),
+              color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
+}
+.tab-button:hover { background: var(--hover); color: var(--text); }
+.tab-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; z-index: 10; }
+.tab-button.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--ring);
+  transition: none;
+}
+
+/* its tile stands for it. the row stays in the DOM since the indexes and dragging need it */
+.tab-button.is-essential { display: none; }
+
+/* so elementFromPoint finds what's under the dragged tab */
+.tab-button.dragging { opacity: 0.6; pointer-events: none; }
+
+.tab-button.split-target {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.tab-button.split-target::after {
+  content: ''; position: absolute; right: 7px; top: 50%;
+  width: 11px; height: 11px; margin-top: -5.5px;
+  border: 1.5px solid var(--accent); border-radius: 2px;
+  /* the line in the middle of the split icon */
+  background: linear-gradient(to right, transparent calc(50% - 0.75px), var(--accent) calc(50% - 0.75px), var(--accent) calc(50% + 0.75px), transparent calc(50% + 0.75px));
+  pointer-events: none;
+}
+.tab-button[data-home="1"]:not(.has-favicon)::before {
+  content: ''; width: var(--icon); height: var(--icon); flex: 0 0 var(--icon);
+  background: var(--text-2);
+  -webkit-mask: url('../assets/compass-mask.svg') center / contain no-repeat;
+          mask: url('../assets/compass-mask.svg') center / contain no-repeat;
+}
+html[data-tabbar] .tab-favicon.default.globe {
+  background: var(--text-2); border-radius: 0;
+  -webkit-mask: url('../assets/globe-mask.svg') center / contain no-repeat;
+          mask: url('../assets/globe-mask.svg') center / contain no-repeat;
+}
+
+.tab-button.ws-hidden { display: none !important; }
+
+/* a dot for tabs with their own login */
+.tab-button[data-container] .tab-title::before {
+  content: '';
+  display: inline-block; width: 6px; height: 6px; margin-right: 6px;
+  border-radius: 50%; vertical-align: middle;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.tab-favicon {
+  width: var(--icon); height: var(--icon); flex-shrink: 0;
+  border-radius: var(--r-xs); object-fit: cover;
+  opacity: 0.9; transition: opacity var(--dur-1) var(--ease), transform var(--dur-3) var(--ease-decel);
+}
+.tab-button:hover .tab-favicon,
+.tab-button.active .tab-favicon { opacity: 1; }
+.tab-title { flex: 1; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+
+/* the close button keeps its space in the sidebar, otherwise the speaker moves on hover and you
+   close the tab instead of muting it */
+.tab-indicator {
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: 18px; height: 18px; color: var(--text-2);
+}
+.tab-indicator.rec { color: var(--danger); }
+.tab-indicator.clickable { cursor: default; }
+.tab-indicator.clickable:hover { color: var(--text); }
+
+/* an svg and not a pseudo-element, ::before already reserves the icon column */
+.tab-throbber {
+  position: absolute; top: 50%; margin-top: calc(var(--throbber-size) / -2);
+  left: calc(var(--sp-4, 8px) + var(--icon, 16px) / 2 - var(--throbber-size) / 2);
+  width: var(--throbber-size); height: var(--throbber-size); pointer-events: none;
+  animation: thr-rot var(--throbber-rotate) linear infinite;
+}
+.tab-throbber svg { display: block; width: 100%; height: 100%; }
+.tab-button.pinned .tab-throbber { left: 50%; margin-left: calc(var(--throbber-size) / -2); }
+/* only rotate it, animating the stroke repaints the whole chrome every frame */
+.tab-throbber circle {
+  fill: none; stroke: var(--throbber-load); stroke-width: var(--throbber-stroke);
+  stroke-linecap: round; stroke-dasharray: 33 100; /* r=7, so the circumference is ~44 and 33 is about 270° */
+}
+.tab-button.waiting .tab-throbber circle { stroke: var(--throbber-wait); }
+@keyframes thr-rot { to { transform: rotate(360deg); } }
+/* hidden while loading, a square icon would overlap the ring */
+.tab-button.loading .tab-favicon {
+  visibility: hidden; flex: 0 0 var(--icon); transform: scale(0.85);
+}
+.tab-button.loading::before { background: transparent !important; }
+
+.tab-button.slept .tab-favicon { opacity: 0.6; }
+.tab-button.crashed .tab-favicon { visibility: hidden; }
+.tab-button.crashed .tab-title { color: var(--text-2); }
+.tab-button.crashed::before { background: transparent !important; }
+.tab-button.crashed::after {
+  content: ''; position: absolute; top: 50%; margin-top: calc(var(--icon) / -2);
+  left: var(--sp-4); width: var(--icon); height: var(--icon);
+  background: var(--danger); pointer-events: none;
+  -webkit-mask: url('../assets/warning-mask.svg') center / contain no-repeat;
+          mask: url('../assets/warning-mask.svg') center / contain no-repeat;
+}
+/* the sidebar has a different indent */
+html[data-tabbar="side"] .tab-button.crashed::after { left: var(--gutter); }
+html .tab-button.pinned.crashed::after { left: 50%; margin-left: calc(var(--icon) / -2); }
+
+/* a button's default padding leaves no room for the icon */
+.tab-close {
+  flex-shrink: 0; margin-left: auto;
+  width: 20px; height: 20px; padding: 0; border-radius: var(--r-pill);
+  background: transparent; border: none; line-height: 1;
+  color: var(--text-2); cursor: default;
+  display: flex; align-items: center; justify-content: center;
+  opacity: 0; transition: opacity var(--dur-1) var(--ease), color var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
+}
+.tab-close:focus-visible { opacity: 1; outline: 1px solid var(--accent); outline-offset: -1px; }
+.tab-button:hover .tab-close,
+.tab-button.active .tab-close { opacity: 1; }
+.tab-close:hover { color: var(--text); background: var(--hover); }
+.tab-close:active { background: var(--active-bg); }
+.tab-favicon.internal { display: flex; align-items: center; justify-content: center; color: var(--text-2); }
+.tab-favicon.internal svg { width: var(--icon); height: var(--icon); }
+.tab-button.active .tab-favicon.internal { color: var(--text); }
+
+.tab-button.pinned { min-width: 0; padding: 0 9px; justify-content: center; }
+.tab-button.pinned .tab-title,
+.tab-button.pinned .tab-close { display: none; }
+
+html[data-private-window="true"] .tab-button .tab-private-icon { display: none !important; }
+.tab-button[data-private="true"] .tab-private-icon {
+  color: var(--accent); display: flex; align-items: center; flex-shrink: 0;
+}
+html:not([data-private-window="true"]) .tab-button[data-private="true"]:not(.has-favicon)::before { display: none; }
+.tab-button[data-private="true"].active { background: var(--active-bg); color: var(--accent); }
+.tab-button[data-private="true"] .tab-title { color: inherit; }
+
+.private-badge {
+  display: none; align-items: center; gap: var(--sp-3);
+  font-family: var(--font); font-size: var(--fs-small); font-weight: 600;
+  color: var(--accent);
+  padding: 0 10px; background: var(--accent-wash);
+  border: none; border-radius: var(--r-md);
+  height: 24px; margin-right: 4px; flex-shrink: 0; white-space: nowrap;
+}
+html[data-private-window="true"] .private-badge { display: flex; }
+
+.tab-favicon.custom-icon { display: flex; align-items: center; justify-content: center; font-size: var(--fs-body); background: transparent; }
+}
+
+.tab-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  z-index: 10;
+}
+
+.tab-button.drop-target {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+  color: var(--text);
+}
+
+.tab-reload-countdown {
+  flex-shrink: 0; margin-left: auto; padding: 0 var(--sp-2);
+  font-size: var(--fs-micro); font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+}
+.tab-button:hover .tab-reload-countdown { color: var(--text-2); }
+
+html[data-tabbar="side"] .private-badge { align-self: flex-start; order: -1; margin: 0 0 var(--sp-3) var(--sp-2); }

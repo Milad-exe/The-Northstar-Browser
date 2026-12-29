@@ -1,0 +1,211 @@
+/* the toolbar and its buttons */
+@layer components {
+#utility-bar > #window-controls.wc-win { align-self: stretch; }
+html[data-platform="linux"][data-tabbar="side"] #utility-bar { padding-right: 0; }
+html[data-platform="linux"][data-tabbar="side"] #utility-bar .trailing-icons { margin-right: 10px; }
+
+#utility-bar {
+  /* has to match UTILITY_BAR_H in features/tabs.js and BAR_H in features/overlay-bounds.js */
+  display: flex; height: var(--bar-h); width: 100%;
+  background: transparent;
+  align-items: center; padding: 0 var(--sp-4) 0 0; gap: 0;
+  position: relative; z-index: 20; flex-shrink: 0;
+  -webkit-app-region: drag;
+}
+
+/* --omni-left is the sidebar's width, not set in compact and top mode */
+.lead-cluster {
+  display: flex; align-items: center; 
+  box-sizing: border-box; flex-shrink: 0;
+  /* never narrower than its buttons, otherwise the address bar covers them */
+  width: var(--omni-left, auto);
+  min-width: max-content;
+  /* only matters in compact mode, where this is just the one button */
+  padding-right: var(--sp-4);
+  /* same indent as the rows in the sidebar */
+  padding-left: calc(var(--sp-3) + var(--gutter));
+  gap: var(--sp-2);
+}
+/* only the buttons, so the empty parts can still drag the window */
+#utility-bar button,
+#utility-bar input,
+#utility-bar .omnibox,
+#utility-bar .pomodoro-pill,
+/* these are in a shadow root, so the rule above can't reach them */
+#utility-bar browser-action-list { -webkit-app-region: no-drag; }
+#utility-bar .lead-cluster,
+#utility-bar .nav-buttons,
+#utility-bar .trailing-icons,
+#utility-bar .omnibox-wrapper { -webkit-app-region: drag; }
+
+.nav-buttons,
+.trailing-icons {
+  display: flex; align-items: center; gap: var(--sp-2);
+  flex-shrink: 0;
+}
+.nav-buttons { margin-right: var(--sp-4); }
+
+/* both sides reserve the same width, so the address bar is centered on the page */
+#utility-bar { --omni-side: calc(var(--control-h) * 3 + var(--sp-2) * 2 + var(--sp-4)); }
+.trailing-icons { min-width: calc(var(--omni-side) - var(--sp-5)); justify-content: flex-end; }
+/* an empty flex child still gets a gap
+   :empty can't see into the shadow root, so extension-buttons.js sets the class */
+.trailing-icons #ext-actions.is-empty { display: none; }
+
+.nav-btn,
+.icon-btn {
+  width: var(--control-h); height: var(--control-h); border: none; background: transparent;
+  border-radius: var(--r-md); color: var(--text-2); cursor: default;
+  display: flex; align-items: center; justify-content: center;
+  transition: color var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
+  position: relative;
+}
+.nav-btn:hover,
+.icon-btn:hover { color: var(--text); background: var(--hover); }
+.nav-btn:active,
+.icon-btn:active { background: var(--active-bg); }
+.nav-btn svg, .icon-btn svg { transition: transform var(--dur-instant) var(--ease); }
+.nav-btn:active:not(:disabled) svg,
+.icon-btn:active svg { transform: scale(0.9); }
+.nav-btn:disabled { opacity: 0.3; background: transparent; cursor: default; }
+/* w/o a size these default to 20px */
+.nav-btn svg { pointer-events: none; width: var(--icon); height: var(--icon); }
+.icon-svg { width: var(--icon); height: var(--icon); flex-shrink: 0; pointer-events: none; }
+.icon-btn.active { color: var(--text); background: var(--active-bg); }
+
+.nav-stop { display: none; }
+#reload-btn.loading .nav-reload { display: none; }
+#reload-btn.loading .nav-stop   { display: block; }
+
+/* they're in the page actions panel now, but it still clicks these buttons */
+#utility-bar #reader-btn,
+#utility-bar #pip-btn,
+#utility-bar #downloads-btn,
+#utility-bar #focus-btn { display: none; }
+
+/* an update is ready to install */
+#menu-btn.has-update::after {
+  content: ''; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px;
+  border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1.5px var(--shell);
+}
+
+browser-action-list {
+  display: flex; align-items: center; gap: 1px;
+  --browser-action-hover-bg: var(--hover);
+  /* the library's default is #444, too dark on light themes */
+  --browser-action-badge-outline: var(--surface);
+}
+/* it's in a shadow root, so the toolbar's own cursor rule doesn't reach it */
+browser-action-list::part(action) { width: 30px; height: 30px; border-radius: 8px; background-size: 60%; cursor: default; }
+browser-action-list::part(badge) {
+  font-size: var(--fs-badge); min-width: 14px; height: 14px; line-height: 14px;
+  border-radius: var(--r-pill); padding: 0 3px;
+}
+
+.reader-btn.hidden, .pip-btn.hidden { display: none; }
+.reader-btn.active { color: var(--text); background: var(--active-bg); }
+
+.downloads-btn { position: relative; }
+.downloads-btn.hidden { display: none; }
+.downloads-btn .downloads-dot {
+  display: none; position: absolute; top: 5px; right: 5px;
+  width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
+}
+.downloads-btn.has-new .downloads-dot { display: block; }
+.downloads-btn.downloading .icon-svg { opacity: 0.6; }
+/* --dl-progress goes from 0 to 1
+   spins when the size isn't known */
+#sb-downloads { position: relative; }
+.downloads-btn.dl-active::after,
+#sb-downloads.dl-active::after {
+  content: ''; position: absolute; inset: 3px; border-radius: 50%; pointer-events: none;
+  background: conic-gradient(var(--accent) calc(var(--dl-progress, 0) * 1turn), var(--border-2) 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
+          mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
+}
+.downloads-btn.dl-indeterminate::after,
+#sb-downloads.dl-indeterminate::after {
+  background: conic-gradient(from 0deg, transparent 0 270deg, var(--accent) 270deg 360deg);
+  animation: thr-rot var(--throbber-rotate) linear infinite;
+}
+
+.icon-btn.active > svg > .i-tint,
+.icon-btn.on > svg > .i-tint { fill-opacity: var(--icon-tint-on); }
+
+#focus-btn.active { color: var(--text); }
+}
+
+.nav-btn:focus-visible,
+.icon-btn:focus-visible,
+.tab-add:focus-visible,
+.tab-scroll-btn:focus-visible,
+.sb-workspaces button:focus-visible,
+.prf-pick:focus-visible,
+.folder-header:focus-visible,
+.essentials .ess-tile:focus-visible,
+.bookmark-bar-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 8px;
+}
+/* inside, the strip would clip the outline */
+.tab-add:focus-visible { outline-offset: -2px; }
+
+/* local dev pages only */
+.dev-chip {
+  display: flex; align-items: center; gap: 4px; flex-shrink: 0;
+  height: 22px; padding: 0 7px; border: none; border-radius: var(--r-sm);
+  background: var(--hover); color: var(--text-2); cursor: default;
+  font: inherit; font-size: var(--fs-micro); font-weight: 600;
+  transition: color var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
+}
+.dev-chip.hidden { display: none; }
+.dev-chip:hover { background: var(--active-bg); color: var(--text); }
+.dev-chip:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.dev-chip-count { color: var(--text); font-variant-numeric: tabular-nums; }
+.dev-chip-count.hidden { display: none; }
+
+html[data-tabbar] :is(#utility-bar, #bookmark-bar, #notice-bar) {
+  --text: var(--tint-ink);
+  --text-2: color-mix(in srgb, var(--tint-ink) 78%, var(--tint));
+  --text-3: color-mix(in srgb, var(--tint-ink) 58%, var(--tint));
+  --hover: color-mix(in srgb, var(--tint-ink) 8%, transparent);
+  --active-bg: color-mix(in srgb, var(--tint-ink) 13%, transparent);
+  --border: color-mix(in srgb, var(--tint-ink) 10%, transparent);
+  --shell: var(--tint); --page: var(--tint); --surface: var(--tint);
+  width: auto; margin: 0 var(--frame-pad);
+  color: var(--text); background: var(--tint); box-shadow: inset 0 -1px 0 var(--border);
+  transition: background-color var(--dur-2) var(--ease);
+}
+html[data-tabbar] #utility-bar {
+  border-radius: var(--frame-radius) var(--frame-radius) 0 0;
+  padding: 0 var(--sp-3);
+}
+html[data-tabbar] #utility-bar:has(~ #bookmark-bar:not(.hidden)) { box-shadow: none; }
+
+html[data-tabbar="top"] .lead-cluster { display: none; }
+html[data-tabbar] .nav-buttons { gap: var(--sp-3); margin-right: var(--sp-5); }
+html[data-tabbar] #utility-bar :is(.nav-btn, .icon-btn:not(#profile-btn)) { width: 28px; height: 28px; border-radius: var(--r-sm); }
+html[data-tabbar] .trailing-icons { min-width: 0; }
+
+html[data-tabbar="side"] #utility-bar { grid-column: 2; grid-row: 1; }
+html[data-tabbar="side"]:not([data-compact="on"]) :is(#utility-bar, #bookmark-bar, #notice-bar, #content-area) { margin-left: 0; }
+
+html[data-platform="win32"][data-tabbar="side"] #utility-bar {
+  margin-right: calc(var(--caption-w) + var(--frame-pad)); box-shadow: none;
+}
+html[data-platform="win32"][data-tabbar="side"] #utility-bar > #window-controls { display: none; }
+html[data-platform="win32"][data-tabbar="side"] #utility-bar::after {
+  content: ''; position: absolute; left: 100%; bottom: 0; pointer-events: none;
+  width: var(--frame-radius); height: var(--frame-radius); background: inherit;
+  mask: radial-gradient(circle at 100% 0, transparent calc(var(--frame-radius) - 0.5px), #000 var(--frame-radius));
+}
+
+html[data-tabbar="side"] .lead-cluster { width: auto; min-width: 0; padding: 0; }
+html[data-platform="darwin"][data-tabbar="side"][data-compact="on"] .lead-cluster { padding-left: calc(var(--lights-w) - var(--sp-2)); }
+html[data-tabbar="side"][data-compact="on"] .lead-cluster { margin-right: var(--sp-4); }
+html[data-tabbar="side"]:not([data-compact="on"]) #compact-btn {
+  position: fixed; left: calc(var(--frame-pad) + var(--lights-w)); top: calc(var(--frame-pad) + (var(--bar-h) - 28px) / 2);
+  --hover: color-mix(in srgb, var(--rail-ink) 8%, transparent);
+  --text: var(--rail-ink); color: color-mix(in srgb, var(--rail-ink) 58%, transparent);
+}

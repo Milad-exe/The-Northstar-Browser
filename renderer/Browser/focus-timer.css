@@ -1,0 +1,57 @@
+/* the focus timer in the toolbar and its panel */
+@layer components {
+.pomodoro-pill {
+  display: flex; align-items: center; gap: 6px;
+  /* the bar has no gap of its own */
+  height: var(--control-h); padding: 0 12px 0 9px; margin-right: var(--sp-3);
+  border-radius: var(--r-md);
+  background: var(--surface); border: 1px solid var(--border);
+  cursor: default; flex-shrink: 0;
+  transition: border-color var(--dur-2) var(--ease); user-select: none;
+}
+.pomodoro-pill.hidden { display: none; }
+.pomodoro-pill:hover { border-color: var(--border-2); }
+.pill-ring { flex-shrink: 0; overflow: visible; }
+.pill-ring-bg { fill: none; stroke: var(--border-2); stroke-width: 2.5; }
+.pill-ring-fill {
+  fill: none; stroke: var(--accent);
+  stroke-width: 2.5; stroke-linecap: round;
+  stroke-dasharray: 69.1; stroke-dashoffset: 0;
+  transform: rotate(-90deg); transform-origin: 14px 14px;
+  /* a real second, so don't use a duration token here */
+  transition: stroke-dashoffset 1s linear, stroke var(--dur-3) var(--ease);
+}
+.pill-ring-fill.break { stroke: var(--accent-2); }
+.pill-phase-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex-shrink: 0; transition: background var(--dur-3) var(--ease); }
+.pill-phase-dot.break { background: var(--accent-2); }
+.pill-time {
+  font-size: var(--fs-micro); font-weight: 600; font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em; color: var(--text); white-space: nowrap; font-family: var(--mono);
+}
+
+.pomodoro-overlay {
+  position: fixed; inset: 0; z-index: 1000;
+  background: rgba(6,8,16,0.6); backdrop-filter: blur(4px);
+  display: flex; align-items: center; justify-content: center;
+}
+.pomodoro-overlay.hidden { display: none; }
+.pomodoro-card {
+  background: var(--surface); border: 1px solid var(--border-2);
+  border-radius: var(--r-xl); padding: 40px 48px 36px;
+  width: 320px; display: flex; flex-direction: column;
+  align-items: center; gap: 20px; position: relative;
+  box-shadow: var(--shadow-pop);
+}
+.pomodoro-phase { font-size: var(--fs-micro); font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: var(--text-2); }
+.pomodoro-phase.break { color: var(--accent-2); }
+.pomodoro-time {
+  font-size: calc(var(--fs-display) * 1.6); font-weight: 300; letter-spacing: -2px;
+  color: var(--text); line-height: 1; font-variant-numeric: tabular-nums; font-family: var(--mono);
+}
+.pomodoro-controls { display: flex; gap: var(--sp-4); }
+.pom-btn { min-width: 92px; }
+.pomodoro-sessions { display: flex; gap: 6px; }
+.pom-session-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--border-2); }
+.pom-session-dot.done { background: var(--accent); }
+.pom-close { position: absolute; top: var(--sp-4); right: var(--sp-4); }
+}

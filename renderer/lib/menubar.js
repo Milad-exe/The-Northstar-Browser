@@ -78,7 +78,6 @@
                 if (!built)
                     await build();
                 bar.classList.remove('hidden');
-                // the extra row only exists while the bar is open, see [data-menubar] in styles.css
                 document.documentElement.dataset.menubar = 'on';
                 ctx.reportChromeHeight();
                 // from now on main sends the keys here

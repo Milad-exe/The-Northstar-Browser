@@ -1,0 +1,122 @@
+/* the Essentials tiles */
+@layer components {
+html[data-tabbar="top"] .essentials       { order: 1; }
+
+html[data-tabbar="top"] .essentials {
+  display: flex; align-items: flex-end; align-self: stretch; gap: 2px; flex: 0 0 auto;
+  padding: 0; margin: 0; position: relative; -webkit-app-region: no-drag;
+}
+html[data-tabbar="top"] .essentials:empty { display: none; }
+html[data-tabbar="top"] .essentials:not(:empty)::after {
+  content: ''; position: absolute; right: calc(var(--sp-3) * -1); top: 50%;
+  transform: translateY(-50%); width: 1px; height: 18px; background: var(--border);
+}
+/* same size as a tab, so they look like icon-only tabs */
+html[data-tabbar="top"] .essential-tile {
+  width: 38px; height: calc(var(--row-h) - 2px); margin-bottom: 0;
+  border-radius: var(--r-md) var(--r-md) 0 0;
+  background: transparent; box-shadow: none;
+  /* the strip is a drag region and children can inherit that */
+  -webkit-app-region: no-drag;
+}
+html[data-tabbar="top"] .essential-tile:hover { background: var(--hover); box-shadow: none; }
+html[data-tabbar="top"] .essential-tile img,
+html[data-tabbar="top"] .essential-tile .ess-fallback { width: var(--icon); height: var(--icon); }
+html[data-tabbar="top"] .essential-tile img { border-radius: 5px; }
+html[data-tabbar="top"] .essential-tile .ess-fallback { background: transparent; color: var(--text-2); font-weight: 600; }
+
+html[data-tabbar="side"] .essentials:not(:empty) { padding-bottom: 8px; margin-bottom: 2px; }
+
+.essentials { display: none; }
+html[data-tabbar="side"] .essentials {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(max(23%, 46px), 1fr));
+  gap: var(--sp-3);
+  padding: var(--sp-2) 0 var(--sp-1); flex-shrink: 0;
+  -webkit-app-region: no-drag;
+}
+html[data-tabbar="side"] .essentials:empty { display: none; }
+.essential-tile {
+  position: relative; height: 54px; border: none; cursor: default;
+  border-radius: var(--r-lg);
+  background: linear-gradient(180deg,
+    color-mix(in srgb, #fff 4%, var(--surface)) 0%,
+    var(--surface) 62%);
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: inset 0 0.5px 0 color-mix(in srgb, #fff 7%, transparent), var(--ring);
+  transition: background var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
+}
+.essential-tile:hover {
+  background: linear-gradient(180deg,
+    color-mix(in srgb, #fff 7%, var(--surface)) 0%,
+    color-mix(in srgb, #fff 2%, var(--surface)) 62%);
+  box-shadow: inset 0 0.5px 0 color-mix(in srgb, #fff 10%, transparent), var(--ring-2);
+}
+.essential-tile img { width: 20px; height: 20px; border-radius: var(--r-sm); pointer-events: none; }
+.essential-tile .ess-fallback {
+  width: 20px; height: 20px; border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--text-2); font-size: var(--fs-micro); font-weight: 500;
+  display: flex; align-items: center; justify-content: center; pointer-events: none;
+}
+/* for addresses w/o a letter to show, e.g. an IP */
+html[data-tabbar] .essential-tile .ess-fallback.globe {
+  width: var(--icon); height: var(--icon); border-radius: 0; background: var(--text-2);
+  -webkit-mask: url('../assets/globe-mask.svg') center / contain no-repeat;
+          mask: url('../assets/globe-mask.svg') center / contain no-repeat;
+}
+/* the speaker replaces the icon, see paintEssentialSound in lib/tab-indicators.js */
+.essential-tile.has-sound > img,
+.essential-tile.has-sound > .ess-fallback { display: none; }
+.essential-tile .ess-sound {
+  width: 20px; height: 20px; padding: 0; border: none; border-radius: var(--r-sm);
+  background: transparent; color: var(--text-2); cursor: default;
+  display: flex; align-items: center; justify-content: center;
+  transition: color var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
+}
+.essential-tile .ess-sound svg { width: var(--icon); height: var(--icon); }
+.essential-tile .ess-sound:hover { color: var(--text); background: var(--hover); }
+.essential-tile .ess-sound.rec { color: var(--danger); cursor: default; }
+html[data-tabbar="top"] .essential-tile .ess-sound svg { width: var(--icon-sm); height: var(--icon-sm); }
+
+.ess-fallback.ess-icon { background: transparent; font-size: var(--icon); }
+}
+
+html[data-tabbar="top"][data-theme] .essentials {
+  align-self: stretch; align-items: stretch; gap: 0; padding: 0; margin-bottom: 1px; overflow: hidden;
+  border-radius: var(--frame-radius); background: color-mix(in srgb, var(--text) 9%, transparent); box-shadow: none;
+}
+html[data-tabbar="top"][data-theme] .essentials:not(:empty)::after { display: none; }
+html[data-tabbar="top"][data-theme] .essential-tile { height: auto; border-radius: 0; }
+html[data-tabbar="top"][data-theme] :is(.essential-tile:not(.is-active), #tabs-container > .tab-button.pinned:not(.active)):hover { background: color-mix(in srgb, var(--text) 16%, transparent); }
+html[data-tabbar="top"][data-theme] :is(.essential-tile.is-active, #tabs-container > .tab-button.pinned.active.active) {
+  background: color-mix(in srgb, var(--text) 24%, transparent); box-shadow: none;
+}
+
+html[data-tabbar="side"][data-theme] .essentials {
+  grid-template-columns: 1fr 1fr; gap: var(--sp-3);
+  padding: var(--sp-2) 0; margin: 0;
+}
+html[data-tabbar="side"][data-theme] .essentials.is-many { grid-template-columns: repeat(3, 1fr); }
+.ess-slot { display: none; }
+html[data-tabbar="side"][data-theme] .ess-slot {
+  display: flex; align-items: center; justify-content: center; height: 41px; padding: 0;
+  border: 1px dashed color-mix(in srgb, var(--text) 16%, transparent); border-radius: var(--frame-radius);
+  background: transparent; color: color-mix(in srgb, var(--text) 38%, transparent); cursor: default;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+html[data-tabbar="side"] .ess-slot:hover { background: color-mix(in srgb, var(--text) 5%, transparent); color: var(--text-2); }
+html[data-tabbar="side"] .ess-slot:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ess-slot svg { width: var(--icon); height: var(--icon); }
+html[data-tabbar="side"][data-theme] .essential-tile {
+  height: 41px; border-radius: var(--frame-radius); box-shadow: none;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+html[data-tabbar="side"][data-theme] .essential-tile:hover { background: color-mix(in srgb, var(--text) 15%, transparent); }
+/* --brand is the site's own color, set in essentials.js */
+html[data-tabbar="side"][data-theme] .essential-tile.is-active {
+  --edge: color-mix(in srgb, var(--brand, var(--text-2)) 85%, var(--text));
+  background: color-mix(in srgb, var(--edge) 14%, transparent); box-shadow: inset 0 0 0 1.5px var(--edge);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-tabbar="side"] :is(.tab-button:not(.dragging), .essential-tile):active { transform: scale(0.98); }
+}

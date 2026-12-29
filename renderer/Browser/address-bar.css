@@ -1,0 +1,168 @@
+/* the address bar and what sits inside it */
+@layer components {
+/* hidden while editing and on pages you can't bookmark
+   not :focus-within, clicking the star would hide it before the click lands */
+.omnibox:not(.showing-url) #bookmark-btn,
+.omnibox[data-omni="search"] #bookmark-btn,
+.omnibox[data-omni="internal"] #bookmark-btn { display: none; }
+
+.omnibox-wrapper { flex: 1; min-width: 0; padding-right: var(--sp-5); }
+.omnibox {
+  width: 100%;
+  display: flex; align-items: center; height: calc(var(--control-h) + 2px);
+  background: color-mix(in srgb, var(--text) 9%, var(--shell));
+  border: none; box-shadow: var(--surface-hi, none);
+  border-radius: var(--r-pill); padding: 0 var(--sp-5) 0 var(--sp-4); gap: var(--sp-4);
+  transition: background var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
+}
+.omnibox:hover:not(:has(#searchBar:focus, :focus-visible)) { background: color-mix(in srgb, var(--text) 12%, var(--shell)); }
+html[data-tabbar="top"] .omnibox {
+  background: var(--shell);
+  box-shadow: inset 0 1px 1.5px color-mix(in srgb, #000 16%, transparent);
+}
+html[data-tabbar="top"] .omnibox:hover:not(:has(#searchBar:focus, :focus-visible)) { background: color-mix(in srgb, var(--text) 4%, var(--shell)); }
+
+/* not plain :focus-within, a clicked star keeps the focus and the ring would stay on */
+.omnibox:is(:has(#searchBar:focus), :has(:focus-visible)) {
+  transition-duration: var(--dur-instant);
+  background: var(--page);
+  box-shadow: inset 0 0 0 2px var(--accent), var(--shadow-lift, none);
+}
+
+.omni-divider {
+  width: 1px; align-self: stretch; margin: 8px 0;
+  background: var(--border-2); flex-shrink: 0;
+}
+.omni-action {
+  display: flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; margin-right: -3px;
+  flex-shrink: 0; padding: 0; border: none; border-radius: var(--r-sm);
+  background: transparent; color: var(--text-2); cursor: default;
+  transition: color var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
+}
+.omni-action svg { width: var(--icon); height: var(--icon); }
+.omni-action:hover { background: var(--hover); color: var(--text); }
+.omni-action.active { background: var(--active-bg); color: var(--text); }
+.omni-action:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+/* a real button since it opens the site info */
+.omni-icon {
+  display: flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; margin-left: -3px; flex-shrink: 0;
+  padding: 0; border: none; border-radius: var(--r-sm);
+  background: transparent; color: var(--text-3); cursor: default;
+  transition: color var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
+}
+.omni-icon:hover { background: var(--hover); color: var(--text-2); }
+.omni-icon:focus-visible {
+  outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.omni-icon .oi { display: none; width: var(--icon); height: var(--icon); }
+.omnibox[data-omni="search"]   .oi-search   { display: block; }
+.omnibox[data-omni="secure"]   .oi-secure   { display: block; }
+.omnibox[data-omni="insecure"] .oi-insecure { display: block; }
+.omnibox[data-omni="internal"] .oi-internal { display: block; }
+.omnibox[data-omni="internal"] .omni-icon { color: var(--text-3); }
+
+/* inside the field, so the input shrinks instead of being covered */
+.omni-chip {
+  display: none; flex-shrink: 0; align-self: center;
+  font-size: var(--fs-micro); font-weight: 600; line-height: 1;
+  padding: 3px 7px; border-radius: var(--r-sm); white-space: nowrap;
+  background: var(--chip-warn); color: var(--chip-warn-ink);
+}
+.omnibox[data-omni="insecure"] .omni-chip { display: inline-flex; }
+
+/* expands to e.g. "Camera allowed" and collapses again */
+.omni-perm {
+  display: inline-flex; align-items: center; gap: var(--sp-2); flex-shrink: 0; align-self: center;
+  height: 24px; padding: 0 var(--sp-3); border: none; border-radius: var(--r-pill);
+  background: transparent; color: var(--accent); cursor: default;
+  font-family: var(--font); font-size: var(--fs-micro); font-weight: 600; white-space: nowrap;
+  -webkit-app-region: no-drag;
+}
+.omni-perm[hidden] { display: none; }
+.omni-perm[data-state="parked"] { cursor: default; background: var(--accent-wash); }
+.omni-perm[data-state="parked"]:hover { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.omni-perm[data-state="decided"] { color: var(--text-2); background: var(--hover); }
+.omni-perm-icon { display: flex; width: 16px; height: 16px; }
+.omni-perm-icon svg { width: var(--icon); height: var(--icon); }
+.omni-perm-text {
+  display: inline-block; overflow: hidden; max-width: 0; opacity: 0;
+  transition: max-width var(--dur-3) var(--ease-accel), opacity var(--dur-3) var(--ease-accel);
+}
+.omni-perm.expanded .omni-perm-text {
+  max-width: 220px; opacity: 1;
+  transition: max-width var(--dur-3) var(--ease-decel), opacity var(--dur-3) var(--ease-decel);
+}
+/* only the input's focus, otherwise clicking the chip would hide it */
+.omnibox:has(#searchBar:focus) .omni-perm { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .omni-perm-text, .omni-perm.expanded .omni-perm-text { transition: none; }
+}
+.omnibox:has(#searchBar:focus) .omni-chip { display: none; }
+/* neutral on purpose, only an insecure page gets a color */
+.omnibox[data-omni="secure"]   .omni-icon { color: var(--text-2); cursor: default; }
+.omnibox[data-omni="insecure"] .omni-icon { color: var(--danger); cursor: default; }
+.omnibox:is(:has(#searchBar:focus), :has(:focus-visible)) .omni-icon { color: var(--text-2); }
+.omnibox[data-omni="secure"]   .omni-icon:hover,
+.omnibox[data-omni="insecure"] .omni-icon:hover { filter: brightness(1.15); }
+
+.omni-input { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; }
+#searchBar {
+  /* padding has to be 0 so the text lines up with #omni-ghost and #url-display */
+  width: 100%; padding: 0; background: transparent; border: none; outline: none;
+  font-family: var(--font); font-size: var(--fs-body); font-weight: 400;
+  letter-spacing: -0.01em; color: var(--text);
+}
+#searchBar::placeholder { color: var(--text-2); }
+
+/* has to match #searchBar exactly */
+#omni-ghost {
+  position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%);
+  display: none; white-space: pre; overflow: hidden;
+  font-family: var(--font); font-size: var(--fs-body); font-weight: 400;
+  letter-spacing: -0.01em; color: var(--text-3);
+  pointer-events: none;
+}
+#omni-ghost .typed { color: transparent; }
+.omnibox.has-ghost #omni-ghost { display: block; }
+
+#url-display {
+  position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%);
+  display: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-family: var(--font); font-size: var(--fs-body); font-weight: 400;
+  letter-spacing: -0.01em; color: var(--text-2);
+  pointer-events: none;
+}
+#url-display .host { color: var(--text); }
+.omnibox.showing-url #searchBar { color: transparent; }
+.omnibox.showing-url #url-display { display: block; }
+
+#bookmark-btn .bookmark-filled { display: none; }
+#bookmark-btn.bookmarked .bookmark-outline { display: none; }
+#bookmark-btn.bookmarked .bookmark-filled { display: block; }
+#bookmark-btn.bookmarked { color: var(--accent); }
+}
+
+.omnibox:focus-within { outline: none; } /* the address bar has its own focus style */
+
+html[data-tabbar] .omnibox-wrapper { padding-right: var(--sp-4); }
+html[data-tabbar][data-theme] .omnibox {
+  height: 28px; padding: 0 var(--sp-3); gap: var(--sp-3); border-radius: var(--r-sm);
+  background: transparent; box-shadow: none;
+}
+html[data-tabbar][data-theme][data-theme] .omnibox:not(:has(#searchBar:focus, :focus-visible)) { background: transparent; box-shadow: none; }
+html[data-tabbar][data-theme][data-theme] .omnibox:is(:has(#searchBar:focus), :has(:focus-visible)) {
+  background: var(--hover); box-shadow: inset 0 0 0 1px var(--border);
+}
+html[data-tabbar] #url-display { color: var(--text-3); }
+/* only shown on hover, except when the page isn't secure */
+html[data-tabbar] .omnibox[data-omni="secure"] .omni-icon { order: 2; margin: 0; }
+html[data-tabbar] .omnibox :is(#bookmark-btn, #page-actions-btn) { order: 3; margin: 0; }
+html[data-tabbar] .omni-divider { display: none; }
+html[data-tabbar] :is(.omnibox[data-omni="secure"] .omni-icon, .omni-action) { width: 24px; height: 24px; }
+html[data-tabbar] :is(.omnibox[data-omni="secure"] .omni-icon, #bookmark-btn:not(.bookmarked), #page-actions-btn:not(.active)) {
+  opacity: 0; transition: opacity var(--dur-1) var(--ease);
+}
+html[data-tabbar] #utility-bar:is(:hover, :focus-within) :is(.omni-icon, .omni-action) { opacity: 1; }

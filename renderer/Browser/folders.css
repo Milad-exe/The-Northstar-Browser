@@ -1,0 +1,101 @@
+/* tab folders */
+@layer components {
+html[data-tabbar="side"] .folder-header {
+  grid-column: 1 / -1;
+  display: flex; align-items: center; gap: var(--sp-5); height: var(--row-h);
+  padding: 0 var(--sp-3) 0 var(--gutter); border-radius: var(--r-md); cursor: default;
+  color: var(--text-2); position: relative;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+html[data-tabbar="side"] .folder-header:hover { background: var(--hover); color: var(--text); }
+/* the delete button shows up in the same spot on hover */
+.folder-count {
+  flex-shrink: 0; min-width: 18px; padding: 0 var(--sp-1);
+  font-size: var(--fs-small); font-weight: 400; line-height: 18px;
+  font-variant-numeric: tabular-nums; text-align: right; color: var(--text-3);
+  transition: opacity var(--dur-1) var(--ease);
+}
+.folder-count.hidden { display: none; }
+.folder-header:hover .folder-count,
+.folder-header:focus-within .folder-count { opacity: 0; }
+html[data-tabbar="side"] .folder-header.drop-target {
+  background: var(--accent-wash, color-mix(in srgb, var(--accent) 18%, transparent));
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.folder-header.folder-dragging { opacity: 0.55; }
+.folder-icon { font-size: calc(var(--icon) - 2px); line-height: 1; display: inline-flex; align-items: center; justify-content: center; width: var(--icon); flex: 0 0 var(--icon); }
+.folder-icon svg {
+  width: var(--icon); height: var(--icon);
+  --folder-fill: color-mix(in srgb, var(--text) 12%, transparent);
+  --folder-sheen: color-mix(in srgb, var(--text) 26%, transparent);
+}
+.folder-header:hover .folder-icon svg,
+.folder-header.active .folder-icon svg {
+  --folder-fill: color-mix(in srgb, var(--text) 18%, transparent);
+  --folder-sheen: color-mix(in srgb, var(--text) 34%, transparent);
+}
+.folder-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-body); font-weight: 500; }
+.folder-rename-input {
+  flex: 1; min-width: 0; height: 24px; padding: 0 var(--sp-2); border-radius: var(--r-sm);
+  border: 1px solid var(--accent); background: var(--page); color: var(--text);
+  font-family: var(--font); font-size: var(--fs-body); font-weight: 500; outline: none;
+}
+.folder-del {
+  flex-shrink: 0; width: 20px; height: 20px; padding: 0; border: none; border-radius: var(--r-sm);
+  background: transparent; color: var(--text-3); cursor: default;
+  display: flex; align-items: center; justify-content: center; opacity: 0;
+}
+.folder-header:hover .folder-del,
+.folder-del:focus-visible { opacity: 1; }
+.folder-del:hover { color: var(--danger); background: var(--surface); }
+.folder-del:focus-visible, .ess-remove:focus-visible {
+  outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+html[data-tabbar="side"] .tab-button.in-folder { margin-left: 16px; width: auto; }
+html[data-tabbar="side"] .tab-button.folder-collapsed { display: none !important; }
+
+/* w/o this the header is a block and its children end up all over the strip */
+html[data-tabbar="top"] .folder-header {
+  display: inline-flex; align-items: center; gap: var(--sp-4);
+  flex: 0 0 auto; align-self: flex-end; height: calc(var(--row-h) - 10px); margin-bottom: 4px;
+  max-width: 170px; padding: 0 var(--sp-4); border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  cursor: default; color: var(--text-2); position: relative;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+html[data-tabbar="top"] .folder-header:hover { background: var(--hover); color: var(--text); }
+html[data-tabbar="top"] .folder-name { flex: 0 1 auto; }
+/* even hidden it would take up space, ungrouping is in the menu */
+html[data-tabbar="top"] .folder-del { display: none; }
+html[data-tabbar="top"] .folder-header.drop-target {
+  background: var(--accent-wash, color-mix(in srgb, var(--accent) 18%, transparent));
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+/* the active tab is inside this collapsed folder */
+html[data-tabbar="top"] .folder-header.collapsed.has-active-member {
+  background: var(--accent-wash, color-mix(in srgb, var(--accent) 16%, transparent));
+  color: var(--text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+/* icon only, like pinned tabs */
+html[data-tabbar="top"] .tab-button.in-folder {
+  min-width: 0; max-width: none; padding: 0 9px; justify-content: center;
+}
+html[data-tabbar="top"] .tab-button.in-folder .tab-title,
+html[data-tabbar="top"] .tab-button.in-folder .tab-close { display: none; }
+
+/* one icon column per level */
+html[data-tabbar="side"] .folder-header {
+  padding-left: calc(var(--gutter) + var(--depth, 0) * var(--icon));
+}
+html[data-tabbar="side"] .tab-button.in-folder {
+  margin-left: calc(var(--depth, 1) * var(--icon)); width: auto;
+}
+}
+
+/* a tab in this collapsed folder plays sound or records, see syncFolderSound in lib/tab-indicators.js */
+.folder-sound { display: flex; align-items: center; flex-shrink: 0; color: var(--text-2); }
+.folder-sound svg { width: var(--icon-sm); height: var(--icon-sm); }
+.folder-sound.rec { color: var(--danger); }
+.folder-header:not(.collapsed) .folder-sound { display: none; }
+
+html[data-tabbar="side"] .folder-header { padding-left: calc(var(--sp-4) + var(--depth, 0) * var(--icon)); }

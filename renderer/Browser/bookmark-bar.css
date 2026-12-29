@@ -1,0 +1,64 @@
+/* the bookmark bar */
+@layer components {
+/* bookmark-bar.js measures this, so the height can change freely */
+.bookmark-bar {
+  display: flex; align-items: center;
+  height: calc(var(--control-h) + var(--sp-2)); width: 100%;
+  background: transparent;
+  padding: 0 var(--sp-4) var(--sp-2);
+  overflow: visible; flex-shrink: 0; position: relative;
+}
+.bookmark-bar.hidden { display: none; }
+#bookmark-bar-items { display: flex; gap: var(--sp-1); align-items: center; overflow: hidden; height: 100%; flex: 1; }
+
+.bookmark-bar-item {
+  display: flex; align-items: center; gap: var(--sp-3);
+  padding: 0 var(--sp-4); height: var(--control-h);
+  border: none; background: transparent; border-radius: var(--r-md);
+  cursor: default; font-family: var(--font); font-size: var(--fs-small); font-weight: 400;
+  color: var(--text-2); white-space: nowrap; max-width: 160px;
+  overflow: hidden; text-overflow: ellipsis;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+  flex-shrink: 0; position: relative;
+}
+.bookmark-bar-item:hover { background: var(--hover); color: var(--text); }
+.bookmark-bar-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.bookmark-bar-favicon { width: var(--icon); height: var(--icon); flex-shrink: 0; border-radius: var(--r-xs); }
+.bookmark-bar-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.bookmark-bar-more {
+  font-size: var(--fs-micro); font-weight: 600; padding: 0 var(--sp-4);
+  color: var(--text-3); flex-shrink: 0;
+}
+.bookmark-bar-more:hover { color: var(--text); }
+
+.bookmark-bar-folder { gap: var(--sp-3); }
+.bookmark-folder-icon { flex-shrink: 0; display: flex; align-items: center; color: var(--text-2); }
+.bookmark-bar-chevron { width: var(--icon-xs); height: var(--icon-xs); flex-shrink: 0; margin-left: var(--sp-1); color: var(--text-3); }
+html[data-tabbar] .bookmark-bar-item { color: var(--text); }
+
+.bookmark-bar-rename-input {
+  background: var(--page); border: 1px solid var(--accent); border-radius: var(--r-sm);
+  color: var(--text); font: inherit; font-size: var(--fs-micro); outline: none;
+  padding: 0 6px; width: 100px; min-width: 40px;
+}
+
+.bookmark-bar-divider {
+  width: 1px; height: 16px; flex-shrink: 0;
+  background: var(--border-2); margin: 0 4px; align-self: center;
+  cursor: grab; position: relative;
+}
+.bookmark-bar-divider:active { cursor: grabbing; }
+.bookmark-bar-item.dragging, .bookmark-bar-divider.dragging { opacity: 0.3; }
+
+.bookmark-bar-item.drop-before::before,
+.bookmark-bar-divider.drop-before::before {
+  content: ''; position: absolute; left: -2px; top: 3px; bottom: 3px;
+  width: 2px; background: var(--accent); border-radius: 2px; pointer-events: none;
+}
+.bookmark-bar-folder.drag-into {
+  background: color-mix(in srgb, var(--accent) 15%, var(--hover));
+  color: var(--text);
+  outline: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); outline-offset: -1px;
+}
+}

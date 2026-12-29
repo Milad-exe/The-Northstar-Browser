@@ -844,7 +844,7 @@ class Tabs {
     static SHELL_PAD = 8;
     static SIDEBAR_W = 256;
     static SIDEBAR_MAX = 460;
-    // same as the padding in Browser/styles.css
+    // same as the padding in Browser/window.css
     static SHELL_TOP = 6;
     // has to match --bar-h, --tabstrip-h and --frame-* in themes.css and ui.css
 
@@ -891,7 +891,7 @@ class Tabs {
             return { x: leftInset, y: yOffset, width: Math.floor(width), height: Math.floor(height) };
         }
         // strip + toolbar + bookmark bar (if shown), then the page
-        // has to match html[data-tabbar="top"] #content-area in Browser/styles.css
+        // has to match html[data-tabbar="top"] #content-area in Browser/window.css
         const yOffset = Tabs.TAB_BAR_H + Tabs.UTILITY_BAR_H
             + Tabs.SHELL_TOP + (this.bookmarkBarHeight || 0);
         let width = contentBounds.width - frame * 2 - rightInset;

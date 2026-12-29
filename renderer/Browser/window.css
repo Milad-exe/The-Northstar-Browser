@@ -1,0 +1,192 @@
+/* the window itself: background, menu bar, window buttons, the page card and scrollbars */
+/* in a layer so the utility classes in the html still win, same in the other files here */
+@layer components {
+/* the native page view is drawn on top of all this, features/tabs.js sets its position */
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  margin: 0; padding: 0;
+  height: 100vh; width: 100vw;
+  font-family: var(--font);
+  background: var(--shell);
+  color: var(--text);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* fixed and not a body background, the macOS vibrancy rule would override that */
+body::before {
+  content: ''; position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background:
+    /* a layer over --shell, so anything that uses --shell as a plain color still works */
+    var(--shell-wash, none),
+    var(--shell-light, none);
+}
+/* 0 unless a theme turns it on */
+body {
+  /* has to be on body, a pseudo-element can't read a variable set on another one */
+  /* equal amounts of black and white specks, so the grain doesn't shift the color underneath */
+  --grain-tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3CfeColorMatrix type='matrix' values='1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 1 0 0 0 0'/%3E%3CfeComponentTransfer%3E%3CfeFuncR type='discrete' tableValues='0 1'/%3E%3CfeFuncG type='discrete' tableValues='0 1'/%3E%3CfeFuncB type='discrete' tableValues='0 1'/%3E%3CfeFuncA type='table' tableValues='1 0 1'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23g)'/>%3C/svg%3E");
+}
+body::after {
+  content: ''; position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background-image: var(--grain-tile);
+  background-size: 140px 140px;
+  opacity: calc(var(--grain, 0) * 0.5);
+}
+/* on html because both body pseudo-elements are taken */
+html::after {
+  content: ''; position: fixed; left: 0; right: 0; top: 0; height: 1px;
+  z-index: 0; pointer-events: none;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+/* has to match SHELL_TOP in features/tabs.js
+   don't make the body a drag region, clicks would drag the window instead */
+body { display: flex; flex-direction: column; padding-top: var(--shell-top, 6px); }
+/* otherwise dragging over the chrome selects its text */
+body { user-select: none; -webkit-user-select: none; }
+
+html[data-vibrancy="true"],
+html[data-vibrancy="true"] body { background: color-mix(in srgb, var(--shell) 88%, transparent); }
+/* has to stay painted, w/o a tab you'd see through the window */
+html[data-vibrancy="true"] #content-area {
+  box-shadow: var(--ring), var(--shadow-card);
+  border-radius: var(--card-radius); background: var(--page, var(--surface)); }
+
+/* items turned off in Settings > Appearance > Toolbar */
+.user-hidden { display: none !important; }
+
+/* only for screen readers */
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+
+/* covers the top row instead of pushing it down, a stray Alt used to make the whole window jump
+   empty parts stay a drag region */
+.menu-bar {
+  position: fixed; top: 0; left: 0; z-index: 40;
+  right: calc(46px * 3); /* leaves room for the three caption buttons */
+  display: flex; align-items: center; gap: 2px;
+  height: calc(var(--shell-top) + var(--bar-h)); padding: var(--shell-top) var(--sp-2) 0;
+  box-sizing: border-box;
+  background: var(--shell); color: var(--text);
+  -webkit-app-region: drag; user-select: none; -webkit-user-select: none;
+}
+html[data-tabbar="top"] .menu-bar { height: calc(var(--shell-top) + var(--tabstrip-h)); }
+html[data-platform="darwin"] .menu-bar { right: 0; }
+.menu-bar.hidden { display: none; }
+.menu-bar-item {
+  -webkit-app-region: no-drag;
+  height: 22px; padding: 0 var(--sp-3);
+  display: inline-flex; align-items: center;
+  border: none; border-radius: var(--r-sm, 6px); background: transparent;
+  color: var(--text); cursor: default;
+  font-family: var(--font); font-size: var(--fs-small); font-weight: 400;
+  letter-spacing: var(--tracking);
+}
+.menu-bar-item:hover,
+.menu-bar-item.is-selected,
+.menu-bar-item[aria-expanded="true"] { background: var(--hover); }
+.menu-bar-item:focus-visible { outline: none; background: var(--hover); }
+.menu-bar-item u { text-decoration-thickness: 1px; text-underline-offset: 2px; }
+
+.window-controls { display: flex; align-items: center; flex-shrink: 0; -webkit-app-region: no-drag; }
+
+.wc-mac { gap: 8px; padding-left: 4px; padding-right: 8px; }
+.wc-mac .wc-btn {
+  width: 12px; height: 12px; border-radius: 50%;
+  border: none; cursor: default; padding: 0; transition: filter var(--dur-1) var(--ease);
+}
+.wc-mac .wc-close    { background: #ff5f57; }
+.wc-mac .wc-minimize { background: #febc2e; }
+.wc-mac .wc-maximize { background: #28c840; }
+.wc-mac .wc-btn:hover { filter: brightness(0.82); }
+
+.wc-win { margin-left: auto; order: 999; }
+/* only holds the space, Windows draws the buttons itself (titleBarOverlay) */
+.wc-native {
+  margin-left: auto; order: 999; align-self: stretch;
+  width: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 46px * 3)));
+}
+.wc-win .wc-btn {
+  width: 46px; height: 42px; border: none;
+  background: transparent; color: var(--text-2); cursor: default;
+  display: flex; align-items: center; justify-content: center;
+  transition: background var(--dur-1) var(--ease); padding: 0; border-radius: 0;
+}
+.wc-win .wc-btn svg { width: 10px; height: 10px; pointer-events: none; }
+.wc-win .wc-btn:hover { background: var(--hover); color: var(--text); }
+.wc-win .wc-close:hover { background: var(--danger); color: #fff; }
+/* lets the buttons reach the corner of the screen when maximized
+   --shell-top is used in JS too, so move the space into the bar instead of removing it */
+html[data-maximized="1"]:not([data-platform="darwin"]) body { padding-top: 0; }
+html[data-maximized="1"][data-tabbar="top"]:not([data-platform="darwin"]) #tab-bar {
+  height: calc(var(--tabstrip-h) + var(--shell-top)); padding-top: var(--shell-top); padding-right: 0;
+}
+html[data-maximized="1"][data-tabbar="side"]:not([data-platform="darwin"]) #utility-bar {
+  height: calc(var(--bar-h) + var(--shell-top)); padding-top: var(--shell-top);
+}
+html[data-maximized="1"] .wc-win {
+  align-self: stretch; margin-top: calc(var(--shell-top) * -1);
+}
+html[data-maximized="1"] .wc-win .wc-btn { height: 100%; }
+
+html.tab-dragging * { user-select: none !important; -webkit-user-select: none !important; cursor: grabbing !important; }
+
+html[data-tabbar="top"] #content-area,
+html[data-tabbar="top"][data-vibrancy="true"] #content-area {
+  margin: 0; border-radius: 0; box-shadow: none;
+}
+
+/* the page view sits exactly on top of this, so it has to match getTabBounds in features/tabs.js
+   the shadow is here because a native view can't draw outside its bounds */
+#content-area {
+  flex: 1;
+  width: auto;
+  margin: var(--shell-pad);
+  background: var(--page, var(--surface));
+  border-radius: var(--card-radius);
+  box-shadow: var(--ring), var(--shadow-card);
+  position: relative; overflow: hidden;
+}
+/* in compact mode there's no sidebar, so it needs the gap again */
+html[data-tabbar="side"] #content-area { margin-left: 0; }
+html[data-tabbar="side"][data-compact="on"] #content-area { margin-left: var(--shell-pad); }
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: transparent; border-radius: var(--r-pill);
+  border: 2px solid transparent; background-clip: padding-box;
+}
+body:hover ::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text) 16%, transparent); background-clip: padding-box;
+}
+}
+
+.wc-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+
+/* the toolbar takes the page's color (--tint, see features/tabs/page-tint.js)
+   has to match FRAME_PAD and FRAME_RADIUS in features/tabs.js
+   not in a layer because the Halo rules in ui.css aren't either */
+html {
+  --tint: var(--page); --tint-ink: var(--text); --rail-ink: var(--text);
+  --frame: color-mix(in srgb, var(--text) 8%, var(--page));
+}
+html[data-tabbar="side"][data-theme="halo"] { --frame: color-mix(in srgb, var(--text) 3%, var(--page)); }
+html[data-tabbar], html[data-tabbar] body,
+html[data-tabbar][data-vibrancy="true"], html[data-tabbar][data-vibrancy="true"] body { background: var(--frame); }
+html[data-tabbar] body::before, html[data-tabbar]::after { display: none; }
+
+/* the page view rounds all four corners, so this shows behind them */
+html[data-tabbar] #content-area,
+html[data-tabbar][data-vibrancy="true"] #content-area {
+  margin: 0 var(--frame-pad) var(--frame-pad); box-shadow: none;
+  border-radius: 0 0 var(--frame-radius) var(--frame-radius);
+  background: linear-gradient(var(--tint) var(--frame-radius), var(--page) 0);
+}
+
+html[data-tabbar="side"] #content-area { border-radius: 0 0 var(--frame-radius) var(--frame-radius); }

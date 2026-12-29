@@ -1,0 +1,233 @@
+/* the tab strip when the tabs are on top */
+@layer components {
+#tab-bar {
+  /* has to match TAB_BAR_H in features/tabs.js */
+  display: flex; height: var(--tabstrip-h); width: 100%;
+  background: transparent;
+  align-items: center; padding: 0 var(--sp-4); gap: var(--sp-3);
+  position: relative; z-index: 10;
+  overflow: hidden; flex-shrink: 0;
+  -webkit-app-region: drag;
+  user-select: none; -webkit-user-select: none;
+}
+
+/* #tabs-container has to be in here, macOS drag regions swallow scrolling */
+#tab-bar .tab-button,
+#tab-bar #tabs-container,
+#tab-bar #tab-actions,
+#tab-bar #tab-actions button,
+#tab-bar .tab-scroll-btn,
+#tab-bar #private-window-badge { -webkit-app-region: no-drag; }
+#tab-bar #window-controls { align-self: stretch; -webkit-app-region: no-drag; }
+
+.tab-scroll-btn {
+  position: relative; flex-shrink: 0; width: 0; min-width: 0; height: 100%;
+  border: none; padding: 0; margin: 0; background: transparent; color: var(--text-2);
+  cursor: default;
+  display: flex; align-items: center; justify-content: center;
+  opacity: 0; pointer-events: none; transition: opacity var(--dur-2) var(--ease);
+  z-index: 10; overflow: hidden; white-space: nowrap;
+}
+#tab-scroll-left  { background: linear-gradient(to right, var(--shell) 45%, transparent); }
+#tab-scroll-right { background: linear-gradient(to left,  var(--shell) 45%, transparent); }
+/* always visible when there's more to scroll, hovering only makes it bigger */
+#tab-bar.scrollable-left  #tab-scroll-left,
+#tab-bar.scrollable-right #tab-scroll-right { width: 30px; opacity: 1; pointer-events: auto; }
+.tab-scroll-btn svg { width: var(--icon-sm); height: var(--icon-sm); }
+.tab-scroll-btn:hover { color: var(--text); }
+
+#tabs-container {
+  display: flex; align-items: center; height: 100%; gap: var(--sp-2);
+  padding: 4px 3px;
+  flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none;
+}
+#tabs-container::-webkit-scrollbar { display: none; }
+
+#tab-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; padding-left: 2px; }
+
+/* with the tabs on top, the space button and Essentials go to the left of them */
+html[data-tabbar="top"] #tab-bar      { order: 0; }
+html[data-tabbar="top"] #utility-bar  { order: 1; }
+/* below the address bar, w/o an order it would end up next to the tabs */
+html[data-tabbar="top"] #notice-bar   { order: 2; }
+html[data-tabbar="top"] #bookmark-bar { order: 3; }
+html[data-tabbar="top"] #content-area { order: 4; }
+html[data-tabbar="top"] #tab-bar { gap: var(--sp-3); }
+html[data-tabbar="top"] #space-header    { order: 0; }
+html[data-tabbar="top"] #tab-scroll-left  { order: 2; }
+html[data-tabbar="top"] #tabs-container   { order: 3; }
+html[data-tabbar="top"] #tab-scroll-right { order: 4; }
+html[data-tabbar="top"] #tab-actions      { order: 5; }
+html[data-tabbar="top"] #tab-drag-spacer  { order: 6; }
+/* no sidebar to collapse here */
+html[data-tabbar="top"] #compact-btn { display: none; }
+
+#tab-drag-spacer { flex: 1 1 auto; min-width: 40px; height: 100%; -webkit-app-region: drag; }
+
+html[data-tabbar="top"] .tab-button:not(.active) { background: transparent; }
+html[data-tabbar="top"] .tab-button:not(.active):hover { background: var(--hover); }
+html[data-tabbar="top"] .tab-favicon { flex: 0 0 var(--icon); }
+/* the close button sits on top of the title's faded end, so showing it doesn't move the text */
+html[data-tabbar="top"] .tab-button:not(.pinned):not(.in-folder) .tab-title {
+  text-overflow: clip;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
+          mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
+}
+html[data-tabbar="top"] .tab-button:not(.pinned):not(.in-folder) .tab-close {
+  position: absolute; right: var(--sp-3); top: 50%; margin-top: -10px;
+}
+/* on the row, so the sound icon moves over too */
+html[data-tabbar="top"] .tab-button:not(.pinned):not(.in-folder):is(:hover, .active, :focus-within) {
+  padding-right: calc(var(--sp-3) + 22px);
+}
+html[data-tabbar="top"] .tab-button:not(.has-favicon)::before {
+  content: ''; width: var(--icon); flex: 0 0 var(--icon);
+}
+/* no title and no icon would leave an empty box, so show a placeholder */
+html[data-tabbar="top"] .tab-button.in-folder:not(.has-favicon)::before,
+html[data-tabbar="top"] .tab-button.pinned:not(.has-favicon)::before {
+  width: 15px; height: 15px; flex: 0 0 15px;
+  border-radius: 4px; background: var(--hover);
+}
+html[data-tabbar="top"] #tabs-container { padding-bottom: 0; }
+html[data-tabbar="top"] #tabs-container > .tab-button:not(.in-folder) {
+  align-self: flex-end; height: calc(var(--row-h) - 2px);
+  border-radius: var(--r-md) var(--r-md) 0 0;
+}
+/* no shadow, it would draw a line between the tab and the toolbar */
+html[data-tabbar="top"] .tab-button.active:not(.in-folder) {
+  background: var(--surface); box-shadow: var(--surface-hi, none); font-weight: 500;
+}
+/* --surface instead of --page, on dark themes --page is too close to the frame */
+html[data-tabbar="top"] #utility-bar {
+  background: var(--surface);
+  box-shadow: inset 0 -1px 0 var(--border);
+}
+/* the page sits right below the bar here */
+html[data-tabbar="top"] #bookmark-bar { background: var(--surface); box-shadow: inset 0 -1px 0 var(--border); }
+
+html[data-tabbar="top"] .tab-button.pinned:not(.active),
+html[data-tabbar="top"] .tab-button.in-folder:not(.active) {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+html[data-tabbar="top"] .tab-button.pinned:not(.active):hover,
+html[data-tabbar="top"] .tab-button.in-folder:not(.active):hover {
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+html[data-tabbar="top"] .tab-button.pinned .tab-favicon,
+html[data-tabbar="top"] .tab-button.in-folder .tab-favicon { border-radius: 5px; }
+/* an open folder and its tabs are drawn as one pill */
+html[data-tabbar="top"] .folder-header.has-open-members {
+  border-top-right-radius: 0; border-bottom-right-radius: 0;
+}
+html[data-tabbar="top"] #tabs-container > .tab-button.in-folder {
+  border-radius: 0; align-self: flex-end; height: calc(var(--row-h) - 10px); margin-bottom: 4px;
+}
+html[data-tabbar="top"] #tabs-container > .tab-button.in-folder.folder-last {
+  border-top-right-radius: var(--r-md); border-bottom-right-radius: var(--r-md);
+}
+html[data-tabbar="top"] .folder-header + .tab-button.in-folder,
+html[data-tabbar="top"] .tab-button.in-folder + .tab-button.in-folder {
+  margin-left: calc(var(--sp-2) * -1);
+}
+/* used for tabs in a collapsed folder and for nested folders */
+html[data-tabbar="top"] .folder-collapsed { display: none !important; }
+
+/* no title here, so the speaker replaces the icon */
+/* same for tabs in a folder, there's no room for both in 34px */
+html[data-tabbar="top"] .tab-button:is(.pinned, .in-folder).has-indicator .tab-favicon,
+html[data-tabbar="top"] .tab-button:is(.pinned, .in-folder).has-indicator::before { display: none; }
+html[data-tabbar="top"] .tab-button:is(.pinned, .in-folder) .tab-indicator { width: var(--icon); height: var(--icon); }
+html[data-tabbar="top"] .tab-button:is(.pinned, .in-folder) .tab-indicator svg { width: var(--icon-sm); height: var(--icon-sm); }
+
+html[data-tabbar="top"] .tab-button.pinned { position: relative; }
+html[data-tabbar="top"] .tab-button.pinned .tab-close,
+.essential-tile .ess-remove {
+  position: absolute; top: -4px; right: -4px; width: 16px; height: 16px; margin: 0; padding: 0;
+  border: none; border-radius: 50%; background: var(--surface-2, var(--surface));
+  color: var(--text-2); cursor: default; box-shadow: var(--ring-2);
+  display: flex; align-items: center; justify-content: center;
+  opacity: 0; pointer-events: none;
+  transition: opacity var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+html[data-tabbar="top"] .tab-button.pinned .tab-close svg,
+.essential-tile .ess-remove svg { width: var(--icon-xs); height: var(--icon-xs); flex-shrink: 0; }
+html[data-tabbar="top"] .tab-button.pinned:hover .tab-close,
+html[data-tabbar="top"] .tab-button.pinned:focus-within .tab-close,
+.essential-tile.has-tab:hover .ess-remove,
+.essential-tile.has-tab:focus-within .ess-remove { opacity: 1; pointer-events: auto; }
+html[data-tabbar="top"] .tab-button.pinned .tab-close:hover,
+.essential-tile .ess-remove:hover { color: var(--text); }
+/* inside the corner, the strip clips anything that sticks out */
+html[data-tabbar="top"] .tab-button.pinned .tab-close { top: 1px; right: 1px; width: 14px; height: 14px; }
+}
+
+/* where a dropped link or file will go, see dropSpot in lib/strip-drop.js */
+.tab-drop-line {
+  position: absolute; left: 0; top: 0; z-index: 30;
+  border-radius: var(--r-pill); background: var(--accent);
+  pointer-events: none; opacity: 0;
+  transition: transform var(--dur-1) var(--ease-decel), opacity var(--dur-1) var(--ease);
+}
+.tab-drop-line.on { opacity: 1; }
+
+html[data-tabbar="top"] #tab-bar { padding: 0 var(--sp-5) 0 var(--sp-3); gap: var(--sp-2); }
+html[data-tabbar="top"][data-theme] #tabs-container { align-self: stretch; height: auto; padding: 0 var(--sp-4); gap: 0; }
+html[data-tabbar="top"][data-theme] #tabs-container > .tab-button:not(.in-folder) {
+  align-self: stretch; height: auto; border-radius: var(--frame-radius); isolation: isolate;
+}
+html[data-tabbar="top"][data-theme] .tab-button:not(.active):not(.pinned):not(.in-folder) {
+  color: var(--text-2); background-image: none;
+}
+html[data-tabbar="top"][data-theme] .tab-button:not(.active):not(.pinned):not(.in-folder):hover { background: transparent; color: var(--text); }
+.tab-shape { display: none; }
+html[data-tabbar="top"] .tab-button:not(.pinned):not(.in-folder) .tab-shape {
+  display: block; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  border-radius: var(--r-sm);
+}
+html[data-tabbar="top"] .tab-button:not(.active):not(.pinned):not(.in-folder):hover .tab-shape { inset: var(--sp-2) var(--sp-1); background: var(--hover); }
+html[data-tabbar="top"][data-theme] #tabs-container > .tab-button.active.active:not(.in-folder):not(.pinned) {
+  z-index: 1; background: none; box-shadow: none; color: var(--tint-ink); font-weight: 400;
+  --text: var(--tint-ink); --hover: color-mix(in srgb, var(--tint-ink) 10%, transparent);
+  --text-2: color-mix(in srgb, var(--tint-ink) 78%, var(--tint));
+}
+html[data-tabbar="top"] .tab-button.active:not(.pinned):not(.in-folder) .tab-shape {
+  --f: var(--sp-4); --c: var(--frame-radius); --t: var(--tint);
+  inset: 0 calc(var(--f) * -1); border-radius: 0;
+  background:
+    radial-gradient(circle at 0 0, transparent calc(var(--f) - 0.5px), var(--t) var(--f)) left bottom / var(--f) var(--f),
+    radial-gradient(circle at 100% 0, transparent calc(var(--f) - 0.5px), var(--t) var(--f)) right bottom / var(--f) var(--f),
+    radial-gradient(circle at 100% 100%, var(--t) calc(var(--c) - 0.5px), transparent var(--c)) left var(--f) top / var(--c) var(--c),
+    radial-gradient(circle at 0 100%, var(--t) calc(var(--c) - 0.5px), transparent var(--c)) right var(--f) top / var(--c) var(--c),
+    linear-gradient(var(--t), var(--t)) center top / calc(100% - (var(--f) + var(--c)) * 2) var(--c),
+    linear-gradient(var(--t), var(--t)) center bottom / calc(100% - var(--f) * 2) calc(100% - var(--c) + 0.5px);
+  background-repeat: no-repeat;
+  /* keeps the tab visible when its page is as dark as the frame */
+  filter: drop-shadow(0 0 0.5px color-mix(in srgb, var(--text) 45%, transparent));
+}
+/* there's only room for one, so the close button replaces the icon on hover */
+html[data-tabbar="top"] .narrow-tabs .tab-button:not(.pinned):not(.in-folder) {
+  padding: 0; justify-content: center;
+}
+html[data-tabbar="top"] .narrow-tabs .tab-button:not(.pinned):not(.in-folder) .tab-title,
+html[data-tabbar="top"] .narrow-tabs .tab-button:not(.pinned):not(.in-folder):not(.active:hover) .tab-close,
+html[data-tabbar="top"] .narrow-tabs .tab-button.active:hover:not(.pinned):not(.in-folder) :is(.tab-favicon, .tab-indicator),
+html[data-tabbar="top"] .narrow-tabs .tab-button.has-indicator:not(.pinned):not(.in-folder) .tab-favicon { display: none; }
+html[data-tabbar="top"] .narrow-tabs .tab-button.active:hover:not(.pinned):not(.in-folder) .tab-close { position: static; margin: 0; }
+
+html[data-tabbar="top"][data-theme] #tabs-container > .tab-button.pinned {
+  margin-bottom: 1px; border-radius: 0; box-shadow: none;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+html[data-tabbar="top"][data-theme] #tabs-container > .tab-button.pinned:not(.tab-button.pinned + .tab-button) {
+  border-top-left-radius: var(--frame-radius); border-bottom-left-radius: var(--frame-radius);
+}
+html[data-tabbar="top"][data-theme] #tabs-container > .tab-button.pinned:not(:has(+ .tab-button.pinned)) {
+  border-top-right-radius: var(--frame-radius); border-bottom-right-radius: var(--frame-radius); margin-right: var(--sp-3);
+}
+html[data-tabbar="top"] #new-tab-btn { width: 28px; height: 28px; color: var(--text-3); }
+html[data-tabbar="top"] #new-tab-btn:hover { color: var(--text); }
+#tab-search-btn { display: none; }
+html[data-tabbar="top"] #tab-search-btn { display: flex; order: 7; width: 28px; height: 28px; color: var(--text-3); -webkit-app-region: no-drag; }
+html[data-tabbar="top"] #tab-search-btn:hover { color: var(--text); }
+html[data-tabbar="top"] .tab-scroll-btn { --shell: var(--frame); }

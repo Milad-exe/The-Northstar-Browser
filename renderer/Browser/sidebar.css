@@ -1,0 +1,289 @@
+/* the tab list when the tabs are on the side */
+@layer components {
+html[data-tabbar="top"] .sidebar-foot,
+html[data-tabbar="top"] #sidebar-resizer  { display: none; }
+
+/* the page's position comes from getTabBounds in features/tabs.js */
+html[data-tabbar="side"] body {
+  display: grid;
+  grid-template-columns: var(--sidebar-w, 256px) minmax(0, 1fr);
+  /* toolbar, notice, bookmark bar, page */
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+}
+html[data-tabbar="side"] #utility-bar { grid-column: 1 / -1; grid-row: 1; }
+html[data-tabbar="side"] #tab-bar {
+  grid-column: 1; grid-row: 2 / span 3;
+  flex-direction: column; align-items: stretch;
+  width: var(--sidebar-w, 256px); height: 100%;
+  padding: var(--shell-pad) var(--sp-3) var(--sp-3); gap: var(--sp-1);
+  background: transparent;
+}
+.sidebar-resizer { display: none; }
+/* has to stay inside the sidebar, the page is drawn above the chrome and would take the mouse events */
+html[data-tabbar="side"]:not([data-compact="on"]) .sidebar-resizer {
+  display: block; position: absolute; top: 0; bottom: 0; right: 0;
+  /* any wider and it covers the tab list's scrollbar */
+  width: 10px; z-index: 30; cursor: col-resize; -webkit-app-region: no-drag !important;
+}
+.sidebar-resizer::after {
+  content: ''; position: absolute; right: 4px; width: 3px;
+  top: 50%; height: 48px; transform: translateY(-50%); border-radius: 3px;
+  /* only visible on hover */
+  background: transparent; transition: background var(--dur-1) var(--ease);
+}
+.sidebar-resizer:hover::after { background: color-mix(in srgb, var(--text-3) 40%, transparent); }
+html.sidebar-resizing .sidebar-resizer::after { background: var(--accent); }
+/* on Windows a click on a drag region never reaches the open menu, so turn them all off */
+html.menu-capturing * { -webkit-app-region: no-drag !important; }
+html.sidebar-resizing { cursor: col-resize; }
+html.sidebar-resizing * { pointer-events: none; user-select: none; }
+html.sidebar-resizing .sidebar-resizer { pointer-events: auto; }
+/* auto-placement would put it in its own row below the sidebar */
+html[data-tabbar="side"] .notice-bar { grid-column: 2; grid-row: 2; }
+html[data-tabbar="side"] .bookmark-bar { grid-column: 2; grid-row: 3; }
+html[data-tabbar="side"] #content-area {
+  box-shadow: var(--ring), var(--shadow-card);
+  border-radius: var(--card-radius); grid-column: 2; grid-row: 4; }
+
+/* not a drag region here, otherwise clicks on folders and empty space drag the window */
+html[data-tabbar="side"] #tab-bar { -webkit-app-region: no-drag; }
+/* same, it fills the whole empty part of the sidebar */
+html[data-tabbar="side"] #tab-drag-spacer { -webkit-app-region: no-drag; }
+/* has to beat the #tab-bar #window-controls rule in tabs-on-top.css */
+html[data-tabbar="side"] #tab-bar #window-controls { -webkit-app-region: drag; }
+html[data-tabbar="side"] #tab-bar #window-controls .wc-btn { -webkit-app-region: no-drag; }
+/* macOS draws its own, on Windows and Linux they move to the toolbar (see placeWindowControls) */
+html[data-platform="darwin"][data-tabbar="side"] #window-controls { display: none; }
+html[data-tabbar="side"] #tabs-container {
+  padding-inline: 0;
+  display: grid; grid-template-columns: minmax(0, 1fr);
+  align-content: start; gap: var(--sp-1);
+  height: auto; width: auto; flex: 0 1 auto; min-height: 0;
+  overflow-x: hidden; overflow-y: auto; padding: 0;
+  /* keeps the scrollbar clear of the resize handle
+     don't set scrollbar-width or scrollbar-color, that turns ::-webkit-scrollbar off */
+  margin-right: 4px;
+}
+html[data-tabbar="side"] #tabs-container::-webkit-scrollbar { width: 7px; }
+html[data-tabbar="side"] #tabs-container::-webkit-scrollbar-thumb {
+  background: transparent; border-radius: 7px; border: 2px solid transparent; background-clip: padding-box;
+}
+html[data-tabbar="side"] #tabs-container:hover::-webkit-scrollbar-thumb { background: var(--border-2); background-clip: padding-box; }
+html[data-tabbar="side"] .tab-button {
+  width: 100%; min-width: 0; max-width: none; flex-shrink: 0;
+  height: var(--row-h); padding: 0 var(--sp-4) 0 var(--gutter); gap: var(--sp-5);
+  border-radius: var(--r-md); color: var(--text-2);
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease),
+              box-shadow var(--dur-1) var(--ease);
+}
+html[data-tabbar="side"] .tab-button:hover:not(.active) { color: var(--text); background: var(--hover); }
+html[data-tabbar="side"] .tab-button .tab-title { font-size: var(--fs-body); }
+html[data-tabbar="side"] .tab-button.active {
+  color: var(--text);
+  background: var(--surface-2, var(--surface));
+  background-image: var(--surface-grad, none);
+  box-shadow: var(--surface-hi, none), var(--ring), var(--shadow-lift, none);
+}
+html[data-tabbar="side"] .tab-button.active .tab-title { font-weight: 500; }
+html[data-tabbar="side"] .tab-button.in-split:not(.active) {
+  color: var(--text);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  box-shadow: inset 0 0 0 0.5px var(--border);
+}
+/* fixed width, so titles line up when an icon is missing */
+html[data-tabbar="side"] .tab-favicon {
+  width: var(--icon); height: var(--icon); flex: 0 0 var(--icon);
+}
+/* same for tabs that have no icon element at all */
+html[data-tabbar="side"] .tab-button:not(.has-favicon)::before {
+  content: ''; width: var(--icon); flex: 0 0 var(--icon);
+}
+html[data-tabbar="side"] .tab-favicon.default {
+  display: flex; align-items: center; justify-content: center;
+  font-family: var(--font); font-size: var(--fs-badge); font-weight: 600;
+  line-height: 1; letter-spacing: 0;
+  color: var(--text-3); background: color-mix(in srgb, var(--text) 7%, transparent);
+  border-radius: var(--r-xs);
+}
+html[data-tabbar="side"] .tab-button { position: relative; grid-column: 1 / -1; height: calc(var(--row-h) - 4px); }
+html[data-tabbar="side"] .tab-button.pinned {
+  padding: 0 var(--sp-3) 0 var(--gutter); gap: var(--sp-4); justify-content: flex-start;
+}
+/* undoes the top strip's rule */
+html[data-tabbar="side"] .tab-button.pinned .tab-title { display: block; font-weight: 500; }
+html[data-tabbar="side"] .tab-button.pinned + .tab-button:not(.pinned) { margin-top: 4px; }
+html[data-tabbar="side"] .tab-button.pinned + .tab-button:not(.pinned)::before {
+  content: ''; position: absolute; left: 2px; right: 2px; top: -7px;
+  height: 1px; background: var(--border-2);
+}
+
+html[data-tabbar="side"] .tab-scroll-btn { display: none; }
+html[data-tabbar="side"] #tab-actions { padding: 0; grid-column: 1 / -1; }
+/* real spans and not ::before, so the label can be translated */
+html[data-tabbar="side"] #new-tab-btn {
+  width: 100%; height: var(--row-h); border-radius: var(--r-md);
+  display: flex; justify-content: flex-start; align-items: center;
+  padding: 0 var(--sp-4) 0 var(--gutter); gap: var(--sp-5); color: var(--text-2);
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+html[data-tabbar="side"] .tab-add-glyph {
+  width: var(--icon); flex: 0 0 var(--icon);
+  display: flex; align-items: center; justify-content: center;
+}
+.tab-add-glyph svg { width: var(--icon); height: var(--icon); display: block; }
+html[data-tabbar="side"] .tab-add-label {
+  display: block; min-width: 0;
+  font-size: var(--fs-body); font-weight: 400; letter-spacing: var(--tracking);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+html[data-tabbar="side"] #new-tab-btn:hover { color: var(--text); background: var(--hover); }
+html[data-tabbar="side"] #tab-drag-spacer { width: auto; min-width: 0; height: auto; min-height: 20px; flex: 1 1 auto; }
+html[data-tabbar="side"] #tab-bar.merge-target::after { inset: 6px 4px; }
+
+html[data-tabbar="side"][data-compact="on"] body { grid-template-columns: 0 minmax(0, 1fr); }
+html[data-tabbar="side"][data-compact="on"] #tab-bar { display: none; }
+
+/* compact mode's sidebar peek, main slides the page at the same time (features/tabs/sidebar-peek.js)
+   only animated during a peek, Ctrl+\ switches right away */
+html[data-tabbar="side"][data-peek-anim="open"] body {
+  transition: grid-template-columns var(--dur-3) var(--ease);
+}
+html[data-tabbar="side"][data-peek-anim="close"] body {
+  grid-template-columns: 0 minmax(0, 1fr);
+  transition: grid-template-columns var(--dur-2) var(--ease-accel);
+}
+html[data-tabbar="side"][data-peek-anim="open"] #tab-bar {
+  animation: peek-sidebar-in var(--dur-3) var(--ease) both;
+}
+html[data-tabbar="side"][data-peek-anim="close"] #tab-bar {
+  opacity: 0; transform: translateX(-12px);
+  transition: opacity var(--dur-2) var(--ease-accel), transform var(--dur-2) var(--ease-accel);
+}
+html[data-tabbar="side"][data-peek-anim="open"] #content-area {
+  transition: margin-left var(--dur-3) var(--ease);
+}
+html[data-tabbar="side"][data-peek-anim="close"] #content-area {
+  transition: margin-left var(--dur-2) var(--ease-accel);
+}
+@keyframes peek-sidebar-in { from { opacity: 0; transform: translateX(-12px); } }
+@media (prefers-reduced-motion: reduce) {
+  html[data-tabbar="side"][data-peek-anim] body,
+  html[data-tabbar="side"][data-peek-anim] #tab-bar,
+  html[data-tabbar="side"][data-peek-anim] #content-area { transition: none; animation: none; }
+}
+#compact-edge { display: none; }
+html[data-tabbar="side"][data-compact="on"] #compact-edge {
+  display: block; position: fixed; left: 0; top: 0; bottom: 0;
+  width: var(--shell-pad); z-index: 910;
+  -webkit-app-region: no-drag;
+}
+/* room for the traffic lights: 14 (x in window-manager.js) + 52 + 18 */
+html[data-platform="darwin"][data-tabbar="side"] .lead-cluster { padding-left: 84px; }
+
+#tab-bar.merge-target::after {
+  content: ''; position: absolute; inset: 4px 6px;
+  border: 1.5px dashed var(--accent); border-radius: var(--r-md);
+  pointer-events: none;
+}
+
+html[data-tabbar="side"] .tab-button.has-indicator:not(:hover) .tab-close { visibility: hidden; }
+
+html[data-tabbar="side"] .tab-throbber {
+  left: calc(var(--gutter, 12px) + var(--icon, 16px) / 2 - var(--throbber-size) / 2);
+}
+
+html[data-tabbar="side"] .tab-button.pinned .tab-close { display: flex; }
+
+#new-tab-btn {
+  width: 30px; height: 30px; border-radius: 8px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; border: none;
+  color: var(--text-2);
+  cursor: default; transition: color var(--dur-1) var(--ease), background var(--dur-1) var(--ease); flex-shrink: 0;
+}
+#new-tab-btn:hover { color: var(--text); background: var(--hover); }
+.tab-add-label { display: none; }
+
+html[data-tabbar="side"] .tab-button.multi-selected { box-shadow: inset 0 0 0 1.5px var(--accent-2, var(--accent)); }
+}
+
+html[data-tabbar="side"] body { background: var(--frame); }
+html[data-tabbar="side"] #tab-bar { grid-row: 1 / -1; position: relative; padding: 0 var(--frame-pad); gap: 0; min-height: 0; }
+
+/* --caption-w is the width of Windows' own buttons */
+html[data-platform="win32"][data-tabbar="side"] {
+  --caption-w: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 46px * 3)));
+}
+html[data-platform="win32"][data-tabbar="side"] #notice-bar,
+html[data-platform="win32"][data-tabbar="side"] #bookmark-bar:not(:has(~ #notice-bar:not(.hidden))),
+html[data-platform="win32"][data-tabbar="side"] :is(#bookmark-bar, #notice-bar).hidden ~ #notice-bar.hidden ~ #content-area {
+  border-top-right-radius: var(--frame-radius);
+}
+
+/* the empty part drags the window
+   starts after the toggle, the later of two overlapping drag regions wins */
+html[data-tabbar="side"]:not([data-platform="darwin"]) #tab-bar { padding-top: var(--bar-h); }
+html[data-tabbar="side"]:not([data-platform="darwin"]) #tab-bar::before {
+  content: ''; position: absolute; top: 0; right: 0; height: var(--bar-h);
+  left: calc(var(--frame-pad) + 28px); -webkit-app-region: drag;
+}
+html[data-platform="darwin"][data-tabbar="side"] #tab-bar > #window-controls {
+  display: block; order: -2; width: auto !important; height: var(--bar-h); flex: 0 0 var(--bar-h); align-self: stretch;
+  margin: 0 36px 0 calc(var(--lights-w) + 28px); padding: 0;
+}
+html[data-tabbar="side"] { --lights-w: 84px; }
+html[data-tabbar="side"]:not([data-platform="darwin"]) { --lights-w: 0px; }
+html[data-tabbar="side"] #tab-search-btn {
+  display: flex; position: absolute; right: calc(var(--frame-pad) + var(--sp-1)); top: calc((var(--bar-h) - 28px) / 2);
+  width: 28px; height: 28px; color: var(--text-3); -webkit-app-region: no-drag;
+}
+html[data-tabbar="side"] #tab-search-btn:hover { color: var(--text); }
+html[data-tabbar="side"] #tab-search-btn .ts-list, html[data-tabbar="top"] #tab-search-btn .ts-find { display: none; }
+
+.tabs-label { display: none; }
+html[data-tabbar="side"][data-theme] .tabs-label {
+  display: flex; align-items: flex-end; justify-content: space-between; flex: 0 0 38px; padding: 0 0 var(--sp-3) 11px;
+  font-size: var(--fs-small); font-weight: 500; color: color-mix(in srgb, var(--text) 50%, transparent);
+}
+.tidy-btn {
+  height: 24px; margin: 0 0 -4px; padding: 0 var(--sp-3); border: 0; border-radius: var(--r-sm);
+  background: transparent; color: inherit; font: inherit; cursor: default;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.tidy-btn:hover { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
+.tidy-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tabs-label [hidden] { display: none; }
+
+html[data-tabbar="side"] #tabs-container {
+  flex: 1 1 auto; margin: 0 calc(var(--frame-pad) * -1); padding: 0 var(--frame-pad) var(--sp-2); gap: 3px;
+  border-top: 1px solid transparent;
+}
+html[data-tabbar="side"] .list-scrolled #tabs-container { border-top-color: color-mix(in srgb, var(--text) 10%, transparent); }
+html[data-tabbar="side"][data-theme] :is(.tab-button, .folder-header, .tab-button.pinned) {
+  height: calc(var(--row-h) + 2px); gap: var(--sp-4);
+}
+html[data-tabbar="side"][data-theme] #new-tab-btn { height: var(--row-h); gap: var(--sp-4); }
+html[data-tabbar="side"][data-theme] :is(.tab-button, .tab-button.pinned) { padding: 0 var(--sp-3) 0 var(--sp-4); }
+html[data-tabbar="side"][data-theme] #new-tab-btn { padding: 0 var(--sp-4); }
+html[data-tabbar="side"] :is(.tab-button, .tab-button.pinned) .tab-title {
+  font-size: var(--fs-small); font-weight: 500; text-overflow: clip;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
+          mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
+}
+html[data-tabbar="side"] :is(.folder-name, .tab-add-label) { font-size: var(--fs-small); font-weight: 500; }
+html[data-tabbar="side"] .tab-button:not(.active) { color: color-mix(in srgb, var(--text) 86%, transparent); }
+html[data-tabbar="side"][data-theme] .tab-button:not(:hover):not(.active) .tab-close { display: none; }
+html[data-tabbar="side"][data-theme][data-theme][data-theme] .tab-button.active.active {
+  background: color-mix(in srgb, var(--text) 19%, var(--frame)); background-image: none; color: var(--text);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--text) 16%, transparent);
+}
+html[data-tabbar="side"][data-theme="halo-light"][data-theme][data-theme] .tab-button.active.active { background: var(--surface); }
+html[data-tabbar="side"] .tab-button.in-split:not(.active) { background: color-mix(in srgb, var(--text) 6%, transparent); box-shadow: none; }
+.run-divider { height: 1px; margin: var(--sp-2) var(--sp-4); background: color-mix(in srgb, var(--text) 10%, transparent); }
+
+html[data-tabbar="side"] #tab-drag-spacer { display: none; }
+html[data-tabbar="side"] #tab-actions {
+  flex: 0 0 auto; margin: 0 calc(var(--frame-pad) * -1); padding: 1px var(--frame-pad) 2px;
+  border-top: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+}
+html[data-tabbar="side"] #new-tab-btn { color: color-mix(in srgb, var(--text) 60%, transparent); }
