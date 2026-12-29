@@ -2,12 +2,9 @@
 /**
  * Everything a tab's webContents can tell us.
  *
- * Lifted out of features/tabs.js, where setupTabListeners was a single 521-line
- * method — a fifth of that file — wiring every did-navigate, favicon, title,
- * media, download, permission and crash signal in one place. It is one method
- * still, because the listeners genuinely are one unit of work (they all close
- * over the same tab and index), but it is no longer sitting on top of the tab
- * manager's own logic.
+ * setupTabListeners lists the parts, each a method below. They share one tab:
+ * { page, tab, tabIndex, nav }. Where two parts listen for the same event the
+ * earlier one runs first, so their order matters.
  *
  * Mixed into Tabs.prototype at the bottom of features/tabs.js, so `this` is the
  * Tabs instance and nothing here requires Tabs back — the same seam split.js,
@@ -52,8 +49,24 @@ module.exports = {
         const nav = tab._nav ||= {
             programmatic: false, // the app is navigating it, not the page
             lastUrl: null, // the last address put in its history
-            native: null, // see snapNative
+            native: null, // see _nativeHistory
         };
+        tab.isNavigatingProgrammatically = () => nav.programmatic;
+        tab.setNavigatingProgrammatically = (value) => { nav.programmatic = value; };
+
+        const at = { page, tab, tabIndex, nav };
+        this._listenForPointer(at);
+        this._listenForNavigation(at);
+        this._listenForNewWindows(at);
+        this._listenForInPageNavigation(at);
+        this._listenForFullScreen(at);
+        this._listenForCrashAndHang(at);
+        this._listenForFailedLoads(at);
+        this._listenForPageDetails(at);
+        this._listenForLoading(at);
+        this._listenForMedia(at);
+    },
+    _listenForPointer({ page, tabIndex }) {
         /* The mouse came onto the page: the chrome's hover label goes. The page
            is a view of its own, so the chrome's document may never hear the
            pointer leave and a label stayed up (as the native build's
@@ -75,10 +88,25 @@ module.exports = {
             });
         }
         catch (e) { log.debug('listeners', 'pointer-on-page', e); }
-        /* Chromium's own session history as of the last commit: the addresses
-           and which one was showing. Compared on the next commit to tell a
-           Back/Forward the PAGE made (history.back(), a site's own Back button,
-           a web app closing a dialog) from a fresh navigation. */
+        // Ctrl+mouse wheel zooms, a step per notch, through the same path as
+        // Ctrl+= / Ctrl+- (clamped, remembered per site). Electron reports the
+        // gesture but zooms nothing itself, so the wheel did nothing.
+        page.on('zoom-changed', (_e, direction) => {
+            try {
+                if (this.activeTabIndex !== tabIndex)
+                    return;
+                const sc = this.getWindowData?.()?.shortcuts;
+                if (direction === 'in') sc?.zoomIn();
+                else if (direction === 'out') sc?.zoomOut();
+            }
+            catch (e) { log.debug('tabs', 'wheel zoom', e); }
+        });
+    },
+    /* The engine's own session history as of the last commit: the addresses
+       and which one was showing. Compared on the next commit to tell a
+       Back/Forward the PAGE made (history.back(), a site's own Back button,
+       a web app closing a dialog) from a fresh navigation. */
+    _nativeHistory({ tab, tabIndex, nav }) {
         const nativeUrls = () => {
             const own = tab.webContents.navigationHistory;
             const urls = [];
@@ -91,7 +119,7 @@ module.exports = {
             catch (e) { nav.native = null; log.debug('tabs', 'native history snapshot', e); }
         };
         /* If this commit is the page moving through its own history, move the
-           tab's tree (the only Back/Forward the app uses, CLAUDE.md invariant 9)
+           tab's tree (the only Back/Forward the app uses, invariant 9)
            the same number of steps instead of recording a new visit. Without
            this, history.back() appended the previous page as a fresh entry, so
            the toolbar's Back then went FORWARD to the page just left. Returns
@@ -126,27 +154,17 @@ module.exports = {
             this.sendNavigationUpdate(tabIndex);
             this.saveStateDebounced();
         };
+        return { nativeUrls, snapNative, followNativeStep, recordStep };
+    },
+    _listenForNavigation(at) {
+        const { page, tab, tabIndex, nav } = at;
+        const { snapNative, followNativeStep, recordStep } = this._nativeHistory(at);
         // Block dangerous protocol navigations (javascript:, data:, vbscript:) initiated
         // by page scripts or injected links.
         const blockDangerousNav = (event, url) => {
             if (isBlockedProtocol(url))
                 event.preventDefault();
         };
-        // What a page may open elsewhere: a real address that runs no code.
-        const mayOpen = (url) => URL.canParse(url) && !isBlockedProtocol(url);
-        // Ctrl+mouse wheel zooms, a step per notch, through the same path as
-        // Ctrl+= / Ctrl+- (clamped, remembered per site). Electron reports the
-        // gesture but zooms nothing itself, so the wheel did nothing.
-        page.on('zoom-changed', (_e, direction) => {
-            try {
-                if (this.activeTabIndex !== tabIndex)
-                    return;
-                const sc = this.getWindowData?.()?.shortcuts;
-                if (direction === 'in') sc?.zoomIn();
-                else if (direction === 'out') sc?.zoomOut();
-            }
-            catch (e) { log.debug('tabs', 'wheel zoom', e); }
-        });
         page.on('will-navigate', blockDangerousNav);
         page.on('will-redirect', blockDangerousNav);
         /* An Essential stays on its site. A link that would take it somewhere
@@ -270,6 +288,10 @@ module.exports = {
             nav.programmatic = false;
             snapNative();
         });
+    },
+    _listenForNewWindows({ page, tab, tabIndex }) {
+        // What a page may open elsewhere: a real address that runs no code.
+        const mayOpen = (url) => URL.canParse(url) && !isBlockedProtocol(url);
         // window.open / target="_blank" handling.
         //
         // target="_blank" links and plain window.open() calls open as a new tab in
@@ -309,7 +331,7 @@ module.exports = {
                     catch (e) { log.debug('tabs', 'popup title', e); }
                 };
                 // Northstar's own icon, not Electron's default atom.
-                try { win.setIcon(require('path').join(__dirname, '..', '..', process.platform === 'win32' ? 'logo-win.png' : 'logo.png')); }
+                try { win.setIcon(path.join(__dirname, '..', '..', process.platform === 'win32' ? 'logo-win.png' : 'logo.png')); }
                 catch (e) { log.debug('tabs', 'popup icon', e); }
                 paint(details?.url || win.webContents.getURL());
                 win.webContents.on('page-title-updated', (e, title) => {
@@ -378,6 +400,10 @@ module.exports = {
                 this.loadUrl(newIndex, url);
             });
         });
+    },
+    _listenForInPageNavigation(at) {
+        const { page, tab, tabIndex, nav } = at;
+        const { nativeUrls, snapNative, followNativeStep, recordStep } = this._nativeHistory(at);
         page.on('did-navigate-in-page', (event, url, isMainFrame) => {
             // An iframe's own hash/pushState change is not this tab moving: it
             // put the embedded frame's address in the tab's history and bar.
@@ -437,9 +463,9 @@ module.exports = {
             nav.programmatic = false;
             snapNative();
         });
-        tab.isNavigatingProgrammatically = () => nav.programmatic;
-        tab.setNavigatingProgrammatically = (value) => { nav.programmatic = value; };
-        // HTML5 Fullscreen (e.g. YouTube videos)
+    },
+    // HTML5 Fullscreen (e.g. YouTube videos)
+    _listenForFullScreen({ page }) {
         page.on('enter-html-full-screen', () => {
             this.isHtmlFullScreen = true;
             this.htmlFullScreenRequested = !this.userFullScreenActive;
@@ -478,10 +504,11 @@ module.exports = {
                 this.resizeAllTabs();
             }
         });
-        // ── Crash + hang recovery ────────────────────────────────────────────
-        // Without these a crashed renderer leaves a blank rectangle the user can
-        // only fix by closing the tab, and a page stuck in a loop can't be
-        // stopped from the UI at all.
+    },
+    // Without these a crashed renderer leaves a blank rectangle the user can
+    // only fix by closing the tab, and a page stuck in a loop can't be
+    // stopped from the UI at all.
+    _listenForCrashAndHang({ page, tab, tabIndex }) {
         page.on('render-process-gone', (_event, details) => {
             // 'clean-exit' is the sleep scan discarding an idle tab on purpose.
             if (details?.reason === 'clean-exit' || tab.slept || tab._unloading)
@@ -591,6 +618,8 @@ module.exports = {
             }
             catch (e) { log.debug('tabs', 'hang watchdog ping', e); watch = null; }
         });
+    },
+    _listenForFailedLoads({ page, tab, tabIndex, nav }) {
         // A load that ended without replacing the page — stopped (Esc), turned
         // into a download, blocked — must not leave the bar and the row naming
         // the address that never loaded. Checked once loading has settled: a
@@ -634,6 +663,8 @@ module.exports = {
             if ((validatedURL || '').startsWith('http'))
                 captivePortal.check((loginUrl) => this.openCaptivePortalSignIn(loginUrl));
         });
+    },
+    _listenForPageDetails({ page, tab, tabIndex }) {
         page.on('found-in-page', (event, result) => {
             // Only the tab being searched reports into the bar.
             if (this.findDialog && this.findDialog.activeTab === tab) {
@@ -679,6 +710,8 @@ module.exports = {
         }
         catch (e) { log.debug('tabs', 'dev console watch', e); }
         this.pageTint.attach(tabIndex, tab);
+    },
+    _listenForLoading({ page, tab, tabIndex }) {
         page.on('did-start-loading', () => {
             clearTimeout(tab._loadingCapTimer);
             this.sendLoadingState(tabIndex, true, 'waiting');
@@ -732,6 +765,8 @@ module.exports = {
             this.sendNavigationUpdate(tabIndex);
             this.sendLoadingState(tabIndex, false);
         });
+    },
+    _listenForMedia({ page, tab, tabIndex }) {
         // Picture-in-Picture is only offered while media is actually playing.
         // Track a per-tab flag and tell the chrome to show/hide the PiP button.
         page.on('media-started-playing', () => {
