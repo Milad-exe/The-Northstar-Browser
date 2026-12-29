@@ -20,11 +20,6 @@ const { BrowserWindow } = require('electron');
 const WINDOW_W = 480;
 const WINDOW_H = 640;
 
-/** Chrome's redirect URL shape: https://<extension-id>.chromiumapp.org/<path> */
-function redirectUrlFor(extensionId, suffix = '') {
-    return `https://${extensionId}.chromiumapp.org/${String(suffix || '').replace(/^\/+/, '')}`;
-}
-
 /**
  * Open `url`, wait for a navigation to the chromiumapp.org redirect, resolve
  * with that URL. Rejects if the user closes the window first, matching Chrome's
@@ -91,4 +86,4 @@ function launchWebAuthFlow(extensionId, { url, interactive = true } = {}, parent
     });
 }
 
-module.exports = { launchWebAuthFlow, redirectUrlFor };
+module.exports = { launchWebAuthFlow };

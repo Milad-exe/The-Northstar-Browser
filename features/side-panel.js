@@ -89,10 +89,6 @@ function setPanelBehavior(extensionId, o = {}) {
     return true;
 }
 
-function shouldOpenOnActionClick(extensionId) {
-    return behavior.get(extensionId) === true;
-}
-
 /** Resolve the page an extension wants shown, honouring per-tab overrides. */
 function pathFor(extensionId, tabId) {
     const r = rec(extensionId);
@@ -251,7 +247,7 @@ function syncWidth(wd) {
 }
 
 module.exports = {
-    setOptions, getOptions, setPanelBehavior, shouldOpenOnActionClick,
+    setOptions, getOptions, setPanelBehavior,
     onBehaviorChanged, openOnActionClickIds,
     open, close, layout, syncWidth, pathFor,
     PANEL_WIDTH, HEADER_H,

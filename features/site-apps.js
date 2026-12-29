@@ -19,7 +19,6 @@ const log = require('./log');
 
 let wm = null;
 const open = new Map(); // id → BrowserWindow
-let shortcutDirOverride = null; // tests: never touch the real Start menu
 
 const persistence = () => wm?.persistence || null;
 const list = () => {
@@ -32,8 +31,6 @@ const save = (apps) => persistence()?.set('siteApps', apps);
 function iconDir() { return path.join(app.getPath('userData'), 'site-apps'); }
 function iconPath(id) { return path.join(iconDir(), `${id}.ico`); }
 function shortcutDir() {
-    if (shortcutDirOverride)
-        return shortcutDirOverride;
     return path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Northstar Apps');
 }
 const safeName = (s) => String(s || 'App').replace(/[<>:"/\\|?*\u0000-\u001f]/g, '').trim().slice(0, 60) || 'App';
@@ -299,6 +296,4 @@ function openFromArgv() {
     return id ? !!openApp(id) : false;
 }
 
-function _setShortcutDir(dir) { shortcutDirOverride = dir || null; }
-
-module.exports = { list, find, installFromTab, uninstall, openApp, appIdIn, bind, openFromArgv, pngToIco, _setShortcutDir, _open: open, _menuTemplate: menuTemplate };
+module.exports = { list, find, installFromTab, uninstall, openApp, appIdIn, bind, openFromArgv, pngToIco, _open: open, _menuTemplate: menuTemplate };

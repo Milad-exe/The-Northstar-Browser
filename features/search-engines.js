@@ -152,16 +152,4 @@ function resolve(input, defaultEngineId) {
     return { url: buildUrl(fallback, text), engine: fallback, query: text, viaKeyword: false };
 }
 
-/** The engine a keyword prefix would use, for the omnibox's inline hint. */
-function keywordMatch(input) {
-    const text = String(input || '');
-    const space = text.indexOf(' ');
-    if (space <= 0)
-        return null;
-    const head = text.slice(0, space).toLowerCase();
-    if (!text.slice(space + 1).trim())
-        return null;
-    return all().find(e => e.keyword && e.keyword === head) || null;
-}
-
-module.exports = { init, all, byId, upsert, remove, resolve, keywordMatch, buildUrl, queryOf, BUILT_INS };
+module.exports = { init, all, byId, upsert, remove, resolve, buildUrl, queryOf, BUILT_INS };

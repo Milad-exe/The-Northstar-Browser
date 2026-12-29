@@ -366,43 +366,6 @@ function readSafariHistory(dbPath, limit = 5000) {
     });
 }
 
-/* ── HTML (any browser's export) ─────────────────────────────────────────── */
-
-function decodeEntities(s) {
-    return String(s || '')
-        .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-        .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&#x27;/gi, "'")
-        .replace(/&#(\d+);/g, (_, d) => { try { return String.fromCodePoint(+d); } catch (e) { return _; } });
-}
-
-/** A Netscape bookmark HTML file → our bookmark tree. Nested folders preserved. */
-function parseHtmlBookmarks(html) {
-    const root = { children: [] };
-    const stack = [root];
-    let pendingFolder = null;
-    const re = /<h3[^>]*>([\s\S]*?)<\/h3>|<a\s+[^>]*?href="([^"]*)"[^>]*>([\s\S]*?)<\/a>|<dl[^>]*>|<\/dl>/gi;
-    let m;
-    while ((m = re.exec(html))) {
-        if (m[1] !== undefined) {
-            pendingFolder = { type: 'folder', title: decodeEntities(m[1].trim()) || 'Folder', children: [] };
-            stack[stack.length - 1].children.push(pendingFolder);
-        }
-        else if (m[2] !== undefined) {
-            const url = m[2];
-            if (/^https?:/i.test(url))
-                stack[stack.length - 1].children.push({ type: 'bookmark', title: decodeEntities((m[3] || '').trim()) || url, url });
-        }
-        else if (/^<dl/i.test(m[0])) {
-            stack.push(pendingFolder || stack[stack.length - 1]);
-            pendingFolder = null;
-        }
-        else if (stack.length > 1) {
-            stack.pop();
-        }
-    }
-    return root.children;
-}
-
 /* ── Detection (all families) ────────────────────────────────────────────── */
 
 // Detection copies SQLite stores off disk, so cache it briefly: the wizard asks
@@ -544,5 +507,5 @@ module.exports = {
     getBookmarks, getHistory, getEngines,
     readChromiumBookmarks, readChromiumHistory, readChromiumEngines,
     readFirefoxBookmarks, readFirefoxHistory,
-    parseHtmlBookmarks, countBookmarks,
+    countBookmarks,
 };
