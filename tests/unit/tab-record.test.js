@@ -258,7 +258,8 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
 
     // a listener directly on the page would stay in the old window
     test('tab listeners go through hooksOf, so a page can change windows', () => {
-        for (const f of ['features/tabs/listeners.js', 'features/tabs/page-tint.js', 'features/tabs.js']) {
+        for (const f of ['features/tabs/listeners.js', 'features/tabs/page-tint.js', 'features/tabs.js',
+            'features/tabs/opening.js', 'features/tabs/own-pages.js', 'features/tabs/chrome-updates.js', 'features/tabs/closing.js']) {
             const src = fs.readFileSync(path.join(root, f), 'utf8');
             assert.deepStrictEqual(src.match(/\b(tab|view)\.webContents(\.ipc)?\.(on|once)\(.*/g), null, f);
         }
