@@ -2,7 +2,7 @@
 // the base tokens are in ui.css and themes.css, css() makes one rule that goes on top of them
 // migrate() turns a theme from an older version into the closest match
 
-// the # is optional, null if it isn't a hex colour
+// the # is optional, null if it isn't a hex color
 function hexRgb(hex) {
     if (typeof hex !== 'string')
         return null;
@@ -28,7 +28,7 @@ function remEuclid(a, b) {
 const TO_DEG = 180 / Math.PI;
 const TO_RAD = Math.PI / 180;
 
-// null if it isn't a hex colour
+// null if it isn't a hex color
 function chromaHue(hex) {
     const rgb = hexRgb(hex);
     if (!rgb)
@@ -158,7 +158,7 @@ function glowAlphas(glow, mode) {
 
 const ground = (shell, page, bg, surface, surface2, plate, track) => ({ shell, page, bg, surface, surface2, plate, track });
 
-// only slightly warmer or cooler, never a real colour
+// only slightly warmer or cooler, never a real color
 const TINTS = Object.freeze([
     {
         id: 'neutral', name: 'Neutral',
@@ -242,7 +242,7 @@ const hueDist = (a, b) => {
     return Math.min(d, 360 - d);
 };
 
-// almost grey = Graphite
+// almost gray = Graphite
 function nearestAccent(hex) {
     const graphite = accentById('graphite') || ACCENTS[0];
     const ch = chromaHue(hex);
@@ -292,7 +292,7 @@ function migrate(id, customs) {
         return null;
     const mode = parseMode(typeof seed.mode === 'string' ? seed.mode : '');
     const chroma = h => (chromaHue(h) || [0])[0];
-    // wheel themes have no accent, their most colourful dot was used as one
+    // wheel themes have no accent, their most colorful dot was used as one
     let pick = typeof seed.accent === 'string' ? seed.accent : null;
     if (pick === null && Array.isArray(seed.colors)) {
         for (const c of seed.colors.filter(x => typeof x === 'string')) {

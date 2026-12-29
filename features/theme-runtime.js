@@ -350,7 +350,7 @@ function options() {
     };
 }
 
-// what a colour looks like in both modes, null if it isn't valid
+// what a color looks like in both modes, null if it isn't valid
 function accentTones(v) {
     const c = halo.accentFromStored(typeof v === 'string' ? v : '');
     return c ? halo.accentColors(c) : null;

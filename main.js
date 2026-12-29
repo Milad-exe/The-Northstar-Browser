@@ -43,7 +43,7 @@ if (!gotSingleInstanceLock) {
     }
     app.quit();
 }
-// node exits on SIGTERM/SIGINT w/o firing before-quit, which is where the session gets saved
+// Node exits on SIGTERM/SIGINT w/o firing before-quit, which is where the session gets saved
 // the flag stops a second signal from restarting the teardown
 let quittingBySignal = false;
 for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {

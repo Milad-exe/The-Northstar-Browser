@@ -38,7 +38,7 @@ const focusedWc = () => {
     return activeTabWc();
 };
 
-// `live` = built as the menu opens, so rows can be greyed out
+// `live` = built as the menu opens, so rows can be grayed out
 // the native bar is built once and can't know
 const commandRow = (id, live) => ({
     ...commands.menuItem(id, { tabs: live ? focusedRecord()?.tabs : null }),
@@ -160,7 +160,7 @@ function template({ live = false } = {}) {
 }
 
 // the same menus for the in-page Alt bar (menu-bar.js), since a frameless window has no native one
-// built on every call so checkmarks and greyed rows are current
+// built on every call so checkmarks and grayed rows are current
 function barMenus() {
     return template({ live: true })
         .map(m => ({

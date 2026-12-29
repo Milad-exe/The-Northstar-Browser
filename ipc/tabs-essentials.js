@@ -1,4 +1,4 @@
-// essentials are pinned favourites, saved per space
+// Essentials are pinned favorites, saved per space
 const log = require('../features/log');
 const spaces = require('../features/spaces');
 const { senderLookup } = require('./sender');

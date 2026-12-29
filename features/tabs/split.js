@@ -7,7 +7,7 @@ const { WebContentsView } = require('electron');
 const { resolveAppFile } = require('../../app-paths');
 
 const SPLIT_GAP = 6; // px between the panes
-const SPLIT_GRIP = 14; // divider, centred on the gap
+const SPLIT_GRIP = 14; // divider, centered on the gap
 const SPLIT_HANDLE_W = 108; // handle at the top of a pane
 const SPLIT_HANDLE_H = 26;
 const SPLIT_MIN = 0.2; // min share of a pane

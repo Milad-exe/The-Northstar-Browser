@@ -52,7 +52,7 @@
         let edited = false; // has text you typed but didn't open yet, stays when you leave the field
         let typed = '';     // what you typed, kept while arrowing through rows
         let sites = [];     // hosts we can complete, most used first
-        let rest = '';      // the greyed out completion after the caret
+        let rest = '';      // the grayed out completion after the caret
         let accepted = null; // { typed, full }, so Shift+Tab can undo a completion
         let rows = [];
         let active = -1;

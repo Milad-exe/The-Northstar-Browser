@@ -75,7 +75,7 @@ const TRACK_JS = (dir) => `(() => {
   try { return !!(window.__nsMedia && window.__nsMedia.act('${dir === 'next' ? 'next' : 'prev'}')); }
   catch { return false; }
 })()`;
-// centred on the page card, not under the sidebar
+// centered on the page card, not under the sidebar
 function panelBounds(windowRecord) {
     let page = null;
     try { page = windowRecord.tabs?.getTabBounds?.() || null; }

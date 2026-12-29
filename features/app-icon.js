@@ -4,7 +4,7 @@ const { app, nativeImage } = require('electron');
 const { resolveAppFile } = require('../app-paths');
 const log = require('./log');
 
-// the logo's two colours, nothing draws the icon from these
+// the logo's two colors, nothing draws the icon from these
 const FIELD = '#0e0e10';
 const MARK = '#f4f3ef';
 

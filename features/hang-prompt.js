@@ -10,7 +10,7 @@ const WIDTH = 360;
 const HEIGHT = 140;
 
 function boundsFor(windowRecord) {
-    // the page view's bounds are the card, so centre on those, else on the window
+    // the page view's bounds are the card, so center on those, else on the window
     let area = windowRecord.window.getContentBounds();
     try {
         const pv = windowRecord.tabs?.tab(windowRecord.tabs.activeTabIndex)?.view;

@@ -1,5 +1,5 @@
 // row icons for the address bar dropdown and the new-tab page
-// plain grey, so they work on light and dark themes
+// plain gray, so they work on light and dark themes
 (function (root, factory) {
     'use strict';
     const api = factory();

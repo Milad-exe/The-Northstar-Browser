@@ -1,6 +1,6 @@
 'use strict';
-// the page's colour for the toolbar and active tab, when tabs are on top
-// theme-color if the site has one, else the colour at the top of the page
+// the page's color for the toolbar and active tab, when tabs are on top
+// theme-color if the site has one, else the color at the top of the page
 // only ever a #rrggbb, so a page can't put anything else in our CSS
 const log = require('../log');
 const { hooksOf } = require('./live-page');

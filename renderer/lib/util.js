@@ -88,7 +88,7 @@
 
     // returns [dimmed, host, dimmed], or null if it isn't a plain http(s) url
     // splits the raw string, new URL() would rewrite IDN hosts and credentials
-    // the strongest hue in the icon's pixels (RGBA), null if it's only black, white or grey
+    // the strongest hue in the icon's pixels (RGBA), null if it's only black, white or gray
     function brandColor(px) {
         const hues = Array.from({ length: 12 }, () => [0, 0, 0, 0]);
         let opaque = 0, coloured = 0;

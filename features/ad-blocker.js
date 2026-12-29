@@ -40,7 +40,7 @@ const HARDCODED = [
     'outbrain.com', 'widgets.outbrain.com',
     'revcontent.com',
     // social trackers
-    'connect.facebook.net', // facebook pixel JS
+    'connect.facebook.net', // Facebook pixel JS
     'tr.snapchat.com',
     'ct.pinterest.com',
     // misc tracking
@@ -79,7 +79,7 @@ const URL_SUBSTRINGS = [
     '/beacon.gif',
     '/collect?v=', // Google Analytics collect endpoint
     '/gtag/js',
-    '/fbevents.js', // facebook pixel
+    '/fbevents.js', // Facebook pixel
     '/clarity.js', // Microsoft Clarity
     '/hotjar.com/c/hotjar-',
 ];

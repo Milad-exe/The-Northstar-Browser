@@ -19,7 +19,7 @@ const { isOverlayOf, overlayViewsOf } = require('./overlay-registry');
 const overlayMenu = require('./overlay-menu');
 const { setTabsOnTop } = require('./overlay-bounds');
 const appIcon = require('./app-icon');
-// vertically centred on the row next to them
+// vertically centered on the row next to them
 function trafficLights(side) {
     return side === 'side'
         ? { x: 18, y: Tabs.SHELL_TOP + Math.round(Tabs.UTILITY_BAR_H / 2) - 7 }
@@ -367,7 +367,7 @@ class WindowManager {
             trafficLightPosition: trafficLights(this.persistence?.get('tabBarSide')),
             // macOS uses the first click just to activate the window, this passes it on
             acceptFirstMouse: true,
-            // transparent on macOS for the blur, elsewhere the theme's colour.
+            // transparent on macOS for the blur, elsewhere the theme's color.
             // paintWindowGround updates it
             ...(process.platform === 'darwin'
                 ? { vibrancy: 'under-window', visualEffectState: 'active', backgroundColor: '#00000000' }

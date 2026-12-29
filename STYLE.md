@@ -23,7 +23,7 @@ Write it like you'd post a working snippet on Stack Overflow: casual, short, pra
 - No banners, numbered steps, em dashes, emojis, edit history or marketing words.
 - No docblocks that repeat the name or params.
 - Don't name other browsers, unless the code is about them (import does).
-- Keep licence headers, tool directives and TODOs that still matter.
+- Keep license headers, tool directives and TODOs that still matter.
 
 ## Examples
 
@@ -54,7 +54,7 @@ _lastUsedTabInSpace(index)
 /**
  * Adopt an existing cookie jar as a named Profile: a space that kept its own
  * logins before Profiles existed becomes a Profile of the same name over the
- * SAME partition, so nobody is signed out by the change (profiles.js load()).
+ * SAME partition, so nobody is signed out by the change.
  */
 // after
 // keeps the old partition so nobody gets signed out

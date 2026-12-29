@@ -308,7 +308,7 @@ function attach(session, browser, make) {
 }
 
 // the library's icon handler, except it picks the library the tab belongs to and falls back
-// to the extension's icon. an MV3 setIcon({ imageData }) gets dropped, which left a grey letter
+// to the extension's icon. an MV3 setIcon({ imageData }) gets dropped, which left a gray letter
 function serveIcons(session) {
     const { session: sessions, webContents } = require('electron');
     if (session.protocol.isProtocolHandled('crx'))
