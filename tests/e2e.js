@@ -480,7 +480,7 @@ async function omniboxNavigate(page, text) {
             return hidden && avatar.length > 3 ? `${avatar.length} items` : false;
         });
         // The space menu is shared by the pill and the foot avatar; its actions
-        // live in initProfiles(), which is a different scope from the menu. When
+        // live in renderer/lib/spaces.js and space-dialog.js, not with the menu. When
         // they drifted apart, every row that used them silently threw.
         await check('the space menu\'s rows actually do something', async () => {
             const invoke = async (label) => {
