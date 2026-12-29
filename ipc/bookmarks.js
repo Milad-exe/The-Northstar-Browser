@@ -93,7 +93,7 @@ function register(ipcMain, { wm, webContents }) {
         broadcast();
         return id;
     });
-    ipcMain.handle('bookmarks-add-divider', async () => {
+    ipcMain.handle('bookmarks-add-divider', async (_e) => {
         const id = await bmFor(_e).addDivider();
         broadcast();
         return id;

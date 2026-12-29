@@ -132,7 +132,7 @@ function register(ipcMain, { wm }) {
         const info = wd?.siteInfoInfo;
         if (!info)
             return { internal: true, permissions: [] };
-        return { ...info, cookieCount: await countCookies(info.site, info.private ? wd.siteInfoSession : null) };
+        return { ...info, cookieCount: await countCookies(info.site, wd.siteInfoSession) };
     });
     ipcMain.handle('site-permission-set', (e, name, value) => {
         const wd = wm.getWindowByWebContents(e.sender);
@@ -175,7 +175,8 @@ function register(ipcMain, { wm }) {
         const wd = wm.getWindowByWebContents(e.sender);
         const info = wd && wd.siteInfoInfo;
         if (info && info.origin) {
-            const sess = (info.private && wd.siteInfoSession) || session.defaultSession;
+            // The tab's own: a Space or Profile keeps its site data apart.
+            const sess = wd.siteInfoSession || session.defaultSession;
             try {
                 await sess.clearStorageData({ origin: info.origin });
                 return true;
