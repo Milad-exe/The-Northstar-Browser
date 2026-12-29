@@ -1,13 +1,7 @@
-/* Wrapped in @layer components: ui.css declares the layer order
- * (theme < base < components < utilities), so Tailwind utility classes in
- * the page markup can always override these component rules. */
+/* in a layer so the utility classes in the html still win */
 @layer components {
 
-/* ═══════════════════════════════════════════
-   NORTHSTAR — Browser chrome (floating shell)
-   The chrome sits transparently on a tinted shell; the page floats below in a
-   rounded card (inset + border-radius applied to the native view in tabs.ts).
-═══════════════════════════════════════════ */
+/* the native page view is drawn on top of all this, features/tabs.js sets its position */
 
 *, *::before, *::after { box-sizing: border-box; }
 
@@ -21,42 +15,18 @@ html, body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* The shell used to carry a dotted dither. On a retina panel it read as noise
-   sitting ON the UI rather than as texture behind it, and it fought every
-   hairline in the chrome. The depth now comes from light: one soft pool where
-   the toolbar meets the shell, and a single bright hairline along the window's
-   top edge — the two cues a physical panel would actually give you.
-   Fixed overlay (not the body background) so the macOS vibrancy override can't
-   wipe it; pointer-events:none so it never intercepts clicks; z-index:0 so the
-   positioned chrome sits above it. */
+/* fixed and not a body background, the macOS vibrancy rule would override that */
 body::before {
   content: ''; position: fixed; inset: 0; z-index: 0; pointer-events: none;
   background:
-    /* The wash: a user theme's picked colours, painted OVER --shell rather than
-       replacing it, so everything reading --shell as a flat colour (the
-       vibrancy mix, the tab-strip scroll fades) still works. `none` for every
-       theme that is a single ground. */
+    /* a layer over --shell, so anything that uses --shell as a plain color still works */
     var(--shell-wash, none),
-    /* The top light (FINISH in themes.css): the shell is brightest where the
-       toolbar sits and falls off below it, as a panel lit from above. */
     var(--shell-light, none);
 }
-/* Grain. Texture belongs behind the UI, not on it, so it sits on this fixed
-   layer under the chrome — the dotted dither this shell used to carry read as
-   noise ON the interface and fought every hairline. Off (0) unless a theme
-   asks for it. The turbulence is inlined: the CSP here allows no remote
-   assets, and a tiling PNG would be one more binary to keep in step. */
+/* 0 unless a theme turns it on */
 body {
-  /* Declared on BODY, not on ::before. A custom property inherits down the
-     tree, and ::before/::after are siblings — neither can read the other's.
-     Declared on the pseudo-element it was invisible to the layer that uses it,
-     so `var(--grain-tile)` resolved to nothing and grain never rendered at all. */
-  /* TRUE zero-mean grain. Greyscale turbulence, luminance copied to alpha, then:
-     discrete RGB makes each speck pure black or pure white, and a V-shaped alpha
-     makes mid-grey transparent and the extremes opaque. Normal-blended this lays
-     down EQUAL amounts of black and white, so the average is the untouched ground
-     — texture on any theme (including vivid Blocks) with no hue/lightness shift.
-     Earlier soft-light/masked versions only pushed one way and lightened it. */
+  /* has to be on body, a pseudo-element can't read a variable set on another one */
+  /* equal amounts of black and white specks, so the grain doesn't shift the color underneath */
   --grain-tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3CfeColorMatrix type='matrix' values='1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 1 0 0 0 0'/%3E%3CfeComponentTransfer%3E%3CfeFuncR type='discrete' tableValues='0 1'/%3E%3CfeFuncG type='discrete' tableValues='0 1'/%3E%3CfeFuncB type='discrete' tableValues='0 1'/%3E%3CfeFuncA type='table' tableValues='1 0 1'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23g)'/>%3C/svg%3E");
 }
 body::after {
@@ -65,61 +35,40 @@ body::after {
   background-size: 140px 140px;
   opacity: calc(var(--grain, 0) * 0.5);
 }
-/* The bright hairline along the window's top edge. It was body::after until the
-   grain layer needed that slot; it is its own element-free layer on html now so
-   both can exist. */
+/* on html because both body pseudo-elements are taken */
 html::after {
   content: ''; position: fixed; left: 0; right: 0; top: 0; height: 1px;
   z-index: 0; pointer-events: none;
   background: color-mix(in srgb, var(--text) 8%, transparent);
 }
 
-/* Shell top inset: gives the tab strip breathing room from the window edge so
-   the space above the tabs matches the space below them (down to the omnibox),
-   instead of hugging the top. Paired with getTabBounds() yOffset (Tabs.SHELL_TOP
-   in tabs.js). NOTE: the body must NOT be a drag region — only #tab-bar /
-   #utility-bar are (with no-drag on their interactive bits). Making the whole
-   body draggable turns every chrome element without an explicit no-drag into a
-   window-drag handle, so left-clicks drag the window instead of clicking. */
+/* has to match SHELL_TOP in features/tabs.js
+   don't make the body a drag region, clicks would drag the window instead */
 body { display: flex; flex-direction: column; padding-top: var(--shell-top, 6px); }
-/* The chrome is controls, not a document: a drag across it (the notice bar, a
-   tab row, a label) selected its text. Fields stay selectable — an editable
-   element's `auto` computes to `contain`, whatever its ancestors say. */
+/* otherwise dragging over the chrome selects its text */
 body { user-select: none; -webkit-user-select: none; }
 
-/* macOS vibrancy: let a whisper of the window material through the shell. */
 html[data-vibrancy="true"],
 html[data-vibrancy="true"] body { background: color-mix(in srgb, var(--shell) 88%, transparent); }
-/* The page view covers this area whenever a tab is open, so keeping it painted
-   costs nothing there — and it is what shows when a space has no tabs. It must
-   stay painted under vibrancy too, or that empty state is a hole to the desktop. */
+/* has to stay painted, w/o a tab you'd see through the window */
 html[data-vibrancy="true"] #content-area {
-  /* Hairline around the page card — the native view rounds its own corners, so
-     this only has to trace them. */
   box-shadow: var(--ring), var(--shadow-card);
   border-radius: var(--card-radius); background: var(--page, var(--surface)); }
 
-/* Settings → Appearance → Toolbar can remove items entirely. */
+/* items turned off in Settings > Appearance > Toolbar */
 .user-hidden { display: none !important; }
 
-/* Screen-reader-only: present to assistive tech, invisible and zero-size to
-   layout. Used by #omni-live (the omnibox's aria-live announcer). */
+/* only for screen readers */
 .sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
 }
 
-/* ── Menu bar (Firefox-style Alt bar; frameless Windows only) ───────────────
-   Tapping Alt lays the eight menus OVER the top row (the toolbar in side
-   mode, the tab strip in top mode), up to the window controls, which stay
-   where they are. It used to insert a row and push the toolbar, sidebar and
-   page down 42px — every stray Alt (an aborted Alt+Tab, AltGr) jolted the
-   whole window. Nothing under it moves now, and the page card stays put (it
-   is not counted in the chrome height). The empty parts stay a window-drag
-   region so the top edge is still a title bar; the menu labels are not. */
+/* covers the top row instead of pushing it down, a stray Alt used to make the whole window jump
+   empty parts stay a drag region */
 .menu-bar {
   position: fixed; top: 0; left: 0; z-index: 40;
-  right: calc(46px * 3); /* the three caption buttons (.wc-win .wc-btn) */
+  right: calc(46px * 3); /* leaves room for the three caption buttons */
   display: flex; align-items: center; gap: 2px;
   height: calc(var(--shell-top) + var(--bar-h)); padding: var(--shell-top) var(--sp-2) 0;
   box-sizing: border-box;
@@ -142,10 +91,8 @@ html[data-platform="darwin"] .menu-bar { right: 0; }
 .menu-bar-item.is-selected,
 .menu-bar-item[aria-expanded="true"] { background: var(--hover); }
 .menu-bar-item:focus-visible { outline: none; background: var(--hover); }
-/* The mnemonic letter, underlined (Firefox-style access key). */
 .menu-bar-item u { text-decoration-thickness: 1px; text-underline-offset: 2px; }
 
-/* ── Window Controls ─────────────────────── */
 .window-controls { display: flex; align-items: center; flex-shrink: 0; -webkit-app-region: no-drag; }
 
 .wc-mac { gap: 8px; padding-left: 4px; padding-right: 8px; }
@@ -159,9 +106,7 @@ html[data-platform="darwin"] .menu-bar { right: 0; }
 .wc-mac .wc-btn:hover { filter: brightness(0.82); }
 
 .wc-win { margin-left: auto; order: 999; }
-/* Windows: the system's caption buttons sit here (titleBarOverlay). This only
-   holds their room: the overlay's width when the page knows it, else the
-   three 46px buttons. */
+/* only holds the space, Windows draws the buttons itself (titleBarOverlay) */
 .wc-native {
   margin-left: auto; order: 999; align-self: stretch;
   width: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 46px * 3)));
@@ -175,12 +120,8 @@ html[data-platform="darwin"] .menu-bar { right: 0; }
 .wc-win .wc-btn svg { width: 10px; height: 10px; pointer-events: none; }
 .wc-win .wc-btn:hover { background: var(--hover); color: var(--text); }
 .wc-win .wc-close:hover { background: var(--danger); color: #fff; }
-/* Maximized (Windows/Linux): the caption buttons reach the screen's top and
-   right edges, so the pointer thrown into the top-right corner lands on Close.
-   The 6px of air above the chrome (--shell-top) is MIRRORED in JS — the page
-   view is placed from it — so it is not removed: it moves from the body into
-   the top bar (same total height, page card unmoved), and only the buttons
-   reach up into it. */
+/* lets the buttons reach the corner of the screen when maximized
+   --shell-top is used in JS too, so move the space into the bar instead of removing it */
 html[data-maximized="1"]:not([data-platform="darwin"]) body { padding-top: 0; }
 html[data-maximized="1"][data-tabbar="top"]:not([data-platform="darwin"]) #tab-bar {
   height: calc(var(--tabstrip-h) + var(--shell-top)); padding-top: var(--shell-top); padding-right: 0;
@@ -193,9 +134,8 @@ html[data-maximized="1"] .wc-win {
 }
 html[data-maximized="1"] .wc-win .wc-btn { height: 100%; }
 
-/* ── Tab Bar (top strip) ─────────────────── */
 #tab-bar {
-  /* Height MUST match Tabs.TAB_BAR_H — see the metrics block in ui.css. */
+  /* has to match TAB_BAR_H in features/tabs.js */
   display: flex; height: var(--tabstrip-h); width: 100%;
   background: transparent;
   align-items: center; padding: 0 var(--sp-4); gap: var(--sp-3);
@@ -206,9 +146,7 @@ html[data-maximized="1"] .wc-win .wc-btn { height: 100%; }
 }
 html.tab-dragging * { user-select: none !important; -webkit-user-select: none !important; cursor: grabbing !important; }
 
-/* Interactive bits opt out of the drag region. #tabs-container MUST be here: a
-   macOS drag region swallows wheel/trackpad gestures, so if the scroll container
-   inherits drag from #tab-bar the strip can't be scrolled at all. */
+/* #tabs-container has to be in here, macOS drag regions swallow scrolling */
 #tab-bar .tab-button,
 #tab-bar #tabs-container,
 #tab-bar #tab-actions,
@@ -227,9 +165,7 @@ html.tab-dragging * { user-select: none !important; -webkit-user-select: none !i
 }
 #tab-scroll-left  { background: linear-gradient(to right, var(--shell) 45%, transparent); }
 #tab-scroll-right { background: linear-gradient(to left,  var(--shell) 45%, transparent); }
-/* Shown as a fade+arrow whenever there is more to scroll — not hidden until you
-   happen to hover, which is why overflow felt invisible. Hover just widens the
-   hit target. */
+/* always visible when there's more to scroll, hovering only makes it bigger */
 #tab-bar.scrollable-left  #tab-scroll-left,
 #tab-bar.scrollable-right #tab-scroll-right { width: 30px; opacity: 1; pointer-events: auto; }
 .tab-scroll-btn svg { width: var(--icon-sm); height: var(--icon-sm); }
@@ -243,29 +179,11 @@ html.tab-dragging * { user-select: none !important; -webkit-user-select: none !i
 #tabs-container::-webkit-scrollbar { display: none; }
 
 #tab-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; padding-left: 2px; }
-/* The sidebar renders "+ New Tab" as a row inside the tab list; the top
-   strip keeps it a sibling of the scroll container so it stays put — see the
-   ordered layout below, where it sits at order 5 between the tabs and the drag
-   spacer. */
 
-/* ── Top / horizontal mode: Spaces and Essentials get a home ─────────────────
-   In the sidebar these sit ABOVE the tabs. In the top strip they move to the
-   LEFT of them, the way other browsers place the same things: the space
-   switcher first (like other browsers' workspace buttons), then Essentials as
-   compact favicon tiles (like pinned tabs — which is what an Essential
-   is). The sidebar foot's Settings / Downloads / new-workspace all have other
-   homes in this mode (the ☰ menu, the page-actions panel, and the space
-   switcher's own menu), so the foot itself stays hidden.
-   Every rule here is gated to [data-tabbar="top"]; side mode is untouched. */
-/* Body is a flex column; the tab strip sits at the very top (beside the traffic
-   lights, whose space its own #window-controls reserves), the address/nav bar
-   below it, then the bookmark bar and the page — the standard top-tabs stack. */
+/* with the tabs on top, the space button and Essentials go to the left of them */
 html[data-tabbar="top"] #tab-bar      { order: 0; }
 html[data-tabbar="top"] #utility-bar  { order: 1; }
-/* Browser notices (default-browser offer, captive portal) sit BELOW the address
-   bar, not between the tabs and it — without an explicit order they default to 0
-   and land up by the tab strip. The page offset is a sum of heights
-   (reportChromeHeight), so their exact row here doesn't affect it. */
+/* below the address bar, w/o an order it would end up next to the tabs */
 html[data-tabbar="top"] #notice-bar   { order: 2; }
 html[data-tabbar="top"] #bookmark-bar { order: 3; }
 html[data-tabbar="top"] #content-area { order: 4; }
@@ -279,17 +197,12 @@ html[data-tabbar="top"] #tab-actions      { order: 5; }
 html[data-tabbar="top"] #tab-drag-spacer  { order: 6; }
 html[data-tabbar="top"] .sidebar-foot,
 html[data-tabbar="top"] #sidebar-resizer  { display: none; }
-/* No sidebar to collapse in the top strip, so its toggle has no meaning. */
+/* no sidebar to collapse here */
 html[data-tabbar="top"] #compact-btn { display: none; }
 
-/* The space name header ("🏠 Personal") is not shown in either layout: the
-   space is already on screen as an icon — the toolbar's space button in the top
-   strip, the avatar row in the sidebar's foot — and a second, text copy of it
-   cost a row of the rail and the left end of the strip. The button stays in the
-   DOM (its menu code is shared); Ctrl+Shift+M anchors to the visible icon. */
+/* hidden in both layouts, but the menu code still uses the button */
 html[data-tabbar] #space-header { display: none; }
-/* The space switcher, as a compact pill at the strip's left (hidden above;
-   kept for the layout should it return). */
+/* not visible right now, see above */
 html[data-tabbar="top"] .space-header {
   display: flex; align-items: center; gap: var(--sp-3);
   flex: 0 0 auto; height: var(--control-h); max-width: 190px;
@@ -305,53 +218,37 @@ html[data-tabbar="top"] .space-header .space-name {
   font-size: var(--fs-body); font-weight: 600;
 }
 html[data-tabbar="top"] .space-header .space-chevron { flex: 0 0 auto; opacity: 0.6; }
-/* A hairline between the left cluster (space + essentials) and the tabs. */
 html[data-tabbar="top"] #space-header::after {
   content: ''; position: absolute; right: calc(var(--sp-3) * -1);
   width: 1px; height: 18px; background: var(--border);
 }
 html[data-tabbar="top"] #space-header { position: relative; }
 
-/* Essentials as a horizontal row of favicon tiles — pinned-tab style. */
 html[data-tabbar="top"] .essentials {
   display: flex; align-items: flex-end; align-self: stretch; gap: 2px; flex: 0 0 auto;
   padding: 0; margin: 0; position: relative; -webkit-app-region: no-drag;
 }
 html[data-tabbar="top"] .essentials:empty { display: none; }
-/* A hairline closes the meta cluster (space + essentials) off from the tabs,
-   the mirror of the one after the space pill — so the left end reads as two
-   quiet groups with a gap, not one dense clump against the first tab. */
 html[data-tabbar="top"] .essentials:not(:empty)::after {
   content: ''; position: absolute; right: calc(var(--sp-3) * -1); top: 50%;
   transform: translateY(-50%); width: 1px; height: 18px; background: var(--border);
 }
-/* Quiet favicon tiles — NOT the glassy, ring-shadowed boxes of the sidebar grid
-   (that base styling is what made three Essentials read as a loud cluster). In
-   the strip an Essential is a compact favicon tile: a faint fill so it reads as
-   a defined tile rather than a favicon floating on the shell, brighter on hover.
-   Shares its resting fill with pinned tabs and folder members below. */
-/* Same footprint as a tab — bottom-aligned, the tab's height, top corners
-   rounded — so the strip reads as one row of tabs of which the first few are
-   icon-only, as pinned tabs are in other browsers. Flat at rest like a resting
-   tab; the fill is the hover. */
+/* same size as a tab, so they look like icon-only tabs */
 html[data-tabbar="top"] .essential-tile {
   width: 38px; height: calc(var(--row-h) - 2px); margin-bottom: 0;
   border-radius: var(--r-md) var(--r-md) 0 0;
   background: transparent; box-shadow: none;
-  /* Explicit: the strip is a drag region, and a child with no app-region can
-     inherit it and swallow the click. */
+  /* the strip is a drag region and children can inherit that */
   -webkit-app-region: no-drag;
 }
 html[data-tabbar="top"] .essential-tile:hover { background: var(--hover); box-shadow: none; }
 html[data-tabbar="top"] .essential-tile img,
 html[data-tabbar="top"] .essential-tile .ess-fallback { width: var(--icon); height: var(--icon); }
 html[data-tabbar="top"] .essential-tile img { border-radius: 5px; }
-/* The letter fallback is just the glyph now — the tile itself is the container. */
 html[data-tabbar="top"] .essential-tile .ess-fallback { background: transparent; color: var(--text-2); font-weight: 600; }
 
 #tab-drag-spacer { flex: 1 1 auto; min-width: 40px; height: 100%; -webkit-app-region: drag; }
 
-/* Rounded pill tabs. */
 .tab-button {
   display: flex; align-items: center; gap: var(--sp-4);
   padding: 0 var(--sp-3) 0 var(--sp-4);
@@ -367,39 +264,25 @@ html[data-tabbar="top"] .essential-tile .ess-fallback { background: transparent;
   white-space: nowrap; flex-shrink: 1;
   position: relative;
 }
-/* Tab enter (P1-2): a new row grows in with a scale+fade. Transform-based, so
-   no sibling layout jump and no fight with the inline widths updateTabWidths
-   sets in the top strip. The transition only exists while .tab-enter-active is
-   on, so it never slows a drag (which also drives transform). Collapses to
-   instant under reduced motion (--dur-2 → 0). */
+/* transform only, updateTabWidths sets the widths inline */
 .tab-button.tab-enter { opacity: 0; transform: scale(0.96); transform-origin: left center; }
 .tab-button.tab-enter-active {
   transition: opacity var(--dur-2) var(--ease-decel), transform var(--dur-2) var(--ease-decel);
 }
-/* Leaving rows (P1-2) collapse their own box; sized inline by JS. Hide the
-   overflow so the label/✕ don't spill while the row shrinks. */
+/* JS animates the size, this keeps the label from spilling out */
 .tab-button.leaving { overflow: hidden; pointer-events: none; }
 
-/* After a close-freeze (P1-3), the one re-layout on mouseleave animates the
-   survivors to their new widths. Scoped to a transient class so ordinary
-   resizes and drag-reorders stay instant. Collapses under reduced motion
-   (--dur-2 → 0). */
+/* only while this class is on, so resizing and dragging stay instant */
 #tab-bar.relayout-anim .tab-button {
   transition: width var(--dur-2) var(--ease), min-width var(--dur-2) var(--ease),
               max-width var(--dur-2) var(--ease), background var(--dur-1) var(--ease),
               color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
 }
 .tab-button:hover { background: var(--hover); color: var(--text); }
-/* Inactive tabs carry nothing — no fill, no outline. Boxing every tab is what
-   made the strip read as a row of buttons; one filled tab in a flat row says
-   "you are here" faster and with less furniture. */
 html[data-tabbar="top"] .tab-button:not(.active) { background: transparent; }
 html[data-tabbar="top"] .tab-button:not(.active):hover { background: var(--hover); }
 html[data-tabbar="top"] .tab-favicon { flex: 0 0 var(--icon); }
-/* Titles use the whole tab. ✕ floats over the trailing edge instead of holding
-   a slot, and the title fades out rather than ending in "…" — so a resting tab
-   shows as much of its title as fits, and showing ✕ (hover, or the active tab)
-   only pulls the fade in, never moves the text. */
+/* the close button sits on top of the title's faded end, so showing it doesn't move the text */
 html[data-tabbar="top"] .tab-button:not(.pinned):not(.in-folder) .tab-title {
   text-overflow: clip;
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
@@ -408,17 +291,14 @@ html[data-tabbar="top"] .tab-button:not(.pinned):not(.in-folder) .tab-title {
 html[data-tabbar="top"] .tab-button:not(.pinned):not(.in-folder) .tab-close {
   position: absolute; right: var(--sp-3); top: 50%; margin-top: -10px;
 }
-/* Room for ✕ when it shows — on the row, so a sound indicator moves over too. */
+/* on the row, so the sound icon moves over too */
 html[data-tabbar="top"] .tab-button:not(.pinned):not(.in-folder):is(:hover, .active, :focus-within) {
   padding-right: calc(var(--sp-3) + 22px);
 }
 html[data-tabbar="top"] .tab-button:not(.has-favicon)::before {
   content: ''; width: var(--icon); flex: 0 0 var(--icon);
 }
-/* A compact tile (folder member or pinned tab) has no title to fall back on, so
-   a favicon-less one would render as an empty box. Give it a quiet placeholder
-   square instead — a folder of not-yet-loaded tabs reads as tabs, not junk.
-   Full-width tabs keep their title, so they stay a bare slot. */
+/* no title and no icon would leave an empty box, so show a placeholder */
 html[data-tabbar="top"] .tab-button.in-folder:not(.has-favicon)::before,
 html[data-tabbar="top"] .tab-button.pinned:not(.has-favicon)::before {
   width: 15px; height: 15px; flex: 0 0 15px;
@@ -436,147 +316,90 @@ html[data-tabbar="top"] #tabs-container > .tab-button:not(.in-folder) {
   align-self: flex-end; height: calc(var(--row-h) - 2px);
   border-radius: var(--r-md) var(--r-md) 0 0;
 }
-/* The active tab is one surface with the toolbar band below it, so it takes no
-   shadow (that would draw a seam where they join) — only the lit top edge,
-   which is what makes it read as the front of the band rather than a fill. */
+/* no shadow, it would draw a line between the tab and the toolbar */
 html[data-tabbar="top"] .tab-button.active:not(.in-folder) {
   background: var(--surface); box-shadow: var(--surface-hi, none); font-weight: 500;
 }
-/* The toolbar band: one surface with the active tab, a clear step above the
-   frame (--surface, not --page: on the dark grounds --page sits too close to
-   the frame to read as a band), with a hairline where it meets the page. */
+/* --surface instead of --page, on dark themes --page is too close to the frame */
 html[data-tabbar="top"] #utility-bar {
   background: var(--surface);
   box-shadow: inset 0 -1px 0 var(--border);
 }
-/* The page is flush under the band (getTabBounds in tabs.js): no card margin,
-   corners or ring in this layout. */
+/* the page sits right below the bar here */
 html[data-tabbar="top"] #bookmark-bar { background: var(--surface); box-shadow: inset 0 -1px 0 var(--border); }
 html[data-tabbar="top"] #content-area,
 html[data-tabbar="top"][data-vibrancy="true"] #content-area {
   margin: 0; border-radius: 0; box-shadow: none;
 }
 
-/* An Essential's view has no row in the strip: its tile at the top of the
-   sidebar is its one representation. The row still exists in the DOM so all the
-   strip's bookkeeping (indices, roving focus, drag) keeps working — it is only
-   not shown. */
+/* its tile stands for it. the row stays in the DOM since the indexes and dragging need it */
 .tab-button.is-essential { display: none; }
 
-/* The dragged tab lifts; others part around it. */
-/* pointer-events off so elementFromPoint sees the folder chip/tile under the
-   cursor (the drop-target hit-test), not the lifted tab itself. */
+/* so elementFromPoint finds what's under the dragged tab */
 .tab-button.dragging { opacity: 0.6; pointer-events: none; }
 
-/* ── Sidebar mode (vertical tabs; html[data-tabbar="side"]) ──────────────────
-   Full-height left panel with the canonical sidebar anatomy:
-     traffic-light spacer → Essentials grid → pinned block → tab rows →
-     "+ New Tab" row → slack (window drag) → clock → profile/settings foot.
-   The utility bar / bookmark bar / page occupy the right column (page bounds
-   offset in tabs.js getTabBounds). */
+/* the page's position comes from getTabBounds in features/tabs.js */
 html[data-tabbar="side"] body {
   display: grid;
   grid-template-columns: var(--sidebar-w, 256px) minmax(0, 1fr);
   /* toolbar, notice, bookmark bar, page */
   grid-template-rows: auto auto auto minmax(0, 1fr);
 }
-/* The utility bar spans the full width at the top (as in compact mode) and the
-   sidebar hangs below it, rather than the sidebar running the whole height. */
 html[data-tabbar="side"] #utility-bar { grid-column: 1 / -1; grid-row: 1; }
 html[data-tabbar="side"] #tab-bar {
   grid-column: 1; grid-row: 2 / span 3;
   flex-direction: column; align-items: stretch;
   width: var(--sidebar-w, 256px); height: 100%;
-  /* One inset for the column; every row inside then shares --gutter for its
-     own content, so favicons, labels, folder glyphs and the foot buttons all
-     sit on the same left edge. That shared edge is most of what separates a
-     sidebar that looks designed from one that looks assembled. */
   padding: var(--shell-pad) var(--sp-3) var(--sp-3); gap: var(--sp-1);
   background: transparent;
 }
-/* Right-edge drag handle to resize the sidebar (side mode only). */
 .sidebar-resizer { display: none; }
-/* Sit the whole hit area INSIDE the sidebar (chrome), flush to its right edge —
-   never past it. The page is a native view layered above the chrome, so any part
-   of the handle that overhangs the seam is covered by that view and stops
-   receiving mouse events (this broke sidebar resizing on Windows entirely). */
+/* has to stay inside the sidebar, the page is drawn above the chrome and would take the mouse events */
 html[data-tabbar="side"]:not([data-compact="on"]) .sidebar-resizer {
   display: block; position: absolute; top: 0; bottom: 0; right: 0;
-  /* A wider grab band that reaches further INTO the sidebar (never past its right
-     edge), so the pointer lands on chrome rather than on the native page view's
-     first column at the seam — where clicks were being swallowed. */
-  /* 10px: wide enough to grab, and clear of the tab list's scrollbar (which
-     sits just inside it, see #tabs-container) — at 16px the band covered the
-     scrollbar, so dragging the thumb resized the sidebar instead. */
+  /* any wider and it covers the tab list's scrollbar */
   width: 10px; z-index: 30; cursor: col-resize; -webkit-app-region: no-drag !important;
 }
-/* The drag target stays full-height, but the visible indicator is a short grip
-   pinned to the seam — a full-height rule read as a border, not a handle. */
 .sidebar-resizer::after {
   content: ''; position: absolute; right: 4px; width: 3px;
   top: 50%; height: 48px; transform: translateY(-50%); border-radius: 3px;
-  /* Invisible at rest: a resting grip read as a stray mark on every window.
-     Hovering the band reveals it (the cursor already says "resize"); it goes
-     accent only while dragging. The hit band above is unchanged. */
+  /* only visible on hover */
   background: transparent; transition: background var(--dur-1) var(--ease);
 }
 .sidebar-resizer:hover::after { background: color-mix(in srgb, var(--text-3) 40%, transparent); }
 html.sidebar-resizing .sidebar-resizer::after { background: var(--accent); }
-/* An overlay menu is up: nothing in the chrome is a window-drag region, so a
-   press on the (formerly draggable) tab strip / sidebar / omnibox reaches the
-   full-window menu overlay and dismisses it, instead of the OS swallowing it as
-   a title-bar caption click and leaving the menu stuck open (Windows). */
+/* on Windows a click on a drag region never reaches the open menu, so turn them all off */
 html.menu-capturing * { -webkit-app-region: no-drag !important; }
 html.sidebar-resizing { cursor: col-resize; }
 html.sidebar-resizing * { pointer-events: none; user-select: none; }
 html.sidebar-resizing .sidebar-resizer { pointer-events: auto; }
-/* Placed by name: left to auto-placement the notice fell into a row of its own
-   under the sidebar, while its height still pushed the page view down. */
+/* auto-placement would put it in its own row below the sidebar */
 html[data-tabbar="side"] .notice-bar { grid-column: 2; grid-row: 2; }
 html[data-tabbar="side"] .bookmark-bar { grid-column: 2; grid-row: 3; }
 html[data-tabbar="side"] #content-area {
-  /* Hairline around the page card — the native view rounds its own corners, so
-     this only has to trace them — and the card settling into the shell. */
   box-shadow: var(--ring), var(--shadow-card);
   border-radius: var(--card-radius); grid-column: 2; grid-row: 4; }
 
-/* In side mode the strip is a full-height working column, not a title bar, so
-   it must NOT be a window-drag region — everything without an explicit no-drag
-   (folder headers, the empty tab area, the space label) would otherwise swallow
-   clicks and right-clicks into a window drag. Only the top strip beside the
-   traffic lights drags; the utility bar still does too. */
+/* not a drag region here, otherwise clicks on folders and empty space drag the window */
 html[data-tabbar="side"] #tab-bar { -webkit-app-region: no-drag; }
-/* The spacer still does its layout job (pushing the foot down), but in side
-   mode it grows to fill the whole empty column — as a drag region that made
-   the bulk of the sidebar unclickable. */
+/* same, it fills the whole empty part of the sidebar */
 html[data-tabbar="side"] #tab-drag-spacer { -webkit-app-region: no-drag; }
-/* Needs to outrank the `#tab-bar #window-controls` no-drag above (two IDs). */
+/* has to beat the #tab-bar #window-controls rule above */
 html[data-tabbar="side"] #tab-bar #window-controls { -webkit-app-region: drag; }
 html[data-tabbar="side"] #tab-bar #window-controls .wc-btn { -webkit-app-region: no-drag; }
-/* macOS draws its own traffic lights, so our controls stay hidden in side mode
-   there. On Windows/Linux there is no OS caption in side mode, so JS moves our
-   own min/max/close into the top utility bar instead (see placeWindowControls). */
+/* macOS draws its own, on Windows and Linux they move to the toolbar (see placeWindowControls) */
 html[data-platform="darwin"][data-tabbar="side"] #window-controls { display: none; }
-/* Windows/Linux side mode: the controls sit flush in the top-right of the top
-   bar. .wc-win already carries order:999 + margin-left:auto to pin them right. */
 #utility-bar > #window-controls.wc-win { align-self: stretch; }
 html[data-platform="linux"][data-tabbar="side"] #utility-bar { padding-right: 0; }
-/* Keep the hamburger (last of the trailing icons) clear of the min/max/close
-   cluster, so it isn't crammed against the minimize button. */
 html[data-platform="linux"][data-tabbar="side"] #utility-bar .trailing-icons { margin-right: 10px; }
 html[data-tabbar="side"] #tabs-container {
   padding-inline: 0;
-  /* One column: pinned tabs are rows like the rest (the tile grid belonged to
-     Essentials, which has its own container above). */
   display: grid; grid-template-columns: minmax(0, 1fr);
   align-content: start; gap: var(--sp-1);
   height: auto; width: auto; flex: 0 1 auto; min-height: 0;
   overflow-x: hidden; overflow-y: auto; padding: 0;
-  /* Clear of the resize band (.sidebar-resizer, 10px from the edge; the
-     column's own inset is 6px), so the scrollbar can be grabbed. No
-     scrollbar-width / scrollbar-color here: setting either makes Chromium
-     drop the ::-webkit-scrollbar styling below for the native bar, arrows
-     and all, always visible. */
+  /* keeps the scrollbar clear of the resize handle
+     don't set scrollbar-width or scrollbar-color, that turns ::-webkit-scrollbar off */
   margin-right: 4px;
 }
 html[data-tabbar="side"] #tabs-container::-webkit-scrollbar { width: 7px; }
@@ -584,10 +407,7 @@ html[data-tabbar="side"] #tabs-container::-webkit-scrollbar-thumb {
   background: transparent; border-radius: 7px; border: 2px solid transparent; background-clip: padding-box;
 }
 html[data-tabbar="side"] #tabs-container:hover::-webkit-scrollbar-thumb { background: var(--border-2); background-clip: padding-box; }
-/* The only divider in the panel is between the folder block and the tab list
-   (added on #tab-actions when folders exist). */
 html[data-tabbar="side"] .essentials:not(:empty) { padding-bottom: 8px; margin-bottom: 2px; }
-/* Tab rows: favicon + title + hover close, flat rounded cards. */
 html[data-tabbar="side"] .tab-button {
   width: 100%; min-width: 0; max-width: none; flex-shrink: 0;
   height: var(--row-h); padding: 0 var(--sp-4) 0 var(--gutter); gap: var(--sp-5);
@@ -597,15 +417,6 @@ html[data-tabbar="side"] .tab-button {
 }
 html[data-tabbar="side"] .tab-button:hover:not(.active) { color: var(--text); background: var(--hover); }
 html[data-tabbar="side"] .tab-button .tab-title { font-size: var(--fs-body); }
-/* Active tab: a clean filled pill and nothing else. It used to carry a 2px
-   accent stub on its left edge over a tinted gradient — which read as a
-   sticker stuck onto the row rather than as the row being lifted out of the
-   column. The reference marks its selected row by fill alone; the accent is
-   kept for focus and live state, where it carries information.
-   A wide soft shadow on a row that sits IN the panel reads as padding, so
-   the lift is a CONTACT shadow only (--shadow-lift: 1-3px, offset down) plus
-   the lit top edge every raised surface carries: the row reads as a pill
-   picked up off the rail, not as a box with a glow. */
 html[data-tabbar="side"] .tab-button.active {
   color: var(--text);
   background: var(--surface-2, var(--surface));
@@ -613,15 +424,11 @@ html[data-tabbar="side"] .tab-button.active {
   box-shadow: var(--surface-hi, none), var(--ring), var(--shadow-lift, none);
 }
 html[data-tabbar="side"] .tab-button.active .tab-title { font-weight: 500; }
-/* Split view: both on-screen tabs read as soft pills; the focused one is a touch
-   brighter than its partner. */
 html[data-tabbar="side"] .tab-button.in-split:not(.active) {
   color: var(--text);
   background: color-mix(in srgb, var(--surface) 70%, transparent);
   box-shadow: inset 0 0 0 0.5px var(--border);
 }
-/* Hover-to-split: a tab dwelt on mid-drag lights up as the split partner, so
-   releasing there pairs the two instead of reordering the strip. */
 .tab-button.split-target {
   box-shadow: inset 0 0 0 1.5px var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
@@ -630,31 +437,24 @@ html[data-tabbar="side"] .tab-button.in-split:not(.active) {
   content: ''; position: absolute; right: 7px; top: 50%;
   width: 11px; height: 11px; margin-top: -5.5px;
   border: 1.5px solid var(--accent); border-radius: 2px;
-  /* A split square: the vertical rule is the divider. */
+  /* the line in the middle of the split icon */
   background: linear-gradient(to right, transparent calc(50% - 0.75px), var(--accent) calc(50% - 0.75px), var(--accent) calc(50% + 0.75px), transparent calc(50% + 0.75px));
   pointer-events: none;
 }
-/* A fixed icon column, not a shrink-to-fit one: a row whose favicon has not
-   loaded (or has none) used to pull its title left, which is what made the
-   list's left edge ragged. */
+/* fixed width, so titles line up when an icon is missing */
 html[data-tabbar="side"] .tab-favicon {
   width: var(--icon); height: var(--icon); flex: 0 0 var(--icon);
 }
-/* A row with no favicon element at all (a blank tab) used to pull its title
-   into the icon column, so the list had two left edges. Reserve the column. */
+/* same for tabs that have no icon element at all */
 html[data-tabbar="side"] .tab-button:not(.has-favicon)::before {
   content: ''; width: var(--icon); flex: 0 0 var(--icon);
 }
-/* A new-tab page shows a plain compass glyph in that column (both tab
-   layouts), in the same secondary ink as the no-favicon globe. The app's
-   sticker mark is for the app itself, not a page in the list. */
 .tab-button[data-home="1"]:not(.has-favicon)::before {
   content: ''; width: var(--icon); height: var(--icon); flex: 0 0 var(--icon);
   background: var(--text-2);
   -webkit-mask: url('../assets/compass-mask.svg') center / contain no-repeat;
           mask: url('../assets/compass-mask.svg') center / contain no-repeat;
 }
-/* No favicon: a globe glyph in the secondary ink, not a lettered tile. */
 html[data-tabbar] .tab-favicon.default.globe {
   background: var(--text-2); border-radius: 0;
   -webkit-mask: url('../assets/globe-mask.svg') center / contain no-repeat;
@@ -667,24 +467,17 @@ html[data-tabbar="side"] .tab-favicon.default {
   color: var(--text-3); background: color-mix(in srgb, var(--text) 7%, transparent);
   border-radius: var(--r-xs);
 }
-/* Pinned tabs are workspace-scoped and read as NORMAL rows docked above the
-   loose tabs (the big favicon tiles are the Essentials treatment, not this one).
-   Only the title weight marks them out. */
 html[data-tabbar="side"] .tab-button { position: relative; grid-column: 1 / -1; height: calc(var(--row-h) - 4px); }
 html[data-tabbar="side"] .tab-button.pinned {
   padding: 0 var(--sp-3) 0 var(--gutter); gap: var(--sp-4); justify-content: flex-start;
 }
-/* Undo the top-strip rule that hides the label on pinned tabs — in the sidebar
-   they are ordinary rows. */
+/* undoes the top strip's rule */
 html[data-tabbar="side"] .tab-button.pinned .tab-title { display: block; font-weight: 500; }
 html[data-tabbar="side"] .tab-button.pinned + .tab-button:not(.pinned) { margin-top: 4px; }
 html[data-tabbar="side"] .tab-button.pinned + .tab-button:not(.pinned)::before {
   content: ''; position: absolute; left: 2px; right: 2px; top: -7px;
   height: 1px; background: var(--border-2);
 }
-/* The space you are in, at the top of the rail — a switcher, not a caption.
-   It sits on the same left edge as the rows below it, so the rail reads as one
-   column: badge in the icon column, name on the title column. */
 .space-header { display: none; }
 html[data-tabbar="side"] .space-header {
   display: flex; align-items: center; gap: var(--sp-5);
@@ -712,13 +505,11 @@ html[data-tabbar="side"] .space-header:focus-visible {
   flex: 1; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-/* The chevron is the affordance, so it stays quiet until you look at the row. */
 .space-chevron { flex-shrink: 0; color: var(--text-3); opacity: 0; transition: opacity var(--dur-1) var(--ease); }
 html[data-tabbar="side"] .space-header:hover .space-chevron,
 html[data-tabbar="side"] .space-header:focus-visible .space-chevron,
 html[data-tabbar="side"] .space-header[aria-expanded="true"] .space-chevron { opacity: 1; }
 
-/* ── Folders (tab groups) ──────────────────────────────────────────────────── */
 html[data-tabbar="side"] .folder-header {
   grid-column: 1 / -1;
   display: flex; align-items: center; gap: var(--sp-5); height: var(--row-h);
@@ -727,8 +518,7 @@ html[data-tabbar="side"] .folder-header {
   transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
 html[data-tabbar="side"] .folder-header:hover { background: var(--hover); color: var(--text); }
-/* How many tabs the folder holds: quiet figures, not a pill. Sits where the
-   delete button appears, so it steps aside on hover rather than crowding it. */
+/* the delete button shows up in the same spot on hover */
 .folder-count {
   flex-shrink: 0; min-width: 18px; padding: 0 var(--sp-1);
   font-size: var(--fs-small); font-weight: 400; line-height: 18px;
@@ -742,14 +532,10 @@ html[data-tabbar="side"] .folder-header.drop-target {
   background: var(--accent-wash, color-mix(in srgb, var(--accent) 18%, transparent));
   box-shadow: inset 0 0 0 1px var(--accent);
 }
-/* Emoji icons render as text; the default folder glyph is an inline SVG that
-   picks up the row's colour, with a darker fill behind the outline. */
 .folder-header.folder-dragging { opacity: 0.55; }
 .folder-icon { font-size: calc(var(--icon) - 2px); line-height: 1; display: inline-flex; align-items: center; justify-content: center; width: var(--icon); flex: 0 0 var(--icon); }
 .folder-icon svg {
   width: var(--icon); height: var(--icon);
-  /* The glyph's body and the light along its lid. Both derive from the theme,
-     so a folder in Porcelain is a pale volume rather than a dark one. */
   --folder-fill: color-mix(in srgb, var(--text) 12%, transparent);
   --folder-sheen: color-mix(in srgb, var(--text) 26%, transparent);
 }
@@ -775,54 +561,37 @@ html[data-tabbar="side"] .folder-header.drop-target {
 .folder-del:focus-visible, .ess-remove:focus-visible {
   outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
 }
-/* Member tabs sit indented beneath their folder header. */
 html[data-tabbar="side"] .tab-button.in-folder { margin-left: 16px; width: auto; }
 html[data-tabbar="side"] .tab-button.folder-collapsed { display: none !important; }
 
-/* Folders in the horizontal strip: a compact chip the height of a tab, laid out
-   in one row. Without this the header falls back to a block <div> and its
-   children spill — the chevron flings to the strip's left edge (it is absolutely
-   positioned for the sidebar's gutter), the icon floats above the 44px bar and
-   the name/× stack below it. */
+/* w/o this the header is a block and its children end up all over the strip */
 html[data-tabbar="top"] .folder-header {
   display: inline-flex; align-items: center; gap: var(--sp-4);
-  /* A whole pill centred on the tabs' own centre line. Only the ACTIVE tab
-     meets the toolbar (it is the toolbar's colour); a filled chip with a flat
-     bottom against it read as cut off. */
   flex: 0 0 auto; align-self: flex-end; height: calc(var(--row-h) - 10px); margin-bottom: 4px;
   max-width: 170px; padding: 0 var(--sp-4); border-radius: var(--r-md);
-  /* A faint resting fill so the folder reads as one defined group chip in the
-     flow of tabs (Chrome's group label), not a run of loose text against them. */
   background: color-mix(in srgb, var(--text) 6%, transparent);
   cursor: default; color: var(--text-2); position: relative;
   transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
 html[data-tabbar="top"] .folder-header:hover { background: var(--hover); color: var(--text); }
 html[data-tabbar="top"] .folder-name { flex: 0 1 auto; }
-/* No ✕ on the chip in the strip: hidden until hover it still held its slot,
-   so every chip ended in an empty gap. Ungroup is on the chip's menu. */
+/* even hidden it would take up space, ungrouping is in the menu */
 html[data-tabbar="top"] .folder-del { display: none; }
 html[data-tabbar="top"] .folder-header.drop-target {
   background: var(--accent-wash, color-mix(in srgb, var(--accent) 18%, transparent));
   box-shadow: inset 0 0 0 1px var(--accent);
 }
-/* You're inside one of the folder's tabs while it's COLLAPSED: the chip lights
-   up so the strip still says where you are even though its tabs are folded in. */
+/* the active tab is inside this collapsed folder */
 html[data-tabbar="top"] .folder-header.collapsed.has-active-member {
   background: var(--accent-wash, color-mix(in srgb, var(--accent) 16%, transparent));
   color: var(--text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
 }
-/* A folder's tabs sit inline like pinned tabs — favicon-only, compact — so an
-   expanded folder is a tight group of icons after its chip, not a run of
-   full-width tabs. Collapsing the folder folds them all away into the chip. */
+/* icon only, like pinned tabs */
 html[data-tabbar="top"] .tab-button.in-folder {
   min-width: 0; max-width: none; padding: 0 9px; justify-content: center;
 }
 html[data-tabbar="top"] .tab-button.in-folder .tab-title,
 html[data-tabbar="top"] .tab-button.in-folder .tab-close { display: none; }
-/* Pinned tabs and folder members share the Essentials' resting fill so every
-   compact favicon tile in the strip reads as one family — defined tiles, not
-   loose favicons. The active one keeps its surface + ring (.tab-button.active). */
 html[data-tabbar="top"] .tab-button.pinned:not(.active),
 html[data-tabbar="top"] .tab-button.in-folder:not(.active) {
   background: color-mix(in srgb, var(--text) 6%, transparent);
@@ -833,16 +602,7 @@ html[data-tabbar="top"] .tab-button.in-folder:not(.active):hover {
 }
 html[data-tabbar="top"] .tab-button.pinned .tab-favicon,
 html[data-tabbar="top"] .tab-button.in-folder .tab-favicon { border-radius: 5px; }
-/* An EXPANDED folder is drawn as one connected pill — the chip and its member
-   tiles fuse (Chrome's tab group), instead of a row of separate rounded tiles
-   that only proximity groups. The chip rounds its left, the members square up
-   against it and each other with the container gap pulled out, and the last
-   member caps the right. A COLLAPSED folder shows no visible member after the
-   chip, so :has leaves the chip a standalone pill. (:has needs Chromium ≥105;
-   Electron 38 is well past it — if it ever regressed the tiles simply fall back
-   to separate pills, the pre-fusion look.) The active member keeps its own
-   surface + ring from .tab-button.active, so "you are here" still reads inside
-   the group. */
+/* an open folder and its tabs are drawn as one pill */
 html[data-tabbar="top"] .folder-header.has-open-members {
   border-top-right-radius: 0; border-bottom-right-radius: 0;
 }
@@ -856,17 +616,13 @@ html[data-tabbar="top"] .folder-header + .tab-button.in-folder,
 html[data-tabbar="top"] .tab-button.in-folder + .tab-button.in-folder {
   margin-left: calc(var(--sp-2) * -1);
 }
-/* Folded away: hides both a collapsed folder's member tabs and any nested
-   folder headers under it (both carry .folder-collapsed from the render). */
+/* used for tabs in a collapsed folder and for nested folders */
 html[data-tabbar="top"] .folder-collapsed { display: none !important; }
-/* Dark context menu (folders, spaces, …). */
 .ctx-menu {
   position: fixed; z-index: 1500; min-width: 190px; padding: 5px;
   background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
   box-shadow: var(--shadow-pop);
 }
-/* Submenu parents keep the chevron hard right, so labels stay left-aligned
-   with the plain rows above and below them. */
 .ctx-menu-item.has-sub { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .ctx-menu-item {
   display: block; width: 100%; text-align: left; border: none; background: transparent;
@@ -886,10 +642,7 @@ html[data-tabbar="top"] .folder-collapsed { display: none !important; }
 .emoji-search:focus { border-color: var(--accent); }
 html[data-tabbar="side"] .tab-scroll-btn { display: none; }
 html[data-tabbar="side"] #tab-actions { padding: 0; grid-column: 1 / -1; }
-/* "+ New Tab" labelled row, not a bare plus. The glyph occupies the same
-   icon column a favicon would, so the label starts on the tab titles' left
-   edge — the row is built from real spans, not ::before/::after content, so
-   the label is translatable and its position is measurable. */
+/* real spans and not ::before, so the label can be translated */
 html[data-tabbar="side"] #new-tab-btn {
   width: 100%; height: var(--row-h); border-radius: var(--r-md);
   display: flex; justify-content: flex-start; align-items: center;
@@ -900,7 +653,6 @@ html[data-tabbar="side"] .tab-add-glyph {
   width: var(--icon); flex: 0 0 var(--icon);
   display: flex; align-items: center; justify-content: center;
 }
-/* Iconaut plus, not a "+" character (ui-polish rule 5). */
 .tab-add-glyph svg { width: var(--icon); height: var(--icon); display: block; }
 html[data-tabbar="side"] .tab-add-label {
   display: block; min-width: 0;
@@ -909,14 +661,9 @@ html[data-tabbar="side"] .tab-add-label {
 }
 html[data-tabbar="side"] #new-tab-btn:hover { color: var(--text); background: var(--hover); }
 html[data-tabbar="side"] #tab-drag-spacer { width: auto; min-width: 0; height: auto; min-height: 20px; flex: 1 1 auto; }
-/* The sidebar has no status/clock strip — the foot carries downloads, spaces
-   and add. Kept for top-strip mode, hidden here. */
 html[data-tabbar="side"] #tab-bar.merge-target::after { inset: 6px 4px; }
 
-/* Essentials grid: favourite sites as icon tiles (sidebar mode only). */
 .essentials { display: none; }
-/* Essentials fill the width in up to ~4 columns, collapsing to fewer (wider)
-   tiles when there are fewer favourites — an auto-fit fill behaviour. */
 html[data-tabbar="side"] .essentials {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(max(23%, 46px), 1fr));
   gap: var(--sp-3);
@@ -927,8 +674,6 @@ html[data-tabbar="side"] .essentials:empty { display: none; }
 .essential-tile {
   position: relative; height: 54px; border: none; cursor: default;
   border-radius: var(--r-lg);
-  /* Lit from the top like the panels: a tile is a small piece of the same
-     glass, not a flat swatch. */
   background: linear-gradient(180deg,
     color-mix(in srgb, #fff 4%, var(--surface)) 0%,
     var(--surface) 62%);
@@ -943,23 +688,19 @@ html[data-tabbar="side"] .essentials:empty { display: none; }
   box-shadow: inset 0 0.5px 0 color-mix(in srgb, #fff 10%, transparent), var(--ring-2);
 }
 .essential-tile img { width: 20px; height: 20px; border-radius: var(--r-sm); pointer-events: none; }
-/* No favicon: the site's initial on a quiet tile in the row ink (the accent
-   marks where you are, not a missing icon). */
 .essential-tile .ess-fallback {
   width: 20px; height: 20px; border-radius: var(--r-sm);
   background: color-mix(in srgb, var(--text) 7%, transparent);
   color: var(--text-2); font-size: var(--fs-micro); font-weight: 500;
   display: flex; align-items: center; justify-content: center; pointer-events: none;
 }
-/* An address with no name to take a letter from (an IP, localhost): the
-   globe the tab rows show, never a stray digit. */
+/* for addresses w/o a letter to show, e.g. an IP */
 html[data-tabbar] .essential-tile .ess-fallback.globe {
   width: var(--icon); height: var(--icon); border-radius: 0; background: var(--text-2);
   -webkit-mask: url('../assets/globe-mask.svg') center / contain no-repeat;
           mask: url('../assets/globe-mask.svg') center / contain no-repeat;
 }
-/* An Essential's sound: the speaker takes the favicon's place while its tab
-   plays, and mutes on click (paintEssentialSound in renderer.js). */
+/* the speaker replaces the icon, see paintEssentialSound in renderer.js */
 .essential-tile.has-sound > img,
 .essential-tile.has-sound > .ess-fallback { display: none; }
 .essential-tile .ess-sound {
@@ -973,19 +714,13 @@ html[data-tabbar] .essential-tile .ess-fallback.globe {
 .essential-tile .ess-sound.rec { color: var(--danger); cursor: default; }
 html[data-tabbar="top"] .essential-tile .ess-sound svg { width: var(--icon-sm); height: var(--icon-sm); }
 
-/* Tabs not in the active workspace are hidden from the strip. */
 .tab-button.ws-hidden { display: none !important; }
 
-/* Compact mode: collapse the sidebar; the page (native view) goes full-bleed. */
 html[data-tabbar="side"][data-compact="on"] body { grid-template-columns: 0 minmax(0, 1fr); }
 html[data-tabbar="side"][data-compact="on"] #tab-bar { display: none; }
 
-/* Compact mode's sidebar peek (features/tabs/sidebar-peek.js): the page card's
-   left gutter is the hot edge. While a peek lasts the window is laid out as
-   compact-off (renderer.js drops data-compact). data-peek-anim carries the
-   chrome's half of the motion, in step with main sliding the page view: the
-   sidebar column opens (or closes) and the sidebar fades in from just off its
-   edge. Only during a peek — Ctrl+\ itself stays instant, as main's layout is. */
+/* compact mode's sidebar peek, main slides the page at the same time (features/tabs/sidebar-peek.js)
+   only animated during a peek, Ctrl+\ switches right away */
 html[data-tabbar="side"][data-peek-anim="open"] body {
   transition: grid-template-columns var(--dur-3) var(--ease);
 }
@@ -1018,41 +753,24 @@ html[data-tabbar="side"][data-compact="on"] #compact-edge {
   width: var(--shell-pad); z-index: 910;
   -webkit-app-region: no-drag;
 }
-/* The utility bar now runs the full width in side mode, so on macOS the native
-   traffic lights sit over its left end in every mode — always reserve them. */
-/* macOS owns the top-left corner, so the cluster cannot sit on the rail's
-   content edge there: 14 (traffic-light x, window-manager.js) + 52 (the three
-   lights) + 18 clears them. Windows/Linux keep the rail edge. Only side mode
-   needs this: in top mode the tab strip is the top row and its own
-   #window-controls spacer reserves the lights, so the address bar below is free
-   to sit at the edge. */
+/* room for the traffic lights: 14 (x in window-manager.js) + 52 + 18 */
 html[data-platform="darwin"][data-tabbar="side"] .lead-cluster { padding-left: 84px; }
 
-/* ── Sidebar foot: workspace switcher + settings (bottom bar) ──────────────── */
 .sidebar-foot { display: none; }
 html[data-tabbar="side"] .sidebar-foot {
   display: flex; align-items: center; gap: var(--sp-2); flex-shrink: 0;
-  /* Sits on the row inset, minus the button's own optical padding, so the gear
-     lines up with the favicons above it rather than floating in from the edge. */
+  /* minus the button's own padding, so the icon lines up with the rows above */
   padding: var(--sp-4) calc(var(--gutter) - 7px) var(--sp-1);
   border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
   margin-top: var(--sp-2);
   -webkit-app-region: no-drag;
 }
-/* Profiles: a centred row of icon-only avatars between settings (left) and the
-   add/downloads controls (right). */
-/* Many profiles scroll horizontally within the middle slot instead of spilling
-   over the settings / add / downloads buttons. */
-/* No scrolling. The row shows as many spaces as fit and a "+N" for the rest
-   (renderer.js fitSpaceRow) — a hidden-scrollbar strip 162px wide was a
-   miserable way to reach the space you wanted. */
+/* no scrolling, fitSpaceRow in renderer/lib/spaces.js adds a "+N" for the rest */
 .sb-workspaces {
   display: flex; align-items: center; gap: 4px; flex: 1 1 auto; min-width: 0;
   overflow: hidden;
   justify-content: safe center;
 }
-/* The spaces that did not fit: a count that rests like the foot's other
-   buttons (no fill of its own) and opens the full list. */
 .sb-ws-more {
   flex: 0 0 auto; height: var(--control-h); min-width: var(--control-h);
   padding: 0 var(--sp-2); border: none; border-radius: var(--r-md);
@@ -1073,22 +791,16 @@ html[data-tabbar="side"] .sidebar-foot {
   scroll-snap-align: center;
 }
 .sb-ws:hover { background: var(--hover); }
-/* The space you are in is lifted the same way the active tab is. */
 .sb-ws.active {
   background: var(--surface-2, var(--surface)); background-image: var(--surface-grad, none);
   box-shadow: var(--surface-hi, none), var(--ring), var(--shadow-lift, none);
 }
-/* The space you are in says its name (the Trunk Test's "where am I"); the
-   others stay icons and name themselves on hover. */
 .sb-ws.active { width: auto; max-width: 140px; padding: 0 var(--sp-4) 0 var(--sp-2); gap: var(--sp-3); }
 .sb-ws .sb-ws-name { display: none; }
 .sb-ws.active .sb-ws-name {
   display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: var(--fs-small); font-weight: 500; color: var(--text);
 }
-/* The space, in the top bar: a round avatar (its emoji or initial) and the
-   name in the toolbar's own type, flat like the buttons beside it — the hover
-   is the only fill. Bare grey text beside a loose emoji read as a stray label. */
 #profile-btn .profile-name { display: none; }
 html[data-tabbar] #profile-btn {
   width: auto; max-width: 168px; height: 28px; gap: var(--sp-3);
@@ -1097,13 +809,9 @@ html[data-tabbar] #profile-btn {
 }
 html[data-tabbar] #profile-btn .profile-badge {
   width: 22px; height: 22px;
-  /* The theme's own quiet fill, not the space colour: it sits among the
-     toolbar's buttons and wears what they wear. */
   background: color-mix(in srgb, var(--text) 9%, transparent);
   color: var(--text); font-family: var(--font); font-size: var(--fs-micro); font-weight: 600;
 }
-/* With a drawn glyph the badge needs no disc behind it: an icon in a grey
-   bubble read as a sticker. The letter fallback keeps its disc. */
 html[data-tabbar] #profile-btn .profile-badge.has-emoji {
   width: var(--icon); height: var(--icon); background: transparent; color: var(--text-2);
 }
@@ -1115,25 +823,14 @@ html[data-tabbar] #profile-btn .profile-name {
   letter-spacing: var(--tracking);
 }
 .sb-ws .profile-badge { width: 22px; height: 22px; font-size: var(--fs-micro); }
-/* Inactive spaces read as muted — but muted still has to be VISIBLE. Full
-   grayscale at 0.45 turned every coloured emoji into a near-black blob on a
-   near-black shell: the crescent and the briefcase disappeared outright. The
-   active space is already marked three ways (full colour, a --surface fill and
-   a ring), so the inactive ones do not need to be crushed to be told apart.
-   Partial desaturation keeps them legible on a light ground too, where a
-   brightness lift would have blown them out. */
-/* Spaces are line icons now, so "muted" is simply the tertiary ink — the same
-   way the gear and + rest — and the space you are in is full ink. */
 .sb-ws .profile-badge { color: var(--text-3); transition: color var(--dur-1) var(--ease); }
 .sb-ws.active .profile-badge,
 .sb-ws:hover .profile-badge { color: var(--text); }
 .sb-add-ws { flex-shrink: 0; width: var(--control-h); height: var(--control-h); display: flex; align-items: center; justify-content: center; color: var(--text-3); }
-/* The gear's size, across the bar from it. */
 .sb-add-ws svg { width: var(--icon); height: var(--icon); }
 .sb-add-ws:hover { color: var(--text); }
 .sb-settings, .sb-downloads { flex-shrink: 0; width: var(--control-h); height: var(--control-h); }
 .sb-downloads.hidden { display: none; }
-/* The space dialog: icon tile + name row, then the profile it uses. */
 .prf-row { display: flex; gap: 8px; align-items: center; }
 .prf-emoji {
   flex: 0 0 46px; width: 46px; height: 34px; padding: 0;
@@ -1147,13 +844,11 @@ html[data-tabbar] #profile-btn .profile-name {
   content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--text-3);
 }
 .prf-row .ri-input { flex: 1 1 auto; width: auto; min-width: 0; }
-/* Emoji picker: a scrollable grid popped open under the tile. */
 .emoji-picker {
   margin-top: 8px; padding: 6px; display: grid; grid-template-columns: repeat(8, 1fr);
   gap: 2px; max-height: 168px; overflow-y: auto;
   border: 1px solid var(--border); border-radius: 10px; background: var(--page);
-  /* No scrollbar-width/-color here: either one switches Chromium to the stock
-     scrollbar (arrows and all) and overrides the themed one in ui.css. */
+  /* don't set scrollbar-width or scrollbar-color, that turns ::-webkit-scrollbar off */
 }
 .emoji-picker.hidden { display: none; }
 .emoji-opt {
@@ -1161,8 +856,6 @@ html[data-tabbar] #profile-btn .profile-name {
   font-size: var(--icon); line-height: 1; display: flex; align-items: center; justify-content: center;
 }
 .emoji-opt:hover { background: var(--hover); }
-/* A space's icon, drawn (space-glyphs.js): in the grid it rests at secondary
-   ink and comes up on hover; on the field it is the chosen icon, full ink. */
 .emoji-opt.space-glyph-svg { color: var(--text-2); --glyph-size: var(--icon); }
 .emoji-opt.space-glyph-svg:hover { color: var(--text); }
 .prf-emoji.space-glyph-svg { color: var(--text); --glyph-size: var(--icon); }
@@ -1185,8 +878,7 @@ html[data-tabbar] #profile-btn .profile-name {
   pointer-events: none;
 }
 
-/* Isolated tabs get a single small dot before the title — the only signal that a
-   tab runs in its own isolated (per-tenant) session. No chip, name, or grouping. */
+/* a dot for tabs with their own login */
 .tab-button[data-container] .tab-title::before {
   content: '';
   display: inline-block; width: 6px; height: 6px; margin-right: 6px;
@@ -1195,7 +887,6 @@ html[data-tabbar] #profile-btn .profile-name {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
-/* ── Container rename modal ─────────────────────────────────────────────────── */
 .cm-overlay {
   position: fixed; inset: 0; z-index: 1300;
   display: flex; align-items: center; justify-content: center;
@@ -1217,7 +908,6 @@ html[data-tabbar] #profile-btn .profile-name {
 }
 .ri-input:focus { outline: none; border-color: var(--accent); }
 .ri-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
-/* Shared buttons — see SHARED CONTROLS in ui.css. */
 
 .tab-favicon {
   width: var(--icon); height: var(--icon); flex-shrink: 0;
@@ -1228,11 +918,8 @@ html[data-tabbar] #profile-btn .profile-name {
 .tab-button.active .tab-favicon { opacity: 1; }
 .tab-title { flex: 1; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 
-/* Audio / muted / recording indicator — on the TRAILING side, before ✕, so a
-   playing tab's title starts where its neighbours' do. In the sidebar ✕ keeps
-   its slot (hidden, not removed) while the row is at rest, so the speaker
-   never moves: when it gave ✕ its place on hover, the speaker you aimed at
-   slid left and the click landed on ✕ and closed the tab. */
+/* the close button keeps its space in the sidebar, otherwise the speaker moves on hover and you
+   close the tab instead of muting it */
 .tab-indicator {
   display: flex; align-items: center; justify-content: center; flex-shrink: 0;
   width: 18px; height: 18px; color: var(--text-2);
@@ -1241,26 +928,14 @@ html[data-tabbar] #profile-btn .profile-name {
 .tab-indicator.clickable { cursor: default; }
 .tab-indicator.clickable:hover { color: var(--text); }
 html[data-tabbar="side"] .tab-button.has-indicator:not(:hover) .tab-close { visibility: hidden; }
-/* Top-strip pinned tiles are icon-only, so sound takes the favicon's place, as
-   on a pinned tab in Chromium: you see WHICH pin is playing, and the icon you
-   see is the one you click to mute. (Sidebar pinned rows show their title, so
-   the speaker sits in its trailing slot like any row's.) */
-/* A folder's tabs are the same icon-only tiles in the strip, so the same
-   rule holds — without it the speaker sat beside the favicon and spilled out
-   of the 34px tile. */
+/* no title here, so the speaker replaces the icon */
+/* same for tabs in a folder, there's no room for both in 34px */
 html[data-tabbar="top"] .tab-button:is(.pinned, .in-folder).has-indicator .tab-favicon,
 html[data-tabbar="top"] .tab-button:is(.pinned, .in-folder).has-indicator::before { display: none; }
 html[data-tabbar="top"] .tab-button:is(.pinned, .in-folder) .tab-indicator { width: var(--icon); height: var(--icon); }
 html[data-tabbar="top"] .tab-button:is(.pinned, .in-folder) .tab-indicator svg { width: var(--icon-sm); height: var(--icon-sm); }
 
-/* Loading throbber (P1-1): an inline SVG <circle> ring in the favicon slot, not
-   a ::after border-spinner. The no-favicon placeholder that reserves the icon
-   column uses ::before, and an element has only one pseudo of each — when the
-   spinner claimed one the column collapsed and the title slid left under it
-   ("text over the refresh icon"). An inline SVG overlays the reserved column
-   instead, so the column stays put and the ring sits over it. Centred INSIDE
-   the column (which starts at the row's left padding and is --icon wide), never
-   at a fixed px, so a narrow column can't push the ring onto the title. */
+/* an svg and not a pseudo-element, ::before already reserves the icon column */
 .tab-throbber {
   position: absolute; top: 50%; margin-top: calc(var(--throbber-size) / -2);
   left: calc(var(--sp-4, 8px) + var(--icon, 16px) / 2 - var(--throbber-size) / 2);
@@ -1272,40 +947,22 @@ html[data-tabbar="side"] .tab-throbber {
   left: calc(var(--gutter, 12px) + var(--icon, 16px) / 2 - var(--throbber-size) / 2);
 }
 .tab-button.pinned .tab-throbber { left: 50%; margin-left: calc(var(--throbber-size) / -2); }
-/* A fixed 270° arc; only the ring's rotation animates. The arc used to grow and
-   shrink too (animated stroke-dasharray), but stroke properties can't run on
-   the compositor — every frame of every loading tab repainted the chrome on
-   the main thread, and on Windows 11's translucent window that also made the
-   desktop compositor redraw the window. A transform alone stays on the GPU. */
+/* only rotate it, animating the stroke repaints the whole chrome every frame */
 .tab-throbber circle {
   fill: none; stroke: var(--throbber-load); stroke-width: var(--throbber-stroke);
-  stroke-linecap: round; stroke-dasharray: 33 100; /* r=7 → C≈44; 33/44 ≈ 270° */
+  stroke-linecap: round; stroke-dasharray: 33 100; /* r=7, so the circumference is ~44 and 33 is about 270° */
 }
 .tab-button.waiting .tab-throbber circle { stroke: var(--throbber-wait); }
 @keyframes thr-rot { to { transform: rotate(360deg); } }
-/* Favicon handoff. While a tab loads the ring REPLACES its icon, as a native
-   strip does — the column stays reserved, the icon is hidden. (The icon used to
-   sit shrunk inside the ring; a square favicon's corners reach past a 16px
-   ring's inside, so the two overlapped.) When the throbber element is removed
-   the icon returns from a smaller scale over --dur-3 — the "pop" (the
-   transform transition lives on .tab-favicon above). The new-tab page's mark
-   and the blank-tab placeholder (::before) step aside the same way. */
+/* hidden while loading, a square icon would overlap the ring */
 .tab-button.loading .tab-favicon {
   visibility: hidden; flex: 0 0 var(--icon); transform: scale(0.85);
 }
 .tab-button.loading::before { background: transparent !important; }
 
-/* Slept / crashed row states (P1-8). The throbber is an inline SVG now, so
-   ::after is free for these static marks. Both centre on the icon column the
-   same way the throbber does. A row is slept OR crashed, never both, and either
-   clears the moment the tab next loads (setTabLoading). */
-/* A slept tab is only a little dimmer — no ring round its icon. It reloads
-   the moment you open it, so it needs no more announcement than that. */
 .tab-button.slept .tab-favicon { opacity: 0.6; }
 .tab-button.crashed .tab-favicon { visibility: hidden; }
 .tab-button.crashed .tab-title { color: var(--text-2); }
-/* Iconaut warning, in the icon's own place: whatever mark the row had (a
-   favicon, or the ::before placeholder) steps aside for it. */
 .tab-button.crashed::before { background: transparent !important; }
 .tab-button.crashed::after {
   content: ''; position: absolute; top: 50%; margin-top: calc(var(--icon) / -2);
@@ -1314,11 +971,11 @@ html[data-tabbar="side"] .tab-throbber {
   -webkit-mask: url('../assets/warning-mask.svg') center / contain no-repeat;
           mask: url('../assets/warning-mask.svg') center / contain no-repeat;
 }
-/* The sidebar indents rows by --gutter rather than --sp-4. */
+/* the sidebar has a different indent */
 html[data-tabbar="side"] .tab-button.crashed::after { left: var(--gutter); }
 html .tab-button.pinned.crashed::after { left: 50%; margin-left: calc(var(--icon) / -2); }
 
-/* padding: 0 matters: a button's own padding left the 12px glyph 8px to fit in. */
+/* a button's default padding leaves no room for the icon */
 .tab-close {
   flex-shrink: 0; margin-left: auto;
   width: 20px; height: 20px; padding: 0; border-radius: var(--r-pill);
@@ -1339,9 +996,6 @@ html .tab-button.pinned.crashed::after { left: 50%; margin-left: calc(var(--icon
 .tab-button.pinned { min-width: 0; padding: 0 9px; justify-content: center; }
 .tab-button.pinned .tab-title,
 .tab-button.pinned .tab-close { display: none; }
-/* ✕ means "close the page" on every kind of tab (a pin keeps its place; see
-   closeTabPage in renderer.js), so pinned tabs get one too: the row's own in
-   the sidebar, a corner badge on the icon tile in the top strip. */
 html[data-tabbar="side"] .tab-button.pinned .tab-close { display: flex; }
 html[data-tabbar="top"] .tab-button.pinned { position: relative; }
 html[data-tabbar="top"] .tab-button.pinned .tab-close,
@@ -1361,9 +1015,7 @@ html[data-tabbar="top"] .tab-button.pinned:focus-within .tab-close,
 .essential-tile.has-tab:focus-within .ess-remove { opacity: 1; pointer-events: auto; }
 html[data-tabbar="top"] .tab-button.pinned .tab-close:hover,
 .essential-tile .ess-remove:hover { color: var(--text); }
-/* The strip clips anything outside a tab, so the top-strip pin carries its ✕
-   just inside its own corner (the Essentials tile in the sidebar has room
-   to hang it outside). */
+/* inside the corner, the strip clips anything that sticks out */
 html[data-tabbar="top"] .tab-button.pinned .tab-close { top: 1px; right: 1px; width: 14px; height: 14px; }
 
 #new-tab-btn {
@@ -1376,25 +1028,8 @@ html[data-tabbar="top"] .tab-button.pinned .tab-close { top: 1px; right: 1px; wi
 #new-tab-btn:hover { color: var(--text); background: var(--hover); }
 .tab-add-label { display: none; }
 
-/* ── Utility Bar (toolbar) ───────────────── */
 #utility-bar {
-  /* Height MUST match Tabs.UTILITY_BAR_H (features/tabs.js) AND BAR_H
-     (features/overlay-bounds.js) — the page view is positioned beneath this
-     bar from the first, and every panel hangs off the second. 40px around a
-     32px control leaves 4px above and below.
-
-     THE BAR SITS ON THE SAME VERTICAL GUIDES AS THE WINDOW BELOW IT, and it
-     does that structurally rather than by centring anything:
-       .lead-cluster is exactly the sidebar's width and holds only the toggle
-         that owns the sidebar, so the NAV BUTTONS that follow it begin on the
-         PAGE CARD's left edge (they act on the page, so they live over it);
-       the right padding is SHELL_PAD, so the trailing icons end on the card's
-         right edge;
-       the cluster's own inset is the rail's content edge, so back/forward sit
-         on the same left edge as every favicon, label and foot button.
-     The field used to be positioned out of flow and centred in the leftover
-     space with a clamped width, which put its left edge at whatever the
-     window width happened to make it — aligned with nothing. */
+  /* has to match UTILITY_BAR_H in features/tabs.js and BAR_H in features/overlay-bounds.js */
   display: flex; height: var(--bar-h); width: 100%;
   background: transparent;
   align-items: center; padding: 0 var(--sp-4) 0 0; gap: 0;
@@ -1402,99 +1037,43 @@ html[data-tabbar="top"] .tab-button.pinned .tab-close { top: 1px; right: 1px; wi
   -webkit-app-region: drag;
 }
 
-/* Everything left of the field. --omni-left is the sidebar width in side mode
-   (set below) and unset in compact/top mode, where the cluster is free to be
-   its own width. */
+/* --omni-left is the sidebar's width, not set in compact and top mode */
 .lead-cluster {
   display: flex; align-items: center; 
   box-sizing: border-box; flex-shrink: 0;
-  /* As wide as the sidebar — but NEVER narrower than the buttons in it. The
-     width alone let a narrow sidebar squeeze the box below its own content, and
-     since the address field is the next item in the row it started where the
-     box claimed to end: on top of the reload button. `min-width: max-content`
-     means the cluster gives up aligning with the sidebar before it gives up
-     being clickable. */
+  /* never narrower than its buttons, otherwise the address bar covers them */
   width: var(--omni-left, auto);
   min-width: max-content;
-  /* INSIDE the fixed width (border-box), so side mode is untouched — the nav
-     buttons still start exactly on the sidebar's edge. It only shows in compact
-     mode, where this box shrinks to the toggle and there would otherwise be
-     nothing at all between the toggle and the back button. --sp-4 is the step
-     between GROUPS; the icons within a group sit at --sp-2. */
+  /* only matters in compact mode, where this is just the one button */
   padding-right: var(--sp-4);
-  /* The rail insets its rows by --sp-3 (the column) + --gutter (the row); the
-     nav buttons sit on that same edge. */
+  /* same indent as the rows in the sidebar */
   padding-left: calc(var(--sp-3) + var(--gutter));
-  /* The slack in this box is deliberate and it all sits at the END. The toggle
-     is the only thing that belongs to the RAIL, so it is the only thing in the
-     rail's column; everything after this box begins where the rail ends. That
-     is why back/forward/reload are no longer in here — they act on the PAGE, so
-     they start on the page card's left edge with the field beside them, and the
-     field shortens by exactly their width. Before, the nav buttons sat over the
-     rail and the leftover slack opened a 32px hole between reload and the
-     field that belonged to nothing. */
   gap: var(--sp-2);
 }
-/* Only what you CLICK is no-drag. The containers were in this list too, and
-   between them .lead-cluster, .nav-buttons and .trailing-icons cover the whole
-   bar — so the empty 140px inside the lead cluster and the 80px before the menu
-   button were dead to a drag, and there was nowhere to grab the window by.
-   The containers are named as drag explicitly rather than left to inherit it
-   from #utility-bar, which does not happen here. */
+/* only the buttons, so the empty parts can still drag the window */
 #utility-bar button,
 #utility-bar input,
 #utility-bar .omnibox,
 #utility-bar .pomodoro-pill,
-/* Extension actions are <button>s inside <browser-action-list>'s shadow root,
-   which `#utility-bar button` can't reach — exempt the host instead. */
+/* these are in a shadow root, so the rule above can't reach them */
 #utility-bar browser-action-list { -webkit-app-region: no-drag; }
 #utility-bar .lead-cluster,
 #utility-bar .nav-buttons,
 #utility-bar .trailing-icons,
 #utility-bar .omnibox-wrapper { -webkit-app-region: drag; }
 
-/* Toolbar icons float directly on the shell (flat, flat) — no boxed rail
-   background; each button carries its own hover/active surface instead. */
-/* ONE gap between icons, everywhere in this bar. It used to be --sp-1 (2px)
-   inside a group and --sp-3 (6px) between the sidebar toggle and the nav
-   buttons, which made the toggle read as a separate thing sitting near them
-   rather than as the first of four. At 4px the 32px hit areas still do not
-   collide on hover, and every icon in the bar is the same distance from its
-   neighbour. */
 .nav-buttons,
 .trailing-icons {
   display: flex; align-items: center; gap: var(--sp-2);
   flex-shrink: 0;
 }
-/* One cluster separation, the same 8px the field uses internally. The nav
-   buttons and the field are different things, so they are not 4px apart like
-   siblings in a cluster — but they are both about the page, so they are not
-   flung apart either. */
 .nav-buttons { margin-right: var(--sp-4); }
 
-/* THE FIELD IS CENTRED ON THE PAGE CARD, and it gets there by balance rather
-   than by being positioned. The trailing cluster reserves the same width the
-   nav cluster occupies on the other side, so the space left between them is
-   symmetric about the card's centre and the field simply fills it.
-
-   Not by centring it out of flow with a clamped width: that was tried, and it
-   put the field's left edge wherever the window width happened to leave it,
-   aligned with nothing (see the note on #utility-bar). Balanced columns keep
-   every edge on a real guide — nav on the card's left edge, the trailing icons
-   on its right — AND put the field's centre on the card's.
-
-   --omni-side is that width: the three nav buttons plus the gap after them. */
+/* both sides reserve the same width, so the address bar is centered on the page */
 #utility-bar { --omni-side: calc(var(--control-h) * 3 + var(--sp-2) * 2 + var(--sp-4)); }
 .trailing-icons { min-width: calc(var(--omni-side) - var(--sp-5)); justify-content: flex-end; }
-/* An empty flex child still takes a gap. #ext-actions holds the installed
-   extensions' toolbar buttons and is empty on most profiles, so it adds a
-   phantom 4px between the address field and the menu.
-
-   It is NOT `:empty` that decides. #ext-actions is <browser-action-list>, a
-   custom element that renders its buttons into a SHADOW ROOT — and :empty only
-   considers light-DOM children, so it matched even with extensions installed
-   and hid every extension button in the bar. The renderer sets .is-empty from
-   the shadow root's actual contents instead. */
+/* an empty flex child still gets a gap
+   :empty can't see into the shadow root, so renderer.js sets the class */
 .trailing-icons #ext-actions.is-empty { display: none; }
 
 .nav-btn,
@@ -1509,17 +1088,11 @@ html[data-tabbar="top"] .tab-button.pinned .tab-close { top: 1px; right: 1px; wi
 .icon-btn:hover { color: var(--text); background: var(--hover); }
 .nav-btn:active,
 .icon-btn:active { background: var(--active-bg); }
-/* The icon gives a little under the pointer, so a click registers before the
-   page reacts. Only the glyph moves: the button keeps its hit area. */
 .nav-btn svg, .icon-btn svg { transition: transform var(--dur-instant) var(--ease); }
 .nav-btn:active:not(:disabled) svg,
 .icon-btn:active svg { transform: scale(0.9); }
 .nav-btn:disabled { opacity: 0.3; background: transparent; cursor: default; }
-/* The nav icons carried NO size rule at all, so they fell back to the browser's
-   default for a viewBox-only SVG in a flex box — 20px, next to the sidebar
-   toggle's 18. Four different glyph sizes ended up in one 40px bar (18 / 20 /
-   16 / 18), which is what made the cluster read as scattered rather than as one
-   group. --icon is the size; nothing here writes a bare px for it. */
+/* w/o a size these default to 20px */
 .nav-btn svg { pointer-events: none; width: var(--icon); height: var(--icon); }
 .icon-svg { width: var(--icon); height: var(--icon); flex-shrink: 0; pointer-events: none; }
 .icon-btn.active { color: var(--text); background: var(--active-bg); }
@@ -1528,125 +1101,64 @@ html[data-tabbar="top"] .tab-button.pinned .tab-close { top: 1px; right: 1px; wi
 #reload-btn.loading .nav-reload { display: none; }
 #reload-btn.loading .nav-stop   { display: block; }
 
-/* The page-scoped controls live in the page-actions panel now. They stay in
-   the DOM — every one of them already carries its handler, and the panel drives
-   them by pressing them — but they are not in the bar. Hidden rather than
-   removed also means the bar's width no longer changes as you browse: reader,
-   PiP and downloads used to appear and disappear per page, which is what made
-   the toolbar feel restless. */
+/* they're in the page actions panel now, but it still clicks these buttons */
 #utility-bar #reader-btn,
 #utility-bar #pip-btn,
 #utility-bar #downloads-btn,
 #utility-bar #focus-btn { display: none; }
-/* The star and the extensions puzzle are back where every browser keeps
-   them: the star inside the field's trailing edge, the puzzle on the toolbar.
-   The star steps aside while you edit the address (.showing-url is off: the
-   field shows what you typed, not the page's URL) and where there is no page
-   to bookmark (an empty field, an internal page). Not on :focus-within — a
-   press on the star focuses the field first, which hid the star under the
-   pointer before its click could land. */
+/* hidden while editing and on pages you can't bookmark
+   not :focus-within, clicking the star would hide it before the click lands */
 .omnibox:not(.showing-url) #bookmark-btn,
 .omnibox[data-omni="search"] #bookmark-btn,
 .omnibox[data-omni="internal"] #bookmark-btn { display: none; }
 
-/* Profile switcher badge: coloured circle with the profile's initial. */
 .profile-badge {
   width: var(--icon); height: var(--icon); border-radius: 50%; flex-shrink: 0;
   display: flex; align-items: center; justify-content: center;
-  /* Ink is near-black, not white: every profile colour (and the accent it
-     falls back to) is a mid-to-light tone, and white on them read at 2-3:1. */
+  /* white isn't readable on most of these colors */
   background: var(--pf-color, var(--accent)); color: rgb(10 10 12 / 0.88);
   font-family: var(--mono); font-size: var(--fs-micro); font-weight: 600; line-height: 1;
   text-transform: uppercase; pointer-events: none;
 }
-/* Emoji avatar: the glyph carries the identity, no coloured fill. It is drawn
-   as a line icon in the toolbar's own ink (renderer/lib/space-glyphs.js), at
-   the size the gear and the + beside it are drawn at. */
 .profile-badge.has-emoji {
   background: transparent; color: inherit; font-size: calc(var(--icon) - 4px); text-transform: none;
   --glyph-size: var(--icon);
 }
-/* Opted out of an emoji → a small coloured dot in the profile's colour. */
 .profile-badge.is-dot { background: transparent; }
 .profile-badge.is-dot::before {
   content: ''; display: block; width: 9px; height: 9px; border-radius: 50%;
   background: var(--pf-color, var(--accent));
 }
 
-/* An update is downloaded and waiting (features/updates.js): an accent dot on
-   the menu button, where every browser puts it, until it is installed. */
+/* an update is ready to install */
 #menu-btn.has-update::after {
   content: ''; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px;
   border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1.5px var(--shell);
 }
 
-/* ── Address bar (omnibox) ───────────────── */
-/* The wrapper is the column between the lead cluster and the trailing icons,
-   so it already starts on the page card's left edge; its right padding is the
-   field's only separation from the icons. */
-/* The field is separated from the icons by MORE than the icons are from each
-   other — three times as much. At 8px against a 2px icon gap the trailing
-   cluster read as though it began inside the field's own margin; the jump has
-   to be unmistakable or the bar has no grouping at all. */
 .omnibox-wrapper { flex: 1; min-width: 0; padding-right: var(--sp-5); }
 .omnibox {
-  /* Fills its column. The column already stops where the trailing icons begin,
-     so the field spans exactly the page card's width minus those — its left
-     edge on the card's, its right edge before the icons.
-
-     It used to be capped at 860px and left-aligned. On a narrow window that is
-     invisible, which is why it survived so long; on a wide one the field stops
-     dead two thirds across and leaves several hundred pixels of empty bar
-     between it and the icons. A browser's address bar is the widest thing in
-     the chrome for a reason — the URLs it holds are long. */
   width: 100%;
   display: flex; align-items: center; height: calc(var(--control-h) + 2px);
-  /* A tonal pill, the way a native address bar is drawn: one step of ink over
-     the shell in both modes, no hairline at rest. (It was a near-black well,
-     which on a dark ground read as a hole cut in the toolbar.) Focus lifts it to
-     the page colour with a solid accent edge. */
   background: color-mix(in srgb, var(--text) 9%, var(--shell));
-  /* Still no hairline at rest — but the pill catches light on its top edge like
-     every other raised surface, so it reads as a lozenge set ON the bar rather
-     than a flat tint painted into it. */
   border: none; box-shadow: var(--surface-hi, none);
   border-radius: var(--r-pill); padding: 0 var(--sp-5) 0 var(--sp-4); gap: var(--sp-4);
   transition: background var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
 }
 .omnibox:hover:not(:has(#searchBar:focus, :focus-visible)) { background: color-mix(in srgb, var(--text) 12%, var(--shell)); }
-/* Top strip: the field is a well cut into the toolbar band, so it takes a soft
-   inner shade along its top edge instead of a highlight. */
 html[data-tabbar="top"] .omnibox {
   background: var(--shell);
   box-shadow: inset 0 1px 1.5px color-mix(in srgb, #000 16%, transparent);
 }
 html[data-tabbar="top"] .omnibox:hover:not(:has(#searchBar:focus, :focus-visible)) { background: color-mix(in srgb, var(--text) 4%, var(--shell)); }
-/* Sidebar mode: the page card starts after the sidebar, so the toggle's column
-   is exactly that wide and NAVIGATION begins where the card does. Compact mode
-   hides the sidebar → the column falls back to its own width and the nav
-   buttons follow the toggle directly. */
-/* (Sidebar mode used to push the nav buttons out to the page card's edge,
-   leaving a sidebar-wide empty stretch of toolbar before Back. They now follow
-   the toggle at the leading edge in every layout.) */
 
-/* The field is "in use" while its text box has the focus, or a control in it
-   was reached by keyboard: a clicked ★ keeps the focus too, and left the ring
-   on after a bookmark was saved. */
+/* not plain :focus-within, a clicked star keeps the focus and the ring would stay on */
 .omnibox:is(:has(#searchBar:focus), :has(:focus-visible)) {
   transition-duration: var(--dur-instant);
   background: var(--page);
-  /* The solid accent edge says "focus"; the contact shadow says the field has
-     come forward to be typed in. */
   box-shadow: inset 0 0 0 2px var(--accent), var(--shadow-lift, none);
 }
 
-/* Page actions, at the field's trailing end. The divider is what makes it read
-   as a control INSIDE the field rather than an icon that happens to sit there —
-   the same job the separator does in a native search field. */
-/* A hairline, not a wall. At 6px inset it stood 20px tall in a 32px field and
-   read as a hard rule splitting the field in two; and its own margin-left sat
-   ON TOP of the omnibox's 8px gap, so the run to the trailing button measured
-   12 / 10 / 6 — three values in 40px. The gap alone now spaces all of it. */
 .omni-divider {
   width: 1px; align-self: stretch; margin: 8px 0;
   background: var(--border-2); flex-shrink: 0;
@@ -1663,9 +1175,7 @@ html[data-tabbar="top"] .omnibox:hover:not(:has(#searchBar:focus, :focus-visible
 .omni-action.active { background: var(--active-bg); color: var(--text); }
 .omni-action:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
-/* The lock/search glyph is a real button (it opens site info), so it gets a
-   button's reset, a hit area and a focus ring — it was a <span> that only a
-   mouse could reach. */
+/* a real button since it opens the site info */
 .omni-icon {
   display: flex; align-items: center; justify-content: center;
   width: 22px; height: 22px; margin-left: -3px; flex-shrink: 0;
@@ -1684,9 +1194,7 @@ html[data-tabbar="top"] .omnibox:hover:not(:has(#searchBar:focus, :focus-visible
 .omnibox[data-omni="internal"] .oi-internal { display: block; }
 .omnibox[data-omni="internal"] .omni-icon { color: var(--text-3); }
 
-/* "Not secure" chip (P2-1): lives inside the field, before the input, so it
-   shrinks the input via flex rather than sitting over the text. #url-display
-   and #omni-ghost measure from .omni-input's own box, so they stay aligned. */
+/* inside the field, so the input shrinks instead of being covered */
 .omni-chip {
   display: none; flex-shrink: 0; align-self: center;
   font-size: var(--fs-micro); font-weight: 600; line-height: 1;
@@ -1695,9 +1203,7 @@ html[data-tabbar="top"] .omnibox:hover:not(:has(#searchBar:focus, :focus-visible
 }
 .omnibox[data-omni="insecure"] .omni-chip { display: inline-flex; }
 
-/* Permission chip (chrome-ux P2-2): a waiting request is an accent glyph in the
-   field; a decision expands to "Camera allowed" (--dur-4), holds, collapses
-   (--dur-3). Reduced motion: shown and hidden, no expand/collapse. */
+/* expands to e.g. "Camera allowed" and collapses again */
 .omni-perm {
   display: inline-flex; align-items: center; gap: var(--sp-2); flex-shrink: 0; align-self: center;
   height: 24px; padding: 0 var(--sp-3); border: none; border-radius: var(--r-pill);
@@ -1719,19 +1225,13 @@ html[data-tabbar="top"] .omnibox:hover:not(:has(#searchBar:focus, :focus-visible
   max-width: 220px; opacity: 1;
   transition: max-width var(--dur-3) var(--ease-decel), opacity var(--dur-3) var(--ease-decel);
 }
-/* While typing, the field is about the query. Keyed to the INPUT's focus, not
-   :focus-within — the chip is itself a button in the field, and pressing it
-   would otherwise hide it before the click landed. */
+/* only the input's focus, otherwise clicking the chip would hide it */
 .omnibox:has(#searchBar:focus) .omni-perm { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .omni-perm-text, .omni-perm.expanded .omni-perm-text { transition: none; }
 }
-/* While typing, the field is about the query, not the page — drop the chip. */
 .omnibox:has(#searchBar:focus) .omni-chip { display: none; }
-/* A secure site gets a QUIET lock, not an accent-coloured one: the accent is
-   red in the default theme, so a valid https lock read as a warning and was
-   indistinguishable from the insecure (--danger) state. Neutral for secure —
-   the way current browsers show it — keeps --danger meaning "not secure". */
+/* neutral on purpose, only an insecure page gets a color */
 .omnibox[data-omni="secure"]   .omni-icon { color: var(--text-2); cursor: default; }
 .omnibox[data-omni="insecure"] .omni-icon { color: var(--danger); cursor: default; }
 .omnibox:is(:has(#searchBar:focus), :has(:focus-visible)) .omni-icon { color: var(--text-2); }
@@ -1740,16 +1240,14 @@ html[data-tabbar="top"] .omnibox:hover:not(:has(#searchBar:focus, :focus-visible
 
 .omni-input { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; }
 #searchBar {
-  /* padding:0 is load-bearing: the UA default (1px 2px) would offset the input's
-     glyphs from the #omni-ghost / #url-display overlays painted at left:0. */
+  /* padding has to be 0 so the text lines up with #omni-ghost and #url-display */
   width: 100%; padding: 0; background: transparent; border: none; outline: none;
   font-family: var(--font); font-size: var(--fs-body); font-weight: 400;
   letter-spacing: -0.01em; color: var(--text);
 }
 #searchBar::placeholder { color: var(--text-2); }
 
-/* Inline completion. Must match #searchBar's metrics exactly — the typed half
-   is painted transparent and only spaces the dim remainder into place. */
+/* has to match #searchBar exactly */
 #omni-ghost {
   position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%);
   display: none; white-space: pre; overflow: hidden;
@@ -1771,16 +1269,13 @@ html[data-tabbar="top"] .omnibox:hover:not(:has(#searchBar:focus, :focus-visible
 .omnibox.showing-url #searchBar { color: transparent; }
 .omnibox.showing-url #url-display { display: block; }
 
-/* ── Extension browser-action buttons ────── */
 browser-action-list {
   display: flex; align-items: center; gap: 1px;
   --browser-action-hover-bg: var(--hover);
-  /* The library defaults this to a hardcoded #444, which reads as a dark
-     smudge around the badge on the light themes. */
+  /* the library's default is #444, too dark on light themes */
   --browser-action-badge-outline: var(--surface);
 }
-/* cursor: the action is a button in the list's shadow root, which the
-   toolbar's own `button { cursor: default }` rules cannot reach. */
+/* it's in a shadow root, so the toolbar's own cursor rule doesn't reach it */
 browser-action-list::part(action) { width: 30px; height: 30px; border-radius: 8px; background-size: 60%; cursor: default; }
 browser-action-list::part(badge) {
   font-size: var(--fs-badge); min-width: 14px; height: 14px; line-height: 14px;
@@ -1798,10 +1293,8 @@ browser-action-list::part(badge) {
 }
 .downloads-btn.has-new .downloads-dot { display: block; }
 .downloads-btn.downloading .icon-svg { opacity: 0.6; }
-/* Progress ring around the icon while a download runs (P1-4). A conic-gradient
-   disc masked to a thin ring; --dl-progress (0..1) is the arc. The indeterminate
-   variant (no content-length) spins a fixed arc at the throbber's rate. Applies
-   to whichever download button the layout shows. */
+/* --dl-progress goes from 0 to 1
+   spins when the size isn't known */
 #sb-downloads { position: relative; }
 .downloads-btn.dl-active::after,
 #sb-downloads.dl-active::after {
@@ -1816,9 +1309,6 @@ browser-action-list::part(badge) {
   animation: thr-rot var(--throbber-rotate) linear infinite;
 }
 
-/* An icon is a line over a soft tint of itself (.i-tint, ui.css). While its
-   panel is open the tint deepens: a class change on the button, no DOM swap,
-   so toggling costs nothing on a tab switch. */
 .icon-btn.active > svg > .i-tint,
 .icon-btn.on > svg > .i-tint { fill-opacity: var(--icon-tint-on); }
 
@@ -1829,10 +1319,7 @@ browser-action-list::part(badge) {
 
 #focus-btn.active { color: var(--text); }
 
-/* ── Bookmark Bar ────────────────────────── */
-/* The strip between the toolbar and the page card. Its height is one control
-   plus the gap that separates it from the card; bookmark-bar.js MEASURES it to
-   offset the page view, so the two can never drift apart. */
+/* bookmark-bar.js measures this, so the height can change freely */
 .bookmark-bar {
   display: flex; align-items: center;
   height: calc(var(--control-h) + var(--sp-2)); width: 100%;
@@ -1895,43 +1382,24 @@ html[data-tabbar] .bookmark-bar-item { color: var(--text); }
 }
 
 
-/* ── Content Area (behind the floating page card) ── */
-/* The page view floats over this. With no tab open (or a space emptied) the
-   area is what you see, so it carries the page card's own shape rather than
-   showing the shell through a hole. */
-/* The page card's backdrop in the chrome. The native page view is painted over
-   it at exactly these bounds (getTabBounds in features/tabs.js), so the two have
-   to agree: same inset, same radius. It carries the hairline and the shadow —
-   the native view can round its corners but cannot draw outside itself. */
+/* the page view sits exactly on top of this, so it has to match getTabBounds in features/tabs.js
+   the shadow is here because a native view can't draw outside its bounds */
 #content-area {
   flex: 1;
-  /* Inset from the shell on both sides and the bottom, like the native view. */
   width: auto;
   margin: var(--shell-pad);
   background: var(--page, var(--surface));
   border-radius: var(--card-radius);
-  /* A hairline, and a soft shadow that settles the card into the shell. The
-     shadow is painted HERE, in the chrome under the native view, so only the
-     part in the gutter around the card ever shows — it cannot clip the way a
-     shadow inside an overlay view would. */
   box-shadow: var(--ring), var(--shadow-card);
   position: relative; overflow: hidden;
 }
-/* Sidebar mode: the sidebar already provides the left gutter — but only while
-   it is there. In compact mode its column collapses to 0 and nothing does, so
-   the card ran flush to the window edge on the left while keeping its gutter
-   on the right. The native page view was inset correctly all along
-   (getTabBounds uses SHELL_PAD when compact), so it was the backdrop behind it
-   that was 8px wide of true. */
+/* in compact mode there's no sidebar, so it needs the gap again */
 html[data-tabbar="side"] #content-area { margin-left: 0; }
 html[data-tabbar="side"][data-compact="on"] #content-area { margin-left: var(--shell-pad); }
 
-/* ── Pomodoro Pill ───────────────────────── */
 .pomodoro-pill {
   display: flex; align-items: center; gap: 6px;
-  /* The bar has no gap of its own (its columns do the spacing), so the pill
-     carries its own separation from the trailing icons. 32px matches every
-     other control in the bar — it was 34 and sat 1px proud of them. */
+  /* the bar has no gap of its own */
   height: var(--control-h); padding: 0 12px 0 9px; margin-right: var(--sp-3);
   border-radius: var(--r-md);
   background: var(--surface); border: 1px solid var(--border);
@@ -1947,8 +1415,7 @@ html[data-tabbar="side"][data-compact="on"] #content-area { margin-left: var(--s
   stroke-width: 2.5; stroke-linecap: round;
   stroke-dasharray: 69.1; stroke-dashoffset: 0;
   transform: rotate(-90deg); transform-origin: 14px 14px;
-  /* stroke-dashoffset is a CLOCK — the ring moves once per second of the
-     timer — so it keeps its literal 1s linear; it is not decorative motion. */
+  /* a real second, so don't use a duration token here */
   transition: stroke-dashoffset 1s linear, stroke var(--dur-3) var(--ease);
 }
 .pill-ring-fill.break { stroke: var(--accent-2); }
@@ -1959,7 +1426,6 @@ html[data-tabbar="side"][data-compact="on"] #content-area { margin-left: var(--s
   letter-spacing: 0.03em; color: var(--text); white-space: nowrap; font-family: var(--mono);
 }
 
-/* ── Pomodoro Overlay ────────────────────── */
 .pomodoro-overlay {
   position: fixed; inset: 0; z-index: 1000;
   background: rgba(6,8,16,0.6); backdrop-filter: blur(4px);
@@ -1979,8 +1445,6 @@ html[data-tabbar="side"][data-compact="on"] #content-area { margin-left: var(--s
   font-size: calc(var(--fs-display) * 1.6); font-weight: 300; letter-spacing: -2px;
   color: var(--text); line-height: 1; font-variant-numeric: tabular-nums; font-family: var(--mono);
 }
-/* The timer's controls are the shared buttons — .pom-btn only widens them,
-   since a 30px pill under a 64px clock reads as an afterthought. */
 .pomodoro-controls { display: flex; gap: var(--sp-4); }
 .pom-btn { min-width: 92px; }
 .pomodoro-sessions { display: flex; gap: 6px; }
@@ -1988,13 +1452,10 @@ html[data-tabbar="side"][data-compact="on"] #content-area { margin-left: var(--s
 .pom-session-dot.done { background: var(--accent); }
 .pom-close { position: absolute; top: var(--sp-4); right: var(--sp-4); }
 
-/* ── Private tab / window ────────────────── */
 html[data-private-window="true"] .tab-button .tab-private-icon { display: none !important; }
 .tab-button[data-private="true"] .tab-private-icon {
   color: var(--accent); display: flex; align-items: center; flex-shrink: 0;
 }
-/* It stands in the icon column, so the row's title lines up with its
-   neighbours'; once the page has an icon of its own it sits beside that. */
 html:not([data-private-window="true"]) .tab-button[data-private="true"]:not(.has-favicon)::before { display: none; }
 .tab-button[data-private="true"].active { background: var(--active-bg); color: var(--accent); }
 .tab-button[data-private="true"] .tab-title { color: inherit; }
@@ -2009,10 +1470,6 @@ html:not([data-private-window="true"]) .tab-button[data-private="true"]:not(.has
 }
 html[data-private-window="true"] .private-badge { display: flex; }
 
-/* ── Scrollbar ─────────────────────────────
-   Present when you need it, invisible when you don't — the same behaviour the
-   panels get from .surface-scroll. An always-on grey bar is the fastest way to
-   make a window look cheap. */
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb {
@@ -2026,21 +1483,15 @@ body:hover ::-webkit-scrollbar-thumb {
 }
 
 @layer components {
-/* Pinned Essential icon (emoji) sits where the favicon would. */
 .ess-fallback.ess-icon { background: transparent; font-size: var(--icon); }
 }
 
 @layer components {
-/* User-set tab icon sits where the favicon would, at emoji size. */
 .tab-favicon.custom-icon { display: flex; align-items: center; justify-content: center; font-size: var(--fs-body); background: transparent; }
 }
 
 @layer components {
-/* Nested folders and their members indent by depth. */
-/* A folder is a row like any other: glyph in the rail's icon column, name on
-   its title column. Depth indents by exactly one icon column per level, and a
-   folder's tabs sit one column further in, so their favicons land under the
-   folder's NAME rather than under its glyph. */
+/* one icon column per level */
 html[data-tabbar="side"] .folder-header {
   padding-left: calc(var(--gutter) + var(--depth, 0) * var(--icon));
 }
@@ -2050,9 +1501,7 @@ html[data-tabbar="side"] .tab-button.in-folder {
 }
 
 @layer components {
-/* Spaces row: a single scrolling line normally, so the foot keeps its height
-   however many spaces exist. Long-press expands it into a wrapping grid for
-   drag-reordering. */
+/* one row normally, a long press turns it into a grid you can reorder */
 html[data-tabbar="side"] .sb-workspaces {
   display: flex; flex-wrap: nowrap; gap: 4px; overflow-x: auto; overflow-y: hidden;
   scrollbar-width: none; scroll-behavior: smooth;
@@ -2063,11 +1512,7 @@ html[data-tabbar="side"] .sb-workspaces.reordering {
   padding: 6px; border-radius: 12px; background: var(--hover);
 }
 html[data-tabbar="side"] .sb-workspaces.reordering .sb-ws { cursor: grab; }
-/* Overflow you can SEE. The scrollbar is hidden (it would double the row's
-   height for four pixels of information), so the edge that still has spaces
-   behind it fades instead. Both classes are set from the scroll position, so a
-   strip scrolled to its start does not pretend there is something to its left.
-   The reorder grid wraps rather than scrolling, so it is never masked. */
+/* the scrollbar is hidden, so fade the edge that has more behind it */
 html[data-tabbar="side"] .sb-workspaces.overflowing:not(.reordering) {
   mask-image: linear-gradient(to right, transparent 0, #000 20px, #000 calc(100% - 20px), transparent 100%);
 }
@@ -2080,15 +1525,9 @@ html[data-tabbar="side"] .sb-workspaces.overflowing.at-end:not(.reordering) {
 }
 
 @layer components {
-/* Multi-selected tabs read as a group without stealing the active tab's look. */
 html[data-tabbar="side"] .tab-button.multi-selected { box-shadow: inset 0 0 0 1.5px var(--accent-2, var(--accent)); }
 }
 
-/* ── Keyboard reachability ─────────────────────────────────────────────────
-   The chrome used to set tabindex="-1" on every control, so a keyboard-only
-   user could reach nothing above the page. Controls are now normal tab stops;
-   these rings are what make that usable. :focus-visible only — a mouse click
-   still gets no ring. */
 .nav-btn:focus-visible,
 .icon-btn:focus-visible,
 .tab-add:focus-visible,
@@ -2102,26 +1541,16 @@ html[data-tabbar="side"] .tab-button.multi-selected { box-shadow: inset 0 0 0 1.
   outline-offset: 1px;
   border-radius: 8px;
 }
-.omnibox:focus-within { outline: none; } /* the omnibox draws its own focus state */
-/* The strip is a tab list: the focused row reads like the active one so the
-   keyboard position is never ambiguous. */
+.omnibox:focus-within { outline: none; } /* the address bar has its own focus style */
 .tab-button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
   z-index: 10;
 }
-/* Rows at the sidebar's edge draw their ring INSIDE: outside, the strip's
-   clipping cut its top off. */
+/* inside, the strip would clip the outline */
 .tab-add:focus-visible { outline-offset: -2px; }
-/* The caption buttons had only the faint native outline. */
 .wc-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
 
-/* ── Notice bar ────────────────────────────────────────────────────────────
-   A browser-level message, in the strip above the page card. Same height as a
-   control row so the card's top edge lands on the grid whether this is showing
-   or not, and it carries the shell's own colours rather than an alert palette:
-   none of these are errors, and a yellow bar across the top of a browser reads
-   as one. */
 .notice-bar {
   display: flex; align-items: center; gap: var(--sp-4);
   height: var(--row-h); flex-shrink: 0;
@@ -2137,15 +1566,11 @@ html[data-tabbar="side"] .tab-button.multi-selected { box-shadow: inset 0 0 0 1.
   color: var(--text-2);
 }
 .notice-actions { display: flex; align-items: center; gap: var(--sp-2); flex: none; }
-/* [hidden] loses to .btn's display: a notice without an action showed an
-   empty primary button. */
+/* .btn sets display, which would beat [hidden] */
 .notice-actions .btn[hidden] { display: none; }
 .notice-bar .btn-sm { height: 26px; padding: 0 10px; font-size: var(--fs-small); }
 
-/* ── Hover label (ui-polish U1-7) ─────────────────────────────────────────────
-   The chrome's own tooltip — see renderer/lib/hover-label.js. Placed by JS so
-   it never lands on the page card; pointer-events off so it never steals a
-   hover. Line 2 (a tab's host) is quieter. */
+/* placed by renderer/lib/hover-label.js */
 .hover-label {
   position: fixed; z-index: 1000; pointer-events: none;
   max-width: 320px; padding: var(--sp-2) var(--sp-4);
@@ -2162,24 +1587,17 @@ html[data-tabbar="side"] .tab-button.multi-selected { box-shadow: inset 0 0 0 1.
 @media (prefers-reduced-motion: reduce) { .hover-label { transition: none; } }
 
 
-/* The notice bar's message: full ink, with a leading icon when the notice has
-   one (the update notice), so it reads as a message rather than a caption. */
 #notice-text { color: var(--text); }
 #notice-icon { display: none; width: var(--icon); height: var(--icon); color: var(--accent); flex-shrink: 0; }
 #notice-bar.has-icon #notice-icon { display: block; }
 
-/* A collapsed folder's chip shows when one of its hidden tabs plays sound or
-   records (syncFolderSound in renderer.js). Expanded, the tabs show it. */
+/* a tab in this collapsed folder plays sound or records, see syncFolderSound in renderer.js */
 .folder-sound { display: flex; align-items: center; flex-shrink: 0; color: var(--text-2); }
 .folder-sound svg { width: var(--icon-sm); height: var(--icon-sm); }
 .folder-sound.rec { color: var(--danger); }
 .folder-header:not(.collapsed) .folder-sound { display: none; }
 
-/* Dragging a link, text or file in from outside (renderer.js dropSpot): a line
-   in the gap where the new tab will go, following the pointer — upright in the
-   top strip, across the row in the sidebar — or, over the middle of a tab, that
-   tab marked as the one the drop will load into. The line glides between gaps;
-   under reduced motion the duration tokens are 0 and it jumps. */
+/* where a dropped link or file will go, see dropSpot in renderer.js */
 .tab-drop-line {
   position: absolute; left: 0; top: 0; z-index: 30;
   border-radius: var(--r-pill); background: var(--accent);
@@ -2193,8 +1611,7 @@ html[data-tabbar="side"] .tab-button.multi-selected { box-shadow: inset 0 0 0 1.
   color: var(--text);
 }
 
-/* Dev chip: local dev pages only (features/dev-mode.js). A quiet label, with
-   the page's console-error count beside it when there are any. */
+/* local dev pages only */
 .dev-chip {
   display: flex; align-items: center; gap: 4px; flex-shrink: 0;
   height: 22px; padding: 0 7px; border: none; border-radius: var(--r-sm);
@@ -2208,7 +1625,6 @@ html[data-tabbar="side"] .tab-button.multi-selected { box-shadow: inset 0 0 0 1.
 .dev-chip-count { color: var(--text); font-variant-numeric: tabular-nums; }
 .dev-chip-count.hidden { display: none; }
 
-/* Periodic reload countdown in a tab row (features/tabs/auto-reload.js). */
 .tab-reload-countdown {
   flex-shrink: 0; margin-left: auto; padding: 0 var(--sp-2);
   font-size: var(--fs-micro); font-variant-numeric: tabular-nums;
@@ -2216,23 +1632,18 @@ html[data-tabbar="side"] .tab-button.multi-selected { box-shadow: inset 0 0 0 1.
 }
 .tab-button:hover .tab-reload-countdown { color: var(--text-2); }
 
-/* ── One card in a quiet frame (both layouts) ────────────────────────────────
-   The toolbar (and, on top, the active tab) is the top of the page: it takes its colour
-   (--tint, features/tabs/page-tint.js; the theme's page ground until a page has
-   one) and sits with it in a slim frame. Geometry is mirrored by FRAME_PAD and
-   FRAME_RADIUS in features/tabs.js. Unlayered, with [data-theme] in the
-   selectors, because Halo's component rules in ui.css are unlayered too. */
+/* the toolbar takes the page's color (--tint, see features/tabs/page-tint.js)
+   has to match FRAME_PAD and FRAME_RADIUS in features/tabs.js
+   not in a layer because the Halo rules in ui.css aren't either */
 html {
   --tint: var(--page); --tint-ink: var(--text); --rail-ink: var(--text);
   --frame: color-mix(in srgb, var(--text) 8%, var(--page));
 }
-/* Beside the page a dark rail sits one step off it, not two. */
 html[data-tabbar="side"][data-theme="halo"] { --frame: color-mix(in srgb, var(--text) 3%, var(--page)); }
 html[data-tabbar], html[data-tabbar] body,
 html[data-tabbar][data-vibrancy="true"], html[data-tabbar][data-vibrancy="true"] body { background: var(--frame); }
 html[data-tabbar] body::before, html[data-tabbar]::after { display: none; }
 
-/* Everything on the card reads its ink from the tint. */
 html[data-tabbar] :is(#utility-bar, #bookmark-bar, #notice-bar) {
   --text: var(--tint-ink);
   --text-2: color-mix(in srgb, var(--tint-ink) 78%, var(--tint));
@@ -2245,8 +1656,7 @@ html[data-tabbar] :is(#utility-bar, #bookmark-bar, #notice-bar) {
   color: var(--text); background: var(--tint); box-shadow: inset 0 -1px 0 var(--border);
   transition: background-color var(--dur-2) var(--ease);
 }
-/* Its button too: the theme's fixed plate under the tint's ink could be black on
-   black, or white on white. */
+/* the theme's own button color could be black on black here */
 html[data-tabbar] #notice-bar {
   --plate: color-mix(in srgb, var(--tint-ink) 8%, var(--tint));
   --plate-edge: color-mix(in srgb, var(--tint-ink) 14%, transparent);
@@ -2257,8 +1667,7 @@ html[data-tabbar] #utility-bar {
   padding: 0 var(--sp-3);
 }
 html[data-tabbar] #utility-bar:has(~ #bookmark-bar:not(.hidden)) { box-shadow: none; }
-/* The native view rounds all four corners, so the card behind it carries the
-   toolbar's colour at the top and the frame's own corner at the bottom. */
+/* the page view rounds all four corners, so this shows behind them */
 html[data-tabbar] #content-area,
 html[data-tabbar][data-vibrancy="true"] #content-area {
   margin: 0 var(--frame-pad) var(--frame-pad); box-shadow: none;
@@ -2266,7 +1675,6 @@ html[data-tabbar][data-vibrancy="true"] #content-area {
   background: linear-gradient(var(--tint) var(--frame-radius), var(--page) 0);
 }
 
-/* The strip */
 html[data-tabbar="top"] #tab-bar { padding: 0 var(--sp-5) 0 var(--sp-3); gap: var(--sp-2); }
 html[data-tabbar="top"][data-theme] #tabs-container { align-self: stretch; height: auto; padding: 0 var(--sp-4); gap: 0; }
 html[data-tabbar="top"][data-theme] #tabs-container > .tab-button:not(.in-folder) {
@@ -2281,7 +1689,6 @@ html[data-tabbar="top"] .tab-button:not(.pinned):not(.in-folder) .tab-shape {
   display: block; position: absolute; inset: 0; z-index: -1; pointer-events: none;
   border-radius: var(--r-sm);
 }
-/* Hover is a plate inside the row; only the active tab touches the toolbar. */
 html[data-tabbar="top"] .tab-button:not(.active):not(.pinned):not(.in-folder):hover .tab-shape { inset: var(--sp-2) var(--sp-1); background: var(--hover); }
 html[data-tabbar="top"][data-theme] #tabs-container > .tab-button.active.active:not(.in-folder):not(.pinned) {
   z-index: 1; background: none; box-shadow: none; color: var(--tint-ink); font-weight: 400;
@@ -2299,10 +1706,10 @@ html[data-tabbar="top"] .tab-button.active:not(.pinned):not(.in-folder) .tab-sha
     linear-gradient(var(--t), var(--t)) center top / calc(100% - (var(--f) + var(--c)) * 2) var(--c),
     linear-gradient(var(--t), var(--t)) center bottom / calc(100% - var(--f) * 2) calc(100% - var(--c) + 0.5px);
   background-repeat: no-repeat;
-  /* A fine edge, so the tab still reads when its page is as dark as the frame. */
+  /* keeps the tab visible when its page is as dark as the frame */
   filter: drop-shadow(0 0 0.5px color-mix(in srgb, var(--text) 45%, transparent));
 }
-/* Crowded: the favicon is the tab; the active one trades it for ✕ on hover. */
+/* there's only room for one, so the close button replaces the icon on hover */
 html[data-tabbar="top"] .narrow-tabs .tab-button:not(.pinned):not(.in-folder) {
   padding: 0; justify-content: center;
 }
@@ -2312,7 +1719,6 @@ html[data-tabbar="top"] .narrow-tabs .tab-button.active:hover:not(.pinned):not(.
 html[data-tabbar="top"] .narrow-tabs .tab-button.has-indicator:not(.pinned):not(.in-folder) .tab-favicon { display: none; }
 html[data-tabbar="top"] .narrow-tabs .tab-button.active:hover:not(.pinned):not(.in-folder) .tab-close { position: static; margin: 0; }
 
-/* Pinned tabs and Essentials: icons sharing one plate. */
 html[data-tabbar="top"][data-theme] .essentials {
   align-self: stretch; align-items: stretch; gap: 0; padding: 0; margin-bottom: 1px; overflow: hidden;
   border-radius: var(--frame-radius); background: color-mix(in srgb, var(--text) 9%, transparent); box-shadow: none;
@@ -2340,13 +1746,11 @@ html[data-tabbar="top"] #tab-search-btn { display: flex; order: 7; width: 28px; 
 html[data-tabbar="top"] #tab-search-btn:hover { color: var(--text); }
 html[data-tabbar="top"] .tab-scroll-btn { --shell: var(--frame); }
 
-/* The toolbar */
 html[data-tabbar="top"] .lead-cluster { display: none; }
 html[data-tabbar] .nav-buttons { gap: var(--sp-3); margin-right: var(--sp-5); }
 html[data-tabbar] #utility-bar :is(.nav-btn, .icon-btn:not(#profile-btn)) { width: 28px; height: 28px; border-radius: var(--r-sm); }
 html[data-tabbar] .trailing-icons { min-width: 0; }
 
-/* The address is text on the toolbar, not a box in it, until you use it. */
 html[data-tabbar] .omnibox-wrapper { padding-right: var(--sp-4); }
 html[data-tabbar][data-theme] .omnibox {
   height: 28px; padding: 0 var(--sp-3); gap: var(--sp-3); border-radius: var(--r-sm);
@@ -2357,8 +1761,7 @@ html[data-tabbar][data-theme][data-theme] .omnibox:is(:has(#searchBar:focus), :h
   background: var(--hover); box-shadow: inset 0 0 0 1px var(--border);
 }
 html[data-tabbar] #url-display { color: var(--text-3); }
-/* Site controls wait at the field's end until the bar is pointed at. A page
-   that is not secure says so in front of its address at all times. */
+/* only shown on hover, except when the page isn't secure */
 html[data-tabbar] .omnibox[data-omni="secure"] .omni-icon { order: 2; margin: 0; }
 html[data-tabbar] .omnibox :is(#bookmark-btn, #page-actions-btn) { order: 3; margin: 0; }
 html[data-tabbar] .omni-divider { display: none; }
@@ -2368,7 +1771,6 @@ html[data-tabbar] :is(.omnibox[data-omni="secure"] .omni-icon, #bookmark-btn:not
 }
 html[data-tabbar] #utility-bar:is(:hover, :focus-within) :is(.omni-icon, .omni-action) { opacity: 1; }
 
-/* The space you are in: the bar's one filled button. */
 html[data-tabbar] #profile-btn {
   height: 28px; margin-left: var(--sp-2); padding: 0 var(--sp-5) 0 var(--sp-4);
   border-radius: var(--r-md); background: var(--active-bg);
@@ -2376,18 +1778,13 @@ html[data-tabbar] #profile-btn {
 html[data-tabbar] #profile-btn:hover { background: color-mix(in srgb, var(--tint-ink) 20%, transparent); }
 html[data-tabbar] #profile-btn .profile-name { font-size: var(--fs-body); }
 
-/* ── Sidebar: a full-height column beside the card ───────────────────────────
-   Window buttons and search in its head, then Essentials, the tab list, and
-   New tab as its footer. The toolbar belongs to the card (grid column 2). */
 html[data-tabbar="side"] body { background: var(--frame); }
 html[data-tabbar="side"] #utility-bar { grid-column: 2; grid-row: 1; }
 html[data-tabbar="side"]:not([data-compact="on"]) :is(#utility-bar, #bookmark-bar, #notice-bar, #content-area) { margin-left: 0; }
 html[data-tabbar="side"] #content-area { border-radius: 0 0 var(--frame-radius) var(--frame-radius); }
 html[data-tabbar="side"] #tab-bar { grid-row: 1 / -1; position: relative; padding: 0 var(--frame-pad); gap: 0; min-height: 0; }
 
-/* Windows: the system's caption buttons belong to the window, so they rest on
-   its frame. The toolbar ends before them, and the first bar under it turns the
-   corner instead. --caption-w is the system overlay's own width. */
+/* --caption-w is the width of Windows' own buttons */
 html[data-platform="win32"][data-tabbar="side"] {
   --caption-w: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 46px * 3)));
 }
@@ -2406,9 +1803,8 @@ html[data-platform="win32"][data-tabbar="side"] :is(#bookmark-bar, #notice-bar).
   border-top-right-radius: var(--frame-radius);
 }
 
-/* The head: one toolbar tall. Its empty part drags the window. It starts after
-   the toggle, which comes earlier in the page and so would be covered (the later
-   of two overlapping regions wins); the search button and the resizer come later. */
+/* the empty part drags the window
+   starts after the toggle, the later of two overlapping drag regions wins */
 html[data-tabbar="side"]:not([data-platform="darwin"]) #tab-bar { padding-top: var(--bar-h); }
 html[data-tabbar="side"]:not([data-platform="darwin"]) #tab-bar::before {
   content: ''; position: absolute; top: 0; right: 0; height: var(--bar-h);
@@ -2436,8 +1832,6 @@ html[data-tabbar="side"] #tab-search-btn:hover { color: var(--text); }
 html[data-tabbar="side"] #tab-search-btn .ts-list, html[data-tabbar="top"] #tab-search-btn .ts-find { display: none; }
 html[data-tabbar="side"] .private-badge { align-self: flex-start; order: -1; margin: 0 0 var(--sp-3) var(--sp-2); }
 
-/* Essentials: two wide tiles a row, three once there are more than four. An
-   empty slot closes a short last row and adds the tab you are in. */
 html[data-tabbar="side"][data-theme] .essentials {
   grid-template-columns: 1fr 1fr; gap: var(--sp-3);
   padding: var(--sp-2) 0; margin: 0;
@@ -2453,7 +1847,6 @@ html[data-tabbar="side"][data-theme] .ess-slot {
 html[data-tabbar="side"] .ess-slot:hover { background: color-mix(in srgb, var(--text) 5%, transparent); color: var(--text-2); }
 html[data-tabbar="side"] .ess-slot:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .ess-slot svg { width: var(--icon); height: var(--icon); }
-/* The heading over the tab list. */
 .tabs-label { display: none; }
 html[data-tabbar="side"][data-theme] .tabs-label {
   display: flex; align-items: flex-end; justify-content: space-between; flex: 0 0 38px; padding: 0 0 var(--sp-3) 11px;
@@ -2472,7 +1865,7 @@ html[data-tabbar="side"][data-theme] .essential-tile {
   background: color-mix(in srgb, var(--text) 10%, transparent);
 }
 html[data-tabbar="side"][data-theme] .essential-tile:hover { background: color-mix(in srgb, var(--text) 15%, transparent); }
-/* The one you are in: outlined in its site's colour (--brand, essentials.js). */
+/* --brand is the site's own color, set in essentials.js */
 html[data-tabbar="side"][data-theme] .essential-tile.is-active {
   --edge: color-mix(in srgb, var(--brand, var(--text-2)) 85%, var(--text));
   background: color-mix(in srgb, var(--edge) 14%, transparent); box-shadow: inset 0 0 0 1.5px var(--edge);
@@ -2481,9 +1874,6 @@ html[data-tabbar="side"][data-theme] .essential-tile.is-active {
   html[data-tabbar="side"] :is(.tab-button:not(.dragging), .essential-tile):active { transform: scale(0.98); }
 }
 
-/* Rows: a little apart, favicon and title close, the title fading out. The tab
-   you are in is the lightest thing on the rail. The list spans
-   the rail so the line that shows it has scrolled runs edge to edge. */
 html[data-tabbar="side"] #tabs-container {
   flex: 1 1 auto; margin: 0 calc(var(--frame-pad) * -1); padding: 0 var(--frame-pad) var(--sp-2); gap: 3px;
   border-top: 1px solid transparent;
@@ -2512,15 +1902,13 @@ html[data-tabbar="side"][data-theme="halo-light"][data-theme][data-theme] .tab-b
 html[data-tabbar="side"] .tab-button.in-split:not(.active) { background: color-mix(in srgb, var(--text) 6%, transparent); box-shadow: none; }
 .run-divider { height: 1px; margin: var(--sp-2) var(--sp-4); background: color-mix(in srgb, var(--text) 10%, transparent); }
 
-/* The footer: New tab, ruled off from the list edge to edge. */
 html[data-tabbar="side"] #tab-drag-spacer { display: none; }
 html[data-tabbar="side"] #tab-actions {
   flex: 0 0 auto; margin: 0 calc(var(--frame-pad) * -1); padding: 1px var(--frame-pad) 2px;
   border-top: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
 }
 html[data-tabbar="side"] #new-tab-btn { color: color-mix(in srgb, var(--text) 60%, transparent); }
-/* The toolbar's pill names the space. The row of spaces is for switching, so
-   it appears once there is another to switch to (or a download to watch). */
+/* only shown when there's another space to switch to, or a download */
 html[data-tabbar="side"] .sb-ws.active { width: var(--control-h); padding: 0; }
 html[data-tabbar="side"] .sb-ws.active .sb-ws-name { display: none; }
 html[data-tabbar="side"] .sidebar-foot { margin: 0; padding: 0 0 var(--sp-2); border-top: none; }

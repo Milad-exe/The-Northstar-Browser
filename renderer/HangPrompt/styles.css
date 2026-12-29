@@ -1,6 +1,3 @@
-/* Hang prompt (P2-3). The card is sized by its view (features/hang-prompt.js);
-   the body is transparent so only the surface-card shows. Shares the surface
-   tokens so it reads as one system with the other overlays. */
 html, body {
   margin: 0; height: 100%; background: transparent;
   font-family: var(--font); -webkit-font-smoothing: antialiased;

@@ -10,27 +10,16 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <!-- Firefox-style menu bar, hidden until Alt is tapped. Windows only: the
-       frameless window has no OS-drawn menu bar (mac uses the system bar, Linux
-       the native framed one). Rows are built and driven by renderer.js via
-       window.menubar → features/menu-bar.js. Lies over the top row while
-       shown; nothing under it moves (styles.css .menu-bar). -->
+  <!-- opens when you tap Alt, Windows only. the rows come from renderer/lib/menubar.js -->
   <div id="menu-bar" class="menu-bar hidden" role="menubar" aria-label="Application menu"></div>
 
-  <!-- Tab Bar (top strip — sits beside the native window controls) -->
   <div id="utility-bar">
-    <!-- The sidebar column: the toggle that owns the sidebar, and nothing else.
-         Sized to the rail's width so what follows begins where the rail ends —
-         see .lead-cluster in styles.css. -->
+    <!-- same width as the sidebar, so the buttons after it line up with the page -->
     <div class="lead-cluster">
-      <!-- Compact mode: hide/show the sidebar -->
       <button id="compact-btn" class="icon-btn" title="Toggle compact mode" data-i18n-title="chrome.compact">
         <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M2.5 6.5Q2.5 4.5 4.5 4.5L19.5 4.5Q21.5 4.5 21.5 6.5L21.5 17.5Q21.5 19.5 19.5 19.5L4.5 19.5Q2.5 19.5 2.5 17.5ZM4.5 4.5L7 4.5A2 2 0 0 1 9 6.5L9 19.5L2.5 19.5L2.5 6.5A2 2 0 0 1 4.5 4.5Z"/><path d="M2.5 6.5Q2.5 4.5 4.5 4.5L19.5 4.5Q21.5 4.5 21.5 6.5L21.5 17.5Q21.5 19.5 19.5 19.5L4.5 19.5Q2.5 19.5 2.5 17.5ZM9 4.5L9 19.5"/></svg>
       </button>
     </div>
-    <!-- Page-scoped navigation. It sits OVER THE PAGE CARD, not over the rail:
-         back/forward/reload act on the page, so they begin where the page
-         begins. The field shortens by exactly this cluster's width. -->
     <div class="nav-buttons">
       <button id="back-btn" class="nav-btn" title="Back" data-i18n-title="chrome.back">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.78 5.52L8.98 11.35Q8.22 12 8.98 12.65L15.78 18.48"/></svg>
@@ -46,19 +35,18 @@
     <div class="omnibox-wrapper">
       <div class="omnibox" data-omni="search">
         <button class="omni-icon" id="omni-icon" type="button" aria-label="Site information" data-i18n-label="chrome.siteInfo">
-          <!-- Search: shown while typing / on new tab -->
+          <!-- typing, or a new tab -->
           <svg class="oi oi-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M10.38 3.25A7.13 7.13 0 1 0 10.38 17.51A7.13 7.13 0 0 0 10.38 3.25Z"/><path d="M10.38 3.25A7.13 7.13 0 1 0 10.38 17.51A7.13 7.13 0 0 0 10.38 3.25ZM15.56 15.56L21.18 21.18"/></svg>
-          <!-- Secure: HTTPS page — site-controls "sliders", as in Chrome v117+ (P2-1) -->
+          <!-- https -->
           <svg class="oi oi-secure" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M5.52 7.68a2.16 2.16 0 1 0 4.32 0a2.16 2.16 0 1 0 -4.32 0M14.16 16.32a2.16 2.16 0 1 0 4.32 0a2.16 2.16 0 1 0 -4.32 0"/><path d="M2.28 7.68L5.52 7.68M9.84 7.68L21.72 7.68M5.52 7.68a2.16 2.16 0 1 0 4.32 0a2.16 2.16 0 1 0 -4.32 0zM2.28 16.32L14.16 16.32M18.48 16.32L21.72 16.32M14.16 16.32a2.16 2.16 0 1 0 4.32 0a2.16 2.16 0 1 0 -4.32 0z"/></svg>
-          <!-- Not secure / cert error: warning triangle (P2-1) -->
+          <!-- not secure, or a bad certificate -->
           <svg class="oi oi-insecure" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M11.06 4.03Q12 2.26 12.94 4.03L21 19.2Q21.94 20.97 19.94 20.97L4.06 20.97Q2.06 20.97 3 19.2Z"/><path d="M11.06 4.03Q12 2.26 12.94 4.03L21 19.2Q21.94 20.97 19.94 20.97L4.06 20.97Q2.06 20.97 3 19.2ZM12 10.15L12 13.59M12 17.28L12.01 17.28"/></svg>
-          <!-- Internal page (history, settings, …): app-window glyph (P2-1) -->
+          <!-- our own pages -->
           <svg class="oi oi-internal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M2.5 5.5Q2.5 3.5 4.5 3.5L19.5 3.5Q21.5 3.5 21.5 5.5L21.5 18.5Q21.5 20.5 19.5 20.5L4.5 20.5Q2.5 20.5 2.5 18.5Z"/><path d="M2.5 5.5Q2.5 3.5 4.5 3.5L19.5 3.5Q21.5 3.5 21.5 5.5L21.5 18.5Q21.5 20.5 19.5 20.5L4.5 20.5Q2.5 20.5 2.5 18.5ZM6.17 7.25L6.18 7.25M10.11 7.25L10.12 7.25M14.05 7.25L14.06 7.25"/></svg>
         </button>
-        <!-- Permission chip (P2-2): a request waiting on this tab, or a decision
-             being confirmed. Click a waiting one to reopen the prompt. -->
+        <!-- a waiting permission request, or the answer to one -->
         <button class="omni-perm" id="omni-perm" type="button" hidden><span class="omni-perm-icon" aria-hidden="true"></span><span class="omni-perm-text"></span></button>
-        <!-- "Not secure" chip (P2-1): part of the field, before the input, shown on http. -->
+        <!-- http only -->
         <span class="omni-chip" id="omni-chip" data-i18n="chrome.notSecure">Not secure</span>
         <div class="omni-input">
           <input id="searchBar" type="text" placeholder="Search or enter address"
@@ -66,20 +54,12 @@
                  aria-label="Address and search" data-i18n-label="chrome.addressBar"
                  role="combobox" aria-expanded="false" aria-autocomplete="list"
                  autocomplete="off" spellcheck="false">
-          <!-- Inline completion, shown as dim text AFTER the caret. The typed
-               half is transparent so the suggestion lines up with the input's
-               own glyphs; Tab (or clicking the row) accepts it. -->
+          <!-- the completion after the caret, the typed part is transparent and only there for spacing -->
           <div id="omni-ghost" aria-hidden="true"><span class="typed"></span><span class="rest"></span></div>
-          <!-- standard resting URL: host bright, scheme/path dimmed.
-               Painted over the (text-transparent) input while it's unfocused. -->
+          <!-- covers the input while it's not focused -->
           <div id="url-display" aria-hidden="true"></div>
         </div>
-        <!-- Page actions live at the END OF THE FIELD, behind a divider: they
-             act on the page the field is showing, so they belong to it rather
-             than to the row of app-scoped icons further right. -->
-        <!-- Bookmark star, at the field's trailing edge as in every browser:
-               outline when not bookmarked, filled accent when it is. -->
-        <!-- Local dev pages only (features/dev-mode.js): console errors + tools. -->
+        <!-- local dev pages only -->
         <button id="dev-chip" class="dev-chip hidden" type="button" aria-label="Developer tools for this local page" data-i18n-label="chrome.devChip">
           <span class="dev-chip-label" data-i18n="chrome.dev">Dev</span><span class="dev-chip-count hidden"></span>
         </button>
@@ -94,7 +74,6 @@
       </div>
     </div>
 
-    <!-- Inline pomodoro pill — hidden until focus mode/timer is active -->
     <div id="pomodoro-pill" class="pomodoro-pill hidden" title="Click to manage timer" data-i18n-title="chrome.timer">
       <svg class="pill-ring" viewBox="0 0 28 28" width="28" height="28">
         <circle class="pill-ring-bg"   cx="14" cy="14" r="11"/>
@@ -105,52 +84,42 @@
     </div>
 
     <div class="trailing-icons">
-      <!-- Extension browser-action buttons (electron-chrome-extensions) -->
+      <!-- filled by electron-chrome-extensions -->
       <browser-action-list id="ext-actions"></browser-action-list>
-      <!-- Extensions: lists installed extensions; links to the Chrome Web Store -->
       <button id="extensions-btn" class="icon-btn" title="Extensions" data-i18n-title="chrome.extensions">
         <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M5.52 6.33L7.41 6.33A2.7 2.7 0 0 1 12.81 6.33L15.78 6.33Q17.67 6.33 17.67 8.22L17.67 10.11A2.7 2.7 0 0 1 17.67 15.51L17.67 18.37Q17.67 20.37 15.67 20.37L5.63 20.37Q3.63 20.37 3.63 18.37L3.63 8.22Q3.63 6.33 5.52 6.33Z"/><path d="M5.52 6.33L7.41 6.33A2.7 2.7 0 0 1 12.81 6.33L15.78 6.33Q17.67 6.33 17.67 8.22L17.67 10.11A2.7 2.7 0 0 1 17.67 15.51L17.67 18.37Q17.67 20.37 15.67 20.37L5.63 20.37Q3.63 20.37 3.63 18.37L3.63 8.22Q3.63 6.33 5.52 6.33Z"/></svg>
       </button>
-      <!-- Reader mode: hidden until the page looks like an article -->
+      <!-- hidden until the page looks like an article -->
       <button id="reader-btn" class="icon-btn reader-btn hidden" title="Reader view" data-i18n-title="chrome.reader">
         <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M12 6.17C10.16 4.55 8.33 3.9 5.52 3.9L3.9 3.9Q2.28 3.9 2.28 5.52L2.28 17.62Q2.28 19.24 3.9 19.24L5.52 19.24C8.33 19.24 10.16 19.88 12 21.5C13.84 19.88 15.67 19.24 18.48 19.24L20.1 19.24Q21.72 19.24 21.72 17.62L21.72 5.52Q21.72 3.9 20.1 3.9L18.48 3.9C15.67 3.9 13.84 4.55 12 6.17Z"/><path d="M12 6.17C10.16 4.55 8.33 3.9 5.52 3.9L3.9 3.9Q2.28 3.9 2.28 5.52L2.28 17.62Q2.28 19.24 3.9 19.24L5.52 19.24C8.33 19.24 10.16 19.88 12 21.5C13.84 19.88 15.67 19.24 18.48 19.24L20.1 19.24Q21.72 19.24 21.72 17.62L21.72 5.52Q21.72 3.9 20.1 3.9L18.48 3.9C15.67 3.9 13.84 4.55 12 6.17ZM12 6.17L12 21.5"/></svg>
       </button>
-      <!-- Picture-in-Picture: hidden until the active tab plays video -->
+      <!-- hidden until the tab plays a video -->
       <button id="pip-btn" class="icon-btn pip-btn hidden" title="Picture-in-Picture" data-i18n-title="chrome.pip">
         <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M10.92 12.92Q10.92 10.92 12.92 10.92L19.72 10.92Q21.72 10.92 21.72 12.92L21.72 18.64Q21.72 20.64 19.72 20.64L12.92 20.64Q10.92 20.64 10.92 18.64Z"/><path d="M20.1 7.68L20.1 4.36Q20.1 3.36 19.1 3.36L3.28 3.36Q2.28 3.36 2.28 4.36L2.28 18.02Q2.28 19.02 3.28 19.02L7.68 19.02M10.92 11.92Q10.92 10.92 11.92 10.92L20.72 10.92Q21.72 10.92 21.72 11.92L21.72 19.64Q21.72 20.64 20.72 20.64L11.92 20.64Q10.92 20.64 10.92 19.64Z"/></svg>
       </button>
-      <!-- Downloads: hidden until the first download of the session -->
+      <!-- hidden until the first download -->
       <button id="downloads-btn" class="icon-btn downloads-btn hidden" title="Downloads" data-i18n-title="chrome.downloads">
         <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.82L12 14.35M7.14 9.84L11.29 13.99Q12 14.7 12.71 13.99L16.86 9.84M2.82 15.24L2.82 20.18Q2.82 21.18 3.82 21.18L20.18 21.18Q21.18 21.18 21.18 20.18L21.18 15.24"/></svg>
         <span class="downloads-dot"></span>
       </button>
-      <!-- Focus: clock icon -->
       <button id="focus-btn" class="icon-btn" title="Focus mode" data-i18n-title="chrome.focusMode">
         <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M2.28 12a9.72 9.72 0 1 0 19.44 0a9.72 9.72 0 1 0 -19.44 0"/><path d="M2.28 12a9.72 9.72 0 1 0 19.44 0a9.72 9.72 0 1 0 -19.44 0zM12 6.38L12 11Q12 12 12.87 12.5L15.78 14.16"/></svg>
       </button>
       <button id="menu-btn" class="icon-btn menu-btn" title="Menu" data-i18n-title="chrome.menu">
         <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.9 6.6L20.1 6.6M3.9 12L20.1 12M3.9 17.4L20.1 17.4"/></svg>
       </button>
-      <!-- Profile switcher: coloured initial of this window's profile -->
       <button id="profile-btn" class="icon-btn" title="Profiles" data-i18n-title="chrome.profiles">
         <span id="profile-badge" class="profile-badge">P</span><span class="profile-name" id="profile-name"></span>
       </button>
     </div>
   </div>
 
-  <!-- Bookmark Bar -->
   <div id="tab-bar">
-    <!-- Drag handle on the sidebar's right edge (side mode) to resize it -->
-    <!-- No hover label: one placed for a full-height handle showed up by the
-         address bar, far from the cursor, and stayed once a drag began. -->
+    <!-- no title, the label would show up far from the cursor -->
     <div id="sidebar-resizer" class="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="Drag to resize" data-i18n-label="chrome.resizeSidebar"></div>
-    <!-- Window controls — position/style set by JS based on platform -->
+    <!-- filled in by renderer.js, depends on the platform -->
     <div id="window-controls" class="window-controls"></div>
-    <!-- Essentials: pinned favourites (sidebar mode only, per profile) -->
     <div id="essentials" class="essentials" aria-label="Essentials" data-i18n-label="chrome.essentials"></div>
-    <!-- Muted current-space label above the tab list (a "Space" header) -->
-    <!-- The space you are in, and the way to switch: the reference designs all
-         put identity at the top of the rail, not in a caption. -->
     <button id="space-header" class="space-header" aria-haspopup="menu" aria-expanded="false">
       <span class="space-badge profile-badge is-dot" id="space-badge" aria-hidden="true"></span>
       <span class="space-name" id="space-name">Space</span>
@@ -163,11 +132,9 @@
     <div id="tab-actions">
       <button id="new-tab-btn" class="tab-add" aria-label="New tab" data-i18n-label="chrome.newTab"><span class="tab-add-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.9L12 20.1M3.9 12L20.1 12"/></svg></span><span class="tab-add-label" data-i18n="chrome.newTab">New tab</span></button>
     </div>
-    <!-- Draggable filler: keeps the + next to the last tab, taking the slack up
-         to the window controls / private badge. Collapses to 0 once tabs fill
-         the strip, so the + falls back to the far right. -->
+    <!-- takes the free space, so the + stays next to the last tab -->
     <div id="tab-drag-spacer"></div>
-    <!-- Search the open tabs (as Ctrl+Shift+A): in the strip, or the rail's head. -->
+    <!-- same as Ctrl+Shift+A -->
     <button id="tab-search-btn" class="icon-btn" title="Search tabs" data-i18n-title="chrome.searchTabs">
       <svg class="icon-svg ts-find" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.38 3.25A7.13 7.13 0 1 0 10.38 17.51A7.13 7.13 0 0 0 10.38 3.25ZM15.56 15.56L21.18 21.18"/></svg>
       <svg class="icon-svg ts-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.52 8.22L11.35 15.02Q12 15.78 12.65 15.02L18.48 8.22"/></svg>
@@ -176,8 +143,7 @@
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M7.68 8.33L7.68 6.82A3.24 3.24 0 0 1 10.92 3.58L13.08 3.58A3.24 3.24 0 0 1 16.32 6.82L16.32 8.33Q16.32 9.84 14.81 9.84L9.19 9.84Q7.68 9.84 7.68 8.33ZM5.2 14.05L9.62 14.05Q10.81 14.05 10.81 15.24L10.81 16.43Q10.81 19.56 7.41 19.56Q4.01 19.56 4.01 16.43L4.01 15.24Q4.01 14.05 5.2 14.05ZM14.38 14.05L18.8 14.05Q19.99 14.05 19.99 15.24L19.99 16.43Q19.99 19.56 16.59 19.56Q13.19 19.56 13.19 16.43L13.19 15.24Q13.19 14.05 14.38 14.05Z"/><path d="M7.68 8.84L7.68 6.82A3.24 3.24 0 0 1 10.92 3.58L13.08 3.58A3.24 3.24 0 0 1 16.32 6.82L16.32 8.84Q16.32 9.84 15.32 9.84L8.68 9.84Q7.68 9.84 7.68 8.84ZM2.71 9.84L21.29 9.84M5.01 14.05L9.81 14.05Q10.81 14.05 10.81 15.05L10.81 16.43Q10.81 19.56 7.41 19.56Q4.01 19.56 4.01 16.43L4.01 15.05Q4.01 14.05 5.01 14.05ZM10.81 15.24L13.19 15.24M14.19 14.05L18.99 14.05Q19.99 14.05 19.99 15.05L19.99 16.43Q19.99 19.56 16.59 19.56Q13.19 19.56 13.19 16.43L13.19 15.05Q13.19 14.05 14.19 14.05Z"/></svg>
       Private
     </div>
-    <!-- Sidebar foot (side mode only): workspace switcher (an avatar
-         per workspace, active one labelled) + add + settings. -->
+    <!-- sidebar only -->
     <div id="sidebar-foot" class="sidebar-foot">
       <button id="sb-downloads" class="icon-btn sb-downloads hidden" title="Downloads" data-i18n-title="chrome.downloads">
         <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.82L12 14.35M7.14 9.84L11.29 13.99Q12 14.7 12.71 13.99L16.86 9.84M2.82 15.24L2.82 20.18Q2.82 21.18 3.82 21.18L20.18 21.18Q21.18 21.18 21.18 20.18L21.18 15.24"/></svg>
@@ -186,26 +152,18 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="icon-svg"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M8.89 6.61Q9.45 6.28 9.49 5.63L9.57 4.12Q9.68 2.12 11.68 2.12L12.32 2.12Q14.32 2.12 14.43 4.12L14.51 5.63Q14.55 6.28 15.12 6.61L15.12 6.61Q15.68 6.93 16.26 6.64L17.61 5.96Q19.4 5.06 20.4 6.79L20.72 7.33Q21.72 9.06 20.05 10.15L18.78 10.98Q18.23 11.34 18.23 12L18.23 12Q18.23 12.66 18.78 13.02L20.05 13.85Q21.72 14.94 20.72 16.67L20.4 17.21Q19.4 18.94 17.61 18.04L16.26 17.36Q15.68 17.07 15.12 17.4L15.12 17.4Q14.55 17.72 14.51 18.37L14.43 19.88Q14.32 21.88 12.32 21.88L11.68 21.88Q9.68 21.88 9.57 19.88L9.49 18.37Q9.45 17.72 8.89 17.4L8.89 17.4Q8.32 17.07 7.74 17.36L6.39 18.04Q4.6 18.94 3.6 17.21L3.28 16.67Q2.28 14.94 3.95 13.85L5.22 13.02Q5.77 12.66 5.77 12L5.77 12Q5.77 11.34 5.22 10.98L3.95 10.15Q2.28 9.06 3.28 7.33L3.6 6.79Q4.6 5.06 6.39 5.96L7.74 6.64Q8.32 6.93 8.89 6.61ZM8.87 12A3.13 3.13 0 1 1 15.13 12A3.13 3.13 0 1 1 8.87 12Z"/><path d="M8.89 6.61Q9.45 6.28 9.49 5.63L9.57 4.12Q9.68 2.12 11.68 2.12L12.32 2.12Q14.32 2.12 14.43 4.12L14.51 5.63Q14.55 6.28 15.12 6.61L15.12 6.61Q15.68 6.93 16.26 6.64L17.61 5.96Q19.4 5.06 20.4 6.79L20.72 7.33Q21.72 9.06 20.05 10.15L18.78 10.98Q18.23 11.34 18.23 12L18.23 12Q18.23 12.66 18.78 13.02L20.05 13.85Q21.72 14.94 20.72 16.67L20.4 17.21Q19.4 18.94 17.61 18.04L16.26 17.36Q15.68 17.07 15.12 17.4L15.12 17.4Q14.55 17.72 14.51 18.37L14.43 19.88Q14.32 21.88 12.32 21.88L11.68 21.88Q9.68 21.88 9.57 19.88L9.49 18.37Q9.45 17.72 8.89 17.4L8.89 17.4Q8.32 17.07 7.74 17.36L6.39 18.04Q4.6 18.94 3.6 17.21L3.28 16.67Q2.28 14.94 3.95 13.85L5.22 13.02Q5.77 12.66 5.77 12L5.77 12Q5.77 11.34 5.22 10.98L3.95 10.15Q2.28 9.06 3.28 7.33L3.6 6.79Q4.6 5.06 6.39 5.96L7.74 6.64Q8.32 6.93 8.89 6.61ZM8.87 12a3.13 3.13 0 1 0 6.26 0a3.13 3.13 0 1 0 -6.26 0z"/></svg>
       </button>
       <div id="sb-workspaces" class="sb-workspaces">
-        <!-- "+N": how many spaces did not fit. Opens the same list the space
-             pill at the top of the rail opens, so every space is one click
-             away rather than an unknown amount of sideways scrolling. -->
+        <!-- "+N" for spaces that don't fit -->
         <button id="sb-ws-more" class="sb-ws-more" type="button" style="display:none"></button>
       </div>
       <button id="sb-add-ws" class="icon-btn sb-add-ws" title="New space" data-i18n-title="chrome.newWorkspace"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.9L12 20.1M3.9 12L20.1 12"/></svg></button>
     </div>
   </div>
 
-  <!-- Navigation / address bar -->
   <div id="bookmark-bar" class="bookmark-bar hidden">
     <div id="bookmark-bar-items"></div>
   </div>
 
-  <!-- One-line notices that belong to the BROWSER rather than to a page: the
-       offer to become the default browser, a captive portal that wants a
-       sign-in. It sits in the same strip as the bookmark bar and is measured
-       with it (bookmark-bar.js reportChromeHeight), so the page card moves down
-       instead of being covered. Never more than one at a time, and every one of
-       them is dismissible — a notice you cannot get rid of is a nag. -->
+  <!-- bookmark-bar.js measures this together with the bookmark bar -->
   <div id="notice-bar" class="notice-bar hidden" role="status">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" id="notice-icon"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M2.28 12A9.72 9.72 0 1 0 21.72 12A9.72 9.72 0 1 0 2.28 12Z"/><path d="M2.28 12A9.72 9.72 0 1 0 21.72 12A9.72 9.72 0 1 0 2.28 12ZM12 7.68L12 15.56M8.22 11.85L10.71 14.79Q12 16.32 13.29 14.79L15.78 11.85"/></svg>
     <span class="notice-text" id="notice-text"></span>
@@ -215,15 +173,11 @@
     </div>
   </div>
 
-  <!-- Content Area -->
   <div id="content-area"></div>
 
-  <!-- Screen-reader announcements for the omnibox (P0-7): suggestion count on
-       open, the active row on arrow. Visually hidden; polite so it never
-       interrupts typing. -->
+  <!-- screen reader announcements for the address bar -->
   <div id="omni-live" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 
-  <!-- Pomodoro Overlay -->
   <div id="pomodoro-overlay" class="pomodoro-overlay hidden">
     <div class="pomodoro-card">
       <div class="pomodoro-phase" id="pomodoro-phase">Focus</div>
@@ -240,11 +194,7 @@
     </div>
   </div>
 
-  <!-- One-time hint the first time a tab runs in an isolated session -->
-
-  <!-- Rename this window's profile -->
-  <!-- One-field prompt, reused by anything that needs a line of text
-       (an Essential's page, …). -->
+  <!-- one-line text prompt, shared -->
   <div id="text-prompt" class="cm-overlay hidden">
     <div class="ri-card" role="dialog" aria-labelledby="tp-title">
       <div class="ri-title" id="tp-title">Edit</div>
@@ -255,9 +205,6 @@
       </div>
     </div>
   </div>
-  <!-- One dialog for a space, new or existing: its icon, name and profile
-       (who it is signed in as). Esc or Cancel leaves without a change; a new
-       space is made only on Create. -->
   <div id="profile-rename-modal" class="cm-overlay hidden">
     <div class="ri-card space-dialog" role="dialog" aria-modal="true" aria-labelledby="prf-title">
       <div class="ri-title" id="prf-title">Edit space</div>
@@ -277,9 +224,7 @@
   </div>
 
   <script src="../../node_modules/dompurify/dist/purify.min.js"></script>
-  <!-- Chrome modules (classic scripts, no bundler): each registers a factory on
-       window.Northstar, which renderer.js wires up. Order matters — these must run
-       before renderer.js. -->
+  <!-- has to load before renderer.js -->
   <script src="../lib/i18n.js"></script>
   <script src="../lib/keys.js"></script>
   <script src="../lib/util.js"></script>

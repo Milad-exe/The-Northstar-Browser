@@ -1,6 +1,4 @@
-/* Wrapped in @layer components: ui.css declares the layer order
- * (theme < base < components < utilities), so Tailwind utility classes in
- * the page markup can always override these component rules. */
+/* in a layer so the utility classes in the html still win */
 @layer components {
 
 
@@ -17,7 +15,6 @@ body {
 .card {
   background: var(--surface);
   border-radius: var(--r-lg);
-  /* Ring only — see .surface-card in renderer/styles/surface.css. */
   box-shadow: var(--ring-2);
   padding: var(--sp-4) var(--sp-5);
 }
@@ -37,7 +34,6 @@ body {
 .ctl.goto { margin-left: auto; }
 .ctl.big { width: 34px; height: var(--row-h); }
 
-/* ── Single full-width media bar ─────────────────────────────── */
 #expanded { display: flex; align-items: center; gap: var(--sp-4); }
 
 .art {
@@ -46,8 +42,6 @@ body {
   box-shadow: var(--ring);
 }
 
-/* The seek bar carries the title and both times, so it needs room before the
-   labels start colliding — below this the bar would read as a smear. */
 .track {
   position: relative; flex: 1; min-width: 180px; height: var(--row-h);
   background: var(--active-bg);
@@ -61,7 +55,7 @@ body {
 .t-el, .t-rem {
   position: absolute; top: 50%; transform: translateY(-50%);
   font-family: var(--mono, ui-monospace, monospace);
-  /* Full ink: the times sit on the raised track, where --text-2 read at 3.9:1. */
+  /* --text-2 is too hard to read on this background */
   font-size: var(--fs-micro); color: var(--text);
   font-variant-numeric: tabular-nums; pointer-events: none;
 }
@@ -90,5 +84,5 @@ input[type="range"]::-webkit-slider-thumb {
 
 }
 
-/* Media the site does not let you seek: the bar only shows progress. */
+/* the site doesn't allow seeking */
 .track.noseek { cursor: default; }

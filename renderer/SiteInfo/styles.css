@@ -1,12 +1,10 @@
-/* Wrapped in @layer components: ui.css declares the layer order
- * (theme < base < components < utilities), so Tailwind utility classes in
- * the page markup can always override these component rules. */
+/* in a layer so the utility classes in the html still win */
 @layer components {
 
 
 *, *::before, *::after { box-sizing: border-box; }
 
-html { --panel-inset: 6px; } /* on top of the shadow gutter (html.casts-shadow) */
+html { --panel-inset: 6px; } /* added to the shadow's padding, see html.casts-shadow */
 body {
   margin: 0;
   font-family: var(--font);
@@ -16,9 +14,6 @@ body {
 
 
 
-/* ── Connection header ──────────────────────────────────────────────────────
-   The one place the panel raises its voice: the site's name and whether the
-   connection is private, on the same gutter as everything below it. */
 .conn {
   display: flex; align-items: center; gap: var(--sp-4);
   padding: var(--sp-5) var(--sp-5) var(--sp-4);
@@ -30,9 +25,6 @@ body {
 .conn-title { font-size: var(--fs-body); font-weight: 600; color: var(--text); letter-spacing: var(--tracking); }
 .host { font-family: var(--mono); font-size: var(--fs-micro); color: var(--text-3); margin-top: 2px; word-break: break-all; }
 
-/* ── Protections ────────────────────────────────────────────────────────────
-   A setting, so it reads as one: label and explanation on the left, the shared
-   switch on the right (see SHARED CONTROLS in ui.css). */
 .shield {
   display: flex; align-items: center; justify-content: space-between; gap: var(--sp-5);
   padding: var(--sp-4) var(--sp-5);
@@ -42,7 +34,6 @@ body {
 .shield-title { font-size: var(--fs-body); font-weight: 500; color: var(--text); }
 .shield-desc  { font-size: var(--fs-small); color: var(--text-2); margin-top: 2px; }
 
-/* ── Permissions ────────────────────────────────────────────────────────── */
 .section { padding: var(--sp-4) var(--sp-5) var(--sp-3); }
 .section .surface-label { padding: 0 0 var(--sp-3); }
 .perm {
@@ -52,7 +43,6 @@ body {
 .perm-label { font-size: var(--fs-body); color: var(--text); }
 .perm-empty { font-size: var(--fs-small); color: var(--text-2); padding-bottom: var(--sp-4); }
 
-/* Allow / Block reads as one control with a chosen side, not as two buttons. */
 .seg {
   display: flex; flex-shrink: 0; gap: 2px; padding: 2px;
   border-radius: var(--r-md); box-shadow: var(--ring-2);
@@ -70,22 +60,14 @@ body {
   outline: none; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
-/* ── Clear data ──────────────────────────────────────────────────────────
-   The panel's one destructive action, in the foot where every panel keeps its
-   action. It carries the danger colour only on hover: at rest it should not
-   be the loudest thing in a panel you opened to read. */
 .clear { color: var(--text-2); }
 .clear:hover:not(:disabled) { color: var(--danger); background: var(--hover); }
 .clear:disabled { opacity: 0.55; cursor: default; }
 
-/* Chrome UI text is interface, not copy — never selectable. Inputs stay editable. */
 body { user-select: none; -webkit-user-select: none; }
 input, textarea { user-select: text; -webkit-user-select: text; }
 
 
-/* ── Site style ─────────────────────────────────────────────────────────────
-   Your own CSS for the host (features/site-styles.js): a plain code field on
-   the panel's own ground, the edge carried by the hairline ring. */
 .style-section { border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent); }
 .style-field {
   display: block; width: 100%; resize: none;

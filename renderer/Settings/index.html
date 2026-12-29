@@ -11,7 +11,6 @@
 </head>
 <body>
   <div class="layout">
-    <!-- Sidebar -->
     <nav class="sidebar">
       <div class="sidebar-header">
         <span class="sidebar-title">Settings</span>
@@ -64,10 +63,8 @@
       </ul>
     </nav>
 
-    <!-- Main content -->
     <main class="content">
 
-      <!-- General -->
       <section id="section-general" class="section active">
         <h2>General</h2>
 
@@ -92,8 +89,7 @@
             </div>
             <select id="search-engine" aria-label="Default search engine"></select>
           </div>
-          <!-- Any engine can carry a keyword: type it, a space, then the query
-               ("w electron") to search that engine just for this once. -->
+          <!-- "w electron" searches with the engine that has the keyword "w" -->
           <div class="engine-list" id="engine-list"></div>
           <div class="engine-add">
             <input id="engine-name" class="text-input" placeholder="Name" aria-label="Engine name" maxlength="40" autocomplete="off">
@@ -174,7 +170,6 @@
         </div>
       </section>
 
-      <!-- Appearance -->
       <section id="section-appearance" class="section">
         <h2>Appearance</h2>
 
@@ -241,14 +236,12 @@
             </div>
             <div class="lk-swatches" id="look-accent" role="radiogroup" aria-label="Accent"></div>
           </div>
-          <!-- Shown when this window's space wears an accent of its own, which
-               wins over the one picked here. -->
+          <!-- shown when the current space has its own look -->
           <div class="look-override" id="look-override" hidden>
             <span class="look-override-dot" aria-hidden="true"></span>
             <span class="look-override-text" id="look-override-text"></span>
             <button type="button" class="btn btn-sm" id="look-override-clear">Use this look there too</button>
           </div>
-          <!-- The wheel behind the last ("Custom") swatch. -->
           <div class="look-wheel" id="look-wheel" hidden></div>
           <div class="toggle-row">
             <div>
@@ -341,7 +334,6 @@
         </div>
       </section>
 
-      <!-- Focus -->
       <section id="section-focus" class="section">
         <h2>Focus</h2>
         <p class="section-desc">Configure distraction blocking and Pomodoro timer durations.</p>
@@ -395,7 +387,6 @@
         </div>
       </section>
 
-      <!-- Privacy -->
       <section id="section-privacy" class="section">
         <h2>Privacy</h2>
 
@@ -491,10 +482,7 @@
         </div>
       </section>
 
-      <!-- Passwords -->
-      <!-- Profiles: who a space is signed in as (its own cookies and site
-           logins). Every space uses one; "Default" is built in and shared, and
-           new spaces start on it. Settings.js draws both lists. -->
+      <!-- filled in by settings.js -->
       <section id="section-profiles" class="section">
         <h2>Profiles</h2>
 
@@ -525,7 +513,6 @@
         </div>
       </section>
 
-      <!-- Extensions -->
       <section id="section-extensions" class="section">
         <h2>Extensions</h2>
 
@@ -568,8 +555,6 @@
         </div>
       </section>
 
-      <!-- About -->
-      <!-- Data: bringing data in, taking it out, and what is kept -->
       <section id="section-data" class="section">
         <h2>Data</h2>
 
@@ -643,15 +628,11 @@
       <section id="section-import" class="section">
         <h2>Import &amp; export</h2>
 
-        <!-- Import from another browser, inline: the browsers found on this
-             computer, what to bring over, and the result, without a popup. -->
         <div class="card" id="imp-card">
           <div class="card-title">Import from another browser</div>
           <div class="card-desc">Bookmarks, history and search engines from a browser installed on this computer. Your current data is kept; imported bookmarks go in their own folder.</div>
           <div class="imp-muted" id="imp-loading">Looking for installed browsers…</div>
           <div class="imp-muted" id="imp-empty" hidden>No other browsers were found on this computer. You can still import from a file below.</div>
-          <!-- A dropdown: "Select browser" opens into the list of browsers
-               found; picking one closes it and shows the choice. -->
           <div class="imp-picker" id="imp-picker" hidden>
             <button type="button" class="imp-trigger" id="imp-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="imp-list">
               <span class="imp-trigger-main" id="imp-trigger-main"><span class="imp-placeholder">Select browser</span></span>
@@ -786,8 +767,7 @@
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <!-- The look's pickers, shared with the space accent popup; they register
-       Northstar.lookPicker and must load BEFORE the page script that uses them. -->
+  <!-- has to load before settings.js -->
   <script src="../lib/look-picker.js"></script>
   <script src="settings.js"></script>
 </body>

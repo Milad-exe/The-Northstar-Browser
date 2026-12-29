@@ -1,10 +1,6 @@
-/* renderer/styles/look.css — the look's pickers (renderer/lib/look-picker.js),
-   shared by Settings › Appearance and the space accent popup. Halo's own
-   materials: a recessed track holding raised plates, round accent swatches,
-   and two-tone tiles for the base tints. */
+/* used by Settings > Appearance and the space theme popup */
 @layer components {
 
-  /* Words in a track; the chosen one is a plate. */
   .lk-seg {
     display: inline-flex; gap: 2px; padding: 3px; flex: none;
     border-radius: var(--r-pill);
@@ -23,8 +19,6 @@
     box-shadow: inset 0 0 0 1px var(--plate-edge), var(--plate-hi), var(--plate-shadow);
   }
 
-  /* Accent swatches: a dot of the accent; the chosen one gets a ring in the
-     accent with a gap of ground between. No glow: a selection is not a light. */
   .lk-swatches { display: flex; flex-wrap: wrap; gap: var(--sp-3); flex: none; }
   .lk-swatch {
     position: relative; width: 28px; height: 28px; padding: 0;
@@ -37,8 +31,7 @@
   .lk-swatch.on {
     box-shadow: 0 0 0 3px var(--page), 0 0 0 5px var(--sw);
   }
-  /* "Follow the default": a hollow ring in the default's colour, so it reads
-     as "inherits", not as one more colour. */
+  /* "follow the default", hollow so it doesn't look like another color */
   .lk-swatch-default {
     background: transparent;
     box-shadow: inset 0 0 0 2.5px var(--sw);
@@ -48,8 +41,7 @@
     box-shadow: inset 0 0 0 2.5px var(--sw), 0 0 0 3px var(--page), 0 0 0 5px var(--sw);
   }
 
-  /* "Custom": the wheel's colour inside a thin rainbow rim, so it reads as
-     "any colour" even when one is set; with none set yet, the rim alone. */
+  /* the rainbow edge means "any color", also when one is set */
   .lk-swatch-custom {
     background:
       radial-gradient(circle, var(--sw) 0 9px, transparent 9.5px),
@@ -62,9 +54,6 @@
   }
   .lk-swatch-custom.lk-swatch-empty.on { --sw: var(--accent); }
 
-  /* The accent wheel, in Halo's materials: a recessed well holding a hue
-     ring around a glowing preview of the accent, and an Intensity track.
-     Knobs are raised plates. */
   .lk-wheel {
     --ring: 132px; --band: 12px;
     display: flex; align-items: center; gap: var(--sp-7);
@@ -80,15 +69,14 @@
     border-radius: var(--r-pill); cursor: grab; touch-action: none; outline: none;
   }
   .lk-ring.dragging { cursor: grabbing; }
-  /* The band of hues; a mask cuts the middle out. */
+  /* the mask cuts out the middle */
   .lk-ring::before {
     content: ''; position: absolute; inset: 0; border-radius: inherit;
     background: var(--wheel);
     -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - var(--band)), #000 calc(100% - var(--band) + 0.5px));
             mask: radial-gradient(farthest-side, transparent calc(100% - var(--band)), #000 calc(100% - var(--band) + 0.5px));
   }
-  /* The accent as the chrome will wear it: a flat disc, glowing only as much
-     as the Glow setting makes the chrome glow (the host carries data-glow). */
+  /* data-glow is set on the parent */
   .lk-ring-core {
     position: absolute; inset: calc(var(--band) + 12px); border-radius: var(--r-pill);
     background: var(--sw);
@@ -105,14 +93,13 @@
     box-shadow: 0 0 0 3px #fff, 0 0 0 3.5px rgba(0,0,0,0.12), 0 2px 8px rgba(0,0,0,0.35);
     transition: transform var(--dur-1) var(--ease);
   }
-  /* On the band's centre line, turned to the hue. */
   .lk-ring-knob {
     left: 50%; top: 50%;
     transform: rotate(var(--h)) translateY(calc(var(--ring) / -2 + var(--band) / 2));
   }
   .lk-ring.dragging .lk-ring-knob { transform: rotate(var(--h)) translateY(calc(var(--ring) / -2 + var(--band) / 2)) scale(1.12); }
 
-  /* Inset by half a knob, so the knob stays over the track at both ends. */
+  /* half a knob on each side, so it never sticks out */
   .lk-wheel-side { display: flex; flex-direction: column; gap: var(--sp-4); flex: 1; min-width: 160px; padding: 0 10px; }
   .lk-range-label {
     display: flex; justify-content: space-between;
@@ -130,7 +117,6 @@
   .lk-range-knob { left: calc(var(--t) * 100%); top: 50%; }
   .lk-range.dragging .lk-range-knob { transform: scale(1.12); }
 
-  /* Keyboard focus: a focus ring around the knob being moved. */
   .lk-ring:focus-visible .lk-ring-knob,
   .lk-range:focus-visible .lk-range-knob {
     box-shadow: 0 0 0 3px #fff, 0 0 0 5.5px var(--accent), 0 2px 8px rgba(0,0,0,0.35);
@@ -142,7 +128,6 @@
     .lk-ring.dragging .lk-ring-knob { transform: rotate(var(--h)) translateY(calc(var(--ring) / -2 + var(--band) / 2)); }
   }
 
-  /* Base tints: a small two-tone tile (shell around page) over its name. */
   .lk-tints { display: flex; gap: var(--sp-4); flex: none; }
   .lk-tint {
     display: flex; flex-direction: column; align-items: center; gap: var(--sp-3);
@@ -160,8 +145,7 @@
   .lk-tint.on .lk-tint-chip { box-shadow: 0 0 0 2px var(--page), 0 0 0 3.5px var(--accent); }
   .lk-tint-name { font-size: var(--fs-small); }
 
-  /* A chosen swatch's own ring already says where focus is (arrow keys pick
-     as they move); anything else takes the focus ring. */
+  /* the selected swatch already has a ring */
   :is(.lk-seg button, .lk-tint, .lk-swatch:not(.on)):focus-visible { outline: none; box-shadow: var(--focus-ring); }
   .lk-swatch.on:focus-visible { outline: none; }
 }

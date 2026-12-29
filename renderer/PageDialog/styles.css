@@ -1,5 +1,4 @@
-/* The page dialog card (features/page-dialogs.js). Shares the hang prompt's
-   surface and buttons (../HangPrompt/styles.css); only what differs is here. */
+/* the rest comes from ../HangPrompt/styles.css */
 html, body { height: auto; }
 .dlg-msg { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 132px; overflow-y: auto; }
 .dlg-msg:empty, .hang-msg:empty { display: none; }

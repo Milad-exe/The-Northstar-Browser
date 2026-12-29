@@ -1,15 +1,6 @@
-/* Geist, self-hosted: the interface face (--font, --mono, --font-display), and
- * Geist Mono: the --code face, for text that is code (a URL template, a site's
- * CSS, a saved password). Bundled so both render identically offline and on
- * every machine; the platform's own UI face stands behind Geist for scripts it
- * does not cover. Geist is display: block, not swap: the file is local, and a
- * menu that opened in one face and settled into another would flicker.
- *
- * NOTE: nothing links this file. The declaration that actually runs is the
- * copy inlined in ui.css (the one stylesheet every page loads); this is the
- * readable source, and the two must be kept in step — same arrangement as
- * themes.css / ui.css. Latin subsets only: the shipped locales are en and es.
- */
+/* no page loads this file, the copy in ui.css is the one that counts, so keep both in sync
+   display: block because the font is local, swap would make menus flicker
+   latin subsets only, the UI is in English and Spanish */
 @font-face {
   font-family: 'Geist';
   font-style: normal;

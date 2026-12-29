@@ -1,24 +1,16 @@
-/* New-tab page (P2 pivot). A quiet, themed page: a centered field, then the
-   space's quick links. Uses the shared tokens so it follows
-   the active theme like the other internal pages. */
 .ntp {
   display: flex; min-height: 100vh; margin: 0;
   justify-content: center;
 }
-/* `hidden` must always win. Any rule here that sets `display` (the sections are
-   flex) outranks the UA's [hidden] { display: none }, so a section switched off
-   in Customise stayed on screen and the tiles only shifted. One rule for the
-   whole page rather than one per class. */
+/* any rule that sets display beats [hidden], so it needs !important */
 .ntp [hidden] { display: none !important; }
 .ntp-wrap {
   width: 100%; max-width: 700px;
   padding: 24vh var(--sp-6, 24px) var(--sp-7, 48px);
   display: flex; flex-direction: column; gap: var(--sp-7, 48px);
 }
-/* Buttons do not inherit the page's font by default — the tiles
-   were rendering in the UA's Arial while the field used the UI face. */
+/* buttons don't inherit the font by default */
 .ntp button, .ntp input { font-family: inherit; }
-/* The mark, one tone off the page: a quiet place-holder over the field. */
 .ntp-mark {
   width: 50px; height: 50px; margin: 0 auto calc(28px - var(--sp-7));
   background: color-mix(in srgb, var(--text) 13%, var(--page));
@@ -27,21 +19,15 @@
 }
 .ntp-tabsearch :is(.ntp-mark, .ntp-omni-row) { display: none; }
 
-/* The field — the hero of the page, echoing the omnibox but larger. */
 .ntp-omni {
-  /* A raised box, a clear step above the page: the field, and under it what
-     else you can do from here. */
   display: flex; flex-direction: column; cursor: text;
   background: color-mix(in srgb, var(--text) 12%, var(--page)); border-radius: var(--r-xl, 18px);
   box-shadow: var(--ring), 0 12px 32px rgba(0, 0, 0, 0.12);
   transition: box-shadow var(--dur-2) var(--ease), background var(--dur-2) var(--ease);
 }
-/* On a light page the box is lifted by its shadow, not by a grey fill. */
 html[data-theme="halo-light"] .ntp-omni, html[data-theme="halo-light"] .ntp-omni:hover:not(:focus-within) { background: var(--surface); }
 .ntp-omni:hover:not(:focus-within) { background-color: color-mix(in srgb, var(--text) 14%, var(--page)); }
-/* The field takes focus when the page opens, so a focus ring would be how the
-   page looks at rest. The caret shows focus until there is text; then the
-   edge takes the accent. */
+/* the field is focused right away, so only show the ring once there's text */
 .ntp-omni:focus-within:has(#q:not(:placeholder-shown)) {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent);
 }
@@ -58,7 +44,6 @@ html[data-theme="halo-light"] .ntp-omni, html[data-theme="halo-light"] .ntp-omni
 }
 .ntp-modes { display: flex; gap: var(--sp-3); min-width: 0; }
 .ntp-omni-pill:hover { background: var(--hover); }
-/* On: the field searches only this. */
 .ntp-omni-pill[aria-pressed="true"] {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
@@ -78,9 +63,7 @@ html[data-theme="halo-light"] .ntp-omni, html[data-theme="halo-light"] .ntp-omni
 .ntp-omni-pill:focus-visible, .ntp-omni-go:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .ntp-omni-icon { width: var(--icon); height: var(--icon); color: var(--text-3); flex-shrink: 0; }
 
-/* Suggestions — floated over the page so the tiles below hold still while
-   rows come and go (and while history merges in). This is a tab page, not an
-   overlay view, so it may cast a shadow. */
+/* floats above the tiles so they don't move */
 .ntp-box { position: relative; z-index: 2; }
 .ntp-suggest {
   position: absolute; left: 0; right: 0; top: calc(100% + 6px);
@@ -91,8 +74,6 @@ html[data-theme="halo-light"] .ntp-omni, html[data-theme="halo-light"] .ntp-omni
 }
 @keyframes ntp-sug-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 .ntp-sug {
-  /* One row anatomy with the address-bar dropdown (renderer/Suggestions):
-     icon · title — secondary, 36px, --active-bg when selected. */
   display: flex; align-items: center; gap: var(--sp-4);
   min-height: var(--list-row-h); padding: 0 var(--sp-4);
   border-radius: var(--r-md); cursor: pointer; min-width: 0;
@@ -101,7 +82,7 @@ html[data-theme="halo-light"] .ntp-omni, html[data-theme="halo-light"] .ntp-omni
 .ntp-sug-none { display: flex; align-items: center; min-height: var(--list-row-h); padding: 0 var(--sp-4); font-size: var(--fs-body); color: var(--text-2); }
 .ntp-sug:hover { background: var(--hover); }
 .ntp-sug.active { background: var(--active-bg); }
-/* The same 18px icon column the address-bar dropdown uses (ui-polish U1-4). */
+/* same as the address bar dropdown */
 .ntp-sug .ntp-fav, .ntp-sug .ntp-glyph { width: var(--icon); height: var(--icon); border-radius: var(--r-xs); font-size: var(--fs-micro); flex-shrink: 0; }
 .ntp-sug-main { flex: 1; min-width: 0; display: flex; align-items: baseline; overflow: hidden; white-space: nowrap; }
 .ntp-sug-title { min-width: 0; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
@@ -121,7 +102,6 @@ html[data-theme="halo-light"] .ntp-omni, html[data-theme="halo-light"] .ntp-omni
 #q::placeholder { color: var(--text-2); }
 
 .ntp-section { display: flex; flex-direction: column; gap: var(--sp-5, 14px); }
-/* Private tabs: one quiet line under the field saying what private means. */
 .ntp-private {
   margin: calc(var(--sp-7, 48px) * -0.5) 0 0; text-align: center;
   font-size: var(--fs-small); color: var(--text-2); line-height: 1.5;
@@ -131,7 +111,6 @@ html[data-theme="halo-light"] .ntp-omni, html[data-theme="halo-light"] .ntp-omni
   letter-spacing: var(--tracking-label, 0.01em);
 }
 
-/* Shortcuts: a row of small pills under the box, favicon and name. */
 .ntp-tiles { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-4); }
 .ntp-tile {
   display: flex; align-items: center; gap: var(--sp-3);
@@ -150,7 +129,6 @@ html[data-theme="halo-light"] .ntp-omni, html[data-theme="halo-light"] .ntp-omni
   object-fit: cover;
 }
 .ntp-fav { background: var(--active-bg); color: var(--text-2); font-weight: 600; font-size: var(--fs-lg); }
-/* A globe for a site with no cached icon, drawn in the bubble's centre. */
 .ntp-fav-globe { position: relative; }
 .ntp-fav-globe::after {
   content: ''; position: absolute; inset: 22%;
@@ -170,16 +148,12 @@ html[data-theme="halo-light"] .ntp-omni, html[data-theme="halo-light"] .ntp-omni
   .ntp-omni, .ntp-tile { transition: none; }
 }
 
-/* Tab search (Ctrl+Shift+A): the field and its tab list are the whole page;
-   the list sits in flow (nothing below it to hold still) and is always open. */
 .ntp-tabsearch .ntp-wrap { padding-top: 14vh; }
 .ntp-tabsearch .ntp-suggest { position: static; margin-top: 6px; animation: none; }
 
-/* ── Tiles: hover actions, the + tile ──────────────────────────────────── */
 .ntp-tile-wrap { position: relative; display: flex; }
 .ntp-tile-wrap .ntp-tile { flex: 1; min-width: 0; }
 .ntp-tile-act {
-  /* At the pill's corner, clear of its name. */
   position: absolute; top: -8px; width: 20px; height: 20px; box-shadow: var(--ring);
   display: flex; align-items: center; justify-content: center;
   border: none; border-radius: var(--r-pill); cursor: default;
@@ -197,10 +171,8 @@ html[data-theme="halo-light"] .ntp-omni, html[data-theme="halo-light"] .ntp-omni
 .ntp-fav-add { color: var(--text-2); }
 .ntp-fav-add svg { width: var(--icon-sm); height: var(--icon-sm); }
 
-/* Minimal: the field alone, a little lower on the page. */
 .ntp-minimal .ntp-wrap { padding-top: 28vh; }
 
-/* ── Customise button + panel ──────────────────────────────────────────── */
 .ntp-customise {
   position: fixed; right: var(--sp-6, 20px); bottom: var(--sp-6, 20px);
   display: inline-flex; align-items: center; gap: var(--sp-3, 6px);
@@ -228,7 +200,6 @@ html[data-theme="halo-light"] .ntp-omni, html[data-theme="halo-light"] .ntp-omni
   font-size: var(--fs-body, 14px); color: var(--text); cursor: default;
 }
 .ntp-opt:hover { background: var(--hover); }
-/* Switches are the shared .toggle (themes.css / ui.css SHARED CONTROLS). */
 .ntp-panel-btn {
   margin-top: var(--sp-3, 6px); height: 34px; border: none; border-radius: var(--r-md, 10px);
   background: transparent; color: var(--text); cursor: default;
@@ -236,7 +207,6 @@ html[data-theme="halo-light"] .ntp-omni, html[data-theme="halo-light"] .ntp-omni
 }
 .ntp-panel-btn:hover { background: var(--hover); }
 
-/* ── Add / edit shortcut dialog ────────────────────────────────────────── */
 .ntp-dialog {
   width: min(380px, calc(100vw - 32px)); padding: var(--sp-6, 20px);
   border: none; border-radius: var(--r-xl, 18px);

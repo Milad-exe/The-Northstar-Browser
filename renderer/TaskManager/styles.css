@@ -1,6 +1,3 @@
-/* Task manager (features/task-manager.js): a list of processes in its own
-   small window. The ground is the page ground; rows are list rows; the one
-   selected row wears the accent tint, as selection does everywhere. */
 .tm {
   height: 100vh; min-height: 0;
   display: flex; flex-direction: column;

@@ -1,10 +1,10 @@
-/* Wrapped in @layer components so Tailwind utilities in markup still win. */
+/* in a layer so the utility classes in the html still win */
 @layer components {
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body {
   margin: 0; padding: 0; width: 100vw; height: 100vh;
-  background: transparent; /* the window/page shows through */
+  background: transparent;
   font-family: var(--font); color: var(--text);
   overflow: hidden;
   user-select: none; -webkit-user-select: none;
@@ -15,20 +15,12 @@ html, body {
 .ctx-menu {
   position: fixed; z-index: 10; min-width: 190px; padding: var(--sp-2);
   background: var(--surface); border: none; border-radius: var(--r-lg);
-  /* The same lit card as every other panel (.surface-card): the whisper of a
-     top-lighter fill and the bright top edge, on the ring. The menu's view
-     covers the whole window, so its shadow needs no gutter. */
   background-image: var(--surface-grad, none);
   box-shadow: var(--surface-hi, none), var(--ring-2), var(--shadow-panel);
-  /* Quick fade + a ≤4px drop from the corner it's anchored to, so it feels
-     placed rather than switched on. Transform is visual only, so place()'s
-     offset-size clamping is unaffected. */
   transform-origin: top left;
   animation: ctx-in var(--dur-panel) var(--ease-decel);
 }
-/* A submenu's window is cut to its card, so a shadow of its own would show only
-   in the four rounded corners; the menu draws it there instead (setShadow in
-   ctxmenu.js). */
+/* the view is cropped to the card, so the main menu draws this shadow (setShadow in ctxmenu.js) */
 html.is-sub .ctx-menu { box-shadow: var(--surface-hi, none), var(--ring-2); }
 .ctx-sub-shadow {
   position: fixed; z-index: 11; pointer-events: none;
@@ -36,39 +28,33 @@ html.is-sub .ctx-menu { box-shadow: var(--surface-hi, none), var(--ring-2); }
   animation: ctx-in var(--dur-panel) var(--ease-decel);
 }
 @keyframes ctx-in {
-  from { opacity: 0; } /* fade only, as every panel: no slide, never a scale */
+  from { opacity: 0; }
   to   { opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) { .ctx-menu, .ctx-sub-shadow { animation: none; } }
 .ctx-menu-item:hover,
 .ctx-menu-item.kbd-sel,
-/* The row whose submenu is open stays lit while the pointer is in it. */
 .ctx-menu-item.sub-open { background: var(--hover); }
 .ctx-menu-item:focus-visible {
   outline: none; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
 }
-/* Row anatomy comes from .surface-row.menu-row (surface.css): one height, one
-   icon column, one trailing column across the app menu, context menus and the
-   space menu. Only the menu's own pieces are here. */
+/* the rest comes from .surface-row.menu-row in surface.css */
 .ctx-menu-item { white-space: nowrap; }
 .ctx-icon {
   flex: 0 0 var(--icon); width: var(--icon); height: var(--icon);
   display: flex; align-items: center; justify-content: center;
   font-size: var(--fs-body); line-height: 1;
 }
-/* Same size and weight as the app menu's icons (renderer/Menu). */
 .ctx-icon svg { width: var(--icon); height: var(--icon); color: var(--text-2); }
 .ctx-menu-item:hover .ctx-icon svg { color: var(--text); }
 .ctx-menu-item.danger .ctx-icon svg { color: inherit; }
 .ctx-icon-img { width: var(--icon); height: var(--icon); border-radius: var(--r-xs); object-fit: contain; }
 .ctx-trail { flex-shrink: 0; margin-left: auto; padding-left: var(--sp-4); display: flex; align-items: center; color: var(--text-3); }
 .ctx-trail.ctx-check { color: var(--text-2); }
-/* Underlined access-key letter (menu-bar dropdowns). */
 .ctx-menu-item u { text-decoration-thickness: 1px; text-underline-offset: 2px; }
 .ctx-menu-item.danger { color: var(--danger); }
 .ctx-menu-sep { height: 1px; margin: var(--sp-2) var(--sp-3); background: color-mix(in srgb, var(--border) 80%, transparent); }
 
-/* Emoji picker variant */
 .emoji-pop { min-width: 250px; }
 .emoji-search {
   width: 100%; height: var(--field-h); margin-bottom: var(--sp-3); padding: 0 var(--sp-4);
@@ -88,7 +74,6 @@ html.is-sub .ctx-menu { box-shadow: var(--surface-hi, none), var(--ring-2); }
   background: transparent; cursor: default; font-size: var(--icon); line-height: 1;
 }
 .emoji-opt:hover { background: var(--hover); }
-/* A space's picker: drawn icons in the menu's own ink, brighter on hover. */
 .icon-pop .emoji-opt { color: var(--text-2); --glyph-size: var(--icon); }
 .icon-pop .emoji-opt:hover { color: var(--text); }
 .emoji-opt:focus-visible {
@@ -104,10 +89,7 @@ html.is-sub .ctx-menu { box-shadow: var(--surface-hi, none), var(--ring-2); }
 
 }
 
-/* Rows that came from an Electron template (features/overlay-menu.js) can be
-   disabled or ticked — a page menu greys "Back" with no history, a bookmark-bar
-   menu ticks "Show bookmark bar". Without these the menu would show them as
-   ordinary rows and quietly lie. */
+/* e.g. "Back" with no history */
 .ctx-menu-item:disabled { opacity: 0.38; cursor: default; }
 .ctx-menu-item:disabled:hover { background: transparent; }
 

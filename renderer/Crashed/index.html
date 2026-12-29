@@ -8,8 +8,7 @@
   <link rel="stylesheet" href="../styles/ui.css">
   <script src="../lib/i18n.js"></script>
   <style>
-    /* Only what the page itself uses: a universal padding reset is unlayered,
-       so it beat the shared .btn and left the buttons with no sides. */
+    /* no padding reset, it isn't in a layer and would override .btn */
     * { box-sizing: border-box; }
     html, body, h1, p { margin: 0; padding: 0; }
     html, body {
@@ -35,7 +34,6 @@
     .url { font-family: var(--mono); font-size: var(--fs-body); color: var(--text-3); margin-top: 10px; max-width: 560px; word-break: break-all; user-select: text; }
     .reason { font-family: var(--mono); font-size: var(--fs-micro); color: var(--text-3); margin-top: 8px; letter-spacing: 0.04em; }
     .actions { display: flex; gap: 10px; margin-top: 26px; }
-    /* Buttons are shared — see SHARED CONTROLS in renderer/styles/ui.css. */
   </style>
 </head>
 <body>

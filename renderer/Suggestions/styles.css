@@ -1,28 +1,14 @@
-/* Wrapped in @layer components: ui.css declares the layer order
- * (theme < base < components < utilities), so Tailwind utility classes in
- * the page markup can always override these component rules. */
+/* in a layer so the utility classes in the html still win */
 @layer components {
 
 *, *::before, *::after { box-sizing: border-box; }
 
-/* Rows scroll inside the card (not the body) so its edges stay put. */
+/* only the list scrolls */
 html, body { height: 100%; }
 body {
-  /* The card needs room INSIDE the view for its own shadow: a WebContentsView
-     clips at its bounds, so anything the shadow needs that is not padded for
-     ends as a hard band. These numbers are the shadow's measured reach (see
-     #list below) and they are also PAD_X / PAD_BOTTOM in ipc/suggestions.js,
-     which grows the view by exactly this much — so the card still lands on the
-     rect the address bar asked for.
-
-     Top padding is ZERO on purpose. The dropdown hangs 4px under the address
-     field and there is nowhere above it to put a gutter: growing the view
-     upwards would lay a transparent, click-eating strip over the field itself.
-     Instead the view's top edge IS the card's top edge, so the upward half of
-     the shadow falls outside the view and is never painted — there is no cut
-     because there is nothing to cut. Padding 4px here (as this file used to)
-     bought no shadow room at all and pushed the card 4px below the y the
-     address bar asked for, doubling the gap under the field. */
+  /* room for the card's shadow, the view clips at its bounds
+     has to match PAD_X and PAD_BOTTOM in ipc/suggestions.js
+     no room on top, that would cover the address bar with a strip that eats clicks */
   margin: 0; padding: 0 20px 26px;
   background: transparent;
   overflow: hidden;
@@ -32,28 +18,13 @@ body {
   display: flex;
   flex-direction: column;
   padding: var(--sp-2);
-  /* Fill the body's content box (body insets the shadow gutter). The view is
-     sized to fit exactly (count*ITEM_HEIGHT + LIST_CHROME in
-     ipc/suggestions.js); subtracting extra here clipped the last row's bottom
-     padding, worst with a single row. */
+  /* the view is sized to fit exactly, so don't subtract anything here */
   max-height: 100%;
   overflow-y: auto;
   background: var(--surface);
   border-radius: var(--r-lg);
-  /* The same card as every other floating surface (styles/surface.css) — ring
-     and half-pixel top highlight — plus the one drop shadow left anywhere in
-     the chrome. Panels gave theirs up because a WebContentsView clips at its
-     bounds; the dropdown keeps one because it is the surface that sits over the
-     page while you are reading it, and because it is anchored to a control that
-     gives it somewhere to cast.
-
-     It is NOT --shadow-pop. That token is 0 10px 30px, and measured in the app
-     it still paints 34px out to the sides and 46px below before it reaches
-     zero — containing THAT would mean wrapping the dropdown in a 40px halo of
-     dead, click-eating view. This shadow is sized to a gutter that is honest:
-     0 6px 16px fades out 20px sideways and 26px down, which is exactly the
-     body's padding above and PAD_X / PAD_BOTTOM in ipc/suggestions.js. Those
-     three move together or the shadow gets cut into a band again. */
+  /* fades out at 20px sideways and 26px below, so change the body's padding with it
+     --shadow-pop would need a lot more room */
   box-shadow:
     inset 0 0.5px 0 color-mix(in srgb, #fff 8%, transparent),
     var(--ring-2),
@@ -73,8 +44,6 @@ body {
   display: flex; align-items: center; gap: var(--sp-4);
   padding: 0 var(--sp-4); margin: 1px 0;
   border-radius: var(--r-md);
-  /* The same row height as every list in the browser (--list-row-h). 40px rows
-     made a 6-row dropdown taller than most of the page behind it. */
   min-height: var(--list-row-h);
   font-size: var(--fs-body); color: var(--text-2);
   letter-spacing: var(--tracking);
@@ -83,15 +52,12 @@ body {
   overflow: hidden;
 }
 .item:hover { background: var(--hover); }
-/* The active row is the one Enter takes: a neutral selected fill. Red is kept
-   for focus and primary actions (accent discipline). */
 .item.active { background: var(--active-bg); }
 
 .item img.fav {
   width: var(--icon); height: var(--icon); border-radius: var(--r-xs); flex-shrink: 0;
 }
 
-/* Main label — one line, truncates */
 .main-label {
   flex: 1; min-width: 0;
   display: flex; align-items: baseline;
@@ -111,8 +77,7 @@ body {
 }
 .item:hover .secondary, .item.active .secondary { color: var(--text-2); }
 
-/* Emphasis (display-url.js emphasis): a page row bolds what you typed; a
-   search row bolds what it adds to it. */
+/* see emphasis() in display-url.js */
 .strong { font-weight: 600; }
 .thin   { font-weight: 400; }
 .secondary .strong { color: var(--text-2); font-weight: 500; }
@@ -121,9 +86,6 @@ body {
 .item.active .secondary .strong { color: var(--text); }
 
 
-/* Scrollbars are on #list above; the page itself never scrolls. */
-
-/* Chrome UI text is interface, not copy — never selectable. Inputs stay editable. */
 body { user-select: none; -webkit-user-select: none; }
 input, textarea { user-select: text; -webkit-user-select: text; }
 

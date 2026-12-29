@@ -1,11 +1,9 @@
-/* Add / edit a bookmark, and the folder prompts that share this view. The
- * card and the buttons are shared (surface.css, and SHARED CONTROLS in
- * ui.css); this is the form between them. */
+/* used for bookmarks and for folders */
 @layer components {
 
 *, *::before, *::after { box-sizing: border-box; }
 
-html { --panel-inset: var(--sp-2); } /* on top of the shadow gutter (html.casts-shadow) */
+html { --panel-inset: var(--sp-2); } /* added to the shadow's padding, see html.casts-shadow */
 body {
   margin: 0;
   font-family: var(--font); background: transparent;
@@ -17,8 +15,6 @@ input, textarea { user-select: text; -webkit-user-select: text; }
 
 .container { display: flex; flex-direction: column; gap: var(--sp-5); padding: var(--sp-5); }
 
-/* The heading names the prompt at the same size and weight a panel head does,
-   rather than as a mono micro-label above a form. */
 h3 {
   margin: 0;
   font-size: var(--fs-body); font-weight: 600; letter-spacing: var(--tracking);

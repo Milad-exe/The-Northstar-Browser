@@ -1,7 +1,4 @@
-/* The extensions panel. The card, head, body, foot, rows, empty state and focus
- * come from renderer/styles/surface.css; this file is what an extension row is
- * — icon, name over a status line, and the controls that act on it.
- * Wrapped in @layer components so utilities in markup still win (see ui.css). */
+/* the shared panel parts are in surface.css */
 @layer components {
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -16,8 +13,6 @@ html, body {
 
 #panel { display: flex; flex-direction: column; height: 100%; }
 
-/* Two lines per row, so it grows past the standard 32px rather than crushing
-   the version line under the name. */
 .ext-row { min-height: 44px; padding: var(--sp-3) var(--sp-2) var(--sp-3) var(--sp-4); cursor: default; }
 
 .ext-icon { width: 20px; height: 20px; flex-shrink: 0; border-radius: var(--r-xs); overflow: hidden; }
@@ -35,16 +30,12 @@ html, body {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
-/* Pinned is a state, so it stays lit rather than only showing on hover. */
 .ext-pin.is-pinned { color: var(--accent); background: var(--active-bg); }
 .ext-remove:hover { color: var(--danger); }
 
-/* DevTools-panel rows: a labelled group of destinations, so they read as list
-   rows with a direction, not as another kind of extension. */
 .dt-row { padding-left: var(--sp-4); }
 .ext-arrow { display: flex; flex-shrink: 0; color: var(--text-3); }
 
-/* The store link is the panel's foot — one action, full width. */
 #store-link { text-decoration: none; }
 
 }

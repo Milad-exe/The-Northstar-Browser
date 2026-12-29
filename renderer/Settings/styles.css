@@ -1,6 +1,4 @@
-/* Wrapped in @layer components: ui.css declares the layer order
- * (theme < base < components < utilities), so Tailwind utility classes in
- * the page markup can always override these component rules. */
+/* in a layer so the utility classes in the html still win */
 @layer components {
 
 
@@ -8,32 +6,23 @@
 
 html, body {
   height: 100%; min-height: 0;
-  /* Settings loads inside a tab, so its ground is the page card's ground —
-     the same surface a website would paint on. It used to be a translucent
-     --bg with DARKER cards floating in it: elevation upside down, and a third
-     grey that matched neither the chrome nor the other internal pages. */
+  /* same background as the page area it sits in */
   background: var(--page); font-family: var(--font);
   color: var(--text); font-size: var(--fs-body);
   letter-spacing: var(--tracking);
   -webkit-font-smoothing: antialiased;
 }
-/* macOS: the ground becomes the window's own material (see page.css). Cards,
-   rows and the nav keep their opaque surfaces so nothing readable sits on
-   moving wallpaper. */
+/* only the background is see-through on macOS, not the cards */
 html[data-vibrancy="true"], html[data-vibrancy="true"] body {
   background: color-mix(in srgb, var(--page) 78%, transparent);
 }
 
-/* ── Layout ── */
 .layout { display: flex; height: 100%; min-height: 0; overflow: hidden; }
 
-/* ── Sidebar ── */
 .sidebar {
-  /* The same width as the browser's own sidebar, so the app keeps one grid
-     whether you are looking at a page or at the chrome. */
+  /* same width as the browser's sidebar */
   width: 240px; min-width: 200px; max-width: 260px;
   flex-shrink: 0;
-  /* Recessed rather than raised — it is navigation, not content. */
   background: color-mix(in srgb, var(--bg) 55%, transparent);
   border-right: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
   display: flex; flex-direction: column; padding: 0; overflow-y: auto;
@@ -42,8 +31,6 @@ html[data-vibrancy="true"], html[data-vibrancy="true"] body {
 .sidebar-header { padding: var(--sp-7) var(--sp-5) var(--sp-5); }
 
 .sidebar-title {
-  /* A page title, as a native settings page names itself — not a tracked,
-     upper-case micro label (that styling read as a developer template). */
   font-family: var(--font-display, var(--font));
   font-size: var(--fs-lg); font-weight: 600; color: var(--text);
   letter-spacing: -0.01em;
@@ -65,12 +52,6 @@ html[data-vibrancy="true"], html[data-vibrancy="true"] body {
 .nav-item svg { width: var(--icon); height: var(--icon); flex-shrink: 0; }
 .nav-item:hover { background: var(--hover); color: var(--text); }
 .nav-item:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-/* The selected section reads like the active tab in the sidebar: a filled
-   surface with a top highlight, not a flat wash. */
-/* The chosen section, marked the way the browser's own sidebar marks the tab
-   you are on: a clean filled pill, no accent stub. */
-/* Lifted exactly as the active sidebar tab is (Browser/styles.css): the lit
-   top edge and a contact shadow, so the two navigations agree. */
 .nav-item.active {
   color: var(--text);
   background: var(--surface);
@@ -78,22 +59,16 @@ html[data-vibrancy="true"], html[data-vibrancy="true"] body {
   box-shadow: var(--surface-hi, none), var(--ring), var(--shadow-lift, none);
 }
 
-/* ── Content ──────────────────────────────────────────────────────────────
-   A reading column, CENTRED in what is left after the sidebar — the same
-   treatment History and Bookmarks give theirs (page.css .page-column). Left-
-   aligned against a wide window it sat in the corner with a third of the page
-   empty beside it. */
 .content {
   flex: 1; min-width: 0; overflow-y: auto;
   padding: var(--sp-8) var(--sp-7) calc(var(--sp-8) * 2);
 }
-/* The same reading column as History and Bookmarks (page.css). */
+/* same as .page-column in page.css */
 .section { max-width: 780px; margin: 0 auto; }
 
 .section { display: none; }
 .section.active { display: block; }
 
-/* The page title: the Display cut, as History's and Bookmarks' (page.css). */
 .section h2 {
   font-family: var(--font-display, var(--font));
   font-size: var(--fs-title); font-weight: 650; letter-spacing: var(--tracking-display);
@@ -101,29 +76,13 @@ html[data-vibrancy="true"], html[data-vibrancy="true"] body {
   color: var(--text); margin-bottom: var(--sp-7);
   padding-bottom: 0; border-bottom: none;
 }
-/* Three levels, and they have to look like three. The page title is 26 and
-   loud; a card title is a LABEL for the group beneath it, so it drops to the
-   small size, takes tracking, and goes quiet — it was --fs-body at 600, the
-   same weight as the row labels it sits above, which flattened the whole page
-   into one texture. */
 
 .section-desc {
   font-size: var(--fs-small); color: var(--text-2);
   margin-top: calc(var(--sp-6) * -1); margin-bottom: var(--sp-5); line-height: 1.5;
 }
 
-/* ── Section ──────────────────────────────────────────────────────────────
-   NOT a card. These were rounded boxes on a fill, stacked down the middle —
-   which is what every settings page looks like, and which contradicts this
-   app's own rule: elevation means "floats above the page", and anything
-   embedded gets a hairline and nothing else (CLAUDE.md). A settings group is
-   embedded. It is furniture, not a popover.
-
-   So: one continuous sheet, divided by hairlines, with each section's LABEL in
-   the left margin and its rows in the right column. That two-column rhythm is
-   the chrome's own structure — a narrow column that names things, a wide one
-   that holds them — and it uses the width the page card actually has instead
-   of stacking narrow boxes in the centre of it. */
+/* the label goes in the left column, the rows in the right */
 .card {
   display: grid;
   grid-template-columns: var(--sec-label-w, 156px) minmax(0, 1fr);
@@ -133,26 +92,18 @@ html[data-vibrancy="true"], html[data-vibrancy="true"] body {
   border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
 }
 .card:first-of-type { border-top: none; padding-top: var(--sp-4); }
-/* Everything that is not the label sits in the content column. */
 .card > * { grid-column: 2; }
 
 .card-title {
-  /* The structural device: it names the section from the margin, and it is the
-     only thing in column one. Quiet, tracked, and it does not compete with the
-     26px page title above it. */
+  /* spans all rows, so the rest stays in the second column */
   grid-column: 1; grid-row: 1 / span 99;
   position: sticky; top: var(--sp-6);
   font-size: var(--fs-body); font-weight: 600; color: var(--text);
   margin: 0; padding-top: 2px; line-height: 1.45;
 }
-/* A title directly followed by rows (no description between) still needs the
-   gap the description would have provided. */
-/* The label is in the other column now, so nothing after it needs the gap it
-   used to leave behind. */
 
 .card-desc { font-size: var(--fs-small); color: var(--text-2); margin: 0 0 var(--sp-5); line-height: 1.45; }
 
-/* ── Radio rows ── */
 .radio-row {
   display: flex; align-items: center; gap: var(--sp-4);
   min-height: var(--row-h); cursor: default;
@@ -162,7 +113,6 @@ html[data-vibrancy="true"], html[data-vibrancy="true"] body {
 
 .radio-label { font-size: var(--fs-body); color: var(--text); }
 
-/* ── Select ── */
 .select-row { margin-top: var(--sp-4); }
 
 select {
@@ -175,10 +125,7 @@ select {
 }
 select:focus { box-shadow: inset 0 0 0 2px var(--accent); }
 
-/* ── Toggle switch ── */
 .toggle-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-6); }
-/* Rows inside a section are spaced, not ruled: one rule between sections
-   (.card), none between its rows (ui-polish U1-6). */
 .card .toggle-row + .toggle-row,
 .card .toggle-row + .card-desc + .toggle-row { margin-top: var(--sp-6); }
 .card .toggle-row + .card-desc { margin-top: var(--sp-6); }
@@ -187,7 +134,6 @@ select:focus { box-shadow: inset 0 0 0 2px var(--accent); }
 .row-label { font-size: var(--fs-body); font-weight: 500; color: var(--text); }
 .row-desc { font-size: var(--fs-small); color: var(--text-2); margin-top: 2px; line-height: 1.45; }
 
-/* Tracking-protection "blocked this session" stat. */
 .privacy-stat {
   display: flex; align-items: baseline; gap: var(--sp-4);
   margin: 4px 0 18px; padding-bottom: var(--sp-4);
@@ -195,11 +141,7 @@ select:focus { box-shadow: inset 0 0 0 2px var(--accent); }
 .privacy-stat-num { font-family: var(--font-display, var(--font)); font-size: var(--fs-title); font-weight: 650; color: var(--text); font-variant-numeric: tabular-nums; letter-spacing: var(--tracking-display); }
 .privacy-stat-label { font-size: var(--fs-small); color: var(--text-2); }
 
-/* The switch is shared with the overlays — see SHARED CONTROLS in ui.css. */
-
-/* Narrow windows. Settings lives inside the page card — the window minus the
-   sidebar — so on a small window that column gets genuinely tight and a row of
-   controls sized for a desktop overflowed it. */
+/* this page is only as wide as the window minus the sidebar */
 @media (max-width: 560px) {
   .content { padding: var(--sp-6) var(--sp-5) var(--sp-8); }
   .card { padding: var(--sp-5) var(--sp-5); }
@@ -207,16 +149,8 @@ select:focus { box-shadow: inset 0 0 0 2px var(--accent); }
   .toggle-row > div:first-child { max-width: none; }
   .duration-grid { grid-template-columns: 1fr 1fr; gap: var(--sp-5); }
 }
-/* The nav becomes a strip of icons rather than eating the column. The labels
-   are bare text nodes, not elements, so there is nothing to hide — zeroing the
-   font size collapses them and the icon is sized in its own rule.
-
-   This used to trigger at 460px, which was far too late: the rail is 240 wide,
-   so a 536px page card — an ordinary small window — left the content column
-   just under 300px and every setting row was crushed. It gives way as soon as
-   the content would drop below a comfortable reading width. */
-/* Below this the margin column costs more than it gives: the label goes back
-   above its rows and the sheet is one column. */
+/* icons only. the labels are plain text nodes, so font-size: 0 is what hides them */
+/* one column, the label goes above its rows */
 @media (max-width: 640px) {
   .card { grid-template-columns: minmax(0, 1fr); row-gap: var(--sp-4); }
   .card > *, .card-title { grid-column: 1; }
@@ -229,7 +163,6 @@ select:focus { box-shadow: inset 0 0 0 2px var(--accent); }
   .nav-list { padding: var(--sp-5) var(--sp-2); }
 }
 
-/* ── Focus duration grid ── */
 .duration-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
   gap: var(--sp-6); margin-top: var(--sp-6);
@@ -252,17 +185,13 @@ input[type="number"]:focus { box-shadow: inset 0 0 0 2px var(--accent); }
 
 .unit { font-size: var(--fs-micro); color: var(--text-2); letter-spacing: 0.06em; }
 
-/* ── Action row ── */
 .action-row {
   display: flex; align-items: center; justify-content: space-between; gap: var(--sp-6);
   padding-top: var(--sp-5);
 }
 
-/* Destructive actions keep the shared button shape and only change colour —
-   see SHARED CONTROLS in ui.css. */
 .btn-danger { white-space: nowrap; flex-shrink: 0; }
 
-/* ── Clear browsing data ── */
 .cbd-range-row {
   display: flex; align-items: center; justify-content: space-between;
   gap: var(--sp-6); padding: var(--sp-4) 0;
@@ -272,15 +201,11 @@ input[type="number"]:focus { box-shadow: inset 0 0 0 2px var(--accent); }
   display: flex; align-items: flex-start; gap: var(--sp-4);
   padding: var(--sp-4) 0; cursor: default;
 }
-/* The checkbox is shared — see SHARED CONTROLS in ui.css. */
 .cbd-check .check-box { margin-top: 1px; }
 .cbd-check .cbd-name { display: block; font-size: var(--fs-body); color: var(--text); }
 .cbd-check .cbd-desc { display: block; font-size: var(--fs-small); color: var(--text-2); margin-top: 2px; }
 .cbd-actions { display: flex; justify-content: flex-end; padding-top: 16px; }
 
-/* ── Extensions ── */
-/* .btn / .btn-primary / .btn-ghost / .btn-danger / .btn-sm are shared —
-   see the SHARED CONTROLS block in renderer/styles/ui.css. */
 .ext-add-buttons { display: flex; gap: var(--sp-4); flex-shrink: 0; }
 
 .ext-id-row { display: flex; gap: var(--sp-4); margin-top: var(--sp-5); }
@@ -295,7 +220,6 @@ input[type="number"]:focus { box-shadow: inset 0 0 0 2px var(--accent); }
 
 .ext-error { margin-top: var(--sp-5); }
 
-/* ── Passwords ── */
 .pw-list { display: flex; flex-direction: column; }
 .pw-empty { font-size: var(--fs-small); color: var(--text-2); padding: 6px 0; }
 .pw-row {
@@ -337,17 +261,15 @@ input[type="number"]:focus { box-shadow: inset 0 0 0 2px var(--accent); }
 .ext-row.disabled .ext-name,
 .ext-row.disabled .ext-desc { opacity: 0.5; }
 
-/* ── About ── */
 .about-card {
   display: flex; flex-direction: column; align-items: center;
   text-align: center; gap: var(--sp-4); padding: 48px 20px;
 }
-.about-logo { width: 96px; height: 96px; } /* the globe sticker carries its own edge and shadow: no tile around it */
+.about-logo { width: 96px; height: 96px; }
 .about-name { font-family: var(--font-display, var(--font)); font-size: var(--fs-lg); font-weight: 600; color: var(--text); }
 .about-version { font-size: var(--fs-micro); color: var(--text-2); font-family: var(--mono); letter-spacing: 0.06em; }
 .about-desc { font-size: var(--fs-small); color: var(--text-2); max-width: 280px; line-height: 1.6; }
 
-/* ── Toast ── */
 .toast {
   position: fixed; bottom: 24px; left: 50%;
   transform: translateX(-50%) translateY(12px);
@@ -364,18 +286,12 @@ input[type="number"]:focus { box-shadow: inset 0 0 0 2px var(--accent); }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--border-2); }
 
-/* Settings labels are interface, not copy. Form fields stay editable. */
 body { user-select: none; -webkit-user-select: none; }
 input, textarea, select { user-select: text; -webkit-user-select: text; }
 
 }
 
-/* ── Search engines, data import/export, diagnostics ───────────────────────── */
 .engine-list { margin-top: var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-3); }
-/* A list on the sheet, not boxes on it. Each engine used to carry its own fill
-   and ring, which put a box inside a section that is itself no longer a box —
-   nesting the exact thing this page stopped doing. Rows are divided by the same
-   hairline the sections use. */
 .engine-row {
   display: flex; align-items: center; gap: var(--sp-4);
   min-height: var(--row-h); padding: var(--sp-3) 0;
@@ -385,7 +301,6 @@ input, textarea, select { user-select: text; -webkit-user-select: text; }
 .engine-row:first-of-type { border-top: none; }
 .engine-row .name { font-size: var(--fs-small); font-weight: 600; color: var(--text); }
 .engine-row .kw {
-  /* A neutral chip: a keyword is information, not a selection or an action. */
   font-family: var(--mono); font-size: var(--fs-micro); color: var(--text-2);
   background: var(--surface-2); padding: 1px 6px; border-radius: var(--r-sm);
 }
@@ -396,7 +311,6 @@ input, textarea, select { user-select: text; -webkit-user-select: text; }
 }
 .engine-row .del:hover { color: var(--danger); background: var(--hover); }
 
-/* ── Spell check: language and word chips ── */
 .spell-chips { display: flex; flex-wrap: wrap; gap: var(--sp-3); margin-top: var(--sp-4); }
 .spell-chips:empty { display: none; }
 .card .spell-chips + .toggle-row { margin-top: var(--sp-6); }
@@ -443,9 +357,6 @@ input, textarea, select { user-select: text; -webkit-user-select: text; }
 .btn-row { display: flex; gap: var(--sp-4); flex-wrap: wrap; }
 .card-desc.warn { color: var(--text-2); margin-top: var(--sp-5); margin-bottom: 0; }
 
-/* ── Inline notice (ui-polish U1-6) ──
-   Replaces red paragraphs: an icon, neutral text, an optional link. A warning
-   is tinted --chip-warn; red stays for destructive buttons only. */
 .notice {
   display: flex; align-items: flex-start; gap: var(--sp-4);
   padding: var(--sp-4) var(--sp-5); border-radius: var(--r-md);
@@ -455,17 +366,13 @@ input, textarea, select { user-select: text; -webkit-user-select: text; }
 .notice::before {
   content: ''; flex: 0 0 16px; width: 16px; height: 16px; margin-top: 1px;
   background: var(--text-2);
-  /* Iconaut "info" */
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath class='i-tint' fill='%23000' stroke='none' fill-opacity='.22' fill-rule='evenodd' d='M2.28 12A9.72 9.72 0 1 0 21.72 12A9.72 9.72 0 1 0 2.28 12Z'/%3E%3Cpath d='M2.28 12A9.72 9.72 0 1 0 21.72 12A9.72 9.72 0 1 0 2.28 12ZM12 16.32L12 11.35M12 7.57L12.01 7.57'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 .notice.is-warn { background: var(--chip-warn); box-shadow: none; }
-/* The extension error slot is a .notice that stays empty until something goes
-   wrong. .notice is unlayered and beats the layered .ext-error{display:none},
-   so its hidden state lives here, beside it — or an empty warning bar shows. */
+/* .notice isn't in a layer and beats .ext-error, so it has to be hidden here */
 .notice.ext-error:not(.show) { display: none; }
 .notice.is-warn::before {
   background: var(--chip-warn-ink);
-  /* Iconaut "warning" */
   -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath class='i-tint' fill='%23000' stroke='none' fill-opacity='.22' fill-rule='evenodd' d='M11.06 4.03Q12 2.26 12.94 4.03L21 19.2Q21.94 20.97 19.94 20.97L4.06 20.97Q2.06 20.97 3 19.2Z'/%3E%3Cpath d='M11.06 4.03Q12 2.26 12.94 4.03L21 19.2Q21.94 20.97 19.94 20.97L4.06 20.97Q2.06 20.97 3 19.2ZM12 10.15L12 13.59M12 17.28L12.01 17.28'/%3E%3C/svg%3E");
 }
 
@@ -486,14 +393,10 @@ input, textarea, select { user-select: text; -webkit-user-select: text; }
 .version-grid .v { color: var(--text-2); font-family: var(--mono); font-size: var(--fs-micro); }
 .hidden { display: none !important; }
 
-/* ── About: update download progress ── */
 .update-progress { height: 4px; margin-top: var(--sp-5); border-radius: var(--r-pill); background: var(--hover); overflow: hidden; }
 .update-progress > span { display: block; height: 100%; width: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; transition: transform var(--dur-2) var(--ease); }
 
-/* ── Import & export: the browsers found on this computer ── */
 .imp-muted { font-size: var(--fs-small); color: var(--text-2); }
-/* The browser dropdown: a trigger like the page's <select>s that opens into
-   the browser rows below it (pushing the content down, not floating). */
 .imp-picker { display: flex; flex-direction: column; gap: var(--sp-2); }
 .imp-trigger {
   display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4);
@@ -514,8 +417,7 @@ input, textarea, select { user-select: text; -webkit-user-select: text; }
 @media (prefers-reduced-motion: reduce) { .imp-trigger, .imp-caret { transition: none; } }
 .imp-list { display: flex; flex-direction: column; gap: var(--sp-2); }
 .imp-list[hidden], .imp-list:empty { display: none; }
-/* Until a browser is chosen there is nothing to tick or run. (.imp-types and
-   .imp-actions set display, which beats the bare [hidden] attribute.) */
+/* .imp-types and .imp-actions set display, which beats [hidden] */
 .imp-types[hidden], .imp-actions[hidden], .imp-picker[hidden] { display: none; }
 .imp-row {
   display: flex; align-items: center; gap: var(--sp-5); width: 100%;
@@ -539,7 +441,6 @@ input, textarea, select { user-select: text; -webkit-user-select: text; }
 .imp-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-5); margin-top: var(--sp-5); }
 .imp-status { font-size: var(--fs-small); color: var(--text-2); margin-right: auto; }
 
-/* ── Profiles: who a space is signed in as ── */
 .prof-list, .prof-spaces { display: flex; flex-direction: column; margin-top: var(--sp-4); }
 .prof-row, .prof-space-row {
   display: flex; align-items: center; gap: var(--sp-5);
@@ -560,7 +461,6 @@ input, textarea, select { user-select: text; -webkit-user-select: text; }
 .prof-row.confirming .prof-desc { color: var(--text); }
 .prof-rename { max-width: 260px; }
 .prof-controls { display: flex; align-items: center; gap: var(--sp-3); flex-shrink: 0; }
-/* Quiet at rest: a row's actions show on hover or keyboard focus. */
 .prof-row:not(.confirming) .prof-controls { opacity: 0; transition: opacity var(--dur-1) var(--ease); }
 .prof-row:hover .prof-controls, .prof-row:focus-within .prof-controls { opacity: 1; }
 .prof-del { width: 26px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
@@ -570,17 +470,12 @@ input, textarea, select { user-select: text; -webkit-user-select: text; }
 .prof-space-name { flex: 1; min-width: 0; font-size: var(--fs-body); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prof-space-row select { flex: 0 0 auto; min-width: 160px; }
 
-/* ── Appearance: Look ── the pickers (styles/look.css) wrap under the label on
-   a narrow column rather than squeezing it. */
 #look-card .toggle-row { flex-wrap: wrap; }
-/* Nine swatches and Custom don't fit beside the words: they sit under them,
-   with the wheel (when open) below. */
 #look-card .look-accent-row { flex-direction: column; align-items: flex-start; gap: var(--sp-4); }
 #look-accent { padding-left: var(--sp-2); }
 #look-wheel { display: flex; margin-top: var(--sp-6); }
 #look-wheel .lk-wheel { flex: 1; max-width: 460px; }
 #look-card #look-wheel + .toggle-row { margin-top: var(--sp-6); }
-/* "This space has its own look": a quiet line under the swatches. */
 .look-override {
   display: flex; align-items: center; gap: var(--sp-4);
   margin-top: var(--sp-5); padding: var(--sp-4) var(--sp-4) var(--sp-4) var(--sp-5);
@@ -594,7 +489,6 @@ input, textarea, select { user-select: text; -webkit-user-select: text; }
 .look-override + .toggle-row { margin-top: var(--sp-6); }
 #look-wheel[hidden] { display: none; }
 
-/* ── Shortcuts (Settings › Shortcuts) ────────────────────────────────────── */
 .sc-head { display: flex; gap: var(--sp-4); align-items: center; margin-top: var(--sp-4); }
 .sc-head .text-input { max-width: 360px; }
 .sc-help { margin: var(--sp-3) 0 var(--sp-5); }
@@ -616,8 +510,7 @@ input, textarea, select { user-select: text; -webkit-user-select: text; }
 .sc-key:hover { color: var(--text); }
 .sc-key:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .sc-key.none { font-family: var(--font); color: var(--text-3); opacity: 0; }
-/* Quiet at rest: "Add key" shows on the row's hover, or always when the
-   command has no key at all. */
+/* always shown when the command has no key */
 .sc-row:hover .sc-key.none, .sc-key.none:focus-visible, .sc-key.none.only, .sc-key.none.recording { opacity: 1; }
 .sc-key.recording { color: var(--text); box-shadow: var(--focus-field); }
 .sc-reset {

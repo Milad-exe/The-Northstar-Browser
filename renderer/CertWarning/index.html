@@ -8,8 +8,7 @@
   <link rel="stylesheet" href="../styles/ui.css">
   <script src="../lib/i18n.js"></script>
   <style>
-    /* Only what the page itself uses: a universal padding reset is unlayered,
-       so it beat the shared .btn and left the buttons with no sides. */
+    /* no padding reset, it isn't in a layer and would override .btn */
     * { box-sizing: border-box; }
     html, body, h1, p { margin: 0; padding: 0; }
     html, body {
@@ -18,8 +17,6 @@
       overflow: auto; -webkit-font-smoothing: antialiased;
       user-select: none; -webkit-user-select: none;
     }
-    /* Warning wallpaper: the danger token instead of the accent, so this page
-       never reads like an ordinary error. */
     .scene {
       position: fixed; inset: 0; z-index: 0;
       background:
@@ -43,10 +40,8 @@
     .code { font-family: var(--mono); font-size: var(--fs-small); color: var(--text-2); margin-top: 10px; letter-spacing: 0.04em; }
 
     .actions { display: flex; gap: 10px; margin-top: 26px; flex-wrap: wrap; justify-content: center; }
-    /* Buttons are shared — see SHARED CONTROLS in renderer/styles/ui.css. */
 
-    /* The way through is deliberately plain text, not a button: proceeding is
-       the rare, informed case, not the obvious next step. */
+    /* plain text on purpose, continuing shouldn't be the obvious choice */
     .advanced {
       margin-top: 26px; width: 100%; max-width: 560px;
       text-align: left;

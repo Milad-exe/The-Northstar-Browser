@@ -1,12 +1,7 @@
-/* History — structure comes from renderer/styles/page.css; this is only what is
-   particular to a visit list. */
+/* the layout comes from page.css */
 @layer components {
-  /* Visits are grouped by day, so the day is the heading and the row only has
-     to carry the time. */
   .day + .day { margin-top: var(--sp-6); }
   .list-row .meta { min-width: 58px; text-align: right; }
-  /* A visit reopened in its own container keeps that badge visible — it is the
-     difference between two otherwise identical rows. */
   .profile-badge {
     flex-shrink: 0; padding: 1px var(--sp-3); border-radius: var(--r-sm);
     background: color-mix(in srgb, var(--accent) 18%, transparent);

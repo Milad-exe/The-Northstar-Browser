@@ -1,23 +1,4 @@
-/* renderer/styles/page.css
- *
- * What an internal PAGE is — History, Bookmarks, Settings, Reader.
- *
- * These load inside a tab, so they sit exactly where a website would: inside the
- * page card the chrome draws. They should therefore share that card's ground
- * (`--page`) and the browser's own type scale, and they should look like each
- * other. They didn't: History and Bookmarks were a translucent grey wash with a
- * darker block of rows floating in it (elevation inverted — a card DARKER than
- * its page), Settings was a third grey again, and each used its own type sizes.
- *
- * Structure here, specifics in the page's own stylesheet:
- *   .page            the ground
- *   .page-column     the centred reading column
- *   .page-head       title row, with room for actions on the right
- *   .page-search     the filter field these pages all need
- *   .card            a group of rows (raised from the page, never sunk into it)
- *   .list-row        favicon + title + meta + hover action
- *   .page-empty      the "nothing here yet" state
- */
+/* shared layout for our own pages (History, Bookmarks, Settings, Reader) */
 @layer components {
 
   *, *::before, *::after { box-sizing: border-box; }
@@ -26,22 +7,15 @@
     margin: 0;
     min-height: 100vh;
     background: var(--page);
-    /* Type belongs here, NOT under the vibrancy rule below — that rule only
-       matches on macOS (where the window carries data-vibrancy), so on
-       Windows/Linux the page had no font-family at all and fell back to the UA
-       default (Times New Roman). These are the browser's own type tokens, the
-       same the chrome uses. */
+    /* don't move this below, the vibrancy rule only matches on macOS and other
+       systems would lose the font */
     color: var(--text);
     font-family: var(--font);
     font-size: var(--fs-body);
     letter-spacing: var(--tracking);
     -webkit-font-smoothing: antialiased;
   }
-  /* macOS: the view behind an internal page is already transparent
-     (Tabs._applyTabBackground) and the window carries `vibrancy:
-     'under-window'`, so the ground can be the window's own material instead of
-     a flat fill. Only the GROUND goes translucent — cards and rows keep their
-     opaque surfaces, so nothing you have to read sits on moving wallpaper. */
+  /* only the background is see-through on macOS, not the cards and rows */
   html[data-vibrancy="true"] .page {
     background: color-mix(in srgb, var(--page) 78%, transparent);
   }
@@ -52,16 +26,10 @@
     padding: var(--sp-8) var(--sp-7) calc(var(--sp-8) * 2);
   }
 
-  /* ── Head ─────────────────────────────────────────────────────────────────
-     A page title, not a banner: same weight as a section heading elsewhere in
-     the browser, with actions sharing its baseline. */
   .page-head {
     display: flex; align-items: center; gap: var(--sp-5);
     margin-bottom: var(--sp-7);
   }
-  /* The Display cut of the UI face, which is drawn for this size: tighter
-     spacing and finer joins than the Text cut scaled up. 650, not 700 — at
-     28px a full bold reads as a shout. */
   .page-head h1 {
     margin: 0; flex: 1; min-width: 0;
     font-family: var(--font-display, var(--font));
@@ -78,7 +46,6 @@
     display: flex; align-items: center; gap: var(--sp-5);
     height: var(--field-h); padding: 0 var(--sp-6);
     margin-bottom: var(--sp-6);
-    /* The same tonal pill as the address field and the new-tab page. */
     background: color-mix(in srgb, var(--text) 6%, var(--page));
     border-radius: var(--r-pill); box-shadow: var(--surface-hi, none);
     transition: background var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease);
@@ -97,23 +64,12 @@
   }
   .page-search input::placeholder { color: var(--text-2); }
 
-  /* ── Groups + rows ────────────────────────────────────────────────────────
-     A card is RAISED from the page (surface over page), which is the one rule
-     these screens were getting backwards. */
-  /* A sheet, not a box. These pages are lists, and a list reads better as one
-     continuous surface divided by hairlines than as a rounded card floating on
-     a ground almost its own colour — which is also what this app says about
-     elevation: a raised surface FLOATS above the page, and a list of your own
-     history does not float, it sits. Settings/styles.css does the same to its
-     sections, so the internal pages agree. */
   .card {
     background: none;
     border-radius: 0;
     box-shadow: none;
     margin-bottom: var(--sp-7);
   }
-  /* A day heading sits on the rows' own left edge (the favicon column), with
-     more air above it than below so it belongs to the rows it names. */
   .group-label {
     padding: var(--sp-6) var(--sp-6) var(--sp-3);
     font-size: var(--fs-small); font-weight: 600; color: var(--text-2);
@@ -124,8 +80,6 @@
     display: flex; align-items: center; gap: var(--sp-5);
     min-height: 52px; padding: var(--sp-3) var(--sp-6);
     color: var(--text); cursor: pointer;
-    /* Rounded, so the hover reads as the row lifting a tone rather than as a
-       rectangle cut out of the sheet. */
     border-radius: var(--r-md);
     transition: background var(--dur-1) var(--ease);
     position: relative;
@@ -134,8 +88,7 @@
     content: ''; position: absolute; left: 46px; right: var(--sp-6); top: 0; height: 1px;
     background: color-mix(in srgb, var(--border) 60%, transparent);
   }
-  /* The rule under a hovered row, and over the one after it, steps aside so
-     the rounded hover is not crossed by a hairline. */
+  /* hides the lines around the hovered row */
   .list-row:hover::before,
   .list-row:hover + .list-row::before { opacity: 0; }
   .list-row:hover { background: var(--hover); }
@@ -146,8 +99,7 @@
     width: var(--icon); height: var(--icon); flex: 0 0 var(--icon);
     border-radius: var(--r-xs); object-fit: contain;
   }
-  /* No favicon: a neutral globe (as in the tab strip), not a lettered tile.
-     The letter stays in the DOM for the accessibility tree, drawn transparent. */
+  /* the letter stays in the DOM for screen readers, just transparent */
   .list-row .icon-fallback {
     display: flex; align-items: center; justify-content: center; overflow: hidden;
     color: transparent; border-radius: 0; background: var(--text-2);
@@ -168,7 +120,6 @@
     font-variant-numeric: tabular-nums;
     color: var(--text-2); letter-spacing: 0.02em;
   }
-  /* Row actions appear on hover — always-visible × buttons make a list noisy. */
   .list-row .row-action {
     flex-shrink: 0; width: 24px; height: 24px; padding: 0;
     display: flex; align-items: center; justify-content: center;
@@ -180,7 +131,6 @@
   .list-row:hover .row-action,
   .list-row:focus-within .row-action { opacity: 1; }
   .list-row .row-action:hover { background: var(--hover); color: var(--danger); }
-  /* Opening is not destructive: neutral hover. */
   .list-row .row-action.row-action-open:hover { color: var(--text); }
 
   .page-empty {
@@ -189,7 +139,6 @@
   }
   .page-empty strong { display: block; color: var(--text-2); font-weight: 600; margin-bottom: var(--sp-2); }
 
-  /* Buttons shared by the internal pages. */
   .page-btn {
     height: var(--control-h); padding: 0 var(--sp-5);
     border: none; border-radius: var(--r-md);

@@ -1,7 +1,4 @@
-/* Tab hover card. The view is sized to the card (features/tab-hover-card.js),
-   so the body is transparent and the card is laid out at its natural size —
-   no gutter, so it carries its edge with the surface ring, not a shadow
-   (CLAUDE.md "Shadow gutters"). */
+/* the view is sized to the card, so there's no room for a shadow */
 html, body {
   margin: 0; background: transparent;
   font-family: var(--font); -webkit-font-smoothing: antialiased;
@@ -9,16 +6,15 @@ html, body {
 }
 #card {
   display: inline-flex; flex-direction: column; gap: var(--sp-1);
-  /* Its own width, not what is left of the view's last size. */
+  /* otherwise it takes the width the view had last time */
   box-sizing: border-box; width: max-content; min-width: 200px; max-width: 300px;
   margin: 0; padding: var(--sp-4) var(--sp-5);
 }
-/* A button's name, drawn here when the page is where it has to go. */
+/* used for button labels that would be hidden behind the page */
 #card.is-label { min-width: 0; padding: var(--sp-2) var(--sp-4); border-radius: var(--r-sm); }
 #card.is-label .hc-title { display: block; white-space: nowrap; text-overflow: ellipsis; font-size: var(--fs-small); font-weight: 500; }
 .hc-title {
   font-size: var(--fs-body); font-weight: 600; color: var(--text); line-height: 1.35;
-  /* Two lines, then an ellipsis — the strip already shows the first few words. */
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
   overflow: hidden; overflow-wrap: anywhere;
 }
@@ -35,8 +31,6 @@ html, body {
 }
 .hc-state[hidden] { display: none; }
 .hc-state.warn { color: var(--danger); }
-/* The page preview: a fixed 300px-wide card when there is one, the picture
-   cropped to a 16:10 window onto the top of the page. */
 #card.has-preview { width: 300px; }
 .hc-preview {
   display: block; width: calc(100% + 2 * var(--sp-5)); aspect-ratio: 16 / 10;

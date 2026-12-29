@@ -1,66 +1,44 @@
-/* The application menu. Everything structural — the card, rows, separators,
- * shortcut hints, focus — comes from renderer/styles/surface.css; what is left
- * here is the menu's own two details: how its icons behave, and the zoom row.
- * Wrapped in @layer components so utilities in markup still win (see ui.css). */
+/* the shared panel parts are in surface.css */
 @layer components {
 
 *, *::before, *::after { box-sizing: border-box; }
 
 html, body { height: 100%; }
-html { --panel-inset: 4px; } /* on top of the shadow gutter (html.casts-shadow) */
+html { --panel-inset: 4px; } /* added to the shadow's padding, see html.casts-shadow */
 body {
   margin: 0;
   font-family: var(--font);
   background: transparent;
   font-size: var(--fs-body); color: var(--text);
   -webkit-font-smoothing: antialiased;
-  /* The overlay is sized to the card's exact height (menu.js reportHeight), so
-     normally nothing scrolls. Only a window too short to hold the whole menu
-     trims the view (overlay-bounds) — then it scrolls rather than hiding the
-     last rows out of reach. */
+  /* only scrolls when the window is too short for the whole menu */
   overflow-x: hidden; overflow-y: auto;
 }
 
 .container { display: flex; flex-direction: column; }
-/* Quick fade + a ≤4px drop from the top-right (where it hangs off the ☰
-   button) — the same entrance the context menus use. Never a scale: the card's
-   shadow gutter is measured. */
 .container { transform-origin: top right; animation: menu-in var(--dur-panel) var(--ease-decel); }
 @keyframes menu-in {
-  from { opacity: 0; } /* fade only, as every panel: no slide */
+  from { opacity: 0; }
   to   { opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) { .container { animation: none; } }
 
-/* Menu labels read at full strength — a menu is a list of actions, not body
-   copy, so it should not sit at the dimmed secondary tone. Icons take the
-   secondary ink, as the toolbar's do, and come up on hover. */
 .menu-row { color: var(--text); }
 .menu-row svg { width: var(--icon); height: var(--icon); flex-shrink: 0; color: var(--text-2); }
 .menu-row:hover svg { color: var(--text); }
-/* The arrow of a row that opens a list, as in the context menus. */
 .menu-row .sc svg { width: var(--icon-xs); height: var(--icon-xs); color: inherit; }
 
-/* The bookmark-bar row reads as a setting: a check appears where the shortcut
-   hint would be, on the same right edge. */
 .check { width: var(--icon-sm); height: var(--icon-sm); flex-shrink: 0; margin-left: auto; color: var(--text-2); visibility: hidden; }
 .check.visible { visibility: visible; }
-/* The same Iconaut check icon the context menus use — never a text glyph. */
 .menu-row .check svg { width: var(--icon-sm); height: var(--icon-sm); }
 
-/* ── Zoom ──────────────────────────────────────────────────────────────────
-   A label on the left and −/value/+ on the right: the same row height, gutter
-   and type as every other row, so it reads as one of them rather than as a
-   widget parked in the menu. */
-.menu-row:disabled { opacity: 0.38; cursor: default; } /* as in CtxMenu */
+.menu-row:disabled { opacity: 0.38; cursor: default; } /* same as in CtxMenu */
 .menu-row:disabled:hover { background: transparent; }
 .zoom-row {
-  /* Same gap and height as .surface-row.menu-row, so "Zoom" lines up. */
   display: flex; align-items: center; gap: var(--sp-5);
   height: var(--menu-row-h); padding: 0 var(--sp-3) 0 var(--sp-4);
 }
-/* The row has no icon, but it keeps the icon column so "Zoom" starts on the
-   same left edge as every label above and below it. */
+/* keeps the icon column, so the label lines up with the other rows */
 .zoom-row::before { content: ''; width: var(--icon); flex: 0 0 var(--icon); }
 .zoom-label { flex: 1; font-size: var(--fs-body); font-weight: 400; color: var(--text); }
 .zoom-controls { display: flex; align-items: center; gap: var(--sp-1); }
@@ -77,7 +55,6 @@ body {
   outline: none; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
-/* Chrome UI text is interface, not copy — never selectable. Inputs stay editable. */
 body { user-select: none; -webkit-user-select: none; }
 input, textarea { user-select: text; -webkit-user-select: text; }
 

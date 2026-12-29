@@ -1,47 +1,14 @@
-/* renderer/styles/surface.css
- *
- * What a floating surface is, defined once.
- *
- * The palette, the omnibox suggestions, the menu, context menus and the side
- * panels each grew their own card: four radii, three shadow recipes, row
- * heights from 36 to 44, and type between 12 and 13.5px. Individually fine,
- * together they read as five apps in a trench coat. This file is the single
- * definition — a panel, a row, a field, a separator — expressed in the metric
- * tokens from ui.css, so every overlay inherits the same rhythm and one change
- * moves all of them.
- *
- * Pages link it AFTER ui.css and BEFORE their own stylesheet, so anything
- * genuinely specific to a panel still overrides it.
- *
- * Every panel has the same anatomy, and only fills in the parts it needs:
- *
- *   .surface-card
- *     .surface-head    title, and at most one action (usually close)
- *     .surface-body    the scrolling middle; rows live here
- *     .surface-foot    one full-width action, divided from the body
- *
- * A panel that is only a list of rows needs none of the three — .surface-pad
- * around the rows is the whole panel.
- */
+/* shared parts for every floating panel, loaded after ui.css and before the page's own styles
+   .surface-card with optional .surface-head, .surface-body and .surface-foot, or
+   .surface-pad for a plain list */
 @layer components {
 
-  /* ── The card ───────────────────────────────────────────────────────────── */
   .surface-card {
     background: var(--surface);
-    /* A whisper of a top-lighter gradient so the card catches light rather than
-       reading as a flat fill (theme depth, from theme-derive.js). 'none' at
-       depth 0. */
+    /* 'none' when the theme's depth is 0 */
     background-image: var(--surface-grad, none);
     border-radius: var(--r-lg);
-    /* The ring does the work a border used to: no layout, crisp at any DPR.
-       The half-pixel highlight along the top edge is the light catching a
-       raised edge — the one thing that separates a panel that reads as glass
-       from one that reads as a grey rectangle. It is a highlight, not a
-       shadow: nothing here pretends to float higher than it does.
-
-       The drop shadow comes with html.casts-shadow, below: a panel is its own
-       view and CLIPS at its bounds, so only a view given the room may draw it.
-       Never --shadow-pop here (34px sideways, 46px below: too much margin). */
+    /* don't use --shadow-pop here, the view would cut it off */
     box-shadow:
       var(--surface-hi, inset 0 0.5px 0 color-mix(in srgb, #fff 8%, transparent)),
       var(--ring-2);
@@ -49,9 +16,8 @@
     font-family: var(--font);
     -webkit-font-smoothing: antialiased;
   }
-  /* A panel whose view leaves room for its card's shadow (overlay-view `shadow`,
-     placed by withShadow). The padding IS that room: SHADOW_GUTTER in
-     features/overlay-bounds.js. --panel-inset is a page's own inset on top. */
+  /* room for the shadow, has to match SHADOW_GUTTER in features/overlay-bounds.js
+     --panel-inset is the page's own padding on top of that */
   html.casts-shadow { height: 100%; }
   html.casts-shadow > body {
     height: 100%; box-sizing: border-box;
@@ -62,11 +28,7 @@
       var(--surface-hi, inset 0 0.5px 0 color-mix(in srgb, #fff 8%, transparent)),
       var(--ring-2), var(--shadow-panel);
   }
-  /* Enter motion (P1-6), driven by renderer/lib/surface-anim.js — as the
-     native build: a short opacity fade-in as the panel shows (--dur-panel), no
-     slide, and no exit fade (a panel hides at once). The default card is fully
-     visible, so a page that never animates is unaffected. NEVER scale: the
-     dropdown's shadow gutter is measured exactly and scaling would clip it. */
+  /* see renderer/lib/surface-anim.js, never scale the card or the view clips its shadow */
   .surface-card.surface-enter { opacity: 0; }
   .surface-card.surface-in {
     opacity: 1;
@@ -74,14 +36,11 @@
   }
   .surface-card.surface-out { opacity: 0; }
 
-  /* The scrim behind a modal surface. Dark enough to detach the card from the
-     page, light enough that the page is still legible behind it. */
   .surface-scrim { background: color-mix(in srgb, #05070d 42%, transparent); }
 
-  /* ── Rows ───────────────────────────────────────────────────────────────── */
   .surface-row {
     display: flex; align-items: center; gap: var(--sp-5);
-    width: 100%; min-height: var(--list-row-h); /* a list row; menus override below */
+    width: 100%; min-height: var(--list-row-h); /* menus override this below */
     padding: 0 var(--sp-4); border: none; border-radius: var(--r-md);
     background: transparent; color: var(--text);
     font-family: var(--font); font-size: var(--fs-body); font-weight: 400;
@@ -89,7 +48,6 @@
     text-align: left; cursor: default;
     transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
   }
-  /* Inside a menu (the app menu) a row is a menu row: denser. */
   .surface-row.menu-row { min-height: var(--menu-row-h); }
   .surface-row:hover,
   .surface-row.is-active { background: var(--hover); }
@@ -98,7 +56,6 @@
     width: var(--icon); height: var(--icon); flex: 0 0 var(--icon);
     border-radius: var(--r-xs); object-fit: contain;
   }
-  /* The letter block a site falls back to when it has no favicon. */
   .surface-row .row-icon-fallback {
     display: flex; align-items: center; justify-content: center;
     background: color-mix(in srgb, var(--text) 8%, transparent);
@@ -118,7 +75,6 @@
     color: var(--text-3); font-size: var(--fs-micro); font-weight: 600;
   }
 
-  /* ── Fields ─────────────────────────────────────────────────────────────── */
   .surface-field {
     display: flex; align-items: center; gap: var(--sp-4);
     height: var(--field-h); padding: 0 var(--sp-5);
@@ -132,11 +88,6 @@
   }
   .surface-field input::placeholder { color: var(--text-2); }
 
-  /* ── Anatomy ────────────────────────────────────────────────────────────── */
-  /* The head names the panel. It is a label, not a title bar: sentence case at
-     body size, the same weight as an active row, with the panel's one action
-     (close, clear) hard right. Uppercase mono headers made small panels read
-     like system dialogs. */
   .surface-head {
     display: flex; align-items: center; gap: var(--sp-5);
     height: var(--bar-h); flex-shrink: 0;
@@ -151,8 +102,6 @@
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .surface-body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--sp-2); }
-  /* One action, full width, reading as part of the panel rather than as a
-     button dropped into it. */
   .surface-foot {
     display: flex; align-items: center; gap: var(--sp-5);
     width: 100%; height: var(--row-h); flex-shrink: 0;
@@ -167,9 +116,7 @@
   .surface-foot:hover { background: var(--hover); color: var(--text); }
   .surface-foot svg { width: var(--icon); height: var(--icon); flex-shrink: 0; }
 
-  /* ── Controls ───────────────────────────────────────────────────────────── */
-  /* Icon buttons are 30px whatever the glyph inside them is: a 13px ✕ with a
-     13px hit area is a target you have to aim at. */
+  /* the button stays 30px, however small the icon is */
   .surface-icon-btn {
     display: flex; align-items: center; justify-content: center; flex-shrink: 0;
     width: var(--control-h); height: var(--control-h); padding: 0;
@@ -180,8 +127,6 @@
   .surface-icon-btn:hover { background: var(--hover); color: var(--text); }
   .surface-icon-btn svg { width: var(--icon); height: var(--icon); }
 
-  /* A shortcut hint sits at the end of a row and never competes with its
-     label — mono, muted, and it lifts with the row rather than on its own. */
   .surface-kbd {
     flex-shrink: 0; margin-left: auto;
     font-family: var(--mono); font-size: var(--fs-micro); letter-spacing: 0.02em;
@@ -190,7 +135,6 @@
   }
   .surface-row:hover .surface-kbd { color: var(--text-2); }
 
-  /* An empty panel says what will be here, then what to do about it. */
   .surface-empty {
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: var(--sp-2); padding: var(--sp-7) var(--sp-5); text-align: center;
@@ -198,10 +142,7 @@
   .surface-empty .empty-title { font-size: var(--fs-body); font-weight: 500; color: var(--text-2); }
   .surface-empty .empty-hint { font-size: var(--fs-small); color: var(--text-3); }
 
-  /* ── Focus ──────────────────────────────────────────────────────────────── */
-  /* One focus treatment for every surface: an inset accent ring, so a row at
-     the edge of a panel is never clipped the way an outer outline would be.
-     Chrome's default outline is removed only where this replaces it. */
+  /* inset, a normal outline gets clipped at the edge of a panel */
   .surface-row:focus-visible,
   .surface-icon-btn:focus-visible,
   .surface-foot:focus-visible {
@@ -209,9 +150,6 @@
     box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
   }
 
-  /* ── Structure ──────────────────────────────────────────────────────────── */
-  /* Inset from the card's sides, like the context menu's: a rule that runs
-     edge to edge cuts the panel in two; one that stops short groups rows. */
   .surface-sep {
     height: 1px; margin: var(--sp-2) var(--sp-3);
     background: color-mix(in srgb, var(--border) 70%, transparent);
@@ -222,8 +160,6 @@
   }
   .surface-pad { padding: var(--sp-2); }
 
-  /* Scrollbars inside panels: present when you need them, invisible when you
-     don't. A always-on grey bar is the fastest way to make a panel look cheap. */
   .surface-scroll { scrollbar-width: thin; scrollbar-color: transparent transparent; }
   .surface-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
   .surface-scroll::-webkit-scrollbar-track { background: transparent; }
@@ -236,10 +172,6 @@
   }
 }
 
-/* ── Icon on-state ─────────────────────────────────────────────────────────
-   An icon is a line over a soft tint of itself (.i-tint, ui.css). While its
-   control is on, the tint deepens. Pure CSS, so toggling is a class change
-   with no DOM swap. */
 .on > svg > .i-tint,
 .active > svg > .i-tint,
 [aria-pressed="true"] > svg > .i-tint { fill-opacity: var(--icon-tint-on); }

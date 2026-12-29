@@ -10,9 +10,7 @@
   <script src="../lib/util.js"></script>
   <script src="../lib/display-url.js"></script>
   <style>
-    /* Reset only what the page itself uses. A universal `* { padding: 0 }`
-       here outranked the layered shared .btn styles and left the buttons with
-       no padding. */
+    /* don't reset padding on *, it isn't in a layer and would override .btn */
     html, body, h1, p { margin: 0; padding: 0; }
     html, body {
       height: 100%; font-family: var(--font);
@@ -21,19 +19,14 @@
       user-select: none; -webkit-user-select: none;
     }
 
-    /* A flat page, like the new-tab page. A coloured glow here made a failure
-       look like a splash screen. */
     .scene { position: fixed; inset: 0; background: var(--page); }
     .glyph { width: 40px; height: 40px; color: var(--text-3); margin-bottom: var(--sp-6); }
 
     .stage {
       position: relative; z-index: 1; height: 100%;
-      /* In the upper part of the card, not dead centre: in a tall window the
-         message sat halfway down the screen, far from where you looked. */
       display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
       padding: clamp(var(--sp-6), 18vh, 240px) 40px var(--sp-6); text-align: center; box-sizing: border-box;
     }
-    /* Plain language, no big status number: a network failure is not a 404. */
     .title {
       font-family: var(--font-display, var(--font));
       font-size: var(--fs-display); font-weight: 600; letter-spacing: var(--tracking-display, -0.022em); text-wrap: balance;
@@ -45,7 +38,7 @@
       margin-top: var(--sp-4); max-width: 560px; word-break: break-all;
       user-select: text; -webkit-user-select: text;
     }
-    /* The raw Chromium error name, for people who want it. */
+    /* the raw error name, e.g. ERR_NAME_NOT_RESOLVED */
     .code {
       font-family: var(--mono); font-size: var(--fs-micro); color: var(--text-3);
       margin-top: var(--sp-2); letter-spacing: 0.02em;
@@ -54,7 +47,6 @@
     .code:empty { display: none; }
 
     .actions { display: flex; gap: var(--sp-4); margin-top: 28px; }
-    /* Buttons are shared — see SHARED CONTROLS in renderer/styles/ui.css. */
   </style>
 </head>
 <body>

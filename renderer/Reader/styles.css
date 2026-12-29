@@ -1,6 +1,4 @@
-/* Wrapped in @layer components: ui.css declares the layer order
- * (theme < base < components < utilities), so Tailwind utility classes in
- * the page markup can always override these component rules. */
+/* in a layer so the utility classes in the html still win */
 @layer components {
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -35,13 +33,10 @@ body {
 }
 html[data-rd-face="serif"] body { font-family: Georgia, "Iowan Old Style", "Times New Roman", serif; }
 
-/* ── Toolbar ───────────────────────────────────────────── */
 #reader-toolbar {
   position: sticky; top: 0; z-index: 10;
   display: flex; align-items: center; gap: var(--sp-5);
   padding: var(--sp-3) var(--sp-5);
-  /* The bar floats over the article as it scrolls, so it needs its own ground
-     and a hairline — not a hard border. */
   background: color-mix(in srgb, var(--rd-bg) 92%, transparent);
   backdrop-filter: saturate(140%) blur(12px);
   -webkit-backdrop-filter: saturate(140%) blur(12px);
@@ -58,9 +53,6 @@ html[data-rd-face="serif"] body { font-family: Georgia, "Iowan Old Style", "Time
   transition: filter var(--dur-1) var(--ease);
 }
 .rd-tool:hover { filter: brightness(0.96); }
-/* Selection is the app's accent, not the reading theme's link colour: a blue
-   ring on white read as an unstyled OS default, and it was the only place in
-   the browser where "chosen" meant something other than the accent. */
 .rd-seg.active {
   border-color: color-mix(in srgb, var(--accent) 50%, var(--rd-tool-border));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
@@ -72,12 +64,10 @@ html[data-rd-face="serif"] body { font-family: Georgia, "Iowan Old Style", "Time
 .rd-swatch.sepia { background: #f4ecd8; }
 .rd-swatch.dark  { background: #1b1b1d; }
 
-/* ── Content ───────────────────────────────────────────── */
 #reader-content {
   margin: 0 auto;
   padding: 64px var(--sp-7) 160px;
-  /* ~68 characters is the line length typography settles on for long-form
-     reading; 42rem at 20px was closer to 90. */
+  /* ~68 characters per line */
   max-width: var(--rd-width, 38rem);
   font-size: var(--rd-font, 19px);
   line-height: 1.68;
@@ -95,7 +85,6 @@ html[data-rd-face="serif"] body { font-family: Georgia, "Iowan Old Style", "Time
 
 #rd-article { word-wrap: break-word; }
 #rd-article p { margin: 0 0 1.25em; }
-/* An opening paragraph sets the tone; give it a touch more presence. */
 #rd-article > p:first-of-type { font-size: 1.06em; color: var(--rd-fg); }
 #rd-article a { color: var(--rd-link); text-decoration: underline; text-underline-offset: 2px; }
 #rd-article h1, #rd-article h2, #rd-article h3, #rd-article h4 {

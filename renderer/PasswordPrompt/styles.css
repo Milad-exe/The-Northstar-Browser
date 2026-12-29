@@ -1,5 +1,3 @@
-/* "Save password?" — a card, a credential, two answers. Card, buttons and the
- * icon button come from surface.css and the SHARED CONTROLS block in ui.css. */
 @layer components {
 
 *, *::before, *::after { box-sizing: border-box; }

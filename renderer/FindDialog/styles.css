@@ -1,6 +1,3 @@
-/* Find in page. One row — field, count, prev/next, close — because that is
- * what every browser's find bar looks like and it is the shape people already
- * know. The card and the icon buttons are shared (surface.css). */
 @layer components {
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -29,8 +26,6 @@ input, textarea { user-select: text; -webkit-user-select: text; }
 }
 #find-input::placeholder { color: var(--text-2); }
 
-/* The count only appears once there is something to count, so an empty field
-   is not sitting next to "0 of 0". */
 .match-counter {
   flex-shrink: 0;
   font-family: var(--mono); font-size: var(--fs-micro); font-weight: 500;
@@ -44,7 +39,6 @@ input, textarea { user-select: text; -webkit-user-select: text; }
 .find-btn:disabled { opacity: 0.3; cursor: default; }
 .find-btn:disabled:hover { background: transparent; color: var(--text-3); }
 
-/* Matches on the page itself. */
 .find-highlight { background: rgba(245,196,50,0.35); color: inherit; }
 .find-highlight.current { background: #f5c842; color: #000; }
 

@@ -1,7 +1,4 @@
-/* Bookmarks — structure comes from renderer/styles/page.css. Only the folder
-   treatment is particular to this page: a folder is a section with its own
-   heading, not a row that looks exactly like a bookmark (which is what made the
-   old list unreadable — "Reading" and "Wikipedia" were indistinguishable). */
+/* the layout comes from page.css */
 @layer components {
   .folder-label {
     display: flex; align-items: center; gap: var(--sp-3);

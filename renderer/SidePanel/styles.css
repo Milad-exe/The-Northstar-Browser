@@ -1,7 +1,4 @@
-/* The side panel's cap: the shared panel head (renderer/styles/surface.css)
- * sitting directly on top of the extension's own page view, so it rounds only
- * its top corners — the native view below carries the bottom ones
- * (features/side-panel.js setBorderRadius). */
+/* only the top corners, the page view below rounds the bottom ones (features/side-panel.js) */
 @layer components {
   *, *::before, *::after { box-sizing: border-box; }
   html, body {

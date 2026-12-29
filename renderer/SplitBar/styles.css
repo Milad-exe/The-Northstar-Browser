@@ -1,16 +1,10 @@
 @layer components {
-    /* Three tiny overlay views share this page (see splitUI.role): the divider
-       between the panes, and one reposition handle per pane.
-
-       Written as real CSS because renderer/styles/ui.css is a compiled Tailwind
-       subset with no build step here — a class not already used elsewhere does
-       not exist and silently does nothing. */
+    /* used by three small views, see splitUI.role
+       plain CSS because ui.css only has the Tailwind classes that were in use when it was built */
     html, body { height: 100%; }
     .hidden { display: none !important; }
 
-    /* ── Divider ─────────────────────────────────────────────────────────────
-       Fills its (thin) view, so the whole strip is the grab target. The visible
-       grip is a short rounded bar that lights up on hover / while dragging. */
+    /* the whole view is the grab area, the visible grip is much smaller */
     #divider {
         display: flex; align-items: center; justify-content: center;
         width: 100%; height: 100%;
@@ -27,9 +21,6 @@
     #divider:hover .grip,
     body.dragging #divider .grip { opacity: 1; background: var(--accent); }
 
-    /* ── Pane handle ─────────────────────────────────────────────────────────
-       Rests as a small pill; the whole view is the hover surface, so the
-       reposition pad appears as soon as the pointer nears the pane's top edge. */
     #handle {
         display: flex; align-items: center; justify-content: center;
         width: 100%; height: 100%;
@@ -41,9 +32,7 @@
         border: none;
         border-radius: var(--r-pill);
         background: var(--surface);
-        /* Ring only — see .surface-card in renderer/styles/surface.css. These
-           views are barely bigger than the pill itself, so the shadow was never
-           anything but a band at the view's edge. */
+        /* no shadow, these views are too small for one */
         box-shadow: var(--ring-2);
         transition: opacity 0.12s, transform 0.12s;
     }
@@ -57,7 +46,6 @@
         gap: 1px; padding: 2px 3px;
         opacity: 0; transform: translateY(-4px); pointer-events: none;
     }
-    /* Hover anywhere in the strip swaps the pill for the pad. */
     #handle:hover .pill { opacity: 0; }
     #handle:hover .pad { opacity: 1; transform: translateY(0); pointer-events: auto; }
 

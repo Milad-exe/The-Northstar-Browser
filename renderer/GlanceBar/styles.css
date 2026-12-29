@@ -1,15 +1,7 @@
 @layer components {
-    /* Two floating controls above the glance card rather than a titled header —
-       the card already shows the site, so a label was redundant chrome.
-
-       Written as real CSS because renderer/styles/ui.css is a compiled Tailwind
-       subset with no build step here: a class not already used elsewhere does
-       not exist and silently does nothing. */
+    /* plain CSS because ui.css only has the Tailwind classes that were in use when it was built */
     #bar {
         background: transparent;
-        /* justify-content and gap live here, not as utilities: ui.css is a
-           compiled Tailwind subset, and justify-end / gap-1 were never used
-           elsewhere so they do not exist — the buttons silently sat left. */
         justify-content: flex-end;
         gap: var(--sp-2);
         padding-right: var(--sp-1);
@@ -29,9 +21,7 @@
         color: var(--text-2);
         cursor: default;
         transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
-        /* Ring only — see .surface-card in renderer/styles/surface.css. This
-           bar is a 44px-tall view of its own, so a 30px-blur shadow was cut off
-           on all four sides within a few pixels of each button. */
+        /* no shadow, this view is only 44px tall and would cut it off */
         box-shadow: var(--ring-2);
     }
 

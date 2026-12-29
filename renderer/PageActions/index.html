@@ -9,17 +9,6 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <!-- The toolbar's page-scoped actions, collapsed into one panel.
-
-       The utility bar carried eight trailing icons, most of which are about
-       THIS PAGE rather than about the browser — and several of which are hidden
-       until they apply, so the row silently changed width as you browsed. They
-       live here now behind one button, which is what the browsers this design
-       follows do: the bar keeps what is always true (who you are, the menu),
-       and the page's own actions are one press away.
-
-       Order matters: the four things you DO to a page first, then extensions
-       (which act on it), then what the page IS. -->
   <div class="surface-card" id="panel">
     <div class="pa-actions" id="pa-actions" role="group" aria-label="Page actions">
       <button class="pa-btn" id="pa-share" type="button" title="Copy link" aria-label="Copy link">
@@ -60,8 +49,6 @@
 
     <div class="pa-sep"></div>
 
-    <!-- What the page IS, not what you can do to it — so it reads as a state,
-         not another action. Clicking it opens the real site-info panel. -->
     <button class="pa-security" id="pa-security" type="button">
       <span class="pa-sec-icon" aria-hidden="true"></span>
       <span class="pa-sec-text" id="pa-sec-text">Not secure</span>
