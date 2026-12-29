@@ -89,7 +89,7 @@ const SUBSCRIBERS = [
             focusMode.removeGrayscale(webContents);
     }, { scope: 'tabs', message: 'focus mode on a moved tab' }],
     // A permission it is still waiting for is asked in its new window.
-    ['tab-adopted', ({ tabs, index, webContents }) => require('./permission-ui').follow(tabs.getWindowRecord(), index, webContents),
+    ['tab-adopted', ({ tabs, index, webContents }) => require('./permission-ui').takeOverRequests(tabs.getWindowRecord(), index, webContents),
         { scope: 'tabs', message: 'permission requests of a moved tab' }],
     // Media playing in a background tab shows the mini player.
     ['media-state', ({ tabs, index, playing }) => miniPlayer.onMediaState(tabs.getWindowRecord(), index, playing),

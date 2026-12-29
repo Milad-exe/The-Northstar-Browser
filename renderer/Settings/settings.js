@@ -179,8 +179,8 @@
         const makeDefaultBtn = document.getElementById('make-default');
         async function refreshDefaultBrowser() {
             try {
-                const st = await window.userData.defaultBrowserStatus();
-                if (st.isDefault) {
+                const state = await window.userData.defaultBrowserStatus();
+                if (state.isDefault) {
                     defaultState.textContent = 'Northstar is your default browser.';
                     makeDefaultBtn.classList.add('hidden');
                 }
@@ -340,22 +340,22 @@
                 }
                 return el;
             };
-            let st = null;
+            let state = null;
             const renderLangs = () => {
-                spellCard.classList.toggle('off', !st.enabled);
-                toggle.checked = !!st.enabled;
+                spellCard.classList.toggle('off', !state.enabled);
+                toggle.checked = !!state.enabled;
                 // macOS: the system spell checker picks the language itself.
-                document.getElementById('spell-langs-row').hidden = st.systemLanguages;
-                langChips.hidden = st.systemLanguages;
+                document.getElementById('spell-langs-row').hidden = state.systemLanguages;
+                langChips.hidden = state.systemLanguages;
                 langChips.innerHTML = '';
-                const chosen = st.automatic ? [] : st.languages;
-                if (st.automatic) {
-                    langChips.appendChild(chip('Automatic: ' + st.languages.map(nameOf).join(', ')));
+                const chosen = state.automatic ? [] : state.languages;
+                if (state.automatic) {
+                    langChips.appendChild(chip('Automatic: ' + state.languages.map(nameOf).join(', ')));
                 }
                 for (const code of chosen) {
                     langChips.appendChild(chip(nameOf(code), async () => {
                         const next = chosen.filter(c => c !== code);
-                        st = await spellApi.set({ languages: next });
+                        state = await spellApi.set({ languages: next });
                         renderLangs();
                         showToast(next.length ? 'Language removed' : 'Spell check is back to automatic');
                     }, 'Remove ' + nameOf(code)));
@@ -365,7 +365,7 @@
                 first.value = '';
                 first.textContent = 'Add a language…';
                 addLang.appendChild(first);
-                const options = (st.available || [])
+                const options = (state.available || [])
                     .filter(c => !chosen.includes(c))
                     .map(c => ({ c, n: nameOf(c) }))
                     .sort((a, b) => a.n.localeCompare(b.n));
@@ -388,13 +388,13 @@
                 }
             };
             (async () => {
-                st = await spellApi.state();
-                if (!st) return;
+                state = await spellApi.state();
+                if (!state) return;
                 renderLangs();
                 renderWords();
             })();
             toggle.addEventListener('change', async () => {
-                st = await spellApi.set({ enabled: toggle.checked });
+                state = await spellApi.set({ enabled: toggle.checked });
                 renderLangs();
                 showToast(toggle.checked ? 'Spell check on' : 'Spell check off');
             });
@@ -403,8 +403,8 @@
                 if (!code) return;
                 // Leaving automatic: start from what automatic was using, so
                 // adding one language never silently drops the others.
-                const base = st.automatic ? st.languages : st.languages.slice();
-                st = await spellApi.set({ languages: [...base, code] });
+                const base = state.automatic ? state.languages : state.languages.slice();
+                state = await spellApi.set({ languages: [...base, code] });
                 renderLangs();
                 showToast(nameOf(code) + ' added');
             });
@@ -1291,12 +1291,12 @@
         profAddName?.addEventListener('input', () => { profAddBtn.disabled = !profAddName.value.trim(); });
         profAdd?.addEventListener('submit', async (e) => {
             e.preventDefault();
-            const nm = profAddName.value.trim();
-            if (!nm) return;
+            const name = profAddName.value.trim();
+            if (!name) return;
             profAddBtn.disabled = true;
-            const c = await window.northstarLogins.create(nm);
+            const c = await window.northstarLogins.create(name);
             profAddName.value = '';
-            showToast(`Added “${c?.name || nm}”. Choose it for a space below.`);
+            showToast(`Added “${c?.name || name}”. Choose it for a space below.`);
             renderProfiles(true);
         });
         window.northstarLogins?.onChanged(() => renderProfiles());

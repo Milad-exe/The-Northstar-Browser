@@ -311,7 +311,7 @@ class Tabs {
             webPrefs.v8CacheOptions = 'none'; // disable V8 bytecode cache for private tabs
         }
         else if (container) {
-            webPrefs.session = containers.get(container);
+            webPrefs.session = containers.getSession(container);
         }
         else {
             // The tab's OWN space's profile — a restore rebuilds other spaces'
@@ -537,7 +537,7 @@ class Tabs {
             private: makePrivate,
             container: container,
             containerColor: container ? containers.colorFor(container) : null,
-            containerMeta: container ? containers.meta(container) : null,
+            containerMeta: container ? containers.getContainer(container) : null,
             workspace: space,
         });
         this.sendTabUpdate(tabIndex, tab, url || 'newtab', tab.lazyTitle);
@@ -698,7 +698,7 @@ class Tabs {
             private: makePrivate,
             container: container,
             containerColor: container ? containers.colorFor(container) : null,
-            containerMeta: container ? containers.meta(container) : null,
+            containerMeta: container ? containers.getContainer(container) : null,
             workspace: this.spaceId,
             // An Essential's view is represented by its tile, never by a strip
             // row — say so at creation so the row is never drawn visible.
@@ -1202,7 +1202,7 @@ class Tabs {
             favicon: resolvedFavicon,
             private: !!this.tab(tabIndex)?.private,
             container: ctrId,
-            containerMeta: ctrId ? containers.meta(ctrId) : null,
+            containerMeta: ctrId ? containers.getContainer(ctrId) : null,
             // So the tab menu can offer "Reset label" only when there is a
             // user label to reset, rather than as an always-present no-op.
             hasCustomLabel: !!this.tab(tabIndex)?.label,
@@ -1256,7 +1256,7 @@ class Tabs {
             const searched = searchEngines.queryOf(url);
             if (searched)
                 this.history.noteSearch(searched);
-            const profileName = profile ? (containers.meta(profile)?.name || null) : null;
+            const profileName = profile ? (containers.getContainer(profile)?.name || null) : null;
             this.history.addToHistory(url, title || url, profile || null, profileName).catch((e) => log.warn('tabs', 'add to history', e));
             lifecycle.emit('history-visited', { url, title, spaceId: this.spaceId || '1' });
         }
@@ -1336,7 +1336,7 @@ class Tabs {
             tab.setBounds(this.getTabBounds());
             try { tab.setBorderRadius(this._pageRadius()); } catch (e) { log.debug('tabs', 'showTab', e); }
             tab.setVisible(true);
-            pageGround.settle(tab); // loaded while hidden: it can paint now
+            pageGround.turnWhiteSoon(tab); // loaded while hidden: it can paint now
             this._emulateColorScheme(tab, this._colorSchemeMode());
             // Sleep bookkeeping: the outgoing tab starts ageing now; the incoming
             // tab is fresh. Wake it if the sleep scan discarded its renderer.

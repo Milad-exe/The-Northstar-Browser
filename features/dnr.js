@@ -426,24 +426,24 @@ class Dnr {
         return this._dir;
     }
 
-    _rec(extensionId) {
-        let rec = this.exts.get(extensionId);
-        if (!rec) {
-            rec = {
+    _getOrCreateExtension(extensionId) {
+        let record = this.exts.get(extensionId);
+        if (!record) {
+            record = {
                 staticSets: new Map(), dynamic: [], session: [], manifest: null,
                 hostPatterns: [], strictHostAccess: false,
             };
-            this.exts.set(extensionId, rec);
+            this.exts.set(extensionId, record);
         }
-        return rec;
+        return record;
     }
 
     /** Does this extension hold host access to `url`? */
     _canAccess(extensionId, url) {
-        const rec = this.exts.get(extensionId);
-        if (!rec || !url)
+        const record = this.exts.get(extensionId);
+        if (!record || !url)
             return false;
-        for (const p of rec.hostPatterns)
+        for (const p of record.hostPatterns)
             if (patternMatches(p, url))
                 return true;
         return false;
@@ -454,12 +454,12 @@ class Dnr {
      * A refused rule is SKIPPED, not treated as a miss — the next matching rule
      * still gets its turn, which is what Chrome does.
      */
-    _mayApply(rule, req) {
-        const rec = this.exts.get(rule.extensionId);
-        if (!rec)
+    _isRuleAllowed(rule, req) {
+        const record = this.exts.get(rule.extensionId);
+        if (!record)
             return true;
         const t = rule.action.type;
-        const needsAccess = t === 'redirect' || t === 'modifyHeaders' || rec.strictHostAccess;
+        const needsAccess = t === 'redirect' || t === 'modifyHeaders' || record.strictHostAccess;
         if (!needsAccess)
             return true;
         if (!this._canAccess(rule.extensionId, req.url))
@@ -472,21 +472,21 @@ class Dnr {
         return true;
     }
 
-    _invalidate() { this._flat = null; }
+    _clearRuleCache() { this._flat = null; }
 
     /** Active rules across every extension, highest priority first. */
-    _rules() {
+    _activeRules() {
         if (this._flat)
             return this._flat;
         const out = [];
-        for (const rec of this.exts.values()) {
-            for (const set of rec.staticSets.values())
+        for (const record of this.exts.values()) {
+            for (const set of record.staticSets.values())
                 if (set.enabled)
                     // A loop, not push(...set): spreading a 100k-rule list overflows
                     // the argument limit and throws inside onBeforeRequest.
                     for (const r of this._loadSet(set)) out.push(r);
-            for (const r of rec.dynamic) out.push(r);
-            for (const r of rec.session) out.push(r);
+            for (const r of record.dynamic) out.push(r);
+            for (const r of record.session) out.push(r);
         }
         // Sort once here so matching never has to.
         out.sort((a, b) => (b.priority - a.priority) || (a.rank - b.rank));
@@ -526,7 +526,7 @@ class Dnr {
      * Everything bucketed under an unrelated domain is skipped outright.
      */
     _candidateLists(req) {
-        this._rules(); // ensures the index is built
+        this._activeRules(); // ensures the index is built
         const lists = [this._generic];
         // Words of the URL: rules keyed on a word it doesn't contain can't match.
         if (this._byWord.size)
@@ -578,7 +578,7 @@ class Dnr {
 
     // INK_DNR_DISABLE short-circuits the engine, so its behaviour can be
     // compared against Chromium's own DNR without rebuilding.
-    get active() { return !process.env.INK_DNR_DISABLE && this._rules().length > 0; }
+    get active() { return !process.env.INK_DNR_DISABLE && this._activeRules().length > 0; }
 
     // ── Registration ─────────────────────────────────────────────────────────
     /**
@@ -592,32 +592,32 @@ class Dnr {
             // dynamic. Chrome ignores the rulesets of such an extension.
             if (!manifestHasPermission(manifest, 'declarativeNetRequest')) {
                 if (this.exts.delete(ext.id))
-                    this._invalidate();
+                    this._clearRuleCache();
                 return;
             }
             const decl = manifest.declarative_net_request;
-            const rec = this._rec(ext.id);
-            rec.manifest = manifest;
-            const before = new Map(rec.staticSets);
-            rec.staticSets.clear();
+            const record = this._getOrCreateExtension(ext.id);
+            record.manifest = manifest;
+            const before = new Map(record.staticSets);
+            record.staticSets.clear();
             // Host access, for gating redirect/modifyHeaders below.
             const perms = manifest.permissions || [];
-            rec.hostPatterns = [];
+            record.hostPatterns = [];
             for (const p of manifest.host_permissions || []) {
                 const c = compilePattern(p);
                 if (c)
-                    rec.hostPatterns.push(c);
+                    record.hostPatterns.push(c);
             }
             // MV2 declares host permissions in `permissions` alongside API names.
             for (const p of perms) {
                 if (typeof p === 'string' && (p === '<all_urls>' || p.includes('://'))) {
                     const c = compilePattern(p);
                     if (c)
-                        rec.hostPatterns.push(c);
+                        record.hostPatterns.push(c);
                 }
             }
             // The WithHostAccess variant gates EVERY action, not just the two.
-            rec.strictHostAccess = perms.includes('declarativeNetRequestWithHostAccess') &&
+            record.strictHostAccess = perms.includes('declarativeNetRequestWithHostAccess') &&
                 !perms.includes('declarativeNetRequest');
             /* A ruleset is read and compiled only while it is ENABLED. Blockers
                ship dozens of regional lists and switch on two or three: AdBlock
@@ -626,15 +626,15 @@ class Dnr {
             for (const res of decl?.rule_resources || []) {
                 const file = path.join(ext.path, String(res.path || '').replace(/^\/+/, ''));
                 const set = { enabled: res.enabled !== false, file, rules: null, id: String(res.id), ext: ext.id };
-                rec.staticSets.set(String(res.id), set);
+                record.staticSets.set(String(res.id), set);
                 if (set.enabled)
                     this._loadSet(set, before.get(set.id));
             }
             // Dynamic rules survive restarts; session rules deliberately do not.
-            rec.dynamic = this._readDynamic(ext.id).map(r => new CompiledRule(r, ext.id, 'dynamic'));
-            rec.session = [];
-            this._invalidate();
-            const count = this._rules().filter(r => r.extensionId === ext.id).length;
+            record.dynamic = this._readDynamic(ext.id).map(r => new CompiledRule(r, ext.id, 'dynamic'));
+            record.session = [];
+            this._clearRuleCache();
+            const count = this._activeRules().filter(r => r.extensionId === ext.id).length;
             if (count)
                 log.debug('dnr', `${ext.name || ext.id}: ${count} rules active`);
         }
@@ -650,8 +650,8 @@ class Dnr {
         if (set.rules)
             return set.rules;
         try {
-            const st = fs.statSync(set.file);
-            set.stamp = `${st.mtimeMs}:${st.size}`;
+            const state = fs.statSync(set.file);
+            set.stamp = `${state.mtimeMs}:${state.size}`;
             if (before?.rules && before.file === set.file && before.stamp === set.stamp) {
                 set.rules = before.rules;
                 return set.rules;
@@ -670,7 +670,7 @@ class Dnr {
 
     unregisterExtension(extensionId) {
         this.exts.delete(extensionId);
-        this._invalidate();
+        this._clearRuleCache();
     }
 
     // ── Rule storage ─────────────────────────────────────────────────────────
@@ -689,8 +689,8 @@ class Dnr {
 
     /** updateDynamicRules / updateSessionRules share one implementation. */
     updateRules(extensionId, { removeRuleIds, addRules }, kind) {
-        const rec = this._rec(extensionId);
-        const raw = kind === 'dynamic' ? this._readDynamic(extensionId) : (rec._sessionRaw || []);
+        const record = this._getOrCreateExtension(extensionId);
+        const raw = kind === 'dynamic' ? this._readDynamic(extensionId) : (record._sessionRaw || []);
         const drop = new Set((removeRuleIds || []).map(Number));
         // Chrome removes FIRST, then adds — so passing the same id in both is
         // the documented upsert idiom, not a conflict. Skipping those adds
@@ -716,51 +716,51 @@ class Dnr {
             throw new Error(`Rule count exceeds the ${kind} limit of ${cap}`);
         const compiled = next.map(r => new CompiledRule(r, extensionId, kind));
         if (kind === 'dynamic') {
-            rec.dynamic = compiled;
+            record.dynamic = compiled;
             this._writeDynamic(extensionId, next);
         }
         else {
-            rec.session = compiled;
-            rec._sessionRaw = next;
+            record.session = compiled;
+            record._sessionRaw = next;
         }
-        this._invalidate();
+        this._clearRuleCache();
         return true;
     }
 
     getRules(extensionId, kind) {
-        const rec = this._rec(extensionId);
-        return kind === 'dynamic' ? this._readDynamic(extensionId) : (rec._sessionRaw || []);
+        const record = this._getOrCreateExtension(extensionId);
+        return kind === 'dynamic' ? this._readDynamic(extensionId) : (record._sessionRaw || []);
     }
 
     updateEnabledRulesets(extensionId, { enableRulesetIds, disableRulesetIds }) {
-        const rec = this._rec(extensionId);
+        const record = this._getOrCreateExtension(extensionId);
         for (const id of disableRulesetIds || []) {
-            const set = rec.staticSets.get(String(id));
+            const set = record.staticSets.get(String(id));
             if (set) {
                 set.enabled = false;
                 set.rules = null; // its compiled rules go with it
             }
         }
         for (const id of enableRulesetIds || []) {
-            const set = rec.staticSets.get(String(id));
+            const set = record.staticSets.get(String(id));
             if (set) {
                 set.enabled = true;
                 this._loadSet(set);
             }
         }
-        this._invalidate();
+        this._clearRuleCache();
         // Which lists a blocker runs is the first thing to know when browsing
         // gets slow or the browser falls over — say it in the log.
         if ((enableRulesetIds || []).length || (disableRulesetIds || []).length) {
-            const on = [...rec.staticSets.values()].filter(x => x.enabled);
+            const on = [...record.staticSets.values()].filter(x => x.enabled);
             log.info('dnr', `${extensionId}: +${(enableRulesetIds || []).length} -${(disableRulesetIds || []).length} rulesets; ${on.length} on, ${on.reduce((n, x) => n + (x.rules ? x.rules.length : 0), 0)} static rules`);
         }
         return true;
     }
 
     getEnabledRulesets(extensionId) {
-        const rec = this._rec(extensionId);
-        return [...rec.staticSets.entries()].filter(([, s]) => s.enabled).map(([id]) => id);
+        const record = this._getOrCreateExtension(extensionId);
+        return [...record.staticSets.entries()].filter(([, s]) => s.enabled).map(([id]) => id);
     }
 
     /* Counted against EVERY declared ruleset, enabled or not — not just the
@@ -771,9 +771,9 @@ class Dnr {
        handful it starts with, as it always did here. The disabled lists are
        counted from their files' text — not parsed, not compiled — once. */
     getAvailableStaticRuleCount(extensionId) {
-        const rec = this._rec(extensionId);
+        const record = this._getOrCreateExtension(extensionId);
         let used = 0;
-        for (const set of rec.staticSets.values())
+        for (const set of record.staticSets.values())
             used += set.rules ? set.rules.length : this._countSet(set);
         return Math.max(0, MAX_STATIC_RULES - used);
     }
@@ -794,13 +794,13 @@ class Dnr {
 
     // ── Matching ─────────────────────────────────────────────────────────────
     /** Normalise an Electron webRequest details object into a match subject. */
-    _subject(details) {
+    _toRequest(details) {
         const url = details.url;
         const type = RESOURCE_TYPE[details.resourceType] || 'other';
         let initiator = details.referrer || '';
         if (!initiator && details.webContents) {
             try { initiator = details.webContents.getURL() || ''; }
-            catch (e) { log.debug('dnr', '_subject', e); }
+            catch (e) { log.debug('dnr', '_toRequest', e); }
         }
         return {
             url,
@@ -830,14 +830,14 @@ class Dnr {
     onBeforeRequest(details) {
         if (!this.active)
             return null;
-        const req = this._subject(details);
+        const req = this._toRequest(details);
         // Inside a document an allowAllRequests rule matched, nothing is blocked.
         if (req.type !== 'main_frame' && this._frameAllow.has(`${req.tabId}:${req.initiatorHost}`))
             return null;
         // The first (highest-priority) rule that matches and may apply; one
         // without host access is skipped so the next matching rule still can.
         const winner = this._firstMatch(this._candidateLists(req), (rule) =>
-            rule.action.type !== 'modifyHeaders' && rule.matches(req) && this._mayApply(rule, req));
+            rule.action.type !== 'modifyHeaders' && rule.matches(req) && this._isRuleAllowed(rule, req));
         if (!winner)
             return null;
         const t = winner.action.type;
@@ -926,11 +926,11 @@ class Dnr {
     modifyHeaders(details, headers, which) {
         if (!this.active || !this._hasHeaderRules)
             return false;
-        const req = this._subject(details);
+        const req = this._toRequest(details);
         const lists = this._candidateLists(req);
         // A matching allow rule outranks header rules of lower priority.
         const allow = this._firstMatch(lists, (rule) =>
-            (rule.action.type === 'allow' || rule.action.type === 'allowAllRequests') && rule.matches(req) && this._mayApply(rule, req));
+            (rule.action.type === 'allow' || rule.action.type === 'allowAllRequests') && rule.matches(req) && this._isRuleAllowed(rule, req));
         const allowPriority = allow ? allow.priority : -Infinity;
         // Header rules only, in priority order — a handful, not the whole list.
         const candidates = [].concat(...lists.map(l => l.filter(r => r.action.type === 'modifyHeaders')))
@@ -947,7 +947,7 @@ class Dnr {
                 continue;
             if (!rule.matches(req))
                 continue;
-            if (!this._mayApply(rule, req))
+            if (!this._isRuleAllowed(rule, req))
                 continue;
             for (const op of ops) {
                 const name = String(op.header || '');
@@ -1009,11 +1009,11 @@ class Dnr {
             tabId: request.tabId ?? -1,
         };
         const hits = [];
-        for (const rule of this._rules()) {
+        for (const rule of this._activeRules()) {
             if (rule.extensionId !== extensionId)
                 continue;
             // Report what would really happen, host permissions included.
-            if (rule.matches(req) && this._mayApply(rule, req))
+            if (rule.matches(req) && this._isRuleAllowed(rule, req))
                 hits.push({ ruleId: rule.id, rulesetId: rule.source, extensionId });
         }
         return { matchedRules: hits };
@@ -1037,7 +1037,7 @@ class Dnr {
     getStats() {
         return {
             extensions: this.exts.size,
-            rules: this._rules().length,
+            rules: this._activeRules().length,
             blocked: this.blockedCount,
         };
     }

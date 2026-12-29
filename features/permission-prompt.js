@@ -167,43 +167,43 @@ function prompt(wc, origin, action, { checkbox = false, iconType = 'generic' } =
 //   temp     — `${wcId}|${origin}|${names}` → boolean  (non-remembered decisions)
 //   override — `${origin}|${name}` → 'allow'|'block'   (private-tab panel choices)
 const sessions = new Map();
-function record(sess) { return sessions.get(sess) || null; }
+function recordFor(sess) { return sessions.get(sess) || null; }
 // Effective stored state for one permission name (override > store > 'ask').
-function stateOf(rec, origin, name) {
-    const o = rec.override.get(`${origin}|${name}`);
+function stateOf(record, origin, name) {
+    const o = record.override.get(`${origin}|${name}`);
     if (o)
         return o;
-    return rec.persist ? sitePermissions.state(origin, name) : 'ask';
+    return record.persist ? sitePermissions.state(origin, name) : 'ask';
 }
-function clearTempOrigin(rec, origin) {
-    for (const k of [...rec.temp.keys()])
+function clearTempOrigin(record, origin) {
+    for (const k of [...record.temp.keys()])
         if (k.split('|')[1] === origin)
-            rec.temp.delete(k);
+            record.temp.delete(k);
 }
 // A stored decision changed (lock-icon panel or elsewhere): stale temporary
 // grants for that origin must not shadow the new explicit choice.
 sitePermissions.on('change', (origin) => {
-    for (const rec of sessions.values())
-        if (rec.persist)
-            clearTempOrigin(rec, origin);
+    for (const record of sessions.values())
+        if (record.persist)
+            clearTempOrigin(record, origin);
 });
 // ── Panel API (ipc/site-info.js) ─────────────────────────────────────────────
 // Set a permission from the panel for a PRIVATE tab: in-memory only, scoped to
 // that tab's session — nothing is written to disk.
 function setOverride(sess, origin, name, value) {
-    const rec = record(sess);
-    if (!rec || !origin)
+    const record = recordFor(sess);
+    if (!record || !origin)
         return;
     if (value === 'allow' || value === 'block')
-        rec.override.set(`${origin}|${name}`, value);
+        record.override.set(`${origin}|${name}`, value);
     else
-        rec.override.delete(`${origin}|${name}`);
-    clearTempOrigin(rec, origin);
+        record.override.delete(`${origin}|${name}`);
+    clearTempOrigin(record, origin);
 }
 // Effective state as the request handler will see it (panel display).
 function effectiveState(sess, origin, name) {
-    const rec = record(sess);
-    return rec ? stateOf(rec, origin, name) : sitePermissions.state(origin, name);
+    const record = recordFor(sess);
+    return record ? stateOf(record, origin, name) : sitePermissions.state(origin, name);
 }
 function listStates(sess, origin) {
     return sitePermissions.MANAGED.map(p => ({ name: p.name, label: p.label, state: effectiveState(sess, origin, p.name) }));
@@ -212,8 +212,8 @@ function listStates(sess, origin) {
 // in any session, or a private-tab override)? Used by the panel to decide
 // whether revoking needs a page reload to actually stop an active stream.
 function hasTempAllow(origin, name) {
-    for (const rec of sessions.values()) {
-        for (const [k, allowed] of rec.temp) {
+    for (const record of sessions.values()) {
+        for (const [k, allowed] of record.temp) {
             if (!allowed)
                 continue;
             const parts = k.split('|');
@@ -231,9 +231,9 @@ function detach(sess) { sessions.delete(sess); }
  * persist:false (private sessions) never reads or writes stored decisions.
  */
 function attach(sess, { persist = true } = {}) {
-    const rec = { persist, temp: new Map(), override: new Map() };
-    sessions.set(sess, rec);
-    const temp = rec.temp;
+    const record = { persist, temp: new Map(), override: new Map() };
+    sessions.set(sess, record);
+    const temp = record.temp;
     const trackWc = (wc) => {
         if (!wc || wc._permPromptTracked)
             return;
@@ -283,7 +283,7 @@ function attach(sess, { persist = true } = {}) {
                 // Explicit decisions (panel override / stored) come FIRST — before
                 // any temporary grant. One blocked part vetoes a combined request
                 // (camera+mic when camera is blocked fails/Chrome).
-                const states = names.map(n => stateOf(rec, origin, n));
+                const states = names.map(n => stateOf(record, origin, n));
                 if (states.some(s => s === 'block'))
                     return callback(false);
                 if (states.every(s => s === 'allow'))
@@ -350,7 +350,7 @@ function attach(sess, { persist = true } = {}) {
             if (!origin)
                 return true;
             // Denied only if explicitly blocked (stored or private-tab override).
-            return !names.some(n => stateOf(rec, origin, n) === 'block');
+            return !names.some(n => stateOf(record, origin, n) === 'block');
         }
         return false; // PROMPT_ONCE + TIER 3: never pre-granted
     });

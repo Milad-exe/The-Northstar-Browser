@@ -1006,8 +1006,8 @@ exposeInternal('urlUtils', {
                 }
                 const realPos = SP.setPositionState;
                 if (typeof realPos === 'function') {
-                    define(SP, 'setPositionState', { setPositionState(st) {
-                        position = st && typeof st.duration === 'number' ? { duration: st.duration, position: st.position || 0, rate: st.playbackRate || 1, at: performance.now() } : null;
+                    define(SP, 'setPositionState', { setPositionState(state) {
+                        position = state && typeof state.duration === 'number' ? { duration: state.duration, position: state.position || 0, rate: state.playbackRate || 1, at: performance.now() } : null;
                         return realPos.apply(this, arguments);
                     } }.setPositionState);
                 }

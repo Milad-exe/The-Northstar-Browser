@@ -132,8 +132,8 @@ const KEY_BINDINGS = Object.freeze([
 
 // ── State: each takes the window's Tabs and the tab the command is for ─────
 const hasTab = (tabs, i) => tabs.records.has(i);
-const onSite = (tabs, i) => /^https?:/i.test(tabs.tab(i)?.url || '');
-const canInspect = (tabs, i) => onSite(tabs, i) || (hasTab(tabs, i) && process.argv.includes('--dev'));
+const isWebTab = (tabs, i) => /^https?:/i.test(tabs.tab(i)?.url || '');
+const canInspect = (tabs, i) => isWebTab(tabs, i) || (hasTab(tabs, i) && process.argv.includes('--dev'));
 const isMuted = (tabs, i) => !!tabs?.tab(i)?.view?.webContents?.isAudioMuted?.();
 const isPinned = (tabs, i) => !!tabs?.tab(i)?.pinned;
 
@@ -218,8 +218,8 @@ const COMMANDS = Object.freeze({
     findNext: { label: 'Find next' },
     findPrevious: { label: 'Find previous' },
     print: { label: 'Print…', key: 'menu.print', enabled: hasTab },
-    savePage: { label: 'Save page as…', key: 'menu.savePage', enabled: onSite },
-    viewSource: { label: 'View page source', enabled: onSite },
+    savePage: { label: 'Save page as…', key: 'menu.savePage', enabled: isWebTab },
+    viewSource: { label: 'View page source', enabled: isWebTab },
     toggleReader: {
         label: (tabs, i) => (tabs?.tab(i)?.reading ? 'Exit reader view' : 'Open in reader view'),
         listed: 'Reader view', enabled: hasTab,
@@ -228,7 +228,7 @@ const COMMANDS = Object.freeze({
     zoomIn: { label: 'Zoom in', key: 'menu.zoomIn', enabled: hasTab },
     zoomOut: { label: 'Zoom out', key: 'menu.zoomOut', enabled: hasTab },
     zoomReset: { label: 'Reset zoom', key: 'menu.zoomReset', enabled: hasTab },
-    bookmarkPage: { label: 'Bookmark tab…', listed: 'Bookmark this page', enabled: onSite },
+    bookmarkPage: { label: 'Bookmark tab…', listed: 'Bookmark this page', enabled: isWebTab },
     bookmarkAllTabs: { label: 'Bookmark all tabs' },
     // Browser
     settings: { label: 'Settings', key: 'chrome.settings' },

@@ -491,8 +491,8 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
             list: [{ id: '1', name: 'Site', color: '#e0894a', site: 'site.test' }, { id: '2', name: 'Work', color: '#4a9eff', site: null, profile: '2' }],
         }, null, 2));
         const containers = loadStore('features/containers', containerStubs);
-        assert.strictEqual(containers.meta('2').space, '2');
-        assert.ok(!('profile' in containers.meta('2')));
+        assert.strictEqual(containers.getContainer('2').space, '2');
+        assert.ok(!('profile' in containers.getContainer('2')));
         containers.update('1', { name: 'Renamed' });
         fire('before-quit');
         assert.strictEqual(fs.readFileSync(file, 'utf8'), JSON.stringify({

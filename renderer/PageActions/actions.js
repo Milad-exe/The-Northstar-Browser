@@ -71,10 +71,10 @@
 (function () {
     try {
         var card = document.getElementById('panel');
-        var SA = window.Northstar && window.Northstar.surfaceAnim;
-        if (card && SA && window.overlayAnim) {
-            window.overlayAnim.onEnter(function () { SA.enterCard(card); });
-            window.overlayAnim.onLeave(function () { SA.exitCard(card, function () { window.overlayAnim.leaveDone(); }); });
+        var surfaceAnim = window.Northstar && window.Northstar.surfaceAnim;
+        if (card && surfaceAnim && window.overlayAnim) {
+            window.overlayAnim.onEnter(function () { surfaceAnim.enterCard(card); });
+            window.overlayAnim.onLeave(function () { surfaceAnim.exitCard(card, function () { window.overlayAnim.leaveDone(); }); });
         }
     }
     catch (e) { /* animation is non-essential */ }

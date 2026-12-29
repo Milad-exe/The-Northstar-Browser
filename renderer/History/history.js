@@ -14,7 +14,7 @@
         catch (e) { window.northstarLog?.debug('history', 'i18n: ' + e); }
         // t() falls through to the key when a string is missing, so a plain
         // `|| fallback` never fires. This one checks for that.
-        const T = (key, fallback) => {
+        const translate = (key, fallback) => {
             const v = i18n?.t(key);
             return (!v || v === key) ? fallback : v;
         };
@@ -38,8 +38,8 @@
             const d = new Date(iso);
             const today = new Date();
             const yesterday = new Date(Date.now() - 86400000);
-            if (d.toDateString() === today.toDateString()) return T('history.today', 'Today');
-            if (d.toDateString() === yesterday.toDateString()) return T('history.yesterday', 'Yesterday');
+            if (d.toDateString() === today.toDateString()) return translate('history.today', 'Today');
+            if (d.toDateString() === yesterday.toDateString()) return translate('history.yesterday', 'Yesterday');
             return i18n ? i18n.date(d) : d.toLocaleDateString();
         };
 
@@ -98,7 +98,7 @@
             };
             const newTab = document.createElement('button');
             newTab.className = 'row-action row-action-open';
-            newTab.title = T('history.openNewTab', 'Open in new tab');
+            newTab.title = translate('history.openNewTab', 'Open in new tab');
             newTab.setAttribute('aria-label', newTab.title);
             newTab.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M5.52 5.52L16.32 5.52A2.16 2.16 0 0 1 18.48 7.68L18.48 18.48A2.16 2.16 0 0 1 16.32 20.64L5.52 20.64A2.16 2.16 0 0 1 3.36 18.48L3.36 7.68A2.16 2.16 0 0 1 5.52 5.52Z"/><path d="M14.16 3.36L19.64 3.36Q20.64 3.36 20.64 4.36L20.64 9.84M20.39 3.61L9.84 14.16M18.48 13.08L18.48 18.48A2.16 2.16 0 0 1 16.32 20.64L5.52 20.64A2.16 2.16 0 0 1 3.36 18.48L3.36 7.68A2.16 2.16 0 0 1 5.52 5.52L10.92 5.52"/></svg>';
             newTab.addEventListener('click', (e) => { e.stopPropagation(); openNew(); });
@@ -106,8 +106,8 @@
 
             const remove = document.createElement('button');
             remove.className = 'row-action';
-            remove.setAttribute('aria-label', T('history.remove', 'Remove from history'));
-            remove.title = T('history.remove', 'Remove from history');
+            remove.setAttribute('aria-label', translate('history.remove', 'Remove from history'));
+            remove.title = translate('history.remove', 'Remove from history');
             remove.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.98 4.98L19.02 19.02M19.02 4.98L4.98 19.02"/></svg>';
             remove.addEventListener('click', async (e) => {
                 e.stopPropagation();
@@ -147,8 +147,8 @@
             listEl.textContent = '';
             countEl.textContent = shown.length
                 ? (shown.length === 1
-                    ? T('history.visit', '1 visit')
-                    : T('history.visits', '{n} visits').replace('{n}', i18n ? i18n.number(shown.length) : shown.length))
+                    ? translate('history.visit', '1 visit')
+                    : translate('history.visits', '{n} visits').replace('{n}', i18n ? i18n.number(shown.length) : shown.length))
                 : '';
 
             if (!shown.length) {
@@ -156,11 +156,11 @@
                 empty.className = 'page-empty';
                 const strong = document.createElement('strong');
                 strong.textContent = q
-                    ? (T('history.noMatches', 'No matching pages'))
-                    : (T('history.empty', 'Nothing here yet'));
+                    ? (translate('history.noMatches', 'No matching pages'))
+                    : (translate('history.empty', 'Nothing here yet'));
                 empty.append(strong, q
-                    ? (T('history.noMatchesHint', 'Try a different word.'))
-                    : (T('history.emptyHint', 'Pages you visit will show up here.')));
+                    ? (translate('history.noMatchesHint', 'Try a different word.'))
+                    : (translate('history.emptyHint', 'Pages you visit will show up here.')));
                 listEl.appendChild(empty);
                 return;
             }

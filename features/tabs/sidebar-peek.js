@@ -194,10 +194,10 @@ module.exports = {
         const pt = screen.getCursorScreenPoint();
         const cb = this.mainWindow.getContentBounds();
         const x = pt.x - cb.x, y = pt.y - cb.y;
-        const T = this.constructor;
+        const translate = this.constructor;
         if (x < -2 || y < -2 || x > cb.width + 2 || y > cb.height + 2)
             return false; // off the window altogether
-        if (x < (T.SHELL_PAD || 8))
+        if (x < (translate.SHELL_PAD || 8))
             return true; // the edge strip, full height
         return x <= this.sidebarWidth; // the docked sidebar, full height
     },

@@ -98,21 +98,21 @@ function _find(id) { return load().list.find(p => p.id === String(id)) || null; 
 const _look = (l) => (l && typeof l === 'object' && !Array.isArray(l) && Object.keys(l).length ? { ...l } : null);
 const _pub = (p) => ({ id: p.id, name: p.name, color: p.color, emoji: p.emoji || null, container: p.container || null, theme: p.theme || null, look: _look(p.look), locked: !!p.locked });
 function list() { return load().list.map(_pub); }
-function meta(id) { const p = _find(id); return p ? _pub(p) : null; }
+function getSpace(id) { const p = _find(id); return p ? _pub(p) : null; }
 
 function create(name) {
-    const reg = load();
-    const id = String(reg.nextId++);
+    const registry = load();
+    const id = String(registry.nextId++);
     const p = {
         id,
         name: (typeof name === 'string' && name.trim()) ? name.trim().slice(0, 24) : `Profile ${id}`,
-        color: COLORS[reg.list.length % COLORS.length],
-        emoji: EMOJIS[reg.list.length % EMOJIS.length],
+        color: COLORS[registry.list.length % COLORS.length],
+        emoji: EMOJIS[registry.list.length % EMOJIS.length],
         essentials: [],
         // Signs in with the shared Default profile until told otherwise.
         container: 'default',
     };
-    reg.list.push(p);
+    registry.list.push(p);
     save();
     return _pub(p);
 }
@@ -157,13 +157,13 @@ function update(id, patch) {
 
 // Set the order spaces appear in (the foot row, and the switcher shortcuts).
 function reorder(ids) {
-    const reg = load();
+    const registry = load();
     const wanted = (ids || []).map(String);
-    const byId = new Map(reg.list.map(p => [p.id, p]));
+    const byId = new Map(registry.list.map(p => [p.id, p]));
     const ordered = wanted.map(id => byId.get(id)).filter(Boolean);
-    if (ordered.length !== reg.list.length)
+    if (ordered.length !== registry.list.length)
         return false; // stale list — ignore rather than drop a space
-    reg.list = ordered;
+    registry.list = ordered;
     save();
     return true;
 }
@@ -195,9 +195,9 @@ function sessionFor(id) {
             return session.defaultSession;
         const containers = require('./containers');
         // A profile deleted from under a space: Default, never a fresh empty jar.
-        if (!containers.meta(bound))
+        if (!containers.getContainer(bound))
             return session.defaultSession;
-        return containers.get(bound);
+        return containers.getSession(bound);
     }
     if (key === '1')
         return session.defaultSession;
@@ -229,7 +229,7 @@ function allSessions() {
     const { session } = require('electron');
     return [...new Set([
         session.defaultSession,
-        ...containers.list().map(c => containers.get(c.id)),
+        ...containers.list().map(c => containers.getSession(c.id)),
         ...load().list.map(p => sessionFor(p.id)),
     ])];
 }
@@ -244,13 +244,13 @@ function allSessions() {
  */
 function remove(id) {
     const key = String(id);
-    const reg = load();
-    if (key === '1' || reg.list.length <= 1)
+    const registry = load();
+    if (key === '1' || registry.list.length <= 1)
         return false;
-    const i = reg.list.findIndex(p => p.id === key);
+    const i = registry.list.findIndex(p => p.id === key);
     if (i === -1)
         return false;
-    const [gone] = reg.list.splice(i, 1);
+    const [gone] = registry.list.splice(i, 1);
     sessions.delete(key);
     save();
     if (!gone.container) {
@@ -290,17 +290,17 @@ function jarOf(id) {
     return key === '1' ? 'c:default' : 's:' + key;
 }
 function _essentials() {
-    const reg = load();
-    if (!Array.isArray(reg.essentials)) {
+    const registry = load();
+    if (!Array.isArray(registry.essentials)) {
         const seen = new Set();
-        reg.essentials = [];
-        for (const p of reg.list) {
+        registry.essentials = [];
+        for (const p of registry.list) {
             for (const e of (p.essentials || [])) {
                 const key = `${e.url}|${e.profile || ''}`;
                 if (seen.has(key))
                     continue;
                 seen.add(key);
-                reg.essentials.push({ ...e });
+                registry.essentials.push({ ...e });
             }
             delete p.essentials;
         }
@@ -310,16 +310,16 @@ function _essentials() {
        now. They were showing in every space by definition, so keeping only the
        ones that belonged to whichever space happened to be active would read as
        tiles vanishing. From here the sets diverge per jar. */
-    if (reg.essentials.some(e => !e.jar)) {
-        const jars = [...new Set(reg.list.map(p => jarOf(p.id)))];
-        const legacy = reg.essentials.filter(e => !e.jar);
-        reg.essentials = reg.essentials.filter(e => e.jar);
+    if (registry.essentials.some(e => !e.jar)) {
+        const jars = [...new Set(registry.list.map(p => jarOf(p.id)))];
+        const legacy = registry.essentials.filter(e => !e.jar);
+        registry.essentials = registry.essentials.filter(e => e.jar);
         for (const e of legacy)
             for (const jar of jars)
-                reg.essentials.push({ ...e, jar });
+                registry.essentials.push({ ...e, jar });
         save();
     }
-    return reg.essentials;
+    return registry.essentials;
 }
 // Essentials are GLOBAL: one set shown in every space, whatever the space's
 // cookie jar. Matched by identity (url + profile); the stored `jar` field is
@@ -416,4 +416,4 @@ function removeEssential(_id, url, profile = null) {
     return true;
 }
 
-module.exports = { list, meta, create, remove, reorder, rename, update, sessionFor, allSessions, jarOf, essentials, addEssential, removeEssential, setEssentialIcon, setEssentialHome, renameEssential, COLORS, EMOJIS };
+module.exports = { list, getSpace, create, remove, reorder, rename, update, sessionFor, allSessions, jarOf, essentials, addEssential, removeEssential, setEssentialIcon, setEssentialHome, renameEssential, COLORS, EMOJIS };

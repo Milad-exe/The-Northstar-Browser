@@ -24,7 +24,7 @@ let showFn = null;   // injected by ipc/ctxmenu at registration (features/ does
                      // not require ipc/ directly — ipc/ already requires features/)
 let hideFn = null;   // ditto, to dismiss the overlay from feature-layer code
 
-function provide(fn, hide) {
+function setMenuHandlers(fn, hide) {
     showFn = typeof fn === 'function' ? fn : null;
     if (typeof hide === 'function')
         hideFn = hide;
@@ -137,4 +137,4 @@ function popup(windowRecord, template, x, y, onClose, opts) {
     }
 }
 
-module.exports = { popup, provide, hide, toRows, itemAt };
+module.exports = { popup, setMenuHandlers, hide, toRows, itemAt };

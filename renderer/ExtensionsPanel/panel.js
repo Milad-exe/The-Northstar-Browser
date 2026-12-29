@@ -7,7 +7,7 @@
 // their pinned toolbar icon — the row itself never activates, so aiming for a
 // control can't accidentally open a popup. The footer links to the Web Store.
 (() => {
-    const T = (key, fallback) => {
+    const translate = (key, fallback) => {
         try { const v = window.Northstar?.i18n?.t(key); return (v && v !== key) ? v : fallback; }
         catch (e) { return fallback; }
     };
@@ -31,10 +31,10 @@
             empty.className = 'surface-empty';
             const t = document.createElement('div');
             t.className = 'empty-title';
-            t.textContent = T('ext.empty', 'No extensions yet');
+            t.textContent = translate('ext.empty', 'No extensions yet');
             const h = document.createElement('div');
             h.className = 'empty-hint';
-            h.textContent = T('ext.emptyHint', 'Installed extensions are managed here.');
+            h.textContent = translate('ext.emptyHint', 'Installed extensions are managed here.');
             empty.append(t, h);
             listEl.appendChild(empty);
             return;
@@ -67,7 +67,7 @@
             // Waiting for a restart says only that: after the version it was
             // cut off in the narrow row, and it is what the user needs to know.
             ver.textContent = ext.pending
-                ? T('ext.pending', 'Runs after a restart')
+                ? translate('ext.pending', 'Runs after a restart')
                 : 'v' + (ext.version || '?')
                     + (ext.enabled ? '' : ' · off')
                     + (ext.pinned ? '' : ' · unpinned');
@@ -81,14 +81,14 @@
             // Pin / unpin — a real 26px button so it's an easy, unambiguous target.
             const pin = document.createElement('button');
             pin.className = 'surface-icon-btn ext-pin' + (ext.pinned ? ' is-pinned' : '');
-            pin.title = ext.pinned ? T('ext.unpin', 'Pinned to the toolbar — click to unpin') : T('ext.pin', 'Pin to the toolbar');
+            pin.title = ext.pinned ? translate('ext.unpin', 'Pinned to the toolbar — click to unpin') : translate('ext.pin', 'Pin to the toolbar');
             pin.innerHTML = PIN_SVG;
             control(pin, () => window.extPanel.setPinned(ext.id, !ext.pinned));
             row.appendChild(pin);
             if (ext.optionsUrl && ext.enabled) {
                 const opts = document.createElement('button');
                 opts.className = 'surface-icon-btn';
-                opts.title = T('ext.options', 'Extension options');
+                opts.title = translate('ext.options', 'Extension options');
                 opts.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="i-tint" fill="currentColor" stroke="none" fill-opacity=".22" fill-rule="evenodd" d="M8.89 6.61Q9.45 6.28 9.49 5.63L9.57 4.12Q9.68 2.12 11.68 2.12L12.32 2.12Q14.32 2.12 14.43 4.12L14.51 5.63Q14.55 6.28 15.12 6.61L15.12 6.61Q15.68 6.93 16.26 6.64L17.61 5.96Q19.4 5.06 20.4 6.79L20.72 7.33Q21.72 9.06 20.05 10.15L18.78 10.98Q18.23 11.34 18.23 12L18.23 12Q18.23 12.66 18.78 13.02L20.05 13.85Q21.72 14.94 20.72 16.67L20.4 17.21Q19.4 18.94 17.61 18.04L16.26 17.36Q15.68 17.07 15.12 17.4L15.12 17.4Q14.55 17.72 14.51 18.37L14.43 19.88Q14.32 21.88 12.32 21.88L11.68 21.88Q9.68 21.88 9.57 19.88L9.49 18.37Q9.45 17.72 8.89 17.4L8.89 17.4Q8.32 17.07 7.74 17.36L6.39 18.04Q4.6 18.94 3.6 17.21L3.28 16.67Q2.28 14.94 3.95 13.85L5.22 13.02Q5.77 12.66 5.77 12L5.77 12Q5.77 11.34 5.22 10.98L3.95 10.15Q2.28 9.06 3.28 7.33L3.6 6.79Q4.6 5.06 6.39 5.96L7.74 6.64Q8.32 6.93 8.89 6.61ZM8.87 12A3.13 3.13 0 1 1 15.13 12A3.13 3.13 0 1 1 8.87 12Z"/><path d="M8.89 6.61Q9.45 6.28 9.49 5.63L9.57 4.12Q9.68 2.12 11.68 2.12L12.32 2.12Q14.32 2.12 14.43 4.12L14.51 5.63Q14.55 6.28 15.12 6.61L15.12 6.61Q15.68 6.93 16.26 6.64L17.61 5.96Q19.4 5.06 20.4 6.79L20.72 7.33Q21.72 9.06 20.05 10.15L18.78 10.98Q18.23 11.34 18.23 12L18.23 12Q18.23 12.66 18.78 13.02L20.05 13.85Q21.72 14.94 20.72 16.67L20.4 17.21Q19.4 18.94 17.61 18.04L16.26 17.36Q15.68 17.07 15.12 17.4L15.12 17.4Q14.55 17.72 14.51 18.37L14.43 19.88Q14.32 21.88 12.32 21.88L11.68 21.88Q9.68 21.88 9.57 19.88L9.49 18.37Q9.45 17.72 8.89 17.4L8.89 17.4Q8.32 17.07 7.74 17.36L6.39 18.04Q4.6 18.94 3.6 17.21L3.28 16.67Q2.28 14.94 3.95 13.85L5.22 13.02Q5.77 12.66 5.77 12L5.77 12Q5.77 11.34 5.22 10.98L3.95 10.15Q2.28 9.06 3.28 7.33L3.6 6.79Q4.6 5.06 6.39 5.96L7.74 6.64Q8.32 6.93 8.89 6.61ZM8.87 12a3.13 3.13 0 1 0 6.26 0a3.13 3.13 0 1 0 -6.26 0z"/></svg>';
                 control(opts, () => window.extPanel.openOptions(ext.id));
                 row.appendChild(opts);
@@ -98,7 +98,7 @@
             // <div> it replaces, the keyboard can reach and announce it.
             const toggle = document.createElement('label');
             toggle.className = 'toggle';
-            toggle.title = ext.enabled ? T('ext.disable', 'Disable') : T('ext.enable', 'Enable');
+            toggle.title = ext.enabled ? translate('ext.disable', 'Disable') : translate('ext.enable', 'Enable');
             const box = document.createElement('input');
             box.type = 'checkbox';
             box.checked = !!ext.enabled;
@@ -113,7 +113,7 @@
             row.appendChild(toggle);
             const rm = document.createElement('button');
             rm.className = 'surface-icon-btn ext-remove';
-            rm.title = T('ext.remove', 'Remove extension');
+            rm.title = translate('ext.remove', 'Remove extension');
             rm.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.98 4.98L19.02 19.02M19.02 4.98L4.98 19.02"/></svg>';
             control(rm, async () => { await window.extPanel.remove(ext.id); refresh(); });
             row.appendChild(rm);
@@ -127,7 +127,7 @@
             return;
         const head = document.createElement('div');
         head.className = 'surface-label';
-        head.textContent = T('ext.devtoolsPanels', 'DevTools panels');
+        head.textContent = translate('ext.devtoolsPanels', 'DevTools panels');
         listEl.appendChild(head);
         for (const p of panels) {
             const row = document.createElement('button');
@@ -208,10 +208,10 @@
 (function () {
     try {
         var card = document.getElementById('panel');
-        var SA = window.Northstar && window.Northstar.surfaceAnim;
-        if (card && SA && window.overlayAnim) {
-            window.overlayAnim.onEnter(function () { SA.enterCard(card); });
-            window.overlayAnim.onLeave(function () { SA.exitCard(card, function () { window.overlayAnim.leaveDone(); }); });
+        var surfaceAnim = window.Northstar && window.Northstar.surfaceAnim;
+        if (card && surfaceAnim && window.overlayAnim) {
+            window.overlayAnim.onEnter(function () { surfaceAnim.enterCard(card); });
+            window.overlayAnim.onLeave(function () { surfaceAnim.exitCard(card, function () { window.overlayAnim.leaveDone(); }); });
         }
     }
     catch (e) { /* animation is non-essential */ }

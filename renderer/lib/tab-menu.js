@@ -67,25 +67,25 @@
             return moveSub;
         }
         // Open in ▸ — a container, or split view.
-        function openRows(idx, { isWeb, isPrivate }) {
+        function openRows(idx, { isWeb: isWebPage, isPrivate }) {
             const openInC = async (containerId) => {
                 const url = await tabUrl(idx);
                 if (/^https?:/i.test(url || '')) window.tab.openInContainer(containerId, url);
             };
-            const openSub = isPrivate ? [] : containers().map(c => [c.name, () => openInC(c.id), '', { glyph: 'profile', disabled: !isWeb }]);
+            const openSub = isPrivate ? [] : containers().map(c => [c.name, () => openInC(c.id), '', { glyph: 'profile', disabled: !isWebPage }]);
             /* Always offer to make one — an empty flyout looked broken.
                Creating a container here opens the tab in it straight away. */
             if (!isPrivate) openSub.push(['New profile…', () => {
                 promptForText('Name the new profile', '', async (name) => {
-                    const nm = (name || '').trim();
-                    if (!nm) return;
-                    const c = await window.containers.createNamed(nm);
+                    const trimmed = (name || '').trim();
+                    if (!trimmed) return;
+                    const c = await window.containers.createNamed(trimmed);
                     if (c?.id) openInC(c.id);
                 });
-            }, '', { disabled: !isWeb }]);
+            }, '', { disabled: !isWebPage }]);
             // Its own window + Start-menu shortcut (features/site-apps.js).
             if (!isPrivate)
-                openSub.push(['sep'], ['App window', () => window.tab.installApp?.(idx), '', { glyph: 'open', disabled: !isWeb }]);
+                openSub.push(['sep'], ['App window', () => window.tab.installApp?.(idx), '', { glyph: 'open', disabled: !isWebPage }]);
             if (splitPair() && splitPair().includes(idx))
                 openSub.push(['sep'], ['Close split view', () => window.tabsUI.closeSplit()]);
             else if (idx !== activeTab() && !isPrivate && !tabPrivate.get(activeTab()))
@@ -147,13 +147,13 @@
             const sel = selectionFor(idx);
             // Some rows are only for a website, and a private tab never leaves
             // anything behind (an Essential, an app, a page in a profile).
-            const isWeb = /^https?:/i.test(await tabUrl(idx).catch(() => '') || '');
+            const isWebPage = /^https?:/i.test(await tabUrl(idx).catch(() => '') || '');
             const isPrivate = isPrivateWindow() || !!tabPrivate.get(idx);
-            const keepable = isWeb && !isPrivate;
+            const keepable = isWebPage && !isPrivate;
             const onTop = document.documentElement.dataset.tabbar === 'top';
             const tidyRows = await getTidyRows().catch(() => []);
             const reloadSub = await reloadRows(idx);
-            const openSub = openRows(idx, { isWeb, isPrivate });
+            const openSub = openRows(idx, { isWeb: isWebPage, isPrivate });
             let siteMuteRow = null;
             if (keepable && sel.length <= 1) {
                 const on = !!(await window.tab.siteMuted?.(idx));
@@ -167,7 +167,7 @@
                 cmd('newTab'),
                 ['sep'],
                 cmd('reload'),
-                ['Reload every', reloadSub, '', { glyph: 'reload', disabled: !isWeb }],
+                ['Reload every', reloadSub, '', { glyph: 'reload', disabled: !isWebPage }],
                 // Right after this tab, with its history (Tabs.duplicateTab).
                 cmd('duplicateTab'),
                 cmd('togglePin'),

@@ -2,7 +2,7 @@
 // Tidy (features/tabs/tidy.js): what it offers, what it never touches, and undo.
 module.exports = ({ test, assert, root, path, tabsWith }) => {
     const { TabTidier, IDLE_MS } = require(path.join(root, 'features/tabs/tidy'));
-    const rec = require(path.join(root, 'features/tabs/tab-record'));
+    const record = require(path.join(root, 'features/tabs/tab-record'));
     const { TabArchiver } = require(path.join(root, 'features/tabs/archive'));
 
     /** A stub Tabs holding `urls` in strip order as tabs 1, 2, …; the last is active. */
@@ -32,7 +32,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
             },
             createLazyTab(url, title, _p, _priv, _after, _eager, container, space) {
                 const i = this.next++;
-                rec.add(this, i, { lazyTitle: title }, { url, workspace: String(space) });
+                record.add(this, i, { lazyTitle: title }, { url, workspace: String(space) });
                 this.tabOrder.push(i);
                 return i;
             },

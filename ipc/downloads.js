@@ -64,13 +64,13 @@ function register(ipcMain, { windowManager }) {
     // itself, so a folder copies it and an app opens it (Chrome's behaviour).
     ipcMain.on('downloads-drag-out', (e, id) => {
         try {
-            const rec = listFor(windowManager.getWindowByWebContents(e.sender)).find(r => r.id === id);
-            if (!rec || rec.state !== 'completed' || rec.dangerous || !require('fs').existsSync(rec.savePath))
+            const record = listFor(windowManager.getWindowByWebContents(e.sender)).find(r => r.id === id);
+            if (!record || record.state !== 'completed' || record.dangerous || !require('fs').existsSync(record.savePath))
                 return;
             const { nativeImage } = require('electron');
             const iconPath = require('path').join(__dirname, '..', process.platform === 'win32' ? 'logo-win.png' : 'logo.png');
             const icon = nativeImage.createFromPath(iconPath).resize({ width: 32, height: 32 });
-            e.sender.startDrag({ file: rec.savePath, icon });
+            e.sender.startDrag({ file: record.savePath, icon });
         }
         catch (err) { log.warn('downloads', 'drag out', err); }
     });

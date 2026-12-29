@@ -31,7 +31,7 @@ function hexRgb(hex) {
     return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16));
 }
 
-function linear(c) {
+function srgbToLinear(c) {
     const v = c / 255;
     return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
 }
@@ -50,7 +50,7 @@ function chromaHue(hex) {
     const rgb = hexRgb(hex);
     if (!rgb)
         return null;
-    const [r, g, b] = rgb.map(linear);
+    const [r, g, b] = rgb.map(srgbToLinear);
     const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
     const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
     const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
@@ -171,14 +171,14 @@ function custom(hex) {
 }
 
 /** A stored accent value: a curated id, or a `#rrggbb` from the wheel. */
-function choose(v) {
+function accentFromStored(v) {
     const s = typeof v === 'string' ? v.trim() : '';
     const a = accentById(s);
     return a ? choiceOf(a) : custom(s);
 }
 
 /** `{ id, name, dark, light, custom }`: an accent's colour in each mode. */
-const tones = c => ({ id: c.id, name: c.name, dark: c.dark.accent, light: c.light.accent, custom: isCustomChoice(c) });
+const accentColors = c => ({ id: c.id, name: c.name, dark: c.dark.accent, light: c.light.accent, custom: isCustomChoice(c) });
 
 // ── Glow ────────────────────────────────────────────────────────────────────
 
@@ -228,7 +228,7 @@ function appearanceFromJson(v) {
     const s = k => (v && typeof v === 'object' && typeof v[k] === 'string' ? v[k] : '');
     return {
         mode: parseModePref(s('mode')),
-        accent: choose(s('accent')) || choiceOf(defaultAccent()),
+        accent: accentFromStored(s('accent')) || choiceOf(defaultAccent()),
         glow: parseGlow(s('glow')),
         tint: tintById(s('tint')) || TINTS[0],
     };
@@ -247,8 +247,8 @@ function rgba(hex, a) {
 
 /** A switched-on toggle's knob: white, unless the accent is itself so pale
     (Graphite in dark mode) that white would vanish on it. */
-function knobOn(i) {
-    const [r, g, b] = (hexRgb(i.accent) || [0, 0, 0]).map(linear);
+function toggleKnobColor(i) {
+    const [r, g, b] = (hexRgb(i.accent) || [0, 0, 0]).map(srgbToLinear);
     const contrast = 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05);
     return contrast < 1.6 ? i.on : '#ffffff';
 }
@@ -276,7 +276,7 @@ function tokens(mode, accent, glow, tint) {
         ['--accent', i.accent],
         ['--accent-2', i.accent2],
         ['--accent-ink', i.on],
-        ['--accent-knob', knobOn(i)],
+        ['--accent-knob', toggleKnobColor(i)],
         ['--accent-wash', rgba(i.accent, wash)],
         ['--glow', rgba(i.accent, ga)],
         ['--glow-wash', rgba(i.accent, wa)],
@@ -366,7 +366,7 @@ module.exports = {
     // modes
     parseMode, parseModePref, resolveMode, themeId,
     // accents, glow, tints
-    ACCENTS, DEFAULT_ACCENT, accentById, choose, custom, tones, isCustomChoice,
+    ACCENTS, DEFAULT_ACCENT, accentById, accentFromStored, custom, accentColors, isCustomChoice,
     parseGlow, glowAlphas,
     TINTS, DEFAULT_TINT, tintById,
     // appearance

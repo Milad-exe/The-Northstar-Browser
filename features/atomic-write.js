@@ -11,7 +11,7 @@ const log = require('./log');
  * Replace a file so that a crash mid-write can never leave it empty or cut
  * short: write a sibling temp file, flush it to disk, then rename it over the
  * target (atomic on the same volume). The copy being replaced is kept as
- * `<file>.bak`, the fallback when the live file turns out unreadable.
+ * `<file>.backup`, the fallback when the live file turns out unreadable.
  * A plain writeFileSync truncates first, and a crash in that window left
  * settings.json at 0 bytes — every later launch then ran on defaults.
  */
@@ -100,7 +100,7 @@ async function atomicWriteFile(target, data, { stillWanted } = {}) {
  * A store file that exists but could not be read or parsed is about to be
  * replaced by whatever the store saves next — usually an empty list. Keep a
  * copy beside it first (`<file>.unreadable-<time>`), so the data is never
- * destroyed by the fallback, and return the parsed backup (`<file>.bak`) when
+ * destroyed by the fallback, and return the parsed backup (`<file>.backup`) when
  * `parse` accepts it, else null.
  */
 function rescueUnreadable(file, parse, scope, err) {
@@ -111,9 +111,9 @@ function rescueUnreadable(file, parse, scope, err) {
         log.warn(scope, 'could not keep a copy of the unreadable file', e);
     }
     try {
-        const bak = parse(fs.readFileSync(`${file}.bak`, 'utf8'));
+        const backup = parse(fs.readFileSync(`${file}.bak`, 'utf8'));
         log.warn(scope, 'file could not be read — restored the backup copy', err);
-        return bak;
+        return backup;
     }
     catch (e) {
         log.warn(scope, 'file could not be read and has no usable backup — starting empty (the original is kept beside it)', err);

@@ -66,8 +66,8 @@ function createJsonStore({ name, file, serialize, encrypted = false, indent, mod
             // Damaged, or encrypted with a key that isn't available yet: keep
             // the original beside it before the store's next save replaces
             // it, and take the last good copy if there is one.
-            const bak = rescueUnreadable(resolvePath(), (t) => JSON.parse(isEncrypted(t) ? decrypt(t) : t), name, e);
-            return bak ?? fallback;
+            const backup = rescueUnreadable(resolvePath(), (t) => JSON.parse(isEncrypted(t) ? decrypt(t) : t), name, e);
+            return backup ?? fallback;
         }
     }
 

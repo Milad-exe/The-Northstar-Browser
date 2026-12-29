@@ -62,7 +62,7 @@ class PastSearches {
     /** `fileSuffix` names the Space's file, as for its history ('' = the first). */
     constructor(fileSuffix = '') {
         const file = path.join(app.getPath('userData'), `past-searches${fileSuffix}.json`);
-        this._byKey = null; // key → entry, once loaded
+        this._entriesByKey = null; // key → entry, once loaded
         this._sorted = [];  // the same entries, best first
         this._store = createJsonStore({
             name: 'past-searches',
@@ -79,7 +79,7 @@ class PastSearches {
         if (!key || looksPrivate(text))
             return;
         this._load();
-        const entry = this._byKey.get(key) || { key, words: wordsOf(key), weight: 0, last: 0 };
+        const entry = this._entriesByKey.get(key) || { key, words: wordsOf(key), weight: 0, last: 0 };
         if (now - entry.last >= SAME_SEARCH_MS)
             entry.weight = entry.weight * 2 ** ((entry.last - now) / HALF_LIFE_MS) + 1;
         entry.last = Math.max(entry.last, now);
@@ -122,7 +122,7 @@ class PastSearches {
     /** Never offer this one again (until you search for it again). */
     forget(text) {
         this._load();
-        const entry = this._byKey.get(keyOf(text));
+        const entry = this._entriesByKey.get(keyOf(text));
         if (!entry)
             return;
         this._remove(entry);
@@ -145,20 +145,20 @@ class PastSearches {
 
     /** The Space is gone, or everything is cleared: no search and no file. */
     clear() {
-        this._byKey = new Map();
+        this._entriesByKey = new Map();
         this._sorted = [];
         this._store.remove();
     }
 
     _load() {
-        if (this._byKey)
+        if (this._entriesByKey)
             return;
-        this._byKey = new Map();
+        this._entriesByKey = new Map();
         const saved = this._store.load([]);
         for (const row of Array.isArray(saved) ? saved : []) {
             const [text, weight, last] = Array.isArray(row) ? row : [];
             const key = keyOf(text);
-            if (!key || !(weight > 0) || !Number.isFinite(last) || this._byKey.has(key))
+            if (!key || !(weight > 0) || !Number.isFinite(last) || this._entriesByKey.has(key))
                 continue;
             this._insert({ key, words: wordsOf(key), text, weight, last });
         }
@@ -174,14 +174,14 @@ class PastSearches {
             else lo = mid + 1;
         }
         this._sorted.splice(lo, 0, entry);
-        this._byKey.set(entry.key, entry);
+        this._entriesByKey.set(entry.key, entry);
     }
 
     _remove(entry) {
         const at = this._sorted.indexOf(entry);
         if (at !== -1)
             this._sorted.splice(at, 1);
-        this._byKey.delete(entry.key);
+        this._entriesByKey.delete(entry.key);
     }
 
     /** Keep the entries `wanted` accepts; true when any went. */
@@ -190,7 +190,7 @@ class PastSearches {
         if (kept.length === this._sorted.length)
             return false;
         this._sorted = kept;
-        this._byKey = new Map(kept.map((e) => [e.key, e]));
+        this._entriesByKey = new Map(kept.map((e) => [e.key, e]));
         return true;
     }
 }

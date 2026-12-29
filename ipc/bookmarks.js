@@ -27,7 +27,7 @@ const prompt = definePanel({
 function register(ipcMain, { windowManager, webContents }) {
     const broadcast = () => broadcastBookmarksChanged(webContents);
     // Bookmarks store of the SENDER's window's profile.
-    const bmFor = (e) => windowManager.bookmarksFor(windowManager.spaceIdOf(e.sender));
+    const bookmarksFor = (e) => windowManager.bookmarksFor(windowManager.spaceIdOf(e.sender));
     const getSenderTabIndex = (windowRecord, senderWebContents) => {
         if (!windowRecord?.tabs?.records)
             return null;
@@ -42,7 +42,7 @@ function register(ipcMain, { windowManager, webContents }) {
     };
     // ── Read ─────────────────────────────────────────────────────────────────
     ipcMain.handle('bookmarks-get', async (_e) => {
-        return bmFor(_e).getAll();
+        return bookmarksFor(_e).getAll();
     });
     // Importing from other browsers is handled by the import wizard — see
     // ipc/import-wizard.js (it writes bookmarks/history/engines straight into the
@@ -54,7 +54,7 @@ function register(ipcMain, { windowManager, webContents }) {
         return windowRecord?.tabs ? (windowRecord.tabs.tab(windowRecord.tabs.activeTabIndex)?.container || null) : null;
     };
     ipcMain.handle('bookmarks-has', async (_e, url) => {
-        return bmFor(_e).has(url, activeProfileTag(_e.sender));
+        return bookmarksFor(_e).has(url, activeProfileTag(_e.sender));
     });
     // ── Write ─────────────────────────────────────────────────────────────────
     ipcMain.handle('bookmarks-add-all-tabs', async (_e) => {
@@ -63,60 +63,60 @@ function register(ipcMain, { windowManager, webContents }) {
         catch (e) { log.warn('bookmarks', 'bookmark all tabs failed', e); return null; }
     });
     ipcMain.handle('bookmarks-add', async (_e, url, title) => {
-        const added = await bmFor(_e).add(sanitizeUrl(url), title, activeProfileTag(_e.sender));
+        const added = await bookmarksFor(_e).add(sanitizeUrl(url), title, activeProfileTag(_e.sender));
         broadcast();
         return added;
     });
     ipcMain.handle('bookmarks-remove', async (_e, url) => {
-        const ok = await bmFor(_e).remove(url, activeProfileTag(_e.sender));
+        const ok = await bookmarksFor(_e).remove(url, activeProfileTag(_e.sender));
         broadcast();
         return ok;
     });
     ipcMain.handle('bookmarks-remove-by-id', async (_e, id) => {
-        const ok = await bmFor(_e).removeById(id);
+        const ok = await bookmarksFor(_e).removeById(id);
         broadcast();
         return ok;
     });
     ipcMain.handle('bookmarks-update-title', async (_e, url, title) => {
-        await bmFor(_e).updateTitle(url, title);
+        await bookmarksFor(_e).updateTitle(url, title);
         broadcast();
         return true;
     });
     ipcMain.handle('bookmarks-update-by-id', async (_e, id, updates) => {
-        const ok = await bmFor(_e).updateById(id, updates);
+        const ok = await bookmarksFor(_e).updateById(id, updates);
         broadcast();
         return ok;
     });
     // ── Folders & structure ───────────────────────────────────────────────────
     ipcMain.handle('bookmarks-add-folder', async (_e, title) => {
-        const id = await bmFor(_e).addFolder(title);
+        const id = await bookmarksFor(_e).addFolder(title);
         broadcast();
         return id;
     });
     ipcMain.handle('bookmarks-add-divider', async (_e) => {
-        const id = await bmFor(_e).addDivider();
+        const id = await bookmarksFor(_e).addDivider();
         broadcast();
         return id;
     });
     ipcMain.handle('bookmarks-reorder', async (_e, ids) => {
-        await bmFor(_e).reorder(ids);
+        await bookmarksFor(_e).reorder(ids);
         broadcast();
         return true;
     });
     ipcMain.handle('bookmarks-reorder-in-folder', async (_e, folderId, orderedIds) => {
-        const ok = await bmFor(_e).reorderInFolder(folderId, orderedIds);
+        const ok = await bookmarksFor(_e).reorderInFolder(folderId, orderedIds);
         if (ok)
             broadcast();
         return ok;
     });
     ipcMain.handle('bookmarks-move-into-folder', async (_e, itemId, folderId, insertBeforeId) => {
-        const ok = await bmFor(_e).moveIntoFolder(itemId, folderId, insertBeforeId);
+        const ok = await bookmarksFor(_e).moveIntoFolder(itemId, folderId, insertBeforeId);
         if (ok)
             broadcast();
         return ok;
     });
     ipcMain.handle('bookmarks-move-out-of-folder', async (_e, itemId, folderId, insertBeforeId) => {
-        const ok = await bmFor(_e).moveOutOfFolder(itemId, folderId, insertBeforeId);
+        const ok = await bookmarksFor(_e).moveOutOfFolder(itemId, folderId, insertBeforeId);
         if (ok)
             broadcast();
         return ok;
@@ -178,7 +178,7 @@ function register(ipcMain, { windowManager, webContents }) {
             { type: 'separator' },
             { label: 'Copy link address', click: () => { require('electron').clipboard.writeText(url); } },
             { type: 'separator' },
-            { label: 'Delete', click: async () => { await bmFor(_e).remove(url); broadcast(); } },
+            { label: 'Delete', click: async () => { await bookmarksFor(_e).remove(url); broadcast(); } },
         ];
         // The app's own menu, like every other right-click; native only if it
         // cannot be shown.

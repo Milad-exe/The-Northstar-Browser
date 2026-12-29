@@ -38,7 +38,7 @@ const panel = definePanel({
     align: 'left',
     // A row's right-click menu works on the list under it (New folder here,
     // Rename): choosing from it is not leaving the list.
-    also: windowRecord => windowRecord.ctxMenuPending ? [windowRecord.ctxMenu, ...(windowRecord.ctxSubs || [])] : [],
+    extraViews: windowRecord => windowRecord.ctxMenuPending ? [windowRecord.ctxMenu, ...(windowRecord.ctxSubs || [])] : [],
     onClose: (windowRecord) => { windowRecord.folderDropdownId = null; },
 });
 

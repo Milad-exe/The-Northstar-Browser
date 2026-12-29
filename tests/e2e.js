@@ -695,7 +695,7 @@ async function omniboxNavigate(page, text) {
     section('Essentials');
     {
         const chrome = await getChromePage(app);
-        const st = () => app.evaluate(() => {
+        const tabState = () => app.evaluate(() => {
             const t = global.__northstarTest.windowManager.getPrimaryWindow().tabs;
             return {
                 tabs: t.records.size,
@@ -708,10 +708,10 @@ async function omniboxNavigate(page, text) {
         await chrome.evaluate((u) => window.essentials.add(u, 'Example', null), KEY);
         await sleep(800);
 
-        let before = await st();
+        let before = await tabState();
         await chrome.click('.essential-tile');
         await sleep(3000);
-        const opened = await st();
+        const opened = await tabState();
         await check('clicking an Essential opens exactly one tab, bound to it', async () => {
             must(opened.tabs === before.tabs + 1 && opened.bound.length === 1, `tabs ${before.tabs}->${opened.tabs}, bound ${opened.bound.length}`);
             return `${before.tabs} -> ${opened.tabs}`;
@@ -729,10 +729,10 @@ async function omniboxNavigate(page, text) {
             t.showTab(t.tabOrder.find(i => i !== t.activeTabIndex && t.records.has(i)));
         });
         await sleep(500);
-        const away = await st();
+        const away = await tabState();
         await chrome.click('.essential-tile');
         await sleep(1500);
-        const again = await st();
+        const again = await tabState();
         await check('clicking it again returns to its tab instead of opening another', async () => {
             must(away.active !== opened.active, 'never left the Essential\'s tab');
             must(again.tabs === opened.tabs && again.active === opened.active && /wikipedia/.test(again.activeUrl),
@@ -742,7 +742,7 @@ async function omniboxNavigate(page, text) {
 
         await chrome.evaluate((u) => window.essentials.goHome(u, null), KEY);
         await sleep(2500);
-        const home = await st();
+        const home = await tabState();
         await check('"go back to its page" returns its tab home', async () => {
             must(home.activeUrl.includes('example.com/deep/page') && home.tabs === opened.tabs, `url ${home.activeUrl}, tabs ${home.tabs}`);
             return home.activeUrl;
@@ -793,7 +793,7 @@ async function omniboxNavigate(page, text) {
             t.removeTab(t.activeTabIndex);
         });
         await sleep(900);
-        await check('closing its tab unbinds it', async () => (await st()).bound.length === 0);
+        await check('closing its tab unbinds it', async () => (await tabState()).bound.length === 0);
         await check('the empty slot beside a lone tile adds the tab you are in, never a private one', async () => {
             const click = async (priv) => {
                 await app.evaluate((el, priv) => {
@@ -1215,9 +1215,9 @@ async function omniboxNavigate(page, text) {
     await check('tracker requests blocked (stats > 0)', async () => {
         await app.evaluate(m_navMeasure, { url: 'https://www.reddit.com', timeoutMs: 25000, fresh: true });
         await app.evaluate(m_navMeasure, { url: 'https://www.nytimes.com', timeoutMs: 25000, fresh: true });
-        const st = await app.evaluate(m_privacyStats);
-        if (st.error) throw new Error(st.error);
-        return (st.blocked > 0) ? `blocked=${st.blocked} domains=${st.domains}` : false;
+        const state = await app.evaluate(m_privacyStats);
+        if (state.error) throw new Error(state.error);
+        return (state.blocked > 0) ? `blocked=${state.blocked} domains=${state.domains}` : false;
     });
 
     // ── Permissions: block-by-default (Firefox-style) ─────────────────────────

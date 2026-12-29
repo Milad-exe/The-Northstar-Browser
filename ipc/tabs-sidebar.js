@@ -36,7 +36,7 @@ function register(ipcMain, { windowManager, screen }) {
         try { return windowRecord?.window?.getContentBounds?.().width || 0; }
         catch (e) { log.debug('tabs', 'winWidthOf', e); return 0; }
     };
-    const clampW = (w, windowRecord) => clampSidebarWidth(w, winWidthOf(windowRecord));
+    const clampWidth = (w, windowRecord) => clampSidebarWidth(w, winWidthOf(windowRecord));
     function applyWidthLive(windowRecord, width) {
         const t = windowRecord.tabs;
         if (width === t.sidebarWidth) return;
@@ -74,7 +74,7 @@ function register(ipcMain, { windowManager, screen }) {
         // `width` a caller passes: the renderer's commit sends its own `pending`,
         // which is stale because its pointermove never fired over the page view —
         // using it would snap the sidebar back to where the drag started.
-        const final = clampW(t.sidebarWidth, windowRecord);
+        const final = clampWidth(t.sidebarWidth, windowRecord);
         try { windowManager.persistence.set('sidebarWidth', final); } catch (e) { log.debug('tabs', 'endResize', e); }
         // Width is a global setting — apply to every window so they stay in sync.
         for (const w of windowManager.windows.values()) {
@@ -142,7 +142,7 @@ function register(ipcMain, { windowManager, screen }) {
                 if (lastX === null || pt.x !== lastX) { lastX = pt.x; lastMoveAt = Date.now(); movedOnce = true; }
                 else if (movedOnce && Date.now() - lastMoveAt > IDLE_MS) { endResize(windowRecord, t.sidebarWidth); return; }
                 const cb = windowRecord.window.getContentBounds();
-                const w = clampW(pt.x - cb.x, windowRecord);
+                const w = clampWidth(pt.x - cb.x, windowRecord);
                 t._sidebarBlankTab ? applyWidthBlank(windowRecord, w) : applyWidthLive(windowRecord, w);
             }
             catch (e) { log.debug('tabs', 'resize poll', e); }
@@ -180,7 +180,7 @@ function register(ipcMain, { windowManager, screen }) {
         const windowRecord = windowOf(_e);
         const t = windowRecord?.tabs;
         if (!t?._sidebarResizing) return;
-        const width = clampW(w, windowRecord);
+        const width = clampWidth(w, windowRecord);
         t._sidebarBlankTab ? applyWidthBlank(windowRecord, width) : applyWidthLive(windowRecord, width);
     });
     ipcMain.handle('sidebar:resize-commit', (_e, w) => {

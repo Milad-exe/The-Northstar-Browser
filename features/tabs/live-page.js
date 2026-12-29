@@ -117,7 +117,7 @@ const onTabs = {
             private: !!record.private,
             container: record.container || null,
             containerColor: record.container ? containers.colorFor(record.container) : null,
-            containerMeta: record.container ? containers.meta(record.container) : null,
+            containerMeta: record.container ? containers.getContainer(record.container) : null,
             workspace: this.spaceId,
         });
         this.showTab(index);

@@ -31,7 +31,7 @@ function register(ipcMain, { windowManager, webContents, app }) {
         log.warn('user-data', `blocked ${channel} from untrusted sender`);
         return false;
     };
-    const bmFor = (e) => windowManager.bookmarksFor(windowManager.spaceIdOf(e.sender));
+    const bookmarksFor = (e) => windowManager.bookmarksFor(windowManager.spaceIdOf(e.sender));
     const historyFor = (e) => windowManager.historyFor(windowManager.spaceIdOf(e.sender));
 
     // ── Bookmarks ────────────────────────────────────────────────────────────
@@ -49,7 +49,7 @@ function register(ipcMain, { windowManager, webContents, app }) {
             const parsed = userData.parseBookmarksHtml(userData.readText(filePaths[0]));
             if (!parsed.length)
                 return { ok: false, error: 'No bookmarks found in that file.' };
-            const store = bmFor(e);
+            const store = bookmarksFor(e);
             // Source folders become Northstar folders, created once and reused; the
             // rest land at the top level.
             const folders = new Map();
@@ -83,7 +83,7 @@ function register(ipcMain, { windowManager, webContents, app }) {
         if (canceled || !filePath)
             return { ok: false, canceled: true };
         try {
-            const items = await bmFor(e).getAll();
+            const items = await bookmarksFor(e).getAll();
             userData.writeText(filePath, userData.bookmarksToHtml(items));
             const count = JSON.stringify(items).split('"type":"bookmark"').length - 1;
             return { ok: true, count, path: filePath };
@@ -253,12 +253,12 @@ function register(ipcMain, { windowManager, webContents, app }) {
     ipcMain.handle('notices:pending', (_e) => {
         const seen = windowManager.persistence.get('dismissedNotices') || [];
         const out = [];
-        const lost = sessionRecovery.offer(chromeOf(_e));
+        const lost = sessionRecovery.countTabsToOffer(chromeOf(_e));
         if (lost)
             out.push({ id: 'reopen-tabs', count: lost });
         try {
-            const st = defaultBrowser.status();
-            if (!st.isDefault && st.canPrompt && !seen.includes('default-browser'))
+            const state = defaultBrowser.status();
+            if (!state.isDefault && state.canPrompt && !seen.includes('default-browser'))
                 out.push({ id: 'default-browser' });
         }
         catch (e) { log.debug('user-data', 'notices:pending', e); }

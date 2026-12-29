@@ -71,7 +71,7 @@ function definePanel(spec) {
 
     /** Its view, made if there is none; `ready` once its page can hear. */
     function viewOf(windowRecord, bounds) {
-        const st = stateOf(windowRecord);
+        const state = stateOf(windowRecord);
         if (!alive(windowRecord[field])) {
             drop(windowRecord);
             const view = createOverlayView(windowRecord.window, {
@@ -80,16 +80,16 @@ function definePanel(spec) {
             });
             windowRecord[field] = view;
             const wc = view.webContents;
-            st.ready = new Promise((done) => {
+            state.ready = new Promise((done) => {
                 for (const ev of ['did-finish-load', 'destroyed', 'render-process-gone'])
                     wc.once(ev, () => done());
             });
-            wc.on('blur', () => lostKeys(windowRecord, view));
+            wc.on('blur', () => onFocusLost(windowRecord, view));
             // The engine gives a new view the keyboard; one that came by itself
             // must not take it from what you are typing. (Not from inside the
             // event: handed back there, it does not stick.)
             wc.on('focus', () => setImmediate(() => {
-                if (st.open && st.unasked && !st.shownAt && alive(view) && wc.isFocused())
+                if (state.open && state.unasked && !state.shownAt && alive(view) && wc.isFocused())
                     focusReturn.handBack(windowRecord, view);
             }));
             wc.on('render-process-gone', (_e, details) => {
@@ -108,41 +108,41 @@ function definePanel(spec) {
         destroyOverlayView(windowRecord.window, view, name);
     }
 
-    function lostKeys(windowRecord, view) {
-        const st = stateOf(windowRecord), { turn } = st, at = Date.now();
-        if (!st.open || !st.shownAt || stays)
+    function onFocusLost(windowRecord, view) {
+        const state = stateOf(windowRecord), { turn } = state, at = Date.now();
+        if (!state.open || !state.shownAt || stays)
             return; // (while it loads, only a press closes it)
         setTimeout(() => {
             try {
-                if (st.turn !== turn || !alive(view) || view.webContents.isFocused())
+                if (state.turn !== turn || !alive(view) || view.webContents.isFocused())
                     return;
-                if (st.ownPress >= at - PRESS_LAG_MS || spec.also?.(windowRecord).length)
+                if (state.ownPress >= at - PRESS_LAG_MS || spec.extraViews?.(windowRecord).length)
                     return; // its button's click decides; or a menu of its own has them
                 // Taken by the page without a press in it (that would have closed it).
-                const settling = at < st.shownAt + SETTLE_MS;
-                const loaded = !spec.aboutPage && st.pageLoadedAt >= at - PAGE_LOAD_MS;
-                if ((settling || loaded) && st.page && !st.page.isDestroyed() && st.page.isFocused())
+                const settling = at < state.shownAt + SETTLE_MS;
+                const loaded = !spec.aboutPage && state.pageLoadedAt >= at - PAGE_LOAD_MS;
+                if ((settling || loaded) && state.page && !state.page.isDestroyed() && state.page.isFocused())
                     view.webContents.focus();
                 else
                     dismiss(windowRecord);
             }
             catch (e) { log.debug(name, 'lost the keyboard', e); }
-        }, Math.max(PRESS_LAG_MS, st.shownAt + SETTLE_MS - at));
+        }, Math.max(PRESS_LAG_MS, state.shownAt + SETTLE_MS - at));
     }
     /** Notice when the page underneath starts loading something. */
     function watchPage(windowRecord) {
-        const st = stateOf(windowRecord), page = focusReturn.activePageWc(windowRecord);
-        st.pageLoadedAt = 0;
-        st.page = page;
+        const state = stateOf(windowRecord), page = focusReturn.activePageWc(windowRecord);
+        state.pageLoadedAt = 0;
+        state.page = page;
         const onLoad = (_e, _url, inPlace, isMain) => {
             if (inPlace || !isMain)
                 return;
-            st.pageLoadedAt = Date.now();
+            state.pageLoadedAt = Date.now();
             if (spec.aboutPage)
                 dismiss(windowRecord);
         };
         page?.on('did-start-navigation', onLoad);
-        st.unwatch = () => { if (page && !page.isDestroyed()) page.removeListener('did-start-navigation', onLoad); };
+        state.unwatch = () => { if (page && !page.isDestroyed()) page.removeListener('did-start-navigation', onLoad); };
     }
 
     const place = (windowRecord, height) => withShadow(panelBounds(windowRecord.window, {
@@ -156,29 +156,29 @@ function definePanel(spec) {
     async function open(windowRecord, { anchor = null, height = spec.height, keys = spec.keys ?? !unasked, show } = {}) {
         if (!windowRecord?.window || windowRecord.window.isDestroyed())
             return false;
-        const st = stateOf(windowRecord);
-        if (fresh && st.open)
+        const state = stateOf(windowRecord);
+        if (fresh && state.open)
             close(windowRecord);
-        const wasUp = st.open && st.shownAt > 0;
-        const turn = ++st.turn;
-        st.unwatch?.();
-        Object.assign(st, { open: true, anchor, unasked: unasked || !keys, ownPress: 0, shownAt: 0 });
+        const wasUp = state.open && state.shownAt > 0;
+        const turn = ++state.turn;
+        state.unwatch?.();
+        Object.assign(state, { open: true, anchor, unasked: unasked || !keys, ownPress: 0, shownAt: 0 });
         try {
             const bounds = place(windowRecord, height);
             const view = viewOf(windowRecord, bounds);
             watchPage(windowRecord);
-            if (!st.unasked)
+            if (!state.unasked)
                 popupDismiss.dismissAll(windowRecord, { except: name }); // one at a time
             popupDismiss.arm(windowRecord); // a press elsewhere closes it, from now on
-            await st.ready;
-            if (st.turn !== turn || windowRecord.window.isDestroyed())
+            await state.ready;
+            if (state.turn !== turn || windowRecord.window.isDestroyed())
                 return false;
             if (!alive(view))
                 throw new Error('its page did not load');
             view.setBounds(fresh ? view.getBounds() : bounds); // a fresh page may have asked for its size
             raise(windowRecord);
             show?.(view.webContents);
-            st.shownAt = Date.now();
+            state.shownAt = Date.now();
             view.setVisible(true);
             if (!wasUp)
                 signalEnter(view);
@@ -188,7 +188,7 @@ function definePanel(spec) {
         }
         catch (e) {
             log.warn(name, 'could not open', e);
-            if (st.turn === turn)
+            if (state.turn === turn)
                 close(windowRecord);
             return false;
         }
@@ -200,11 +200,11 @@ function definePanel(spec) {
     function close(windowRecord, { to = '', keepPage = false } = {}) {
         if (!isOpen(windowRecord))
             return false;
-        const st = stateOf(windowRecord), view = windowRecord[field];
-        st.open = false;
-        st.turn++;
-        st.unwatch?.();
-        st.unwatch = null;
+        const state = stateOf(windowRecord), view = windowRecord[field];
+        state.open = false;
+        state.turn++;
+        state.unwatch?.();
+        state.unwatch = null;
         const had = focusReturn.idOf(view);
         try {
             if (keepPage) {
@@ -277,11 +277,11 @@ function definePanel(spec) {
         name,
         isOpen,
         view: (windowRecord) => windowRecord[field],
-        also: spec.also,
+        extraViews: spec.extraViews,
         // Not one that stays: a press in the toolbar is no answer to it.
         anchor: stays ? undefined : (windowRecord) => stateOf(windowRecord).anchor,
         onOwnPress: (windowRecord) => { stateOf(windowRecord).ownPress = Date.now(); },
-        tooSoon: (windowRecord) => { const st = stateOf(windowRecord); return st.unasked && Date.now() - (st.shownAt || Date.now()) < UNSEEN_MS; },
+        tooSoon: (windowRecord) => { const state = stateOf(windowRecord); return state.unasked && Date.now() - (state.shownAt || Date.now()) < UNSEEN_MS; },
         keepOnBlur: stays,
         close: dismiss,
     });

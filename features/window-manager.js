@@ -197,7 +197,7 @@ class WindowManager {
         const spaceLock = require('./space-lock');
         if (!spaceLock.isOpen(id)) {
             let name = '';
-            try { name = require('./spaces').meta(id)?.name || ''; }
+            try { name = require('./spaces').getSpace(id)?.name || ''; }
             catch (e) { log.debug('window-manager', 'locked space name', e); }
             spaceLock.unlock(id, name).then((ok) => {
                 if (ok && !windowRecord.window?.isDestroyed?.())

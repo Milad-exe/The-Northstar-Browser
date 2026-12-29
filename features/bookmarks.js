@@ -42,8 +42,8 @@ class Bookmarks {
             if (e.code === 'ENOENT')
                 this.cache = [];
             else {
-                const bak = rescueUnreadable(this.file, (t) => JSON.parse(isEncrypted(t) ? decrypt(t) : t), 'bookmarks', e);
-                this.cache = Array.isArray(bak) ? bak : [];
+                const backup = rescueUnreadable(this.file, (t) => JSON.parse(isEncrypted(t) ? decrypt(t) : t), 'bookmarks', e);
+                this.cache = Array.isArray(backup) ? backup : [];
             }
         }
         // Migrate: ensure every top-level item has an id and type

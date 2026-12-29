@@ -1,6 +1,6 @@
 // Moved out of index.html so the page can run under script-src 'self'.
 try { window.Northstar.i18n.init((window.northstarSettings?.getSync() || {}).i18n || {}); window.Northstar.i18n.apply(document); } catch {}
-const T = (k, v) => { try { return window.Northstar.i18n.t(k, v); } catch { return k; } };
+const translate = (k, v) => { try { return window.Northstar.i18n.t(k, v); } catch { return k; } };
 const p = new URLSearchParams(location.search);
 const failedUrl = p.get('url') || '';
 const host = p.get('host') || '';
@@ -15,11 +15,11 @@ document.title = (p.get('title') || 'Connection is not private');
 
 const fmt = (iso) => { if (!iso) return '—'; try { return window.Northstar.i18n.dateTime(iso); } catch { return iso; } };
 const rows = [
-  [T('cert.issuedTo'), p.get('subject')],
-  [T('cert.issuedBy'), p.get('issuer')],
-  [T('cert.validFrom'), fmt(p.get('validFrom'))],
-  [T('cert.validTo'), fmt(p.get('validTo'))],
-  [T('cert.fingerprint'), fingerprint],
+  [translate('cert.issuedTo'), p.get('subject')],
+  [translate('cert.issuedBy'), p.get('issuer')],
+  [translate('cert.validFrom'), fmt(p.get('validFrom'))],
+  [translate('cert.validTo'), fmt(p.get('validTo'))],
+  [translate('cert.fingerprint'), fingerprint],
 ];
 const cert = document.getElementById('cert');
 for (const [label, value] of rows) {

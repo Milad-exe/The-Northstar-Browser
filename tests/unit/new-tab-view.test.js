@@ -42,7 +42,7 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
     function build(make, more = {}) {
         const swaps = [
             ['features/spaces.js', 'sessionFor', (space) => `space ${space}`],
-            ['features/containers.js', 'get', (id) => `container ${id}`],
+            ['features/containers.js', 'getSession', (id) => `container ${id}`],
             ['features/containers.js', 'colorFor', () => null],
             ['features/containers.js', 'meta', () => null],
             ['features/private-session.js', 'createTabSession', () => 'private'],

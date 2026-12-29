@@ -113,19 +113,19 @@ module.exports = {
         this._ensureSplitControls();
         this._sendSplitOrient();
         const gap = SPLIT_GAP;
-        const T = SPLIT_GRIP; // divider hit area, centred on the gap
+        const translate = SPLIT_GRIP; // divider hit area, centred on the gap
         const [a, b] = halves;
         try {
             if (this.splitOrient === 'col') {
                 this.splitDivider?.setBounds({
-                    x: a.x, y: Math.round(a.y + a.height + gap / 2 - T / 2),
-                    width: a.width, height: T,
+                    x: a.x, y: Math.round(a.y + a.height + gap / 2 - translate / 2),
+                    width: a.width, height: translate,
                 });
             }
             else {
                 this.splitDivider?.setBounds({
-                    x: Math.round(a.x + a.width + gap / 2 - T / 2), y: a.y,
-                    width: T, height: a.height,
+                    x: Math.round(a.x + a.width + gap / 2 - translate / 2), y: a.y,
+                    width: translate, height: a.height,
                 });
             }
         }

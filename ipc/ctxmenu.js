@@ -152,7 +152,7 @@ popupDismiss.add({
     isOpen: windowRecord => !!windowRecord.ctxMenuOpen,
     view: windowRecord => windowRecord.ctxMenu,
     // Its submenu levels are the same menu: a press in one is inside it.
-    also: windowRecord => windowRecord.ctxSubs || [],
+    extraViews: windowRecord => windowRecord.ctxSubs || [],
     close: hideMenu,
 });
 
@@ -352,7 +352,7 @@ function register(ipcMain, { windowManager }) {
     /* Let main-process code raise this same menu (features/overlay-menu.js
        adapts an Electron template to it), so a right-click on a page looks like
        a right-click on the sidebar. */
-    require('../features/overlay-menu').provide((windowRecord, data, onPick) => {
+    require('../features/overlay-menu').setMenuHandlers((windowRecord, data, onPick) => {
         windowRecord.ctxMenuOwner = onPick;
         openMenu(windowRecord, data);
     }, (windowRecord) => hideMenu(windowRecord));

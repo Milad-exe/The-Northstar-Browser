@@ -2,7 +2,7 @@
 // The hang prompt (P2-3): a tab-scoped overlay replacing the native message box.
 // "Wait" (default) just dismisses; "Stop page" tells main to kill the renderer.
 (() => {
-    const T = (key, fallback) => {
+    const translate = (key, fallback) => {
         try { const v = window.Northstar?.i18n?.t(key); return (v && v !== key) ? v : fallback; }
         catch (e) { return fallback; }
     };
@@ -18,17 +18,17 @@
     const stop = document.getElementById('stop');
 
     window.hangPrompt?.onData(({ host }) => {
-        msg.textContent = T('hang.title', '{host} isn’t responding').replace('{host}', host || 'This page');
+        msg.textContent = translate('hang.title', '{host} isn’t responding').replace('{host}', host || 'This page');
     });
     wait.addEventListener('click', () => window.hangPrompt.wait());
     stop.addEventListener('click', () => window.hangPrompt.stop());
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.hangPrompt.wait(); });
 
     // Enter/exit motion (P1-6): fade the card in/out with the rest of the overlays.
-    const SA = window.Northstar && window.Northstar.surfaceAnim;
-    if (card && SA && window.overlayAnim) {
-        window.overlayAnim.onEnter(() => { SA.enterCard(card); try { wait.focus(); } catch (e) { } });
-        window.overlayAnim.onLeave(() => SA.exitCard(card, () => window.overlayAnim.leaveDone()));
+    const surfaceAnim = window.Northstar && window.Northstar.surfaceAnim;
+    if (card && surfaceAnim && window.overlayAnim) {
+        window.overlayAnim.onEnter(() => { surfaceAnim.enterCard(card); try { wait.focus(); } catch (e) { } });
+        window.overlayAnim.onLeave(() => surfaceAnim.exitCard(card, () => window.overlayAnim.leaveDone()));
     }
     try { wait.focus(); } catch (e) { }
 })();

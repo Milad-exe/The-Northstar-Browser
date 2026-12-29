@@ -258,9 +258,9 @@ function openApp(id) {
     win.on('close', () => {
         // Remember where it was, for next time.
         const apps = list();
-        const rec = apps.find((x) => x.id === a.id);
-        if (rec && !win.isMinimized()) {
-            rec.bounds = win.getNormalBounds();
+        const record = apps.find((x) => x.id === a.id);
+        if (record && !win.isMinimized()) {
+            record.bounds = win.getNormalBounds();
             save(apps);
         }
     });

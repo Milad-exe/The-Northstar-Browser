@@ -3,7 +3,7 @@
 // selection by process (not row position) as rows re-sort, and ends the
 // selected tab's process on "End process" (or Delete).
 (() => {
-    const T = (k, f) => {
+    const translate = (k, f) => {
         try { const v = window.Northstar?.i18n?.t(k); return (v && v !== k) ? v : f; }
         catch { return f; }
     };
@@ -20,12 +20,12 @@
     let selected = null; // a pid
 
     const KIND = {
-        browser: () => T('tm.kind.browser', 'Browser'),
-        gpu: () => T('tm.kind.gpu', 'GPU'),
-        app: () => T('tm.kind.app', 'Interface'),
-        utility: () => T('tm.kind.utility', 'Utility'),
-        tab: (r) => (r.tabs > 1 ? T('tm.kind.tabs', '{n} tabs').replace('{n}', r.tabs) : T('tm.kind.tab', 'Tab')),
-        slept: () => T('tm.kind.slept', 'Asleep'),
+        browser: () => translate('tm.kind.browser', 'Browser'),
+        gpu: () => translate('tm.kind.gpu', 'GPU'),
+        app: () => translate('tm.kind.app', 'Interface'),
+        utility: () => translate('tm.kind.utility', 'Utility'),
+        tab: (r) => (r.tabs > 1 ? translate('tm.kind.tabs', '{n} tabs').replace('{n}', r.tabs) : translate('tm.kind.tab', 'Tab')),
+        slept: () => translate('tm.kind.slept', 'Asleep'),
         other: () => '',
     };
     const mb = (n) => `${n.toLocaleString()} MB`;
@@ -38,9 +38,9 @@
             if (r.kind === 'slept') tr.className = 'slept';
             const name = document.createElement('td');
             name.className = 'tm-name';
-            name.textContent = r.kind === 'browser' ? T('tm.browser', 'Browser')
-                : r.kind === 'gpu' ? T('tm.gpu', 'GPU process')
-                : r.kind === 'app' ? T('tm.app', 'Browser interface')
+            name.textContent = r.kind === 'browser' ? translate('tm.browser', 'Browser')
+                : r.kind === 'gpu' ? translate('tm.gpu', 'GPU process')
+                : r.kind === 'app' ? translate('tm.app', 'Browser interface')
                 : r.title;
             const kind = (KIND[r.kind] || KIND.other)(r);
             if (kind && r.kind !== 'browser' && r.kind !== 'gpu' && r.kind !== 'app') {
@@ -62,7 +62,7 @@
         const sel = rows.find(r => r.pid != null && r.pid === selected);
         endBtn.disabled = !(sel && sel.canEnd);
         const sum = rows.reduce((a, r) => a + r.mem, 0);
-        total.textContent = T('tm.total', 'Total memory: {mb}').replace('{mb}', mb(sum));
+        total.textContent = translate('tm.total', 'Total memory: {mb}').replace('{mb}', mb(sum));
     }
 
     async function refresh() {

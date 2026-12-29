@@ -4,7 +4,7 @@
 // any window showing one back to space 1.
 module.exports = ({ test, assert, root, path }) => {
     const lock = require(path.join(root, 'features/space-lock'));
-    const stub = (locked) => ({ meta: (id) => ({ id, name: 'S' + id, locked: locked.includes(String(id)) }), update() { } });
+    const stub = (locked) => ({ getSpace: (id) => ({ id, name: 'S' + id, locked: locked.includes(String(id)) }), update() { } });
 
     test('space lock: locked spaces stay shut; space 1 never locks', () => {
         lock._reset({ spacesStub: stub(['1', '3']) });
@@ -20,7 +20,7 @@ module.exports = ({ test, assert, root, path }) => {
     });
 
     test('space lock: a broken profile store fails closed', () => {
-        lock._reset({ spacesStub: { meta() { throw new Error('disk'); } } });
+        lock._reset({ spacesStub: { getSpace() { throw new Error('disk'); } } });
         assert.strictEqual(lock.isLockedSpace('4'), true);
         assert.strictEqual(lock.isOpen('4'), false);
     });

@@ -17,7 +17,7 @@
         // appears, must not answer it.
         const UNSEEN_MS = 500;
         let shownAt = 0;
-        const allow = () => { if (Date.now() - shownAt > UNSEEN_MS) decide(true); };
+        const allow = () => { if (Date.now() - shownAt > UNSEEN_MS) answerRequest(true); };
         function hostOf(origin) {
             try {
                 return new URL(origin).host;
@@ -60,7 +60,7 @@
         }
         // dismissed=true (Esc / click-away) denies this request without recording a
         // decision — the site may ask again. Allow/Block are explicit and stick.
-        function decide(allowed, dismissed = false) {
+        function answerRequest(allowed, dismissed = false) {
             if (!current)
                 return;
             const remember = !dismissed && rememberRow.style.display !== 'none' && rememberEl.checked;
@@ -72,10 +72,10 @@
             catch (e) { window.northstarLog?.debug('prompt', 'decide: ' + e); }
         }
         allowBtn.addEventListener('click', allow);
-        blockBtn.addEventListener('click', () => decide(false));
+        blockBtn.addEventListener('click', () => answerRequest(false));
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape')
-                decide(false, true);
+                answerRequest(false, true);
             if (e.key === 'Enter' && !e.repeat && e.target.tagName !== 'BUTTON') // a button answers for itself
                 allow();
         });

@@ -21,7 +21,7 @@
      * up here because the init sequence runs near the top of the file (a const
      * declared below it would be in its TDZ when the chrome first paints).
      */
-    const T = (key, fallback) => {
+    const translate = (key, fallback) => {
         try {
             const v = window.Northstar?.i18n?.t(key);
             return (v && v !== key) ? v : fallback;
@@ -306,7 +306,7 @@
         /* What the main process already knows we should be asking. Pulled once
            at startup rather than pushed, so a window opened later does not race
            the check. */
-        const T_NOTICE = (k, fallback) => {
+        const translateNotice = (k, fallback) => {
             const v = window.Northstar?.i18n?.t(k);
             return (!v || v === k) ? fallback : v;
         };
@@ -348,8 +348,8 @@
                 updateNoticeShown = s.latest;
                 showNotice({
                     icon: true,
-                    text: T_NOTICE('notice.updateReady', 'Northstar {v} is ready to install. Your tabs reopen after the relaunch.').replace('{v}', s.latest || ''),
-                    action: T_NOTICE('notice.relaunch', 'Relaunch'),
+                    text: translateNotice('notice.updateReady', 'Northstar {v} is ready to install. Your tabs reopen after the relaunch.').replace('{v}', s.latest || ''),
+                    action: translateNotice('notice.relaunch', 'Relaunch'),
                     onAction: () => window.electronAPI.installUpdate?.(),
                 });
             }
@@ -369,9 +369,9 @@
                         showNotice({
                             hold: true,
                             over: noticeCurrent,
-                            text: (one ? T_NOTICE('notice.lostTab', 'Northstar closed unexpectedly. Reopen your tab?')
-                                : T_NOTICE('notice.lostTabs', 'Northstar closed unexpectedly. Reopen your {count} tabs?')).replace('{count}', n.count),
-                            action: one ? T_NOTICE('notice.reopenTab', 'Reopen tab') : T_NOTICE('notice.reopenTabs', 'Reopen tabs'),
+                            text: (one ? translateNotice('notice.lostTab', 'Northstar closed unexpectedly. Reopen your tab?')
+                                : translateNotice('notice.lostTabs', 'Northstar closed unexpectedly. Reopen your {count} tabs?')).replace('{count}', n.count),
+                            action: one ? translateNotice('notice.reopenTab', 'Reopen tab') : translateNotice('notice.reopenTabs', 'Reopen tabs'),
                             onAction: () => window.electronAPI.answerLostTabs(true),
                             onDismiss: () => window.electronAPI.answerLostTabs(false),
                         });
@@ -382,8 +382,8 @@
                     if (n?.id === 'default-browser' && !isPrivateWindow) {
                         showNotice({
                             id: 'default-browser',
-                            text: T_NOTICE('notice.defaultBrowser', 'Make Northstar your default browser?'),
-                            action: T_NOTICE('notice.makeDefault', 'Make default'),
+                            text: translateNotice('notice.defaultBrowser', 'Make Northstar your default browser?'),
+                            action: translateNotice('notice.makeDefault', 'Make default'),
                             onAction: () => window.electronAPI.makeDefaultBrowser?.(),
                         });
                     }
@@ -457,7 +457,7 @@
             profilePickerRows,
             loginProfiles: () => _loginProfiles,
             setLoginProfiles: (list) => { _loginProfiles = list; },
-            pullContainers: () => pullContainers(),
+            refreshContainers: () => refreshContainers(),
         });
         const spacesUi = window.Northstar.createSpaces({
             showSpaceTabs: filterTabsBySpace,
@@ -489,7 +489,7 @@
             openCtxMenu,
             openEmojiPicker,
             promptForText,
-            text: T_NOTICE,
+            text: translateNotice,
         });
         const initFocusModeAndPomodoro = window.Northstar.createFocusTimer({
             getPomSetting,
@@ -549,10 +549,10 @@
             const byTab = new Map(); // tab index → { state, iconType, allowed }
             let collapseTimer = null;
             const CONFIRM_MS = 2500;
-            const label = (st) => {
-                const name = T('perm.n.' + st.iconType, icons.NOUNS[st.iconType] || icons.NOUNS.generic);
-                const key = st.allowed ? 'perm.allowed' : 'perm.blocked';
-                const fallback = icons.chipText(st.iconType, st.allowed);
+            const label = (state) => {
+                const name = translate('perm.n.' + state.iconType, icons.NOUNS[state.iconType] || icons.NOUNS.generic);
+                const key = state.allowed ? 'perm.allowed' : 'perm.blocked';
+                const fallback = icons.chipText(state.iconType, state.allowed);
                 try {
                     const v = window.Northstar?.i18n?.t(key, { name });
                     return (v && v !== key) ? v : fallback;
@@ -561,21 +561,21 @@
             };
             function render() {
                 clearTimeout(collapseTimer);
-                const st = byTab.get(activeTabIndex);
-                if (!st) {
+                const state = byTab.get(activeTabIndex);
+                if (!state) {
                     el.hidden = true;
                     el.classList.remove('expanded', 'collapsing');
                     return;
                 }
                 el.hidden = false;
-                el.dataset.state = st.state;
-                iconEl.innerHTML = icons[st.iconType] || icons.generic;
-                const waiting = st.state === 'pending' || st.state === 'parked';
-                el.disabled = st.state !== 'parked';
-                const what = T('perm.n.' + st.iconType, icons.NOUNS[st.iconType] || icons.NOUNS.generic);
-                el.setAttribute('aria-label', waiting ? T('perm.waiting', what + ' request') : label(st));
-                if (st.state === 'decided') {
-                    textEl.textContent = label(st);
+                el.dataset.state = state.state;
+                iconEl.innerHTML = icons[state.iconType] || icons.generic;
+                const waiting = state.state === 'pending' || state.state === 'parked';
+                el.disabled = state.state !== 'parked';
+                const what = translate('perm.n.' + state.iconType, icons.NOUNS[state.iconType] || icons.NOUNS.generic);
+                el.setAttribute('aria-label', waiting ? translate('perm.waiting', what + ' request') : label(state));
+                if (state.state === 'decided') {
+                    textEl.textContent = label(state);
                     el.classList.remove('collapsing');
                     el.classList.add('expanded');
                     collapseTimer = setTimeout(() => {
@@ -1869,16 +1869,16 @@
         let _containersCache = []; // named containers, for the Set Profile menus
         // Profiles (Default first) with the spaces on each, for the pickers.
         let _loginProfiles = [{ id: 'default', name: 'Default', builtin: true, spaces: [] }];
-        const pullContainers = () => {
+        const refreshContainers = () => {
             window.containers?.listNamed().then((c) => { _containersCache = c || []; }).catch(() => { });
             window.containers?.profiles?.().then((p) => { if (Array.isArray(p) && p.length) _loginProfiles = p; }).catch(() => { });
         };
         try {
-            pullContainers();
-            setTimeout(pullContainers, 800);
-            window.containers?.onChanged?.(pullContainers);
+            refreshContainers();
+            setTimeout(refreshContainers, 800);
+            window.containers?.onChanged?.(refreshContainers);
         }
-        catch (e) { window.northstarLog?.debug('renderer', 'pullContainers: ' + e); }
+        catch (e) { window.northstarLog?.debug('renderer', 'refreshContainers: ' + e); }
         /* The one Profile picker (space menu, create-space form): every profile
            with a check on the current one, then make one or manage them. */
         function profilePickerRows(currentId, onPick) {
@@ -1886,10 +1886,10 @@
                 ..._loginProfiles.map(p => [p.name, () => onPick(p.id, p.name), '', { glyph: 'profile', checked: String(p.id) === String(currentId || 'default') }]),
                 ['sep'],
                 ['New profile…', () => promptForText('Name the new profile', '', async (name) => {
-                    const nm = (name || '').trim();
-                    if (!nm) return;
-                    const c = await window.containers.createNamed(nm);
-                    pullContainers();
+                    const trimmed = (name || '').trim();
+                    if (!trimmed) return;
+                    const c = await window.containers.createNamed(trimmed);
+                    refreshContainers();
                     if (c?.id) onPick(c.id, c.name);
                 }), '', { glyph: 'plus' }],
                 ['Manage profiles…', () => window.electronAPI.openSettingsTab('profiles'), '', { glyph: 'settings' }],
@@ -2685,7 +2685,7 @@
                 // Who this space is signed in as. Switching moves its open tabs.
                 ['Profile', profilePickerRows(p.container, async (id) => {
                     await window.profiles.update(p.id, { container: id });
-                    pullContainers();
+                    refreshContainers();
                 }), '', { glyph: 'profile' }],
                 ['sep'],
                 // In the space this menu is for: go there first. A locked one that
@@ -3132,12 +3132,12 @@
         async function addCurrentTabToEssentials() {
             const index = activeTabIndex, url = await window.tab.getTabUrl(index);
             if (!/^https?:/i.test(url || '') || tabPrivate.get(index)) {
-                showNotice({ text: T_NOTICE('chrome.addEssentialFirst', 'Open a site first, then add it to Essentials.') });
+                showNotice({ text: translateNotice('chrome.addEssentialFirst', 'Open a site first, then add it to Essentials.') });
                 return;
             }
             const title = tabs.get(index)?.querySelector('.tab-title')?.textContent || '';
             const ok = await window.essentials.add(url, title, null);
-            if (!ok) showNotice({ text: T_NOTICE('chrome.addEssentialDone', 'This site is already in Essentials.') });
+            if (!ok) showNotice({ text: translateNotice('chrome.addEssentialDone', 'This site is already in Essentials.') });
         }
         // Reveal the favicon the instant it resolves. `has-favicon` lets the tab show
         // its icon even while the page is still fetching slow tail-end resources —
@@ -3548,14 +3548,14 @@
                         return;
                     readerBtn.classList.toggle('hidden', !(d.available || d.active));
                     readerBtn.classList.toggle('active', !!d.active);
-                    readerBtn.title = d.active ? T('chrome.readerExit', 'Exit reader view') : T('chrome.reader', 'Reader view');
+                    readerBtn.title = d.active ? translate('chrome.readerExit', 'Exit reader view') : translate('chrome.reader', 'Reader view');
                 });
                 window.reader.onFailed((d) => {
                     if (!d || d.index !== activeTabIndex)
                         return;
                     // quiet feedback that extraction failed — no motion
                     readerBtn.title = 'No article found on this page';
-                    setTimeout(() => { readerBtn.title = T('chrome.reader', 'Reader view'); }, 1600);
+                    setTimeout(() => { readerBtn.title = translate('chrome.reader', 'Reader view'); }, 1600);
                 });
             }
             if (pipBtn && window.pip) {

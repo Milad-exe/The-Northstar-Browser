@@ -82,7 +82,7 @@ function register(ipcMain, { windowManager }) {
     ipcMain.handle('tab:openInContainer', forWindow((windowRecord, containerId, url) => {
         const containers = require('../features/containers');
         const safe = sanitizeUrl(url);
-        if (containerId != null && containers.meta(String(containerId)))
+        if (containerId != null && containers.getContainer(String(containerId)))
             windowRecord.tabs.openInContainer(safe, String(containerId));
         else
             windowRecord.tabs.openIsolatedInstance(safe);

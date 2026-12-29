@@ -104,8 +104,8 @@ const modeOf = pref => halo.resolveMode(pref, pref === 'system' && systemLight()
 function spaceOf(windowRecord) {
     if (!windowRecord || !spaces)
         return null;
-    try { return spaces.meta(windowRecord.spaceId || '1'); }
-    catch (e) { log.debug('theme-runtime', 'space meta', e); return null; }
+    try { return spaces.getSpace(windowRecord.spaceId || '1'); }
+    catch (e) { log.debug('theme-runtime', 'getSpace', e); return null; }
 }
 
 /** Settings' `appearance` with what the window's space sets for itself
@@ -130,7 +130,7 @@ function lookFor(windowRecord) {
     const a = appearanceFor(windowRecord);
     const mode = modeOf(a.mode);
     const own = spaceOf(windowRecord)?.theme;
-    const accent = (own && halo.choose(own)) || a.accent;
+    const accent = (own && halo.accentFromStored(own)) || a.accent;
     return lookOf(mode, accent, a);
 }
 
@@ -161,14 +161,14 @@ function migrate() {
     const m = halo.migrate(old, customs);
     if (m) {
         a.mode = m[0] === 'light' ? 'light' : 'dark';
-        a.accent = halo.choose(m[1]) || a.accent;
+        a.accent = halo.accentFromStored(m[1]) || a.accent;
     }
     p.set('appearance', halo.appearanceToJson(a));
     p.set('theme', halo.themeId(halo.resolveMode(a.mode, false)));
     try {
         for (const sp of (spaces?.list?.() || [])) {
             const t = sp.theme;
-            if (!t || halo.choose(t))
+            if (!t || halo.accentFromStored(t))
                 continue;
             // A space keeps an accent only where it differs from the global
             // one: the same colour stored twice would pin the space to it.
@@ -405,7 +405,7 @@ function options() {
     const a = appearance();
     return {
         appearance: halo.appearanceToJson(a),
-        current: halo.tones(a.accent),
+        current: halo.accentColors(a.accent),
         mode: globalMode(),
         systemLight: systemLight(),
         accents: halo.ACCENTS.map(x => ({ id: x.id, name: x.name, dark: x.dark.accent, light: x.light.accent })),
@@ -415,8 +415,8 @@ function options() {
 
 /** A wheel colour (or curated id) as the two modes would wear it, or null. */
 function accentTones(v) {
-    const c = halo.choose(typeof v === 'string' ? v : '');
-    return c ? halo.tones(c) : null;
+    const c = halo.accentFromStored(typeof v === 'string' ? v : '');
+    return c ? halo.accentColors(c) : null;
 }
 
 /** Settings → `appearance` changed: store its normal form, repaint, tell the

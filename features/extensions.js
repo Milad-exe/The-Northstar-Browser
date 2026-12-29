@@ -611,13 +611,13 @@ class Extensions {
             optionsUrl: this._optionsUrl(e),
             enabled: true,
         }));
-        for (const [id, rec] of Object.entries(this.disabled)) {
+        for (const [id, record] of Object.entries(this.disabled)) {
             if (rows.some(r => r.id === id))
                 continue;
             rows.push({
-                id, name: rec.name, version: rec.version || '',
-                description: rec.description || '', icon: null,
-                optionsUrl: rec.optionsUrl || null, enabled: false,
+                id, name: record.name, version: record.version || '',
+                description: record.description || '', icon: null,
+                optionsUrl: record.optionsUrl || null, enabled: false,
             });
         }
         rows.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
@@ -625,10 +625,10 @@ class Extensions {
     }
     async setEnabled(id, enabled) {
         if (enabled) {
-            const rec = this.disabled[id];
+            const record = this.disabled[id];
             delete this.disabled[id];
-            if (rec?.path)
-                await Promise.all(this._sessions().map(s => this._loadInto(s, { id, path: rec.path })));
+            if (record?.path)
+                await Promise.all(this._sessions().map(s => this._loadInto(s, { id, path: record.path })));
         }
         else {
             const ext = loadedIn(this.session).find(e => e.id === id);

@@ -38,7 +38,7 @@ function enterSpace(windowManager, windowRecord, space, retry = null) {
     const id = String(space || '1');
     if (String(windowRecord.spaceId || '1') === id)
         return { switched: false, done() {} };
-    const meta = require('./spaces').meta(id);
+    const meta = require('./spaces').getSpace(id);
     if (!meta)
         return { switched: false, done() {} };
     if (!spaceLock.isOpen(id)) {
@@ -61,14 +61,14 @@ function enterSpace(windowManager, windowRecord, space, retry = null) {
 
 /* A page in the middle of something its window takes part in stays there: being
    unloaded, asking whether it may close, filling the screen. */
-function settled(from, index) {
+function canMoveNow(from, index) {
     const view = from.tabs.tab(index)?.view;
     return !!view && !view.webContents.isDestroyed() && !view._unloading && !view._askingClose
         && !(from.tabs.isHtmlFullScreen && from.tabs.activeTabIndex === index);
 }
 
 /* The window closes with its last tab. */
-function handOver(from, index, tabs, after = null) {
+function moveRecord(from, index, tabs, after = null) {
     const record = tabRecord.capture(from.tabs, index);
     const livePage = from.tabs.releasePage(index);
     return tabRecord.open(tabs, record, { as: 'move', after, livePage });
@@ -82,13 +82,13 @@ function handOver(from, index, tabs, after = null) {
  * are no longer on screen.
  */
 function moveTab(windowManager, from, index, to, { after = null, zone = null } = {}) {
-    if (!canMove(from, to) || !settled(from, index))
+    if (!canMove(from, to) || !canMoveNow(from, index))
         return false;
     const beside = to.tabs.activeTabIndex;
     const visit = enterSpace(windowManager, to, from.tabs.tab(index)?.workspace);
     if (!visit)
         return false;
-    handOver(from, index, to.tabs, visit.switched ? null : after);
+    moveRecord(from, index, to.tabs, visit.switched ? null : after);
     visit.done();
     if (zone && !visit.switched && to.tabs.records.has(beside))
         to.tabs.splitWithActive(beside, zone);
@@ -108,7 +108,7 @@ function moveTab(windowManager, from, index, to, { after = null, zone = null } =
  * without a window and nothing is lost if none opens.
  */
 function tearOff(windowManager, from, index, bounds) {
-    if (!settled(from, index))
+    if (!canMoveNow(from, index))
         return null;
     const record = from.tabs.tab(index);
     const windowRecord = windowManager.createWindow(bounds.width, bounds.height, {
@@ -116,9 +116,9 @@ function tearOff(windowManager, from, index, bounds) {
         space: record.workspace,
         // Called when the window is ready; false if the tab has gone meanwhile.
         takeTab(tabs) {
-            if (from.tabs.tab(index) !== record || !settled(from, index))
+            if (from.tabs.tab(index) !== record || !canMoveNow(from, index))
                 return false;
-            try { handOver(from, index, tabs); }
+            try { moveRecord(from, index, tabs); }
             catch (e) { log.error('tab-move', 'open the torn-off tab', e); }
             return tabs.records.size > 0;
         },

@@ -138,12 +138,12 @@ async function write() {
 }
 
 /* A blank tab holds nothing to bring back, and pinned tabs come back anyway. */
-const worthIt = (t) => t && typeof t.url === 'string' && t.url && t.url !== 'newtab' && t.url !== 'home' && !t.pinned;
+const isWorthRecovering = (t) => t && typeof t.url === 'string' && t.url && t.url !== 'newtab' && t.url !== 'home' && !t.pinned;
 
 /** Pure: a saved window without the tabs that need no recovering. */
-function trim(state) {
+function keepRecoverableTabs(state) {
     const all = Array.isArray(state?.tabs) ? state.tabs : [];
-    const tabs = all.filter(worthIt);
+    const tabs = all.filter(isWorthRecovering);
     return { ...state, tabs, activeIndex: Math.max(0, tabs.indexOf(all[state?.activeIndex])) };
 }
 
@@ -155,7 +155,7 @@ function lostWindows() {
         try {
             const { decrypt } = require('./encryption');
             const saved = JSON.parse(decrypt(fs.readFileSync(f, 'utf8')));
-            lost.push(...(saved.windows || []).map(trim).filter(w => w.tabs.length));
+            lost.push(...(saved.windows || []).map(keepRecoverableTabs).filter(w => w.tabs.length));
         }
         catch (e) { log.warn('recovery', 'could not read a lost session', e); }
     }
@@ -163,7 +163,7 @@ function lostWindows() {
 }
 
 /** The offer for `windowRecord`'s chrome: how many tabs, or 0. One window asks. */
-function offer(windowRecord) {
+function countTabsToOffer(windowRecord) {
     if (!windowRecord?.tabs || windowRecord.tabs.isPrivateWindow)
         return 0;
     if (offeredTo && offeredTo !== windowRecord && !offeredTo.window?.isDestroyed?.())
@@ -174,7 +174,7 @@ function offer(windowRecord) {
     return count;
 }
 
-function take() {
+function takeLostWindows() {
     const w = lostWindows();
     forget();
     return w;
@@ -188,15 +188,15 @@ function forget() {
 
 /** "Reopen tabs" in `windowRecord`. */
 function accept(windowManager, windowRecord) {
-    const w = take();
+    const w = takeLostWindows();
     if (w.length)
         windowManager.reopenLostWindows(windowRecord, w);
     return w.length;
 }
 /** "Not now": still under Recently closed until the browser closes. */
 function decline() {
-    for (const w of take())
+    for (const w of takeLostWindows())
         require('./recently-closed').addWindow(w);
 }
 
-module.exports = { start, finish, freeze, record, offer, accept, decline, forget, trim };
+module.exports = { start, finish, freeze, record, countTabsToOffer, accept, decline, forget, keepRecoverableTabs };

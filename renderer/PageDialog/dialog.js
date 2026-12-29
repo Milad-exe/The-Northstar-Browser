@@ -2,7 +2,7 @@
 // The page dialog card (features/page-dialogs.js): alert / confirm / prompt,
 // "Leave site?" / "Reload site?", and a site's or proxy's sign-in request.
 (() => {
-    const T = (key, fallback) => {
+    const translate = (key, fallback) => {
         try { const v = window.Northstar?.i18n?.t(key); return (v && v !== key) ? v : fallback; }
         catch (e) { return fallback; }
     };
@@ -37,32 +37,32 @@
         kind = d.kind || 'alert';
         const unload = kind === 'leave' || kind === 'reload';
         if (unload) {
-            title.textContent = kind === 'reload' ? T('dialog.reloadTitle', 'Reload site?') : T('dialog.leaveTitle', 'Leave site?');
-            msg.textContent = T('dialog.unsaved', 'Changes you made may not be saved.');
-            ok.textContent = kind === 'reload' ? T('dialog.reload', 'Reload') : T('dialog.leave', 'Leave');
+            title.textContent = kind === 'reload' ? translate('dialog.reloadTitle', 'Reload site?') : translate('dialog.leaveTitle', 'Leave site?');
+            msg.textContent = translate('dialog.unsaved', 'Changes you made may not be saved.');
+            ok.textContent = kind === 'reload' ? translate('dialog.reload', 'Reload') : translate('dialog.leave', 'Leave');
         }
         else if (kind === 'signin') {
-            title.textContent = T('dialog.signinTitle', 'Sign in');
-            msg.textContent = (d.proxy ? T('dialog.signinProxy', 'The proxy {host} requires a username and password.')
-                : T('dialog.signinSite', '{host} requires a username and password.')).replace('{host}', d.host || '');
+            title.textContent = translate('dialog.signinTitle', 'Sign in');
+            msg.textContent = (d.proxy ? translate('dialog.signinProxy', 'The proxy {host} requires a username and password.')
+                : translate('dialog.signinSite', '{host} requires a username and password.')).replace('{host}', d.host || '');
             // The realm is the server's own words: shown as text, quoted.
-            realm.textContent = d.realm ? T('dialog.signinRealm', 'It says: “{realm}”').replace('{realm}', d.realm) : '';
-            ok.textContent = T('dialog.signin', 'Sign in');
+            realm.textContent = d.realm ? translate('dialog.signinRealm', 'It says: “{realm}”').replace('{realm}', d.realm) : '';
+            ok.textContent = translate('dialog.signin', 'Sign in');
         }
         else {
-            title.textContent = d.host ? T('dialog.says', '{host} says').replace('{host}', d.host) : '';
+            title.textContent = d.host ? translate('dialog.says', '{host} says').replace('{host}', d.host) : '';
             msg.textContent = d.message || '';
-            ok.textContent = T('dialog.ok', 'OK');
+            ok.textContent = translate('dialog.ok', 'OK');
         }
-        cancel.textContent = T('dialog.cancel', 'Cancel');
+        cancel.textContent = translate('dialog.cancel', 'Cancel');
         cancel.hidden = kind === 'alert';
         input.hidden = kind !== 'prompt';
         input.value = d.value || '';
         signin.hidden = kind !== 'signin';
         if (kind !== 'signin') realm.textContent = '';
-        insecure.textContent = kind === 'signin' && !d.proxy && !d.secure ? T('dialog.signinInsecure', 'Your connection to this site is not private.') : '';
-        $('user-label').textContent = T('dialog.username', 'Username');
-        $('pass-label').textContent = T('dialog.password', 'Password');
+        insecure.textContent = kind === 'signin' && !d.proxy && !d.secure ? translate('dialog.signinInsecure', 'Your connection to this site is not private.') : '';
+        $('user-label').textContent = translate('dialog.username', 'Username');
+        $('pass-label').textContent = translate('dialog.password', 'Password');
         user.value = kind === 'signin' ? (d.username || '') : '';
         pass.value = kind === 'signin' ? (d.password || '') : '';
         report();
@@ -82,9 +82,9 @@
         else if (e.key === 'Enter' && document.activeElement !== cancel) { e.preventDefault(); answer(true); }
     });
 
-    const SA = window.Northstar && window.Northstar.surfaceAnim;
-    if (card && SA && window.overlayAnim) {
-        window.overlayAnim.onEnter(() => SA.enterCard(card));
-        window.overlayAnim.onLeave(() => SA.exitCard(card, () => window.overlayAnim.leaveDone()));
+    const surfaceAnim = window.Northstar && window.Northstar.surfaceAnim;
+    if (card && surfaceAnim && window.overlayAnim) {
+        window.overlayAnim.onEnter(() => surfaceAnim.enterCard(card));
+        window.overlayAnim.onLeave(() => surfaceAnim.exitCard(card, () => window.overlayAnim.leaveDone()));
     }
 })();

@@ -233,22 +233,22 @@
                 else ic.textContent = r.icon;
             }
             b.appendChild(ic);
-            const lbl = document.createElement('span');
-            lbl.className = 'row-title ctx-label';
+            const label = document.createElement('span');
+            label.className = 'row-title ctx-label';
             if (useMnemonics && r.__ki >= 0) {
                 // Underline the access-key letter, built from text nodes so the
                 // label is never treated as markup.
                 b.dataset.key = r.__key;
-                if (r.__ki > 0) lbl.appendChild(document.createTextNode(r.label.slice(0, r.__ki)));
+                if (r.__ki > 0) label.appendChild(document.createTextNode(r.label.slice(0, r.__ki)));
                 const u = document.createElement('u');
                 u.textContent = r.label[r.__ki];
-                lbl.appendChild(u);
-                lbl.appendChild(document.createTextNode(r.label.slice(r.__ki + 1)));
+                label.appendChild(u);
+                label.appendChild(document.createTextNode(r.label.slice(r.__ki + 1)));
             }
             else {
-                lbl.textContent = r.label;
+                label.textContent = r.label;
             }
-            b.appendChild(lbl);
+            b.appendChild(label);
             const trail = document.createElement('span');
             trail.className = 'ctx-trail';
             trail.setAttribute('aria-hidden', 'true');

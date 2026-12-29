@@ -25,7 +25,7 @@ function register(ipcMain, { windowManager }) {
     };
     ipcMain.handle('profiles:current', (_e) => {
         const windowRecord = windowOf(_e);
-        return spaces.meta(windowRecord?.spaceId || '1');
+        return spaces.getSpace(windowRecord?.spaceId || '1');
     });
     ipcMain.handle('profiles:list', () => spaces.list());
     ipcMain.handle('profiles:rename', (_e, id, name) => {

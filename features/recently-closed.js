@@ -25,8 +25,8 @@ const closedWindows = []; // oldest first: a window's saved state (Tabs.buildSer
 
 // A locked space keeps its tabs' names to itself until it is opened.
 const shown = (space) => spaceLock.isOpen(space || '1');
-const isWeb = (u) => typeof u === 'string' && /^https?:/i.test(u);
-const T = (key, fallback, vars) => {
+const isWebUrl = (u) => typeof u === 'string' && /^https?:/i.test(u);
+const translate = (key, fallback, vars) => {
     const v = i18n.t(key, vars);
     if (v && v !== key)
         return v;
@@ -55,7 +55,7 @@ function recordWindow(tabs) {
 /** Add a window by its saved state ({ tabs, folders, activeIndex, … }). */
 function addWindow(state) {
     const all = state?.tabs || [];
-    const tabs = all.filter(t => isWeb(t?.url));
+    const tabs = all.filter(t => isWebUrl(t?.url));
     if (!tabs.length)
         return;
     closedWindows.push({ ...state, tabs, activeIndex: Math.max(0, tabs.indexOf(all[state.activeIndex])), closedAt: Date.now() });
@@ -74,7 +74,7 @@ function entries(windowRecord) {
         return [];
     const out = [];
     for (const t of (windowRecord?.tabs?.closedTabHistory || []))
-        if (t && isWeb(t.url) && shown(t.workspace))
+        if (t && isWebUrl(t.url) && shown(t.workspace))
             out.push({ kind: 'tab', item: t, at: t.closedAt || 0 });
     for (const w of closedWindows)
         if (shown(w.profile) && nameable(w).length)
@@ -98,8 +98,8 @@ function reopenWindow(windowManager, entry) {
         closedWindows.splice(at, 1);
     const { closedAt, ...state } = entry;
     // Tabs of a space deleted since come back in the first one.
-    const { meta } = require('./spaces');
-    const home = (space) => (meta(space || '1') ? String(space || '1') : '1');
+    const { getSpace } = require('./spaces');
+    const home = (space) => (getSpace(space || '1') ? String(space || '1') : '1');
     state.profile = state.activeWorkspace = home(state.profile);
     state.tabs = state.tabs.map(t => ({ ...t, workspace: home(t.workspace) }));
     try { windowManager.createWindow(1000, 700, { space: state.profile, restoreState: state }); }
@@ -114,7 +114,7 @@ function template(windowRecord, windowManager) {
     const rows = entries(windowRecord);
     const out = [commands.menuItem('reopenClosedTab', { tabs: windowRecord?.tabs })];
     if (!rows.length) {
-        out.push({ type: 'separator' }, { label: T('closed.empty', 'Nothing closed yet'), enabled: false });
+        out.push({ type: 'separator' }, { label: translate('closed.empty', 'Nothing closed yet'), enabled: false });
         return out;
     }
     out.push({ type: 'separator' });
@@ -125,8 +125,8 @@ function template(windowRecord, windowManager) {
         else {
             const named = nameable(e.item), n = named.length;
             const label = n === 1
-                ? T('closed.window1', 'Window: {title}', { title: clip(named[0].title, 44) })
-                : T('closed.windowN', 'Window: {title} and {more} more', { title: clip(named[0].title, 36), more: n - 1 });
+                ? translate('closed.window1', 'Window: {title}', { title: clip(named[0].title, 44) })
+                : translate('closed.windowN', 'Window: {title} and {more} more', { title: clip(named[0].title, 36), more: n - 1 });
             out.push({ label, iconUrl: iconFor(named[0].url), click: () => reopenWindow(windowManager, e.item) });
         }
     }

@@ -22,7 +22,7 @@ const tabRecord = require('./tab-record');
 const IDLE_MS = 24 * 3600_000;
 const GROUP_MIN = 3; // pages of one site before a folder is worth it
 const isBlank = (u) => !u || u === 'newtab' || u === 'home';
-const isWeb = (u) => /^https?:/i.test(u || '');
+const isWebUrl = (u) => /^https?:/i.test(u || '');
 const siteOf = (url) => {
     try { return new URL(url).hostname.replace(/^www\./, ''); }
     catch { return ''; }
@@ -64,7 +64,7 @@ class TabTidier {
 
         const same = new Map();
         for (const i of rows) {
-            if (!isBlank(url(i)) && !isWeb(url(i))) continue;
+            if (!isBlank(url(i)) && !isWebUrl(url(i))) continue;
             const key = isBlank(url(i)) ? '' : `${t.tab(i)?.container || ''}|${url(i)}`;
             same.set(key, [...(same.get(key) || []), i]);
         }
@@ -80,10 +80,10 @@ class TabTidier {
         }
 
         const gone = new Set(duplicates);
-        const idle = rows.filter(i => !gone.has(i) && isWeb(url(i))
+        const idle = rows.filter(i => !gone.has(i) && isWebUrl(url(i))
             && this.seenAt(i) != null && this.seenAt(i) <= now - IDLE_MS && t.archiver.closable(i, now));
 
-        const loose = rows.filter(i => isWeb(url(i)) && !t.tab(i)?.pinned && !t.tab(i)?.folder);
+        const loose = rows.filter(i => isWebUrl(url(i)) && !t.tab(i)?.pinned && !t.tab(i)?.folder);
         const bySite = new Map();
         for (const i of loose) bySite.set(siteOf(url(i)), [...(bySite.get(siteOf(url(i))) || []), i]);
         const folderOf = (name) => t.foldersForSpace(t.spaceId).find(f => !f.parent && f.name === name) || null;

@@ -16,11 +16,11 @@
     root.Northstar.createTidy = function createTidy(ctx) {
         const { openCtxMenu, showNotice, setStripOrder } = ctx;
         const UNDO_MS = 12_000;
-        const T = (key, fallback, n) => {
+        const translate = (key, fallback, n) => {
             const v = root.Northstar.i18n?.t(key);
             return (!v || v === key ? fallback : v).replace('{n}', n);
         };
-        const N = (key, n, one, many) => (n === 1 ? T(`${key}.one`, one, n) : T(`${key}.many`, many, n));
+        const N = (key, n, one, many) => (n === 1 ? translate(`${key}.one`, one, n) : translate(`${key}.many`, many, n));
         // kind → [glyph, menu row, what it says afterwards]
         const KINDS = {
             duplicates: ['duplicate',
@@ -39,7 +39,7 @@
                 return;
             showNotice({
                 text: KINDS[kind][2](n),
-                action: T('tidy.undo', 'Undo'),
+                action: translate('tidy.undo', 'Undo'),
                 forMs: UNDO_MS,
                 onAction: async () => {
                     const order = await root.tidy.undo();

@@ -122,12 +122,12 @@ module.exports = ({ test, assert, root, path, fs }) => {
         const h2 = n => n.toString(16).padStart(2, '0');
         for (const r of steps) for (const g of steps) for (const b of steps) ins.push('#' + h2(r) + h2(g) + h2(b));
         for (const i of ins) {
-            const c = halo.choose(i);
+            const c = halo.accentFromStored(i);
             out.push(c ? `choose\t${i}\t${c.id}\t${c.name}\t${c.dark.accent},${c.dark.accent2},${c.dark.on}\t${c.light.accent},${c.light.accent2},${c.light.on}` : `choose\t${i}\tnone`);
             out.push(`near\t${i}\t${halo.nearestAccent(i).id}`);
         }
-        const accs = halo.ACCENTS.map(a => halo.choose(a.id));
-        for (const i of ['#ff8800', '#123', '#0000ff', '#808080', '#12a594']) accs.push(halo.choose(i));
+        const accs = halo.ACCENTS.map(a => halo.accentFromStored(a.id));
+        for (const i of ['#ff8800', '#123', '#0000ff', '#808080', '#12a594']) accs.push(halo.accentFromStored(i));
         for (const mode of ['dark', 'light']) for (const a of accs) for (const glow of ['off', 'subtle', 'full']) for (const t of halo.TINTS)
             out.push(`css\t${mode}\t${a.id}\t${glow}\t${t.id}\t${halo.css(mode, a, glow, t)}`);
         const customs = [
@@ -155,7 +155,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
     });
 
     test('a switched-on toggle\'s knob stands out on every accent', () => {
-        for (const a of [...halo.ACCENTS.map(x => halo.choose(x.id)), halo.choose('#ffffff'), halo.choose('#ffff00')]) {
+        for (const a of [...halo.ACCENTS.map(x => halo.accentFromStored(x.id)), halo.accentFromStored('#ffffff'), halo.accentFromStored('#ffff00')]) {
             for (const mode of ['dark', 'light']) {
                 const t = Object.fromEntries(halo.tokens(mode, a, 'off', halo.TINTS[0]));
                 const r = contrast(t['--accent-knob'], t['--accent']);
@@ -192,15 +192,15 @@ module.exports = ({ test, assert, root, path, fs }) => {
     });
 
     test('a wheel colour becomes an accent both modes can wear', () => {
-        const c = halo.choose('#FF8800');
+        const c = halo.accentFromStored('#FF8800');
         assert.strictEqual(c.id, '#ff8800');
         assert.ok(halo.isCustomChoice(c));
-        assert.deepStrictEqual(halo.tones(c), { id: '#ff8800', name: 'Custom', dark: '#fd8700', light: '#a25400', custom: true });
+        assert.deepStrictEqual(halo.accentColors(c), { id: '#ff8800', name: 'Custom', dark: '#fd8700', light: '#a25400', custom: true });
         // Light mode's accent holds white text; dark mode's glows.
         assert.ok(contrast(c.light.accent, '#ffffff') >= 4, c.light.accent);
         assert.ok(luminance(c.dark.accent) > 0.3, c.dark.accent);
-        assert.strictEqual(halo.choose('#zz0000'), null);
-        assert.strictEqual(halo.choose('blue').id, 'blue');
+        assert.strictEqual(halo.accentFromStored('#zz0000'), null);
+        assert.strictEqual(halo.accentFromStored('blue').id, 'blue');
     });
 
     test('old themes move to the nearest Halo look', () => {
@@ -222,7 +222,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
         };
         const fakeSpaces = (list) => ({
             list: () => list.map(p => ({ ...p })),
-            meta: id => list.find(p => p.id === String(id)) || null,
+            getSpace: id => list.find(p => p.id === String(id)) || null,
             update: (id, patch) => { const p = list.find(x => x.id === String(id)); if (!p) return null; Object.assign(p, patch); return p; },
         });
 
@@ -253,12 +253,12 @@ module.exports = ({ test, assert, root, path, fs }) => {
             themeRuntime.bind({ windowManager, spaces: fakeSpaces(spaces) });
             const g = themeRuntime.lookFor({ spaceId: '1' });
             assert.strictEqual(g.id, 'halo');
-            assert.strictEqual(g.css, halo.css('dark', halo.choose('green'), 'off', halo.tintById('warm')));
+            assert.strictEqual(g.css, halo.css('dark', halo.accentFromStored('green'), 'off', halo.tintById('warm')));
             assert.strictEqual(g.shell, '#100f0d');
             const s = themeRuntime.lookFor({ spaceId: '2' });
             assert.strictEqual(s.id, 'halo-light');
             assert.strictEqual(s.page, '#fffdf9');
-            assert.strictEqual(s.css, halo.css('light', halo.choose('#ff8800'), 'full', halo.tintById('warm')));
+            assert.strictEqual(s.css, halo.css('light', halo.accentFromStored('#ff8800'), 'full', halo.tintById('warm')));
             const o = themeRuntime.options();
             assert.deepStrictEqual(o.appearance, { mode: 'dark', accent: 'green', glow: 'off', tint: 'warm' });
             assert.deepStrictEqual(o.current, { id: 'green', name: 'Green', dark: '#4cc493', light: '#11865a', custom: false });

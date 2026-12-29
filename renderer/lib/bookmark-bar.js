@@ -231,10 +231,10 @@
                 btn.className = 'bookmark-bar-item bookmark-bar-folder';
                 btn.title = entry.title || 'Folder';
                 btn.appendChild(makeFolderIcon('bookmark-folder-icon'));
-                const lbl = document.createElement('span');
-                lbl.className = 'bookmark-bar-label';
-                lbl.textContent = entry.title || 'Folder';
-                btn.appendChild(lbl);
+                const label = document.createElement('span');
+                label.className = 'bookmark-bar-label';
+                label.textContent = entry.title || 'Folder';
+                btn.appendChild(label);
                 btn.insertAdjacentHTML('beforeend', '<svg class="bookmark-bar-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg>');
                 btn.addEventListener('click', () => openFolderPanel(btn, entry));
             }
@@ -245,15 +245,15 @@
                 img.className = 'bookmark-bar-favicon';
                 btn.appendChild(img);
                 paintCachedFavicon(img, entry.url);
-                const lbl = document.createElement('span');
-                lbl.className = 'bookmark-bar-label';
+                const label = document.createElement('span');
+                label.className = 'bookmark-bar-label';
                 try {
-                    lbl.textContent = entry.title || new URL(entry.url).hostname;
+                    label.textContent = entry.title || new URL(entry.url).hostname;
                 }
                 catch {
-                    lbl.textContent = entry.url;
+                    label.textContent = entry.url;
                 }
-                btn.appendChild(lbl);
+                btn.appendChild(label);
                 // NOTE: this listener used to sit behind a dangling `if
                 // (entry.profile)` (the statement it guarded was deleted years
                 // ago), so clicking an ordinary bookmark in the bar did nothing
@@ -452,11 +452,11 @@
             const btn = bookmarkBarItems.querySelector(`[data-id="${folderId}"]`);
             if (!btn)
                 return;
-            const lbl = btn.querySelector('.bookmark-bar-label');
-            if (!lbl)
+            const label = btn.querySelector('.bookmark-bar-label');
+            if (!label)
                 return;
             renamingFolderId = folderId;
-            lbl.style.display = 'none';
+            label.style.display = 'none';
             const input = document.createElement('input');
             input.className = 'bookmark-bar-rename-input';
             input.value = defaultName || '';

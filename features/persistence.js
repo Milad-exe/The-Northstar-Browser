@@ -217,15 +217,15 @@ class Persistence {
                     // to protect, so DON'T latch into "never write" — that kept
                     // every later change from being saved. Take the backup if
                     // it is whole, else defaults, and go on saving.
-                    const bak = this._readBackup(this.settingsPath);
-                    log.warn('persistence', bak ? 'settings file was damaged — restored the backup copy' : 'settings file was damaged and had no backup — starting from defaults', r.corrupt);
+                    const backup = this._readBackup(this.settingsPath);
+                    log.warn('persistence', backup ? 'settings file was damaged — restored the backup copy' : 'settings file was damaged and had no backup — starting from defaults', r.corrupt);
                     this._setAside(this.settingsPath);
-                    if (bak) {
-                        this.settings = { ...DEFAULTS, ...bak };
+                    if (backup) {
+                        this.settings = { ...DEFAULTS, ...backup };
                         this._settingsWriteQueued = true;
                         setImmediate(() => this.flushSettingsSync());
                     }
-                    return { ...DEFAULTS, ...(bak || {}) };
+                    return { ...DEFAULTS, ...(backup || {}) };
                 }
                 throw r.locked;
             }
@@ -355,9 +355,9 @@ class Persistence {
             return r.obj;
         if (r.locked)
             throw r.locked;
-        const bak = this._readBackup(this.statePath);
-        log.warn('persistence', bak ? 'session file was damaged — restored the backup copy' : 'session file was damaged and had no backup', r.corrupt);
-        return bak;
+        const backup = this._readBackup(this.statePath);
+        log.warn('persistence', backup ? 'session file was damaged — restored the backup copy' : 'session file was damaged and had no backup', r.corrupt);
+        return backup;
     }
     /** Every saved window, newest layout first. Empty array when there is none. */
     loadAllWindowStates() {

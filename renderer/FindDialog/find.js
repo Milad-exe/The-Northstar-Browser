@@ -3,7 +3,7 @@
 // top-level names out of the shared global scope.
 (() => {
     document.addEventListener('DOMContentLoaded', () => {
-        const T = (key, fallback) => {
+        const translate = (key, fallback) => {
             try { const v = window.Northstar?.i18n?.t(key); return (v && v !== key) ? v : fallback; }
             catch (e) { return fallback; }
         };
@@ -102,13 +102,13 @@
             currentMatchIndex = current;
             totalMatches = total;
             if (total === 0) {
-                matchCounter.textContent = T('find.none', 'No matches');
+                matchCounter.textContent = translate('find.none', 'No matches');
                 matchCounter.classList.add('none');
                 prevBtn.disabled = true;
                 nextBtn.disabled = true;
             }
             else {
-                matchCounter.textContent = T('find.count', '{current} of {total}')
+                matchCounter.textContent = translate('find.count', '{current} of {total}')
                     .replace('{current}', current).replace('{total}', total);
                 matchCounter.classList.remove('none');
                 prevBtn.disabled = false;

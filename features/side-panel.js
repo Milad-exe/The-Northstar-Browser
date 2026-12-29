@@ -52,7 +52,7 @@ function openOnActionClickIds() {
     return out;
 }
 
-function rec(extensionId) {
+function record(extensionId) {
     let r = options.get(extensionId);
     if (!r) {
         r = { path: null, enabled: true, tabPaths: new Map() };
@@ -62,7 +62,7 @@ function rec(extensionId) {
 }
 
 function setOptions(extensionId, o = {}) {
-    const r = rec(extensionId);
+    const r = record(extensionId);
     if (o.tabId != null) {
         if (o.path !== undefined)
             r.tabPaths.set(Number(o.tabId), o.path);
@@ -78,7 +78,7 @@ function setOptions(extensionId, o = {}) {
 }
 
 function getOptions(extensionId, o = {}) {
-    const r = rec(extensionId);
+    const r = record(extensionId);
     const tabPath = o.tabId != null ? r.tabPaths.get(Number(o.tabId)) : undefined;
     return { path: tabPath ?? r.path ?? undefined, enabled: r.enabled, tabId: o.tabId };
 }
@@ -91,7 +91,7 @@ function setPanelBehavior(extensionId, o = {}) {
 
 /** Resolve the page an extension wants shown, honouring per-tab overrides. */
 function pathFor(extensionId, tabId) {
-    const r = rec(extensionId);
+    const r = record(extensionId);
     if (!r.enabled)
         return null;
     const p = (tabId != null ? r.tabPaths.get(Number(tabId)) : undefined) ?? r.path;

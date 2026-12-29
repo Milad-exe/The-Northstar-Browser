@@ -150,38 +150,38 @@ class AdBlocker {
         // parse never blocks the event loop during startup. init() is no longer
         // awaited before window creation — until it finishes, shouldBlock()
         // simply returns false (a few hundred ms of unfiltered requests).
-        const readIf = async (f) => { try {
+        const readIfExists = async (f) => { try {
             return await fs.promises.readFile(f, 'utf-8');
         }
         catch {
             return null;
         } };
-        const breathe = () => new Promise(r => setImmediate(r));
-        const hostsTxt = await readIf(hostsFile);
+        const yieldToEventLoop = () => new Promise(r => setImmediate(r));
+        const hostsTxt = await readIfExists(hostsFile);
         const hostsCached = !!hostsTxt;
         if (hostsTxt) {
             try {
                 await this._parseInSlices(hostsTxt, (t) => this._parseHosts(t));
             }
-            catch (e) { log.debug('ad-blocker', 'breathe', e); }
+            catch (e) { log.debug('ad-blocker', 'yieldToEventLoop', e); }
         }
-        await breathe();
-        const easylistTxt = await readIf(easylistFile);
+        await yieldToEventLoop();
+        const easylistTxt = await readIfExists(easylistFile);
         const easylistCached = !!easylistTxt;
         if (easylistTxt) {
             try {
                 await this._parseInSlices(easylistTxt, (t) => this._parseEasyList(t));
             }
-            catch (e) { log.debug('ad-blocker', 'breathe', e); }
+            catch (e) { log.debug('ad-blocker', 'yieldToEventLoop', e); }
         }
-        await breathe();
-        const easyprivacyTxt = await readIf(easyprivacyFile);
+        await yieldToEventLoop();
+        const easyprivacyTxt = await readIfExists(easyprivacyFile);
         const easyprivacyCached = !!easyprivacyTxt;
         if (easyprivacyTxt) {
             try {
                 await this._parseInSlices(easyprivacyTxt, (t) => this._parseEasyList(t));
             }
-            catch (e) { log.debug('ad-blocker', 'breathe', e); }
+            catch (e) { log.debug('ad-blocker', 'yieldToEventLoop', e); }
         }
         this.initialized = true;
         // Refresh stale or missing lists in the background (non-blocking).

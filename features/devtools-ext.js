@@ -62,8 +62,8 @@ async function ensureHost(windowRecord, ext, session) {
             nodeIntegration: false,
         },
     });
-    const rec = { view, panels: [], extensionId: ext.id, name: ext.name };
-    hosts.set(ext.id, rec);
+    const record = { view, panels: [], extensionId: ext.id, name: ext.name };
+    hosts.set(ext.id, record);
     // Parented but kept at zero size: it must exist in a window to get a
     // renderer, and must never be visible.
     view.setBounds({ x: -10000, y: -10000, width: 1, height: 1 });
@@ -72,32 +72,32 @@ async function ensureHost(windowRecord, ext, session) {
     const url = `chrome-extension://${ext.id}/${ext.page}?__inkDevtools=1`;
     try { await view.webContents.loadURL(url); }
     catch (e) { console.error(`[devtools] ${ext.id}: ${e.message}`); }
-    return rec;
+    return record;
 }
 
 /** Called from IPC when a devtools page registers a panel. */
 function registerPanel(extensionId, panel) {
-    const rec = hosts.get(extensionId);
-    if (!rec)
+    const record = hosts.get(extensionId);
+    if (!record)
         return null;
-    const id = `${extensionId}:${rec.panels.length}`;
+    const id = `${extensionId}:${record.panels.length}`;
     const entry = {
         id,
-        title: panel.title || rec.name || 'Panel',
+        title: panel.title || record.name || 'Panel',
         iconPath: panel.iconPath || null,
         pagePath: String(panel.pagePath || '').replace(/^\/+/, ''),
         extensionId,
     };
-    rec.panels.push(entry);
-    log.debug('devtools-ext', `${rec.name || extensionId} registered panel "${entry.title}"`);
+    record.panels.push(entry);
+    log.debug('devtools-ext', `${record.name || extensionId} registered panel "${entry.title}"`);
     return entry;
 }
 
 /** Every panel currently registered, across extensions. */
 function listPanels() {
     const out = [];
-    for (const rec of hosts.values())
-        out.push(...rec.panels.map(p => ({ ...p, extensionName: rec.name })));
+    for (const record of hosts.values())
+        out.push(...record.panels.map(p => ({ ...p, extensionName: record.name })));
     return out;
 }
 
@@ -135,8 +135,8 @@ async function openPanel(windowRecord, panelId, windowManager) {
  */
 function isHostSender(sender) {
     if (!sender) return false;
-    for (const rec of hosts.values())
-        if (rec.view?.webContents === sender && !sender.isDestroyed()) return true;
+    for (const record of hosts.values())
+        if (record.view?.webContents === sender && !sender.isDestroyed()) return true;
     return false;
 }
 
@@ -154,10 +154,10 @@ function inspectedTab(windowRecord) {
 }
 
 function teardown(windowRecord) {
-    for (const [id, rec] of hosts) {
-        try { windowRecord?.window?.contentView?.removeChildView(rec.view); }
+    for (const [id, record] of hosts) {
+        try { windowRecord?.window?.contentView?.removeChildView(record.view); }
         catch (e) { log.debug('devtools-ext', 'remove a devtools page', e); }
-        try { rec.view.webContents.close(); }
+        try { record.view.webContents.close(); }
         catch (e) { log.debug('devtools-ext', 'close a devtools page', e); }
         hosts.delete(id);
     }

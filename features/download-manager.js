@@ -97,7 +97,7 @@ class DownloadManager {
                 savePath = uniquePath(dir, filename);
                 item.setSavePath(savePath);
             }
-            const rec = {
+            const record = {
                 id,
                 filename: path.basename(savePath),
                 savePath,
@@ -123,32 +123,32 @@ class DownloadManager {
                 if (!item.getSavePath())
                     return false;
                 listed = true;
-                this.items.set(id, rec);
+                this.items.set(id, record);
                 this.lastSaveDir = path.dirname(item.getSavePath());
                 return true;
             };
             this.handles.set(id, item);
             if (listed) {
-                this.items.set(id, rec);
-                this._emit(rec);
+                this.items.set(id, record);
+                this._emit(record);
             }
             const refreshPath = () => {
                 const actual = item.getSavePath();
-                if (actual && actual !== rec.savePath) {
-                    rec.savePath = actual;
-                    rec.filename = path.basename(actual);
-                    rec.dangerous = isDangerousFile(rec.filename);
+                if (actual && actual !== record.savePath) {
+                    record.savePath = actual;
+                    record.filename = path.basename(actual);
+                    record.dangerous = isDangerousFile(record.filename);
                 }
             };
             item.on('updated', (_e, state) => {
                 if (!list())
                     return;
                 refreshPath();
-                rec.receivedBytes = item.getReceivedBytes();
-                rec.totalBytes = item.getTotalBytes();
-                rec.paused = item.isPaused();
-                rec.state = state === 'interrupted' ? 'interrupted' : 'progressing';
-                this._emit(rec);
+                record.receivedBytes = item.getReceivedBytes();
+                record.totalBytes = item.getTotalBytes();
+                record.paused = item.isPaused();
+                record.state = state === 'interrupted' ? 'interrupted' : 'progressing';
+                this._emit(record);
             });
             item.once('done', (_e, state) => {
                 if (!list()) {
@@ -156,11 +156,11 @@ class DownloadManager {
                     return;
                 }
                 refreshPath();
-                rec.state = state; // completed | cancelled | interrupted
-                rec.receivedBytes = item.getReceivedBytes();
-                rec.paused = false;
+                record.state = state; // completed | cancelled | interrupted
+                record.receivedBytes = item.getReceivedBytes();
+                record.paused = false;
                 this.handles.delete(id);
-                this._emit(rec);
+                this._emit(record);
             });
         });
     }

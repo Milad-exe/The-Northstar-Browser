@@ -1,6 +1,6 @@
 // Moved out of index.html so the page can run under script-src 'self'.
 try { window.Northstar.i18n.init((window.northstarSettings?.getSync() || {}).i18n || {}); window.Northstar.i18n.apply(document); } catch {}
-const T = (k, f) => {
+const translate = (k, f) => {
   try { const v = window.Northstar?.i18n?.t(k); return (v && v !== k) ? v : f; }
   catch { return f; }
 };
@@ -16,9 +16,9 @@ if (/^ERR_[A-Z_]+$/.test(desc)) document.getElementById('code').textContent = de
 
 // Plain-language copy per net error (renderer/lib/util.js errorCopy).
 const copy = window.Northstar.util.errorCopy(code);
-const title = T(`error.${copy.key}.title`, copy.title);
+const title = translate(`error.${copy.key}.title`, copy.title);
 document.getElementById('title').textContent = title;
-document.getElementById('detail').textContent = T(`error.${copy.key}.detail`, copy.detail);
+document.getElementById('detail').textContent = translate(`error.${copy.key}.detail`, copy.detail);
 document.title = title;
 
 // Use the tab's navigation API (available via preload) instead of window history

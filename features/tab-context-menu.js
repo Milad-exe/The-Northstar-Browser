@@ -28,7 +28,7 @@ const IMAGE_SEARCH = {
     bing: (u) => `https://www.bing.com/images/search?view=detailv2&iss=sbi&q=imgurl:${encodeURIComponent(u)}`,
 };
 
-const isWeb = (url) => /^https?:/i.test(url || '');
+const isWebUrl = (url) => /^https?:/i.test(url || '');
 
 /* Runs IN THE PAGE: the video or audio at the point `a`, else the one with
    that address, else the one playing, else the only one. A player's own buttons
@@ -106,8 +106,8 @@ class TabContextMenu {
     /** Can a tab show `url`? Not a mail, phone or script link. Files and the
      *  browser's own pages open only from their like, never from a website. */
     opensInTab(url) {
-        return isWeb(url) || (/^(file|chrome-extension|northstar):/i.test(url || '')
-            && !isWeb(this.tab.webContents.getURL?.()));
+        return isWebUrl(url) || (/^(file|chrome-extension|northstar):/i.test(url || '')
+            && !isWebUrl(this.tab.webContents.getURL?.()));
     }
     /** Open `url` behind this page, as private and signed in as the page is. */
     openInNewTab(url) {
@@ -297,7 +297,7 @@ class TabContextMenu {
         this.contextTemplate.push(...(opens ? [{
             label: 'Open link in new tab',
             click: () => this.openInNewTab(url),
-        }] : []), ...(isWeb(url) ? [{
+        }] : []), ...(isWebUrl(url) ? [{
             // Glance: a floating preview of the link over the current page (Esc to
             // close, ⌘/Ctrl+Enter to open it as a full tab).
             label: 'Glance at link',
@@ -322,7 +322,7 @@ class TabContextMenu {
         }, ...(params.linkText && params.linkText.trim() ? [{
             label: 'Copy link text',
             click: () => clipboard.writeText(params.linkText.trim()),
-        }] : []), ...(isWeb(url) ? [{
+        }] : []), ...(isWebUrl(url) ? [{
             // Same tracking-param list the privacy engine strips on navigation,
             // so a copied link matches what the browser would have requested.
             label: 'Copy clean link',

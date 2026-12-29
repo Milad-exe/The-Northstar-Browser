@@ -41,7 +41,7 @@ function isLockedSpace(id) {
     id = String(id || DEFAULT_SPACE);
     if (id === DEFAULT_SPACE)
         return false;
-    try { return !!spaces().meta(id)?.locked; }
+    try { return !!spaces().getSpace(id)?.locked; }
     catch (e) { log.warn('space-lock', 'read lock flag', e); return true; } // fail closed
 }
 
@@ -219,7 +219,7 @@ async function setLocked(id, on) {
     id = String(id);
     if (id === DEFAULT_SPACE || !(await available()))
         return false;
-    const name = spaces().meta(id)?.name || '';
+    const name = spaces().getSpace(id)?.name || '';
     const ok = await verify(on ? `Lock ${name || 'this space'}` : `Stop locking ${name || 'this space'}`);
     if (!ok)
         return false;

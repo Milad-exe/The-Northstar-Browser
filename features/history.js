@@ -74,7 +74,7 @@ class History {
     _entries = null;
     // { entries, byKey }: each url+profile's newest entry, beside the list, so
     // a visit or a title finds its entry without a scan. Rebuilt whenever the
-    // list itself is replaced (see _byKey).
+    // list itself is replaced (see _entriesByKey).
     _lookup = null;
     _writeTimer; // debounced flush
     _quitHooked;
@@ -119,9 +119,9 @@ class History {
     }
     set cache(entries) {
         this._entries = entries;
-        this._touch();
+        this._bumpVersion();
     }
-    _touch() {
+    _bumpVersion() {
         this.version++;
     }
     // ── Load once; every later read is served from memory ────────────────────
@@ -141,8 +141,8 @@ class History {
             this.cache = Array.isArray(data) ? data : [];
         }
         catch (e) {
-            const bak = rescueUnreadable(this.file, (t) => JSON.parse(isEncrypted(t) ? decrypt(t) : t), 'history', e);
-            this.cache = Array.isArray(bak) ? bak : [];
+            const backup = rescueUnreadable(this.file, (t) => JSON.parse(isEncrypted(t) ? decrypt(t) : t), 'history', e);
+            this.cache = Array.isArray(backup) ? backup : [];
         }
         return this.cache;
     }
@@ -220,9 +220,9 @@ class History {
     _prune(history) {
         const keep = this._retainedLength(history);
         if (keep < history.length) {
-            this._forget(history.slice(keep));
+            this._dropFromLookup(history.slice(keep));
             history.length = keep;
-            this._touch();
+            this._bumpVersion();
         }
         return history;
     }
@@ -244,7 +244,7 @@ class History {
     }
     // ── Lookup by url + profile ──────────────────────────────────────────────
     /** url+profile → that address's newest entry, for the current list. */
-    _byKey() {
+    _entriesByKey() {
         const entries = this._entries || [];
         if (this._lookup?.entries !== entries) {
             const byKey = new Map();
@@ -260,7 +260,7 @@ class History {
         return this._lookup.byKey;
     }
     /** Entries about to leave the list (trimmed from its old end). */
-    _forget(removed) {
+    _dropFromLookup(removed) {
         if (this._lookup?.entries !== this._entries)
             return; // rebuilt on next use anyway
         const { byKey } = this._lookup;
@@ -297,7 +297,7 @@ class History {
         const history = await this.load();
         // Dedup by URL *and profile* — the same page under two profiles (e.g. Gmail
         // as Work vs Personal) is treated as two distinct entries, not one.
-        const byKey = this._byKey();
+        const byKey = this._entriesByKey();
         const key = entryKey(url, p);
         const prev = byKey.get(key) || null;
         const at = prev ? history.indexOf(prev) : -1;
@@ -331,7 +331,7 @@ class History {
         };
         history.unshift(entry);
         byKey.set(key, entry);
-        this._touch();
+        this._bumpVersion();
         this._prune(history);
         this._scheduleWrite();
     }
@@ -359,7 +359,7 @@ class History {
         }
         history.sort((a, b) => (a.timestamp < b.timestamp ? 1 : -1)); // newest first
         this._lookup = null; // reordered: rebuilt on next use
-        this._touch();
+        this._bumpVersion();
         this._prune(history);
         this._scheduleWrite();
         return added;
@@ -376,7 +376,7 @@ class History {
             return false;
         const p = profile || null;
         await this.load();
-        const entry = this._byKey().get(entryKey(url, p));
+        const entry = this._entriesByKey().get(entryKey(url, p));
         if (!entry || entry.title === String(title).trim())
             return false;
         // Already titled and no longer a fresh visit: the page is re-titling
@@ -384,7 +384,7 @@ class History {
         if (entry.title && Date.now() - Date.parse(entry.timestamp) > TITLE_LEARN_MS)
             return false;
         entry.title = String(title).trim();
-        this._touch();
+        this._bumpVersion();
         this._scheduleWrite();
         return true;
     }

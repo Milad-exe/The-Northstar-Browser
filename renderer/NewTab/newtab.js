@@ -11,7 +11,7 @@
 // A private tab loads it with #private: no history is shown.
 (() => {
     const util = window.Northstar.util;
-    const T = (k, f) => {
+    const translate = (k, f) => {
         try { const v = window.Northstar?.i18n?.t(k); return (v && v !== k) ? v : f; }
         catch (e) { return f; }
     };
@@ -148,9 +148,9 @@
         return String(acc).replace(/CmdOrCtrl/g, MAC ? 'Cmd' : 'Ctrl').replace(/Escape$/, 'Esc').replace(/Plus$/, '+');
     }
     const KIND_LABEL = {
-        tab: () => T('ntp.switchTab', 'Switch to tab'),
-        bookmark: () => T('ntp.bookmark', 'Bookmark'),
-        history: () => T('ntp.history', 'History'),
+        tab: () => translate('ntp.switchTab', 'Switch to tab'),
+        bookmark: () => translate('ntp.bookmark', 'Bookmark'),
+        history: () => translate('ntp.history', 'History'),
     };
     function activeIndex() {
         return rows.findIndex(r => rowKey(r) === activeKey);
@@ -197,9 +197,9 @@
             }
             main.appendChild(title);
             const secondary = r.kind === 'cmd' ? keyHint(r.accelerator)
-                : r.kind === 'session' ? (r.count === 1 ? T('ntp.sessionRowOne', 'Saved session · 1 tab')
-                    : T('ntp.sessionRow', 'Saved session · {n} tabs').replace('{n}', r.count))
-                : r.kind === 'archived' ? T('ntp.archivedRow', 'Archived · {ago}').replace('{ago}', util.timeAgo(r.at, Date.now(), document.documentElement.lang || 'en'))
+                : r.kind === 'session' ? (r.count === 1 ? translate('ntp.sessionRowOne', 'Saved session · 1 tab')
+                    : translate('ntp.sessionRow', 'Saved session · {n} tabs').replace('{n}', r.count))
+                : r.kind === 'archived' ? translate('ntp.archivedRow', 'Archived · {ago}').replace('{ago}', util.timeAgo(r.at, Date.now(), document.documentElement.lang || 'en'))
                 // In tab search every row is a tab, so "Switch to tab" told
                 // nothing and same-titled tabs looked identical: show where it is.
                 : r.kind === 'tab' ? (TABS || mode ? (text.secondary || KIND_LABEL.tab()) : KIND_LABEL.tab()) : text.secondary;
@@ -257,7 +257,7 @@
         await loadShelf();
         if (!saved) {
             input.value = '';
-            input.placeholder = T('ntp.sessionNothing', 'No web pages to save in this space');
+            input.placeholder = translate('ntp.sessionNothing', 'No web pages to save in this space');
             rows = []; activeKey = null; render();
             return;
         }
@@ -280,27 +280,27 @@
     // rows(q) may be a promise; `empty` is said when nothing is there at all.
     const MODES = {
         tabs: {
-            hint: () => T('ntp.hintTabs', 'Search your tabs'),
-            empty: () => T('ntp.noTabs', 'No other tabs are open.'),
+            hint: () => translate('ntp.hintTabs', 'Search your tabs'),
+            empty: () => translate('ntp.noTabs', 'No other tabs are open.'),
             load: () => Promise.all([loadOpenTabs(), loadShelf()]),
             rows: (q) => [...util.tabSearchRows(q, openTabs, MAX_MODE_ROWS), ...util.shelfRows(q, shelf, 4)],
         },
         bookmarks: {
-            hint: () => T('ntp.hintBookmarks', 'Search your bookmarks'),
-            empty: () => T('ntp.noBookmarks', 'Pages you bookmark show up here.'),
+            hint: () => translate('ntp.hintBookmarks', 'Search your bookmarks'),
+            empty: () => translate('ntp.noBookmarks', 'Pages you bookmark show up here.'),
             load: loadBookmarks,
             rows: (q) => (q ? util.ntpSuggestions(q, { bookmarks }, MAX_MODE_ROWS)
                 : bookmarks.slice(0, MAX_MODE_ROWS).map(b => ({ kind: 'bookmark', url: b.url, title: b.title }))),
         },
         history: { // lists nothing until you type
-            hint: () => T('ntp.hintHistory', 'Search pages you’ve visited'),
+            hint: () => translate('ntp.hintHistory', 'Search pages you’ve visited'),
             empty: () => '',
             load: () => Promise.resolve(),
             rows: (q) => (q ? window.browserHistory.search(q, MAX_MODE_ROWS)
                 .then(list => util.ntpSuggestions(q, { history: list || [] }, MAX_MODE_ROWS)) : []),
         },
         actions: {
-            hint: () => T('ntp.hintActions', 'Do something in Northstar'),
+            hint: () => translate('ntp.hintActions', 'Do something in Northstar'),
             empty: () => '',
             load: loadCommands,
             rows: (q) => {
@@ -315,7 +315,7 @@
         if (!mode || !searched)
             return '';
         const q = input.value.trim();
-        return q ? T('ntp.noMatch', 'Nothing matches “{q}”.').replace('{q}', q) : MODES[mode].empty();
+        return q ? translate('ntp.noMatch', 'Nothing matches “{q}”.').replace('{q}', q) : MODES[mode].empty();
     }
     const pills = [...document.querySelectorAll('.ntp-omni-pill')];
     /** Turn a toggle on (null = none), keeping what is typed unless `text` is given. */
@@ -324,7 +324,7 @@
         searched = false;
         if (text != null) input.value = text;
         for (const p of pills) p.setAttribute('aria-pressed', p.dataset.mode === mode ? 'true' : 'false');
-        input.placeholder = mode ? MODES[mode].hint() : T('ntp.placeholder', 'Search or enter address');
+        input.placeholder = mode ? MODES[mode].hint() : translate('ntp.placeholder', 'Search or enter address');
         input.setAttribute('aria-label', input.placeholder);
         rows = [];
         activeKey = null;
@@ -488,9 +488,9 @@
     if (TABS) {
         document.body.classList.add('ntp-tabsearch');
         document.getElementById('customise').hidden = true;
-        input.placeholder = T('ntp.searchTabsCommands', 'Search tabs and commands');
+        input.placeholder = translate('ntp.searchTabsCommands', 'Search tabs and commands');
         input.setAttribute('aria-label', input.placeholder);
-        document.title = T('ntp.searchTabs', 'Search open tabs');
+        document.title = translate('ntp.searchTabs', 'Search open tabs');
         Promise.all([loadCommands(), loadShelf()]).then(() => { if (input.value.trim()) update(); });
     }
 
@@ -547,13 +547,13 @@
         openable(b, t.url);
         wrap.appendChild(b);
         if (t.source === 'custom') {
-            wrap.appendChild(iconButton('is-edit', T('ntp.editShortcut', 'Edit shortcut'), '\u270E', () => openTileDialog(t)));
-            wrap.appendChild(iconButton('is-remove', T('ntp.remove', 'Remove'), '\u00D7', () =>
+            wrap.appendChild(iconButton('is-edit', translate('ntp.editShortcut', 'Edit shortcut'), '\u270E', () => openTileDialog(t)));
+            wrap.appendChild(iconButton('is-remove', translate('ntp.remove', 'Remove'), '\u00D7', () =>
                 saveCfg({ ...cfg, tiles: cfg.tiles.filter(x => x.url !== t.url) })));
         }
         else {
             // Not yours to delete (an Essential, a frequent site) — just stop showing it.
-            wrap.appendChild(iconButton('is-remove', T('ntp.hide', 'Don\u2019t show'), '\u00D7', () =>
+            wrap.appendChild(iconButton('is-remove', translate('ntp.hide', 'Don\u2019t show'), '\u00D7', () =>
                 saveCfg({ ...cfg, hidden: [...cfg.hidden.filter(u => u !== t.url), t.url].slice(-200) })));
         }
         return wrap;
@@ -567,7 +567,7 @@
         plus.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.9L12 20.1M3.9 12L20.1 12"/></svg>';
         const label = document.createElement('span');
         label.className = 'ntp-tile-label';
-        label.textContent = T('ntp.addShortcut', 'Add shortcut');
+        label.textContent = translate('ntp.addShortcut', 'Add shortcut');
         b.append(plus, label);
         b.addEventListener('click', () => openTileDialog(null));
         return b;
@@ -599,7 +599,7 @@
     let editing = null; // the tile being edited, or null when adding
     function openTileDialog(t) {
         editing = t;
-        dlgTitle.textContent = t ? T('ntp.editShortcut', 'Edit shortcut') : T('ntp.addShortcut', 'Add shortcut');
+        dlgTitle.textContent = t ? translate('ntp.editShortcut', 'Edit shortcut') : translate('ntp.addShortcut', 'Add shortcut');
         dlgName.value = t ? (t.title || '') : '';
         dlgUrl.value = t ? t.url : '';
         dlgErr.hidden = true;

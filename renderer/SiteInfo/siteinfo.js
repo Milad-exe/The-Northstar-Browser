@@ -2,7 +2,7 @@
 // IIFE: compiled as a classic <script>; the wrapper keeps this page's
 // top-level names out of the shared global scope.
 (() => {
-    const T = (key, fallback) => {
+    const translate = (key, fallback) => {
         try { const v = window.Northstar?.i18n?.t(key); return (v && v !== key) ? v : fallback; }
         catch (e) { return fallback; }
     };
@@ -26,11 +26,11 @@
         const seg = document.createElement('div');
         seg.className = 'seg';
         const ask = document.createElement('button');
-        ask.textContent = T('site.ask', 'Ask');
+        ask.textContent = translate('site.ask', 'Ask');
         const allow = document.createElement('button');
-        allow.textContent = T('site.allow', 'Allow');
+        allow.textContent = translate('site.allow', 'Allow');
         const block = document.createElement('button');
-        block.textContent = T('site.block', 'Block');
+        block.textContent = translate('site.block', 'Block');
         const paint = (state) => {
             const s = (state === 'allow' || state === 'block') ? state : 'ask';
             ask.classList.toggle('on', s === 'ask');
@@ -59,15 +59,15 @@
         conn.className = 'conn ' + (info.secure ? 'secure' : 'insecure');
         conn.innerHTML =
             `<span class="conn-icon">${info.secure ? LOCK : WARN}</span>` +
-                `<div><div class="conn-title">${info.secure ? T('site.secure', 'Connection is secure') : T('site.insecure', 'Connection is not secure')}</div>` +
+                `<div><div class="conn-title">${info.secure ? translate('site.secure', 'Connection is secure') : translate('site.insecure', 'Connection is not secure')}</div>` +
                 `<div class="host">${esc(info.host)}</div></div>`;
         // Protections shield — checked = protections ON for this site.
         const shieldToggle = document.getElementById('shield-toggle');
         const shieldDesc = document.getElementById('shield-desc');
         shieldToggle.checked = !info.protectionOff;
         shieldDesc.textContent = info.protectionOff
-            ? T('site.protectionsOff', 'Protections are off for this site')
-            : T('site.protectionsOn', 'Blocking ads and trackers on this site');
+            ? translate('site.protectionsOff', 'Protections are off for this site')
+            : translate('site.protectionsOn', 'Blocking ads and trackers on this site');
         shieldToggle.addEventListener('change', () => {
             // Persist + close + reload happen main-side.
             api.setProtection(!shieldToggle.checked);
@@ -78,7 +78,7 @@
         if (list.length)
             list.forEach(p => perms.appendChild(permRow(p)));
         else
-            perms.innerHTML = `<div class="perm-empty">${esc(T('site.noPermissions', 'No permissions requested'))}</div>`;
+            perms.innerHTML = `<div class="perm-empty">${esc(translate('site.noPermissions', 'No permissions requested'))}</div>`;
         // Site style: your own CSS for this host, applied live as you type
         // (saved main-side). A private window shows it but can't change it.
         const styleSection = document.getElementById('style-section');
@@ -89,10 +89,10 @@
             styleField.value = info.siteStyle || '';
             if (info.private) {
                 styleField.readOnly = true;
-                styleNote.textContent = T('site.styleReadOnly', 'Site styles can’t be changed in a private window.');
+                styleNote.textContent = translate('site.styleReadOnly', 'Site styles can’t be changed in a private window.');
             }
             else {
-                styleNote.textContent = T('site.styleNote', 'Applies to every page on {host}.').replace('{host}', info.styleHost);
+                styleNote.textContent = translate('site.styleNote', 'Applies to every page on {host}.').replace('{host}', info.styleHost);
                 let t = null;
                 styleField.addEventListener('input', () => {
                     clearTimeout(t);
@@ -109,17 +109,17 @@
         }
         const clearBtn = document.getElementById('clear');
         if (typeof info.cookieCount === 'number' && info.cookieCount > 0) {
-            clearBtn.textContent = `${T('site.clear', 'Clear cookies and site data')} (${info.cookieCount})`;
+            clearBtn.textContent = `${translate('site.clear', 'Clear cookies and site data')} (${info.cookieCount})`;
         }
         clearBtn.addEventListener('click', async (e) => {
             const btn = e.currentTarget;
             btn.disabled = true;
-            btn.textContent = T('site.clearing', 'Clearing…');
+            btn.textContent = translate('site.clearing', 'Clearing…');
             try {
                 await api.clearData();
             }
             catch (e) { window.northstarLog?.debug('siteinfo', 'render: ' + e); }
-            btn.textContent = T('site.cleared', 'Cleared');
+            btn.textContent = translate('site.cleared', 'Cleared');
             setTimeout(() => api.close(), 700);
         });
         // Size the overlay view to the card's actual height.

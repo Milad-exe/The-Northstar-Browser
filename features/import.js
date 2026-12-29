@@ -142,20 +142,20 @@ function chromiumProfiles(base) {
 function readChromiumBookmarks(bmPath) {
     const data = readJson(bmPath);
     const roots = data.roots || {};
-    const conv = (node) => {
+    const convertNode = (node) => {
         if (!node) return null;
         if (node.type === 'folder' || Array.isArray(node.children))
-            return { type: 'folder', title: String(node.name || 'Folder'), children: (node.children || []).map(conv).filter(Boolean) };
+            return { type: 'folder', title: String(node.name || 'Folder'), children: (node.children || []).map(convertNode).filter(Boolean) };
         if (node.type === 'url' && node.url && /^https?:/i.test(node.url))
             return { type: 'bookmark', title: String(node.name || node.url), url: node.url };
         return null;
     };
     const tree = [];
-    if (roots.bookmark_bar) tree.push(...(roots.bookmark_bar.children || []).map(conv).filter(Boolean));
+    if (roots.bookmark_bar) tree.push(...(roots.bookmark_bar.children || []).map(convertNode).filter(Boolean));
     if (roots.other && (roots.other.children || []).length)
-        tree.push({ type: 'folder', title: 'Other bookmarks', children: (roots.other.children || []).map(conv).filter(Boolean) });
+        tree.push({ type: 'folder', title: 'Other bookmarks', children: (roots.other.children || []).map(convertNode).filter(Boolean) });
     if (roots.synced && (roots.synced.children || []).length)
-        tree.push({ type: 'folder', title: 'Mobile bookmarks', children: (roots.synced.children || []).map(conv).filter(Boolean) });
+        tree.push({ type: 'folder', title: 'Mobile bookmarks', children: (roots.synced.children || []).map(convertNode).filter(Boolean) });
     return tree;
 }
 
@@ -336,15 +336,15 @@ function safariSources() {
 function readSafariBookmarks(plistPath) {
     const json = execFileSync('plutil', ['-convert', 'json', '-o', '-', plistPath], { maxBuffer: 64 * 1024 * 1024 }).toString('utf8');
     const data = JSON.parse(json);
-    const conv = (node) => {
+    const convertNode = (node) => {
         if (!node) return null;
         if (node.WebBookmarkType === 'WebBookmarkTypeList')
-            return { type: 'folder', title: String(node.Title || 'Folder'), children: (node.Children || []).map(conv).filter(Boolean) };
+            return { type: 'folder', title: String(node.Title || 'Folder'), children: (node.Children || []).map(convertNode).filter(Boolean) };
         if (node.WebBookmarkType === 'WebBookmarkTypeLeaf' && node.URLString && /^https?:/i.test(node.URLString))
             return { type: 'bookmark', title: String((node.URIDictionary && node.URIDictionary.title) || node.URLString), url: node.URLString };
         return null;
     };
-    return (data.Children || []).map(conv).filter(Boolean);
+    return (data.Children || []).map(convertNode).filter(Boolean);
 }
 
 // Safari visit_time is CFAbsoluteTime — seconds since 2001-01-01 UTC.

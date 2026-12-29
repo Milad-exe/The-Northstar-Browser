@@ -167,12 +167,12 @@ async function collectOnce() {
     const files = await dumpFiles(dir);
     for (const file of files) {
         try {
-            const st = await fs.promises.stat(file);
-            const site = st.size <= MAX_FILE ? parse(await fs.promises.readFile(file)) : null;
+            const state = await fs.promises.stat(file);
+            const site = state.size <= MAX_FILE ? parse(await fs.promises.readFile(file)) : null;
             if (site?.code !== ON_PURPOSE)
                 log.error('crash', site
-                    ? `${site.process || 'unknown'} process crashed at ${st.mtime.toISOString()}${site.age === null ? '' : ` after ${site.age}s`}: ${site.code} at ${site.at}${site.about ? ` (${site.about})` : ''}; stack ${site.stack.join(' ') || 'unavailable'}`
-                    : `crashed at ${st.mtime.toISOString()}: crash file unreadable (${st.size} bytes)`);
+                    ? `${site.process || 'unknown'} process crashed at ${state.mtime.toISOString()}${site.age === null ? '' : ` after ${site.age}s`}: ${site.code} at ${site.at}${site.about ? ` (${site.about})` : ''}; stack ${site.stack.join(' ') || 'unavailable'}`
+                    : `crashed at ${state.mtime.toISOString()}: crash file unreadable (${state.size} bytes)`);
         }
         catch (e) { log.warn('crash', 'could not read a crash file', e); }
         // Even one that could not be read: it is never kept.

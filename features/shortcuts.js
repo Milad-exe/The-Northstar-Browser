@@ -89,14 +89,14 @@ class Shortcuts {
     tabs; // Tabs instance for that window
     windowManager; // WindowManager — for new-window shortcuts
     shortcuts; // accelerator → callback, in registration order
-    _byKey; // parsed accelerators filed by key (see registerShortcut)
+    _shortcutsByKey; // parsed accelerators filed by key (see registerShortcut)
     _nextOrder;
     constructor(mainWindow, tabs, windowManager = null) {
         this.mainWindow = mainWindow;
         this.tabs = tabs;
         this.windowManager = windowManager;
         this.shortcuts = new Map();
-        this._byKey = new Map();
+        this._shortcutsByKey = new Map();
         this._nextOrder = 0;
         this.setupEventListeners();
     }
@@ -236,7 +236,7 @@ class Shortcuts {
     /** Rebind after your own keys change (Settings › Shortcuts). */
     reloadShortcuts() {
         this.shortcuts.clear();
-        this._byKey.clear();
+        this._shortcutsByKey.clear();
         this._nextOrder = 0;
         this.registerAllShortcuts();
     }
@@ -814,9 +814,9 @@ class Shortcuts {
     registerShortcut(accelerator, callback) {
         if (!this.shortcuts.has(accelerator)) {
             const parsed = parseAccelerator(accelerator);
-            const bucket = this._byKey.get(parsed.key) ?? [];
+            const bucket = this._shortcutsByKey.get(parsed.key) ?? [];
             bucket.push({ accelerator, parsed, order: this._nextOrder++ });
-            this._byKey.set(parsed.key, bucket);
+            this._shortcutsByKey.set(parsed.key, bucket);
         }
         this.shortcuts.set(accelerator, callback);
     }
@@ -828,7 +828,7 @@ class Shortcuts {
     findShortcut(input) {
         let best = null;
         for (const key of inputKeys(input)) {
-            for (const entry of this._byKey.get(key) ?? []) {
+            for (const entry of this._shortcutsByKey.get(key) ?? []) {
                 if (best && entry.order > best.order)
                     break; // a bucket is in registration order
                 if (modifiersMatch(entry.parsed, input)) {
@@ -946,7 +946,7 @@ class Shortcuts {
     // ── Lifecycle ──────────────────────────────────────────────────────────────
     unregisterAllShortcuts() {
         this.shortcuts.clear();
-        this._byKey.clear();
+        this._shortcutsByKey.clear();
     }
     isShortcutRegistered(accelerator) {
         return this.shortcuts.has(accelerator);

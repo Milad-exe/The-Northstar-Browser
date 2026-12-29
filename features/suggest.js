@@ -136,8 +136,8 @@ function addressParts(url) {
     if (!u)
         return { host: url.toLowerCase(), path: '', site: null };
     const host = stripWww(u.hostname).toLowerCase();
-    const isWeb = u.protocol === 'http:' || u.protocol === 'https:';
-    return { host, path: (u.pathname + u.search).toLowerCase(), site: isWeb && host ? host : null };
+    const isWebUrl = u.protocol === 'http:' || u.protocol === 'https:';
+    return { host, path: (u.pathname + u.search).toLowerCase(), site: isWebUrl && host ? host : null };
 }
 
 /** The typed words: lower-cased, a leading scheme and www. dropped from the first. */

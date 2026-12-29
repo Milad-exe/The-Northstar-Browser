@@ -404,10 +404,10 @@
         const arrow = document.createElement('span');
         arrow.className = 'back-arrow';
         arrow.innerHTML = BACK_ARROW_SVG;
-        const lbl = document.createElement('span');
-        lbl.className = 'back-label';
-        lbl.textContent = parentTitle;
-        btn.append(arrow, lbl);
+        const label = document.createElement('span');
+        label.className = 'back-label';
+        label.textContent = parentTitle;
+        btn.append(arrow, label);
         btn.addEventListener('click', () => { if (!dragId)
             clickBack(); });
         btn.addEventListener('dragenter', (e) => {
@@ -498,13 +498,13 @@
         const icon = document.createElement('span');
         icon.className = 'folder-icon-left';
         icon.innerHTML = FOLDER_SVG;
-        const lbl = document.createElement('span');
-        lbl.className = 'item-label';
-        lbl.textContent = entry.title || 'Folder';
+        const label = document.createElement('span');
+        label.className = 'item-label';
+        label.textContent = entry.title || 'Folder';
         const arrow = document.createElement('span');
         arrow.className = 'submenu-arrow';
         arrow.innerHTML = CHEVRON_RIGHT_SVG;
-        btn.append(icon, lbl, arrow);
+        btn.append(icon, label, arrow);
         btn.addEventListener('click', () => { if (!dragId && !renamingId)
             clickInto(entry); });
     }
@@ -526,15 +526,15 @@
             }).catch(globe);
         }
         catch (e) { globe(); window.northstarLog?.debug('dropdown', 'buildBookmarkItem: ' + e); }
-        const lbl = document.createElement('span');
-        lbl.className = 'item-label';
+        const label = document.createElement('span');
+        label.className = 'item-label';
         try {
-            lbl.textContent = entry.title || new URL(entry.url).hostname;
+            label.textContent = entry.title || new URL(entry.url).hostname;
         }
         catch {
-            lbl.textContent = entry.url;
+            label.textContent = entry.url;
         }
-        btn.appendChild(lbl);
+        btn.appendChild(label);
         btn.addEventListener('mouseup', (e) => {
             if (dragId || renamingId || e.button === 2)
                 return;
@@ -721,13 +721,13 @@
         if (!btn || renamingId === itemId)
             return;
         renamingId = itemId;
-        const lbl = btn.querySelector('.item-label');
-        if (!lbl)
+        const label = btn.querySelector('.item-label');
+        if (!label)
             return;
         const input = document.createElement('input');
         input.className = 'inline-rename-input';
-        input.value = currentTitle || lbl.textContent || '';
-        lbl.style.display = 'none';
+        input.value = currentTitle || label.textContent || '';
+        label.style.display = 'none';
         btn.appendChild(input);
         const block = (e) => e.stopPropagation();
         btn.addEventListener('mouseup', block, true);
@@ -743,9 +743,9 @@
             btn.removeEventListener('click', block, true);
             const newTitle = input.value.trim() || currentTitle || 'New Folder';
             input.remove();
-            lbl.style.display = '';
-            if (newTitle !== (currentTitle || lbl.textContent)) {
-                lbl.textContent = newTitle;
+            label.style.display = '';
+            if (newTitle !== (currentTitle || label.textContent)) {
+                label.textContent = newTitle;
                 await window.folderDropdown.updateById(itemId, { title: newTitle });
             }
         }
@@ -757,7 +757,7 @@
             btn.removeEventListener('mouseup', block, true);
             btn.removeEventListener('click', block, true);
             input.remove();
-            lbl.style.display = '';
+            label.style.display = '';
         }
         input.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') {

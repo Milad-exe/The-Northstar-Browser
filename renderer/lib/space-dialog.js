@@ -11,13 +11,13 @@
  *   profilePickerRows(id, onPick)   the Profile menu's rows
  *   loginProfiles()                 the profiles as last heard
  *   setLoginProfiles(list)
- *   pullContainers()                ask main for them again
+ *   refreshContainers()                ask main for them again
  */
 (function (root) {
     'use strict';
     root.Northstar = root.Northstar || {};
     root.Northstar.createSpaceDialog = function createSpaceDialog(ctx) {
-        const { openCtxMenu, profilePickerRows, loginProfiles, setLoginProfiles, pullContainers } = ctx;
+        const { openCtxMenu, profilePickerRows, loginProfiles, setLoginProfiles, refreshContainers } = ctx;
         let openSpaceDialog = () => { };
         function init() {
             const modal = document.getElementById('profile-rename-modal');
@@ -104,7 +104,7 @@
                         const patch = { name, emoji };   // empty emoji: a coloured dot
                         if (String(profileId) !== String(startProfile)) patch.container = profileId;
                         await window.profiles.update(id, patch);
-                        if (patch.container) pullContainers();
+                        if (patch.container) refreshContainers();
                         return;
                     }
                     const p = await window.profiles.create();
@@ -112,7 +112,7 @@
                     const patch = { container: profileId, emoji };
                     if (name) patch.name = name;
                     await window.profiles.update(p.id, patch);
-                    pullContainers();
+                    refreshContainers();
                     window.profiles.switch(p.id);
                 }
                 catch (e) { window.northstarLog?.warn?.('renderer', 'space dialog save: ' + e); }

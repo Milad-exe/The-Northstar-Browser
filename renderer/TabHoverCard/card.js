@@ -2,7 +2,7 @@
 // Tab hover card: fills in the tab's title, site and state, then tells main how
 // big the card came out so the view can be sized to it exactly.
 (() => {
-    const T = (key, fallback) => {
+    const translate = (key, fallback) => {
         try { const v = window.Northstar?.i18n?.t(key); return (v && v !== key) ? v : fallback; }
         catch (e) { return fallback; }
     };
@@ -20,17 +20,17 @@
     // What a tab's state means, in words. The chrome sends the state; the
     // sentence is decided here so it can be translated in one place.
     const STATE = {
-        slept: () => [T('hovercard.slept', 'Sleeping to save memory. It reloads when you open it.'), false],
-        crashed: () => [T('hovercard.crashed', 'This tab stopped working. Reload to try again.'), true],
-        audio: () => [T('hovercard.audio', 'Playing audio'), false],
-        muted: () => [T('hovercard.muted', 'Muted'), false],
-        mic: () => [T('hovercard.mic', 'Using your microphone'), true],
-        camera: () => [T('hovercard.camera', 'Using your camera'), true],
-        private: () => [T('hovercard.private', 'Private tab'), false],
+        slept: () => [translate('hovercard.slept', 'Sleeping to save memory. It reloads when you open it.'), false],
+        crashed: () => [translate('hovercard.crashed', 'This tab stopped working. Reload to try again.'), true],
+        audio: () => [translate('hovercard.audio', 'Playing audio'), false],
+        muted: () => [translate('hovercard.muted', 'Muted'), false],
+        mic: () => [translate('hovercard.mic', 'Using your microphone'), true],
+        camera: () => [translate('hovercard.camera', 'Using your camera'), true],
+        private: () => [translate('hovercard.private', 'Private tab'), false],
     };
 
     window.hoverCard?.onData((d) => {
-        title.textContent = d.title || d.site || T('hovercard.untitled', 'Untitled');
+        title.textContent = d.title || d.site || translate('hovercard.untitled', 'Untitled');
         site.textContent = d.site || '';
         card.classList.toggle('is-label', !!d.label);
         const s = d.state && STATE[d.state] ? STATE[d.state]() : null;
@@ -60,9 +60,9 @@
     });
 
     // Enter/exit motion (P1-6): fade with the rest of the overlays.
-    const SA = window.Northstar && window.Northstar.surfaceAnim;
-    if (card && SA && window.overlayAnim) {
-        window.overlayAnim.onEnter(() => SA.enterCard(card));
-        window.overlayAnim.onLeave(() => SA.exitCard(card, () => window.overlayAnim.leaveDone()));
+    const surfaceAnim = window.Northstar && window.Northstar.surfaceAnim;
+    if (card && surfaceAnim && window.overlayAnim) {
+        window.overlayAnim.onEnter(() => surfaceAnim.enterCard(card));
+        window.overlayAnim.onLeave(() => surfaceAnim.exitCard(card, () => window.overlayAnim.leaveDone()));
     }
 })();

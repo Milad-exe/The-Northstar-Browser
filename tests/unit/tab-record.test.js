@@ -2,7 +2,7 @@
 // The tab record (features/tabs/tab-record.js) and moving tabs between windows
 // (features/tab-move.js): what comes along, and what may never happen.
 module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
-    const rec = require(path.join(root, 'features/tabs/tab-record'));
+    const record = require(path.join(root, 'features/tabs/tab-record'));
     const move = require(path.join(root, 'features/tab-move'));
     const lock = require(path.join(root, 'features/space-lock'));
     const NavigationHistory = require(path.join(root, 'features/navigation-history'));
@@ -21,7 +21,7 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
             _add(kind, { after = null, priv = false, container = null, space = t.spaceId, url = 'newtab' }) {
                 const i = t.next++;
                 let muted = false;
-                rec.add(t, i, { kind, privateSession: priv ? { id: i } : null,
+                record.add(t, i, { kind, privateSession: priv ? { id: i } : null,
                     webContents: { isDestroyed: () => false, isAudioMuted: () => muted, setAudioMuted: (v) => { muted = v; } } },
                     { url, workspace: space, private: !!priv, container });
                 const at = after === -1 ? 0 : after == null ? t.tabOrder.length : t.tabOrder.indexOf(after) + 1;
@@ -40,13 +40,13 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
             createTabWithPage: (_f, type, _t, o) => t._add('page:' + type, { after: o.insertAfter, url: type }),
             loadUrl(i, url) { t.updateTab(i, { url }); t.navigationHistory.addEntry(i, url); },
             loadEntry(i, url) { t.updateTab(i, { url }); },
-            releasePage(i) { const { view } = t.tab(i); rec.forget(t, i); return { view }; },
+            releasePage(i) { const { view } = t.tab(i); record.forget(t, i); return { view }; },
             adoptPage({ view }, r, after) {
                 const i = t._add('live', { after, priv: r.private, container: r.container, url: r.url });
                 t.updateTab(i, { view });
                 return t.activeTabIndex = i;
             },
-            removeTab(i, { closed = true } = {}) { if (closed) t.closed.push(i); t.wiped = t.tab(i).view.privateSession; rec.forget(t, i); },
+            removeTab(i, { closed = true } = {}) { if (closed) t.closed.push(i); t.wiped = t.tab(i).view.privateSession; record.forget(t, i); },
             splitWithActive(i, zone) { t.split = [i, zone]; },
             ...over,
         });
@@ -75,70 +75,70 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
     test('tab record: what comes along when a tab is moved, duplicated, reopened or restored', () => {
         const t = window();
         const src = full(t);
-        const r = rec.capture(t, src);
+        const r = record.capture(t, src);
         const other = window({ folders: [{ id: 'f1', name: 'Other', workspace: '1' }] });
         const base = { history: true, scroll: true };
         const moving = full(t);
-        assert.deepStrictEqual(has(other, rec.open(other, r, { as: 'move', livePage: t.releasePage(moving) })), { ...base, own: true, folder: false, muted: true });
-        assert.deepStrictEqual(has(t, rec.open(t, r, { as: 'duplicate', after: src })), { ...base, own: false, folder: true, muted: false });
-        assert.deepStrictEqual(has(t, rec.open(t, r, { as: 'reopen' })), { ...base, own: true, folder: true, muted: false });
-        const back = rec.open(t, r, { as: 'restore' });
+        assert.deepStrictEqual(has(other, record.open(other, r, { as: 'move', livePage: t.releasePage(moving) })), { ...base, own: true, folder: false, muted: true });
+        assert.deepStrictEqual(has(t, record.open(t, r, { as: 'duplicate', after: src })), { ...base, own: false, folder: true, muted: false });
+        assert.deepStrictEqual(has(t, record.open(t, r, { as: 'reopen' })), { ...base, own: true, folder: true, muted: false });
+        const back = record.open(t, r, { as: 'restore' });
         assert.deepStrictEqual(has(t, back), { ...base, own: true, folder: true, muted: false });
         assert.strictEqual(t.tab(back).view.kind, 'lazy', 'a restored tab loads when you go to it');
         assert.strictEqual(t.tidier.seen.get(back), 123);
-        assert.throws(() => rec.open(t, r, { as: 'moved' }), /unknown reason/);
-        assert.throws(() => rec.open(t, r, { as: 'move' }), /brings its page/);
+        assert.throws(() => record.open(t, r, { as: 'moved' }), /unknown reason/);
+        assert.throws(() => record.open(t, r, { as: 'move' }), /brings its page/);
     });
 
     test('tab record: a pinned tab is drawn pinned, once, however it comes back', () => {
         for (const as of ['move', 'reopen', 'restore']) {
             const t = window();
             const src = full(t);
-            const r = rec.capture(t, src);
-            const i = rec.open(t, r, { as, livePage: as === 'move' ? t.releasePage(src) : null });
+            const r = record.capture(t, src);
+            const i = record.open(t, r, { as, livePage: as === 'move' ? t.releasePage(src) : null });
             assert.deepStrictEqual(t.sent.filter(([ch]) => ch === 'pin-tab'), [['pin-tab', { index: i }]], as);
         }
     });
 
     test('tab record: reopening leaves a folder that is gone, and its neighbour\'s', () => {
         const t = window();
-        const r = { ...rec.capture(t, full(t)), folder: 'deleted' };
+        const r = { ...record.capture(t, full(t)), folder: 'deleted' };
         const beside = t._add('normal', { url: 'https://n.example/' });
         t.updateTab(beside, { folder: 'f1' });
-        assert.strictEqual(t.tab(rec.open(t, r, { as: 'reopen', after: beside })).folder, null);
+        assert.strictEqual(t.tab(record.open(t, r, { as: 'reopen', after: beside })).folder, null);
     });
 
     test('tab record: page tabs open as page tabs, without a history that could load a site in them', () => {
         const t = window();
         const i = t._add('page:settings', { url: 'settings/privacy' });
         t.tab(i).view.pageType = 'settings';
-        const r = { ...rec.capture(t, i), history: [{ url: 'https://a.example/' }, { url: 'settings/privacy' }], historyIndex: 1 };
-        const n = rec.open(t, r, { as: 'reopen' });
+        const r = { ...record.capture(t, i), history: [{ url: 'https://a.example/' }, { url: 'settings/privacy' }], historyIndex: 1 };
+        const n = record.open(t, r, { as: 'reopen' });
         assert.strictEqual(t.tab(n).view.kind, 'page:settings');
         assert.strictEqual(t.navigationHistory.canGoBack(n), false);
-        assert.strictEqual(t.tab(rec.open(t, { ...r, url: 'home', page: null }, { as: 'reopen' })).view.kind, 'normal');
+        assert.strictEqual(t.tab(record.open(t, { ...r, url: 'home', page: null }, { as: 'reopen' })).view.kind, 'normal');
     });
 
     test('tab record: the session row has no live-only fields, caps history, and sends an Essential home', () => {
         const t = window();
         const i = full(t);
-        const row = rec.sessionRow(t, i);
+        const row = record.sessionRow(t, i);
         assert.deepStrictEqual(Object.keys(row).sort(), ['container', 'folder', 'history', 'historyIndex', 'home', 'icon', 'label', 'pinned', 'scroll', 'seen', 'title', 'url', 'workspace']);
-        assert.strictEqual('history' in rec.sessionRow(t, i, { keepHistory: false }), false);
+        assert.strictEqual('history' in record.sessionRow(t, i, { keepHistory: false }), false);
         const many = Array.from({ length: 60 }, (_, n) => ({ url: `https://a.example/${n}` }));
         t.navigationHistory.restoreTab(i, many, 58);
-        const long = rec.sessionRow(t, i);
-        assert.strictEqual(long.history.length, rec.MAX_SAVED_HISTORY);
+        const long = record.sessionRow(t, i);
+        assert.strictEqual(long.history.length, record.MAX_SAVED_HISTORY);
         assert.strictEqual(long.history[long.historyIndex].url, 'https://a.example/58');
         t._essentialHomeOfTab = () => 'https://essential.example/';
-        const ess = rec.sessionRow(t, i);
+        const ess = record.sessionRow(t, i);
         assert.deepStrictEqual([ess.url, ess.scroll, 'history' in ess], ['https://essential.example/', 0, false]);
     });
 
     test('tab record: forget leaves nothing of the tab behind', () => {
         const t = window();
         const i = full(t);
-        rec.forget(t, i);
+        record.forget(t, i);
         const left = Object.entries(t).filter(([k, v]) => (v instanceof Map || v instanceof Set) && v.has(i)).map(([k]) => k);
         assert.deepStrictEqual([left, t.tabOrder], [[], []]);
     });
@@ -146,7 +146,7 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
     // ── Moving between windows ──────────────────────────────────────────────
     /** Run `fn` with a profiles module that knows spaces 1–3; 3 is locked. */
     const withSpaces = (fn) => {
-        const stub = { meta: (id) => (['1', '2', '3'].includes(String(id)) ? { id, name: 'S' + id, locked: String(id) === '3' } : null) };
+        const stub = { getSpace: (id) => (['1', '2', '3'].includes(String(id)) ? { id, name: 'S' + id, locked: String(id) === '3' } : null) };
         const id = require.resolve(path.join(root, 'features/spaces'));
         const was = require.cache[id];
         require.cache[id] = { id, filename: id, loaded: true, exports: stub };
@@ -272,7 +272,7 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
     test('a closed tab stays closed, and a misspelt detail is refused', () => {
         const t = window();
         const i = t._add('normal', { url: 'https://a.example/' });
-        rec.forget(t, i);
+        record.forget(t, i);
         t.updateTab(i, { url: 'https://late.example/' }); // a page event after the close
         assert.strictEqual(t.tab(i), undefined);
         const j = t._add('normal', {});

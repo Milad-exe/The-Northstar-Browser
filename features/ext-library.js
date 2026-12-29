@@ -131,7 +131,7 @@ class Library {
         const from = store.tabToWindow.get(page);
         if (from && store.windowToActiveTab.get(from) === page)
             store.windowToActiveTab.delete(from);
-        this._know(window);
+        this._registerWindow(window);
         store.tabToWindow.set(page, window);
         page.emit('tab-updated'); // the library reads the tab again
     }
@@ -144,7 +144,7 @@ class Library {
         }
         const { store, router } = this.host.ctx;
         const known = page && store.tabs.has(page) ? page : null;
-        this._know(window);
+        this._registerWindow(window);
         if (window.isFocused())
             store.lastFocusedWindowId = window.id;
         const before = store.windowToActiveTab.get(window) || null;
@@ -171,7 +171,7 @@ class Library {
             // Extensions of one session never see a tab signed in as another.
             if (page.session !== this.session || store.tabs.has(page))
                 return;
-            this._know(window);
+            this._registerWindow(window);
             this.adding = true;
             try { add(page, window); }
             finally { this.adding = false; }
@@ -188,7 +188,7 @@ class Library {
 
     /** A window the library should know. It forgets one whose last tab closes,
      *  and would then listen to it a second time. */
-    _know(window) {
+    _registerWindow(window) {
         const { store } = this.host.ctx;
         if (this.windowsSeen.has(window)) {
             store.windows.add(window);

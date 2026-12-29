@@ -30,7 +30,7 @@ const store = createJsonStore({
     delayMs: 300,
 });
 
-const isWeb = (u) => typeof u === 'string' && /^https?:/i.test(u);
+const isWebUrl = (u) => typeof u === 'string' && /^https?:/i.test(u);
 const newId = () => crypto.randomBytes(6).toString('hex');
 const clean = (t) => ({ url: String(t.url), title: String(t.title || '').slice(0, 300) });
 
@@ -39,7 +39,7 @@ function load() {
         return data;
     const v = store.load(null) || {};
     data = {
-        archive: Array.isArray(v.archive) ? v.archive.filter(a => a && isWeb(a.url)) : [],
+        archive: Array.isArray(v.archive) ? v.archive.filter(a => a && isWebUrl(a.url)) : [],
         sessions: Array.isArray(v.sessions) ? v.sessions.filter(s => s && Array.isArray(s.tabs)) : [],
     };
     return data;
@@ -47,7 +47,7 @@ function load() {
 
 /** Put a closed-by-archive tab on the shelf. Returns its entry. */
 function archive({ url, title, space }, now = Date.now()) {
-    if (!isWeb(url))
+    if (!isWebUrl(url))
         return null;
     const d = load();
     // One row per page: archiving it again moves it to the top.
@@ -61,7 +61,7 @@ function archive({ url, title, space }, now = Date.now()) {
 
 /** Save a set of tabs; blank/non-web tabs are skipped. Null when none qualify. */
 function saveSession(name, tabs, now = Date.now()) {
-    const list = (tabs || []).filter(t => t && isWeb(t.url)).slice(0, MAX_SESSION_TABS).map(clean);
+    const list = (tabs || []).filter(t => t && isWebUrl(t.url)).slice(0, MAX_SESSION_TABS).map(clean);
     if (!list.length)
         return null;
     const d = load();
@@ -114,7 +114,7 @@ function spaceTabs(windowRecord) {
         if (t.tab(i)?.private)
             continue;
         const url = String(t.tab(i)?.url || '');
-        if (!isWeb(url))
+        if (!isWebUrl(url))
             continue;
         const tab = t.tab(i)?.view;
         let title = tab?.lazyTitle || '';
@@ -131,7 +131,7 @@ function saveSpace(windowRecord, now = Date.now()) {
     if (!windowRecord?.tabs || windowRecord.tabs.isPrivateWindow)
         return null;
     let space = '';
-    try { space = require('./spaces').meta(windowRecord.tabs.spaceId)?.name || ''; }
+    try { space = require('./spaces').getSpace(windowRecord.tabs.spaceId)?.name || ''; }
     catch { space = ''; }
     const when = new Date(now).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
     return saveSession(space ? `${space} · ${when}` : when, spaceTabs(windowRecord), now);
@@ -148,7 +148,7 @@ function openEntry(windowRecord, id) {
     const tabs = entry.tabs || [entry];
     let first = null;
     for (const { url, title } of tabs) {
-        if (!isWeb(url))
+        if (!isWebUrl(url))
             continue;
         const idx = t.createLazyTab(url, title || url, false, false, false, true);
         if (first == null)

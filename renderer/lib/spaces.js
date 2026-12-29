@@ -174,8 +174,8 @@
             if (btn) {
                 btn.title = `Space: ${cur.name}`;
                 btn.style.setProperty('--pf-color', cur.color || ''); // the chip's tint
-                const nm = document.getElementById('profile-name');
-                if (nm) nm.textContent = cur.name || '';
+                const name = document.getElementById('profile-name');
+                if (name) name.textContent = cur.name || '';
             }
         }
         function paintHeader(cur) {
@@ -232,10 +232,10 @@
                     else av.textContent = p.emoji;
                 }
                 b.appendChild(av);
-                const nm = document.createElement('span');
-                nm.className = 'sb-ws-name';
-                nm.textContent = p.name || '';
-                b.appendChild(nm);
+                const name = document.createElement('span');
+                name.className = 'sb-ws-name';
+                name.textContent = p.name || '';
+                b.appendChild(name);
                 b.setAttribute('aria-label', p.name || 'Space');
                 if (p.id === active) b.setAttribute('aria-current', 'true');
                 b.addEventListener('click', () => { if (p.id !== active) window.profiles.switch(p.id); });

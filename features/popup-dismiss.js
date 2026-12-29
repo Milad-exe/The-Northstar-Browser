@@ -102,7 +102,7 @@ function onPress(windowRecord, wc, input) {
     const fromChrome = wc === windowRecord.window.webContents;
     for (const p of POPUPS) {
         if (!p.isOpen(windowRecord) || p.tooSoon?.(windowRecord) || (viewWc(p.view(windowRecord)) === wc && !onShadow(p.view(windowRecord), input))
-            || (p.also && p.also(windowRecord).some(v => viewWc(v) === wc)))
+            || (p.extraViews && p.extraViews(windowRecord).some(v => viewWc(v) === wc)))
             continue; // closed, only just up, or the press is inside it
         if (fromChrome) {
             if (!p.anchor)
@@ -132,22 +132,22 @@ const armed = new Map(); // windowRecord -> { wcs: Map<webContents, listener>, s
 function arm(windowRecord) {
     if (!windowManager || !windowRecord?.window || windowRecord.window.isDestroyed())
         return;
-    let st = armed.get(windowRecord);
-    if (!st) {
-        st = { wcs: new Map(), sweep: null };
-        st.sweep = setInterval(() => {
+    let state = armed.get(windowRecord);
+    if (!state) {
+        state = { wcs: new Map(), sweep: null };
+        state.sweep = setInterval(() => {
             try {
                 if (windowRecord.window.isDestroyed() || !anyOpen(windowRecord))
                     disarm(windowRecord);
             }
             catch (e) { log.debug('popup-dismiss', 'sweep', e); disarm(windowRecord); }
         }, 500);
-        armed.set(windowRecord, st);
+        armed.set(windowRecord, state);
     }
     // Every surface of this window — re-collected on each arm, so tabs and
     // overlays created since the last one are covered too.
     for (const wc of webContents.getAllWebContents()) {
-        if (st.wcs.has(wc))
+        if (state.wcs.has(wc))
             continue;
         try {
             if (wc.isDestroyed() || windowManager.getWindowByWebContents(wc) !== windowRecord)
@@ -159,17 +159,17 @@ function arm(windowRecord) {
                 onPress(windowRecord, wc, input);
         };
         wc.on('input-event', fn);
-        st.wcs.set(wc, fn);
+        state.wcs.set(wc, fn);
     }
 }
 
 function disarm(windowRecord) {
-    const st = armed.get(windowRecord);
-    if (!st)
+    const state = armed.get(windowRecord);
+    if (!state)
         return;
     armed.delete(windowRecord);
-    clearInterval(st.sweep);
-    for (const [wc, fn] of st.wcs) {
+    clearInterval(state.sweep);
+    for (const [wc, fn] of state.wcs) {
         try {
             if (!wc.isDestroyed())
                 wc.removeListener('input-event', fn);

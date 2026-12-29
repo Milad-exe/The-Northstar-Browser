@@ -4,7 +4,7 @@
 (() => {
     (function () {
         'use strict';
-        const T = (key, fallback) => {
+        const translate = (key, fallback) => {
             try { const v = window.Northstar?.i18n?.t(key); return (v && v !== key) ? v : fallback; }
             catch (e) { return fallback; }
         };
@@ -107,10 +107,10 @@
                 empty.className = 'surface-empty';
                 const t = document.createElement('div');
                 t.className = 'empty-title';
-                t.textContent = T('downloads.empty', 'No downloads yet');
+                t.textContent = translate('downloads.empty', 'No downloads yet');
                 const h = document.createElement('div');
                 h.className = 'empty-hint';
-                h.textContent = T('downloads.emptyHint', 'Files you download appear here.');
+                h.textContent = translate('downloads.emptyHint', 'Files you download appear here.');
                 empty.append(t, h);
                 listEl.appendChild(empty);
                 return;
@@ -157,13 +157,13 @@
                 actions.className = 'dl-actions';
                 if (item.state === 'progressing') {
                     actions.appendChild(item.paused
-                        ? makeBtn(T('downloads.resume', 'Resume'), SVG_RESUME, () => window.overlayDownloads.action('resume', item.id))
-                        : makeBtn(T('downloads.pause', 'Pause'), SVG_PAUSE, () => window.overlayDownloads.action('pause', item.id)));
-                    actions.appendChild(makeBtn(T('downloads.cancel', 'Cancel'), SVG_CANCEL, () => window.overlayDownloads.action('cancel', item.id)));
+                        ? makeBtn(translate('downloads.resume', 'Resume'), SVG_RESUME, () => window.overlayDownloads.action('resume', item.id))
+                        : makeBtn(translate('downloads.pause', 'Pause'), SVG_PAUSE, () => window.overlayDownloads.action('pause', item.id)));
+                    actions.appendChild(makeBtn(translate('downloads.cancel', 'Cancel'), SVG_CANCEL, () => window.overlayDownloads.action('cancel', item.id)));
                 }
                 else {
-                    actions.appendChild(makeBtn(T('downloads.showInFolder', 'Show in folder'), SVG_FOLDER, () => window.overlayDownloads.action('show-in-folder', item.id)));
-                    actions.appendChild(makeBtn(T('downloads.removeFromList', 'Remove from list'), SVG_CANCEL, () => window.overlayDownloads.action('remove', item.id)));
+                    actions.appendChild(makeBtn(translate('downloads.showInFolder', 'Show in folder'), SVG_FOLDER, () => window.overlayDownloads.action('show-in-folder', item.id)));
+                    actions.appendChild(makeBtn(translate('downloads.removeFromList', 'Remove from list'), SVG_CANCEL, () => window.overlayDownloads.action('remove', item.id)));
                 }
                 row.appendChild(actions);
                 if (item.state === 'completed') {
@@ -173,14 +173,14 @@
                         // the second sends the confirmed open. Opening is refused
                         // in main without that flag, so this is belt-and-braces.
                         row.classList.add('dangerous');
-                        row.title = T('downloads.dangerousHint', 'This type of file can harm your device. Only open it if you trust the source.');
+                        row.title = translate('downloads.dangerousHint', 'This type of file can harm your device. Only open it if you trust the source.');
                         row.addEventListener('click', () => {
                             if (row.dataset.armed === '1') {
                                 window.overlayDownloads.action('open-file', item.id, true);
                             }
                             else {
                                 row.dataset.armed = '1';
-                                status.textContent = T('downloads.keepAndOpen', 'Keep and open?');
+                                status.textContent = translate('downloads.keepAndOpen', 'Keep and open?');
                                 status.classList.add('warn');
                             }
                         });
@@ -210,10 +210,10 @@
 (function () {
     try {
         var card = document.getElementById('panel');
-        var SA = window.Northstar && window.Northstar.surfaceAnim;
-        if (card && SA && window.overlayAnim) {
-            window.overlayAnim.onEnter(function () { SA.enterCard(card); });
-            window.overlayAnim.onLeave(function () { SA.exitCard(card, function () { window.overlayAnim.leaveDone(); }); });
+        var surfaceAnim = window.Northstar && window.Northstar.surfaceAnim;
+        if (card && surfaceAnim && window.overlayAnim) {
+            window.overlayAnim.onEnter(function () { surfaceAnim.enterCard(card); });
+            window.overlayAnim.onLeave(function () { surfaceAnim.exitCard(card, function () { window.overlayAnim.leaveDone(); }); });
         }
     }
     catch (e) { /* animation is non-essential */ }

@@ -13,7 +13,7 @@
         catch (e) { window.northstarLog?.debug('bookmarks', 'i18n: ' + e); }
         // t() falls through to the key when a string is missing, so a plain
         // `|| fallback` never fires. This one checks for that.
-        const T = (key, fallback) => {
+        const translate = (key, fallback) => {
             const v = i18n?.t(key);
             return (!v || v === key) ? fallback : v;
         };
@@ -50,7 +50,7 @@
 
             const remove = document.createElement('button');
             remove.className = 'row-action';
-            remove.title = T('bookmarks.remove', 'Remove bookmark');
+            remove.title = translate('bookmarks.remove', 'Remove bookmark');
             remove.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.98 4.98L19.02 19.02M19.02 4.98L4.98 19.02"/></svg>';
             remove.addEventListener('click', async (e) => {
                 e.stopPropagation();
@@ -119,8 +119,8 @@
             const total = loose.length + folders.reduce((n, f) => n + f.children.length, 0);
             countEl.textContent = total
                 ? (total === 1
-                    ? T('bookmarks.countOne', '1 bookmark')
-                    : T('bookmarks.count', '{n} bookmarks').replace('{n}', i18n ? i18n.number(total) : total))
+                    ? translate('bookmarks.countOne', '1 bookmark')
+                    : translate('bookmarks.count', '{n} bookmarks').replace('{n}', i18n ? i18n.number(total) : total))
                 : '';
 
             if (!total) {
@@ -128,11 +128,11 @@
                 empty.className = 'page-empty';
                 const strong = document.createElement('strong');
                 strong.textContent = q
-                    ? (T('bookmarks.noMatches', 'No matching bookmarks'))
-                    : (T('bookmarks.empty', 'No bookmarks yet'));
+                    ? (translate('bookmarks.noMatches', 'No matching bookmarks'))
+                    : (translate('bookmarks.empty', 'No bookmarks yet'));
                 empty.append(strong, q
-                    ? (T('bookmarks.noMatchesHint', 'Try a different word.'))
-                    : (T('bookmarks.emptyHint', 'Press Ctrl+D, or the star in the address bar, to keep a page.')));
+                    ? (translate('bookmarks.noMatchesHint', 'Try a different word.'))
+                    : (translate('bookmarks.emptyHint', 'Press Ctrl+D, or the star in the address bar, to keep a page.')));
                 listEl.appendChild(empty);
                 return;
             }

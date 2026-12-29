@@ -477,7 +477,7 @@ class Northstar {
                     for (const { container } of windowRecord.tabs?.records?.values() || [])
                         if (container)
                             active.add(container);
-                containers.gc(active);
+                containers.removeUnused(active);
             }
             catch (e) { log.debug('main', 'container cleanup', e); }
         }, 6000);

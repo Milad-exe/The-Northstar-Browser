@@ -65,7 +65,7 @@ function list() {
 }
 
 /** Identity for an id, or null. */
-function meta(id) {
+function getContainer(id) {
     if (id == null)
         return null;
     const c = load().list.find(x => x.id === String(id));
@@ -90,8 +90,8 @@ function labelForUrl(url) {
 
 // Dedupe a base label within one space: "Site", then "Site · 2", "Site · 3"…
 function _uniqueName(base, space = '1') {
-    const reg = load();
-    const family = reg.list.filter(c => ((c.space || '1') === String(space)) &&
+    const registry = load();
+    const family = registry.list.filter(c => ((c.space || '1') === String(space)) &&
         (c.name === base || c.name.startsWith(base + ' · ')));
     return family.length === 0 ? base : `${base} · ${family.length + 1}`;
 }
@@ -106,17 +106,17 @@ function createForUrl(url, space = '1') {
 }
 
 function _create(name, site, space = '1') {
-    const reg = load();
-    const id = String(reg.nextId++);
+    const registry = load();
+    const id = String(registry.nextId++);
     const c = {
         id,
         name: (name || 'Instance').slice(0, 32),
-        color: COLORS[reg.list.length % COLORS.length],
+        color: COLORS[registry.list.length % COLORS.length],
         site: (typeof site === 'string' && /^https?:/i.test(site)) ? (() => { try { return new URL(site).hostname; } catch { return null; } })() : null,
         // Which SPACE owns this container (absent = the default space).
         ...(String(space) !== '1' ? { space: String(space) } : {}),
     };
-    reg.list.push(c);
+    registry.list.push(c);
     save();
     return { ...c };
 }
@@ -130,8 +130,8 @@ function createNamed(name) {
     // Deliberately NOT space-scoped: the point of a Space Profile is that two
     // Spaces can share one, so these live above the per-space registry.
     const c = _create(_uniqueName((name || 'Container').trim().slice(0, 32), '1'), null, '1');
-    const rec = load().list.find(x => x.id === c.id);
-    if (rec) { rec.named = true; save(); }
+    const record = load().list.find(x => x.id === c.id);
+    if (record) { record.named = true; save(); }
     return { ...c, named: true };
 }
 /** Just the user-named containers (Space Profile candidates), across all spaces. */
@@ -145,9 +145,9 @@ function listNamed() {
  */
 function adoptNamed(name, partition) {
     const c = _create(_uniqueName((name || 'Profile').trim().slice(0, 32), '1'), null, '1');
-    const rec = load().list.find(x => x.id === c.id);
-    if (rec) { rec.named = true; rec.partition = String(partition); save(); }
-    return { ...rec };
+    const record = load().list.find(x => x.id === c.id);
+    if (record) { record.named = true; record.partition = String(partition); save(); }
+    return { ...record };
 }
 /** The partition a container's jar lives on (an adopted one keeps its own). */
 function partitionOf(id) {
@@ -155,8 +155,8 @@ function partitionOf(id) {
 }
 /** Rename / recolor an instance. Returns updated meta or null. */
 function update(id, patch = {}) {
-    const reg = load();
-    const c = reg.list.find(x => x.id === String(id));
+    const registry = load();
+    const c = registry.list.find(x => x.id === String(id));
     if (!c)
         return null;
     if (typeof patch.name === 'string' && patch.name.trim())
@@ -170,13 +170,13 @@ function update(id, patch = {}) {
 
 /** Delete an instance and wipe its stored data (full sign-out). */
 function remove(id) {
-    const reg = load();
+    const registry = load();
     const key = String(id);
-    const i = reg.list.findIndex(x => x.id === key);
+    const i = registry.list.findIndex(x => x.id === key);
     if (i === -1)
         return false;
     const partition = partitionOf(key);
-    reg.list.splice(i, 1);
+    registry.list.splice(i, 1);
     save();
     try {
         const sess = sessions.get(key) || require('electron').session.fromPartition(partition);
@@ -190,7 +190,7 @@ function remove(id) {
 
 // ── Sessions ──────────────────────────────────────────────────────────────────
 /** Get (creating once) the persistent session for an instance id. */
-function get(id) {
+function getSession(id) {
     const key = String(id);
     if (sessions.has(key))
         return sessions.get(key);
@@ -198,9 +198,9 @@ function get(id) {
     const sess = session.fromPartition(partitionOf(key));
     setup(sess, { persist: true });
     try { adBlocker.enableBlockingInSession(sess); }
-    catch (e) { log.debug('containers', 'get', e); }
+    catch (e) { log.debug('containers', 'getSession', e); }
     try { downloadManager.attach(sess); }
-    catch (e) { log.debug('containers', 'get', e); }
+    catch (e) { log.debug('containers', 'getSession', e); }
     for (const [preloadId, f] of [
         [`chrome-spoof-ctr-${key}`, 'chrome-spoof.js'],
         [`adblock-cosmetic-ctr-${key}`, 'ad-block-cosmetic.js'],
@@ -220,7 +220,7 @@ function get(id) {
  * Keeps the registry + disk from accumulating dead isolated sessions over time.
  * Best-effort and silent; call on startup once tabs are restored.
  */
-async function gc(activeIds) {
+async function removeUnused(activeIds) {
     const { session } = require('electron');
     const active = new Set([...(activeIds || [])].map(String));
     for (const c of [...load().list]) {
@@ -234,17 +234,17 @@ async function gc(activeIds) {
             if (!cookies || cookies.length === 0)
                 remove(c.id);
         }
-        catch (e) { log.debug('containers', 'gc', e); }
+        catch (e) { log.debug('containers', 'removeUnused', e); }
     }
 }
 
 /** The colour for an instance id (from its identity, else palette fallback). */
 function colorFor(id) {
-    const m = meta(id);
+    const m = getContainer(id);
     if (m)
         return m.color;
     const n = parseInt(String(id).replace(/\D/g, ''), 10) || 0;
     return COLORS[n % COLORS.length];
 }
 
-module.exports = { get, colorFor, list, meta, createForUrl, createNamed, adoptNamed, partitionOf, listNamed, labelForUrl, update, remove, gc, COLORS };
+module.exports = { getSession, colorFor, list, getContainer, createForUrl, createNamed, adoptNamed, partitionOf, listNamed, labelForUrl, update, remove, removeUnused, COLORS };
