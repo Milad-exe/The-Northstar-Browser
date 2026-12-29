@@ -108,7 +108,7 @@ function installFromTab(wd, index) {
     catch (e) { log.debug('site-apps', 'title', e); }
     const host = new URL(url).hostname.replace(/^www\./, '');
     const id = `${host.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-${Date.now().toString(36)}`;
-    const a = { id, url, name: safeName(title.split(/\s[|–—-]\s/)[0] || host), profile: String(t.tab(index)?.workspace || wd.profileId || '1') };
+    const a = { id, url, name: safeName(title.split(/\s[|–—-]\s/)[0] || host), profile: String(t.tab(index)?.workspace || wd.spaceId || '1') };
     save([...list(), a]);
     writeIcon(id, url);
     writeShortcut(a);
@@ -196,7 +196,7 @@ function openApp(id) {
         return existing;
     }
     let sess;
-    try { sess = require('./profiles').sessionFor(a.profile || '1'); }
+    try { sess = require('./spaces').sessionFor(a.profile || '1'); }
     catch (e) { log.warn('site-apps', 'session', e); }
     const icon = fs.existsSync(iconPath(a.id)) ? iconPath(a.id) : undefined;
     const b = a.bounds || {};
@@ -232,7 +232,7 @@ function openApp(id) {
     // Registered with the window manager as a satellite, so the app's own
     // overlays (its menu, a site's permission prompt) can find this window.
     // Without it a permission request found no window and was refused.
-    const wd = { id: `app-${a.id}`, satellite: true, window: win, appView: view, profileId: a.profile || '1' };
+    const wd = { id: `app-${a.id}`, satellite: true, window: win, appView: view, spaceId: a.profile || '1' };
     try { wm?.addSatellite?.(wd); }
     catch (e) { log.warn('site-apps', 'register window', e); }
     wc.on('context-menu', (_e, params) => contextMenu(win, view, params, wd));

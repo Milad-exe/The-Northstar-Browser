@@ -10,7 +10,7 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
     /** A window's tabs, with the parts of Tabs a record touches. */
     const window = (over = {}) => {
         const t = tabsWith({}, {
-            profileId: '1', isPrivateWindow: false, activeTabIndex: -1, next: 1, sent: [], closed: [], split: null,
+            spaceId: '1', isPrivateWindow: false, activeTabIndex: -1, next: 1, sent: [], closed: [], split: null,
             tabOrder: [], folders: [], navigationHistory: new NavigationHistory(),
             tidier: { seen: new Map(), seenAt(i) { return this.seen.get(i) ?? null; } },
             autoReload: { secs: new Map(), get(i) { return this.secs.get(i) || 0; }, set(i, s) { this.secs.set(i, s); } },
@@ -18,7 +18,7 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
             computeDisplayTitleFor: (i) => t.tab(i).view.lazyTitle,
             sendTabUpdate() {}, sendNavigationUpdate() {}, sendMediaIndicators() {}, broadcastFolders() {},
             _essentialHomeOfTab: () => null,
-            _add(kind, { after = null, priv = false, container = null, space = t.profileId, url = 'newtab' }) {
+            _add(kind, { after = null, priv = false, container = null, space = t.spaceId, url = 'newtab' }) {
                 const i = t.next++;
                 let muted = false;
                 rec.add(t, i, { kind, privateSession: priv ? { id: i } : null,
@@ -147,20 +147,20 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
     /** Run `fn` with a profiles module that knows spaces 1–3; 3 is locked. */
     const withSpaces = (fn) => {
         const stub = { meta: (id) => (['1', '2', '3'].includes(String(id)) ? { id, name: 'S' + id, locked: String(id) === '3' } : null) };
-        const id = require.resolve(path.join(root, 'features/profiles'));
+        const id = require.resolve(path.join(root, 'features/spaces'));
         const was = require.cache[id];
         require.cache[id] = { id, filename: id, loaded: true, exports: stub };
-        lock._reset({ profilesStub: stub });
+        lock._reset({ spacesStub: stub });
         const put = () => { if (was) require.cache[id] = was; else delete require.cache[id]; lock._setVerifier(null); lock._reset(); };
         let r;
         try { r = fn(); }
         catch (e) { put(); throw e; }
         return r?.then ? r.finally(put) : put();
     };
-    const wdOf = (t) => ({ tabs: t, profileId: t.profileId, window: { focus() {}, moveTop() {}, isDestroyed: () => false } });
+    const wdOf = (t) => ({ tabs: t, spaceId: t.spaceId, window: { focus() {}, moveTop() {}, isDestroyed: () => false } });
     const wm = {
-        switchWorkspace(wd, id) {
-            wd.profileId = wd.tabs.profileId = id;
+        switchSpace(wd, id) {
+            wd.spaceId = wd.tabs.spaceId = id;
             if (!wd.tabs.tabOrder.some(i => wd.tabs.tab(i).workspace === id)) wd.tabs._add('normal', { url: 'home' });
         },
     };
@@ -194,19 +194,19 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
     }));
 
     test('moving a tab: a window showing another space goes to the tab\'s, without a stray new tab', () => withSpaces(() => {
-        const from = window({ profileId: '2' }), to = window();
+        const from = window({ spaceId: '2' }), to = window();
         const i = from._add('normal', { url: 'https://a.example/' });
         const one = to._add('normal', { url: 'https://1.example/' });
         to.activeTabIndex = one;
         const wd = wdOf(to);
         move.moveTab(wm, wdOf(from), i, wd, { after: one, zone: 'left' });
-        assert.strictEqual(wd.profileId, '2');
+        assert.strictEqual(wd.spaceId, '2');
         assert.deepStrictEqual(to.tabOrder.map(x => [to.tab(x).url, to.tab(x).workspace]), [['https://1.example/', '1'], ['https://a.example/', '2']]);
         assert.strictEqual(to.split, null, 'the page it was dropped beside is no longer showing');
     }));
 
     test('tearing a tab off: its own space, private for a private tab; it stays put until the window is ready', () => withSpaces(() => {
-        const from = window({ profileId: '2' });
+        const from = window({ spaceId: '2' });
         const i = from._add('normal', { url: 'https://a.example/', priv: true });
         const { view } = from.tab(i);
         const b = { x: 1, y: 2, width: 800, height: 600 };
@@ -214,8 +214,8 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
         let opts = null;
         const wm = { createWindow: (_w, _h, o) => { opts = o; return { window: { setBounds() {}, focus() {} } }; } };
         assert.ok(move.tearOff(wm, wdOf(from), i, b));
-        assert.deepStrictEqual([opts.private, opts.profile, from.tab(i).view], [true, '2', view]);
-        const to = window({ profileId: '2', isPrivateWindow: true });
+        assert.deepStrictEqual([opts.private, opts.space, from.tab(i).view], [true, '2', view]);
+        const to = window({ spaceId: '2', isPrivateWindow: true });
         assert.strictEqual(opts.takeTab(to), true);
         assert.strictEqual(to.tab(to.activeTabIndex).view, view, 'the very same page');
         assert.deepStrictEqual([from.tabOrder, from.closed, from.wiped], [[], [], undefined]);
@@ -314,7 +314,7 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
         lock._setVerifier(async () => false);
         assert.strictEqual(move.enterSpace(wm, wd, '3', () => retried++), null);
         await new Promise(r => setTimeout(r, 20));
-        assert.deepStrictEqual([retried, wd.profileId], [0, '1']);
+        assert.deepStrictEqual([retried, wd.spaceId], [0, '1']);
         lock._setVerifier(async () => true);
         assert.strictEqual(move.enterSpace(wm, wd, '3', () => retried++), null);
         await new Promise(r => setTimeout(r, 20));

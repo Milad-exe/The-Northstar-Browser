@@ -102,11 +102,11 @@
             try { return matchMedia('(prefers-reduced-motion: reduce)').matches; }
             catch (e) { return false; }
         };
-        // Only the active workspace's tabs are shown in the strip.
-        function filterTabsByWorkspace() {
+        // Only the active space's tabs are shown in the strip.
+        function filterTabsBySpace() {
             for (const [idx, btn] of tabs) {
-                const ws = btn.dataset.ws || '1';
-                btn.classList.toggle('ws-hidden', ws !== spacesUi.active());
+                const space = btn.dataset.ws || '1';
+                btn.classList.toggle('ws-hidden', space !== spacesUi.active());
             }
         }
         let activeTabIndex = 0;
@@ -460,7 +460,7 @@
             pullContainers: () => pullContainers(),
         });
         const spacesUi = window.Northstar.createSpaces({
-            showSpaceTabs: filterTabsByWorkspace,
+            showSpaceTabs: filterTabsBySpace,
             openCtxMenu,
             commandHint,
             commandRows,
@@ -1323,7 +1323,7 @@
                 });
             }
             catch (e) { window.northstarLog?.debug('renderer', 'initTabBar: ' + e); }
-            // Folders: main sends the active workspace's folders + tab assignments.
+            // Folders: main sends the active space's folders + tab assignments.
             try {
                 const applyFolders = (data) => {
                     folderState.folders = Array.isArray(data?.folders) ? data.folders : [];
@@ -1333,17 +1333,17 @@
                 window.folders?.onChanged(applyFolders);
                 // A folder moved to another space takes its tabs with it, so re-tag
                 // them here or they'd stay visible in the space they just left.
-                window.folders?.onTabsMoved(({ indices, workspace }) => {
+                window.folders?.onTabsMoved(({ indices, workspace: space }) => {
                     for (const i of indices || []) {
                         const btn = tabs.get(Number(i));
-                        if (btn) btn.dataset.ws = String(workspace);
+                        if (btn) btn.dataset.ws = String(space);
                     }
-                    filterTabsByWorkspace();
+                    filterTabsBySpace();
                 });
                 // Pull the current folders (restored ones exist before this listener).
-                // The session restore assigns folders and the active workspace on
+                // The session restore assigns folders and the active space on
                 // the main side at its own pace, so this first fetch can land on
-                // the pre-restore workspace and come back empty — re-fetch once
+                // the pre-restore space and come back empty — re-fetch once
                 // shortly after rather than depend on main winning the race.
                 const pullFolders = () => window.folders?.list().then(applyFolders).catch(() => { });
                 pullFolders();
@@ -1770,13 +1770,13 @@
             const handle = document.getElementById('sidebar-resizer');
             if (!handle)
                 return;
-            let dragging = false, raf = null, pending = 256, pid = null;
+            let dragging = false, raf = null, pending = 256, pointerId = null;
             const clamp = snapSidebar;
             handle.addEventListener('pointerdown', (e) => {
                 if (sideTabs() === false)
                     return;
                 dragging = true;
-                pid = e.pointerId;
+                pointerId = e.pointerId;
                 handle.setPointerCapture(e.pointerId);
                 document.documentElement.classList.add('sidebar-resizing');
                 try { window.tabsUI.startSidebarResize(); } catch (e) { window.northstarLog?.debug('renderer', 'initSidebarResizer: ' + e); }
@@ -1796,7 +1796,7 @@
                 if (!dragging)
                     return;
                 dragging = false;
-                try { if (pid != null) handle.releasePointerCapture(pid); } catch (e) { window.northstarLog?.debug('renderer', 'stop: ' + e); }
+                try { if (pointerId != null) handle.releasePointerCapture(pointerId); } catch (e) { window.northstarLog?.debug('renderer', 'stop: ' + e); }
                 document.documentElement.classList.remove('sidebar-resizing');
                 if (commit)
                     window.tabsUI.commitSidebarWidth(pending);
@@ -1898,7 +1898,7 @@
         // ── Tab DOM helpers ───────────────────────────────────────────────────────
         // Isolation is invisible except a small dot on tabs running in their own
         // isolated (per-tenant) session — see .tab-button[data-container] in CSS.
-        function createTabButton(index, title, afterIndex = null, shouldActivate = true, isPrivate = false, isolated = false, workspace = '1', essential = false) {
+        function createTabButton(index, title, afterIndex = null, shouldActivate = true, isPrivate = false, isolated = false, space = '1', essential = false) {
             if (tabs.has(index))
                 return;
             const btn = document.createElement('div');
@@ -1907,8 +1907,8 @@
                a "New tab" row appeared and vanished on every tile click. */
             btn.className = 'tab-button' + (essential ? ' is-essential' : '');
             btn.dataset.index = index;
-            btn.dataset.ws = String(workspace);
-            if (String(workspace) !== spacesUi.active())
+            btn.dataset.ws = String(space);
+            if (String(space) !== spacesUi.active())
                 btn.classList.add('ws-hidden');
             btn.draggable = false; // pointer-tracked drag below, not HTML5 DnD
             // The strip is ONE tab stop, not one per tab: Tab reaches the tab

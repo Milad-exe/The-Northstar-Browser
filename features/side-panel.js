@@ -128,8 +128,8 @@ async function open(extensionId, o = {}, wm) {
     // or chrome.* inside it resolves to nothing.
     let session = null;
     try {
-        const profiles = require('./profiles');
-        session = profiles.sessionFor(wd.profileId || '1');
+        const spaces = require('./spaces');
+        session = spaces.sessionFor(wd.spaceId || '1');
     }
     catch (e) { log.debug('side-panel', 'open', e); }
 

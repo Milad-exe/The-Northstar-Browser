@@ -31,8 +31,8 @@ function register(ipcMain, { wm, webContents, app }) {
         log.warn('user-data', `blocked ${channel} from untrusted sender`);
         return false;
     };
-    const bmFor = (e) => wm.bookmarksFor(wm.profileOf(e.sender));
-    const historyFor = (e) => wm.historyFor(wm.profileOf(e.sender));
+    const bmFor = (e) => wm.bookmarksFor(wm.spaceIdOf(e.sender));
+    const historyFor = (e) => wm.historyFor(wm.spaceIdOf(e.sender));
 
     // ── Bookmarks ────────────────────────────────────────────────────────────
     ipcMain.handle('data:import-bookmarks', async (e) => {

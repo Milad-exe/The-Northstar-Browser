@@ -192,7 +192,7 @@ class Northstar {
             global.__northstarTest = {
                 wm: this.windowManager, focusMode, privacy, adBlocker,
                 containers: require('./features/containers'),
-                profiles: require('./features/profiles'),
+                spaces: require('./features/spaces'),
                 encryption: require('./features/encryption'),
                 searchEngines: require('./features/search-engines'),
                 zoom: require('./features/zoom'),
@@ -280,7 +280,7 @@ class Northstar {
         require('./features/encryption').upgradeProtection();
         // The look (Halo): migrates an old theme on first run, and resolves
         // each surface through its window's space before the global look.
-        themeRuntime.bind({ wm: this.windowManager, profiles: require('./features/profiles') });
+        themeRuntime.bind({ wm: this.windowManager, spaces: require('./features/spaces') });
         const savedTheme = this.windowManager.persistence.get('theme');
         // Native widgets (scrollbars, pickers) start in the mode shown.
         nativeTheme.themeSource = themeRuntime.globalMode() === 'light' ? 'light' : 'dark';
@@ -408,8 +408,8 @@ class Northstar {
     _openFirstWindow() {
         // First window opens as the profile the tab state was saved under, so
         // restore lands in the right profile.
-        let startProfile = '1';
-        try { startProfile = String(this.windowManager.persistence.loadState()?.profile || '1'); }
+        let startSpace = '1';
+        try { startSpace = String(this.windowManager.persistence.loadState()?.profile || '1'); }
         catch (e) { log.debug('main', 'start space', e); }
         // Print which build this is, right up front — so a stale `npm start`
         // or the packaged-vs-source mix-up is obvious in the terminal.
@@ -426,7 +426,7 @@ class Northstar {
         const siteApps = require('./features/site-apps');
         if (siteApps.bind(this.windowManager) && siteApps.openFromArgv())
             return;
-        this.windowManager.createWindow(800, 600, { profile: startProfile });
+        this.windowManager.createWindow(800, 600, { space: startSpace });
         // The session kept for an update relaunch has been restored; back to
         // the user's own startup setting from here on.
         try { if (this.windowManager.persistence.get('restoreAfterUpdate')) this.windowManager.persistence.set('restoreAfterUpdate', false); }

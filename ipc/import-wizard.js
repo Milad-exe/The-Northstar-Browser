@@ -19,8 +19,8 @@ let _wm = null;
 let _webContents = null;
 
 // The profile the sender's window is in (Settings is a tab in a window).
-function profileFor(e) {
-    try { return _wm.profileOf(e.sender); } catch (err) { return '1'; }
+function spaceIdOf(e) {
+    try { return _wm.spaceIdOf(e.sender); } catch (err) { return '1'; }
 }
 function broadcast(channel, ...args) {
     try {
@@ -71,7 +71,7 @@ function register(ipcMain, deps) {
     // Import the chosen data types from one source into the sender's profile.
     // `types` ⊆ ['bookmarks','history','engines'].
     ipcMain.handle('import-wizard:run', async (e, id, types) => {
-        const pid = profileFor(e);
+        const spaceId = spaceIdOf(e);
         try {
             const src = importer.findSource(id);
             if (!src) return { ok: false, error: 'not-found' };
@@ -79,12 +79,12 @@ function register(ipcMain, deps) {
             const result = { ok: true, browser: src.browser };
             if (want.includes('bookmarks')) {
                 const tree = importer.getBookmarks(src);
-                result.bookmarks = await _wm.bookmarksFor(pid).importTree(`Imported from ${src.browser}`, tree);
+                result.bookmarks = await _wm.bookmarksFor(spaceId).importTree(`Imported from ${src.browser}`, tree);
                 broadcast('bookmarks-changed');
             }
             if (want.includes('history')) {
                 const entries = importer.getHistory(src, 10000);
-                result.history = await _wm.historyFor(pid).importEntries(entries, null);
+                result.history = await _wm.historyFor(spaceId).importEntries(entries, null);
             }
             if (want.includes('engines')) {
                 let n = 0;

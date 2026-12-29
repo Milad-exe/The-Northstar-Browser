@@ -335,7 +335,7 @@ exposeInternal("tab", {
     setHome: (index, url) => ipcRenderer.invoke('tab:setHome', index, url),
     getHome: (index) => ipcRenderer.invoke('tab:getHome', index),
     resetPinned: (index) => ipcRenderer.invoke('tab:resetPinned', index),
-    unloadWorkspace: (ws) => ipcRenderer.invoke('tab:unloadWorkspace', ws),
+    unloadWorkspace: (space) => ipcRenderer.invoke('tab:unloadWorkspace', space),
     onIconChanged: (cb) => ipcRenderer.on('tab-icon-changed', (_e, d) => cb(d)),
     toggleMute: (index) => ipcRenderer.invoke("muteTab", index),
     // "Reload every…": seconds between reloads (0 = off).
@@ -387,7 +387,7 @@ exposeInternal('glance', {
     open: (url) => ipcRenderer.invoke('glance:open', url),
     close: () => ipcRenderer.invoke('glance:close'),
 });
-// Folders — tab groups within a workspace.
+// Folders — tab groups within a space.
 exposeInternal('folders', {
     create: (name, parent) => ipcRenderer.invoke('folders:create', name, parent),
     rename: (id, name) => ipcRenderer.invoke('folders:rename', id, name),
@@ -395,7 +395,7 @@ exposeInternal('folders', {
     toggle: (id, collapsed) => ipcRenderer.invoke('folders:toggle', id, collapsed),
     icon: (id, icon) => ipcRenderer.invoke('folders:icon', id, icon),
     assign: (index, folderId) => ipcRenderer.invoke('folders:assign', index, folderId),
-    move: (id, workspace) => ipcRenderer.invoke('folders:move', id, workspace),
+    move: (id, space) => ipcRenderer.invoke('folders:move', id, space),
     reparent: (id, parent) => ipcRenderer.invoke('folders:reparent', id, parent),
     reorder: (ids) => ipcRenderer.invoke('folders:reorder', ids),
     list: () => ipcRenderer.invoke('folders:list'),
@@ -424,8 +424,8 @@ exposeInternal('profiles', {
     setLocked: (id, on) => ipcRenderer.invoke('space-lock:set', id, on),
     onChanged: (cb) => ipcRenderer.on('profiles:changed', () => cb()),
     onSwitched: (cb) => ipcRenderer.on('workspace-switched', (_e, id) => cb(id)),
-    // Main asks the renderer to switch workspaces (e.g. the active workspace's
-    // last tab was closed but another workspace still has tabs).
+    // Main asks the renderer to switch workspaces (e.g. the active space's
+    // last tab was closed but another space still has tabs).
     onForceSwitch: (cb) => ipcRenderer.on('switch-to-workspace', (_e, id) => cb(id)),
     // Ctrl+Shift+M (P2-7): main asks the renderer to open the space switcher.
     onOpenSwitcher: (cb) => ipcRenderer.on('open-space-switcher', () => cb()),

@@ -41,7 +41,7 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
     /** Run `make` against a window in space 1; what it did, and the tab it made. */
     function build(make, more = {}) {
         const swaps = [
-            ['features/profiles.js', 'sessionFor', (space) => `space ${space}`],
+            ['features/spaces.js', 'sessionFor', (space) => `space ${space}`],
             ['features/containers.js', 'get', (id) => `container ${id}`],
             ['features/containers.js', 'colorFor', () => null],
             ['features/containers.js', 'meta', () => null],
@@ -54,7 +54,7 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
             return () => { if (own) Object.defineProperty(mod, name, own); else delete mod[name]; };
         });
         const tabs = Object.assign(Object.create(Tabs.prototype), {
-            records: new Map(), tabOrder: [], nextTabIndex: 0, activeTabIndex: -1, profileId: '1', isPrivateWindow: false,
+            records: new Map(), tabOrder: [], nextTabIndex: 0, activeTabIndex: -1, spaceId: '1', isPrivateWindow: false,
             mainWindow: { isDestroyed: () => false, contentView: { addChildView: () => steps.push('add') }, webContents: { send: (channel) => steps.push(`send ${channel}`) } },
             navigationHistory: { initializeTab: () => steps.push('history') },
             raiseFloatingViews: () => steps.push('raise'), getTabBounds: () => ({}), _pageRadius: () => 0,

@@ -421,7 +421,7 @@ async function omniboxNavigate(page, text) {
             const got = await app.evaluate(async () => {
                 const { wm } = global.__northstarTest, wd = wm.getPrimaryWindow(), chromeWc = wd.window.webContents;
                 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
-                const store = wm.bookmarksFor(wd.profileId || '1');
+                const store = wm.bookmarksFor(wd.spaceId || '1');
                 const shown = wd.tabs.persistence.get('bookmarkBarVisible');
                 if (!shown) chromeWc.send('toggle-bookmark-bar');
                 await pause(300);
@@ -1146,7 +1146,7 @@ async function omniboxNavigate(page, text) {
             const URL = 'https://example.net/bookmark-me';
             const store = (op) => app.evaluate((_el, [op, url]) => {
                 const wd = global.__northstarTest.wm.getPrimaryWindow();
-                const space = String(wd.tabs.profileId || '1');
+                const space = String(wd.tabs.spaceId || '1');
                 return global.__northstarTest.wm.bookmarksFor(space)[op](url, space);
             }, [op, URL]);
             // This profile outlives a run, and a link already stored is not added twice.

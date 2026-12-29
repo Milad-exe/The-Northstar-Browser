@@ -4,7 +4,7 @@
  * Split out of the former ipc/tabs.js; channel names are unchanged.
  */
 const log = require('../features/log');
-const profiles = require('../features/profiles');
+const spaces = require('../features/spaces');
 const { senderLookup } = require('./sender');
 function register(ipcMain, { wm }) {
     const { windowOf } = senderLookup(wm);
@@ -18,12 +18,12 @@ function register(ipcMain, { wm }) {
     };
     // The Essential's identity — the url it was made from, plus its container.
     const essentialKey = (url, profile) => `${url}|${profile || ''}`;
-    ipcMain.handle('essentials:list', (_e) => profiles.essentials(wm.profileOf(_e.sender)));
+    ipcMain.handle('essentials:list', (_e) => spaces.essentials(wm.spaceIdOf(_e.sender)));
     ipcMain.handle('essentials:add', (_e, url, title, profile) => {
         if (!/^https?:/i.test(url || '')) return false;
         let label = title;
         if (!label) { try { label = new URL(url).hostname.replace(/^www\./, ''); } catch { label = url; } }
-        const ok = profiles.addEssential(wm.profileOf(_e.sender), { url, title: label, profile: profile || null });
+        const ok = spaces.addEssential(wm.spaceIdOf(_e.sender), { url, title: label, profile: profile || null });
         if (ok) {
             // The tab it was made from BECOMES the tile's tab, the way dragging
             // a tab up into a global favourite does. Otherwise you were left with
@@ -40,7 +40,7 @@ function register(ipcMain, { wm }) {
         const wd = windowOf(_e);
         if (!wd?.tabs || !/^https?:/i.test(url || ''))
             return null;
-        const item = profiles.essentials(wm.profileOf(_e.sender))
+        const item = spaces.essentials(wm.spaceIdOf(_e.sender))
             .find(x => x.url === url && (x.profile || null) === (profile || null));
         const home = (item && item.home) || url;
         return wd.tabs.openEssential(essentialKey(url, profile), home, profile || null);
@@ -50,7 +50,7 @@ function register(ipcMain, { wm }) {
         const wd = windowOf(_e);
         if (!wd?.tabs)
             return false;
-        const item = profiles.essentials(wm.profileOf(_e.sender))
+        const item = spaces.essentials(wm.spaceIdOf(_e.sender))
             .find(x => x.url === url && (x.profile || null) === (profile || null));
         const home = (item && item.home) || url;
         return wd.tabs.goHomeEssential(essentialKey(url, profile), home, profile || null);
@@ -66,22 +66,22 @@ function register(ipcMain, { wm }) {
             if (bound != null)
                 next = wd.tabs.tab(bound)?.url;
         }
-        const ok = profiles.setEssentialHome(wm.profileOf(_e.sender), url, profile || null, next);
+        const ok = spaces.setEssentialHome(wm.spaceIdOf(_e.sender), url, profile || null, next);
         if (ok) broadcastEssentials();
         return ok;
     });
     ipcMain.handle('essentials:rename', (_e, url, profile, title) => {
-        const ok = profiles.renameEssential(wm.profileOf(_e.sender), url, profile || null, title);
+        const ok = spaces.renameEssential(wm.spaceIdOf(_e.sender), url, profile || null, title);
         if (ok) broadcastEssentials();
         return ok;
     });
     ipcMain.handle('essentials:icon', (_e, url, profile, icon) => {
-        const ok = profiles.setEssentialIcon(wm.profileOf(_e.sender), url, profile || null, icon);
+        const ok = spaces.setEssentialIcon(wm.spaceIdOf(_e.sender), url, profile || null, icon);
         if (ok) broadcastEssentials();
         return ok;
     });
     ipcMain.handle('essentials:remove', (_e, url, profile) => {
-        const ok = profiles.removeEssential(wm.profileOf(_e.sender), url, profile || null);
+        const ok = spaces.removeEssential(wm.spaceIdOf(_e.sender), url, profile || null);
         // Its tab stays open — removing an Essential is not closing a tab — but
         // it has to go back to being an ordinary row, since the strip hides the
         // row of any tab a tile owns and there is no tile left to reach it by.

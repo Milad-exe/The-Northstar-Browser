@@ -6,10 +6,10 @@
  */
 const extEvents = require('../../features/ext-events');
 
-module.exports = ({ handle, needPerm, profileIdOf, wm }) => {
+module.exports = ({ handle, needPerm, spaceIdOf, wm }) => {
     const historyStore = (e) => {
         needPerm(e, 'history');
-        return wm.historyFor(profileIdOf(e));
+        return wm.historyFor(spaceIdOf(e));
     };
     const toHistoryItem = (e) => ({
         id: e.url,
@@ -51,7 +51,7 @@ module.exports = ({ handle, needPerm, profileIdOf, wm }) => {
         if (!url)
             throw new Error('url is required');
         await historyStore(_e).addToHistory(url, title || url, null, null);
-        extEvents.historyVisited(url, title, profileIdOf(_e));
+        extEvents.historyVisited(url, title, spaceIdOf(_e));
         return true;
     });
     handle('ext:history.deleteUrl', async (_e, { url } = {}) => {
@@ -59,7 +59,7 @@ module.exports = ({ handle, needPerm, profileIdOf, wm }) => {
         const all = await store.loadHistory();
         for (const row of all.filter(x => x.url === url))
             await store.removeFromHistory(row.url, row.timestamp);
-        extEvents.broadcast('ext:history.visitRemoved', { allHistory: false, urls: [url] }, profileIdOf(_e), 'history');
+        extEvents.broadcast('ext:history.visitRemoved', { allHistory: false, urls: [url] }, spaceIdOf(_e), 'history');
         return true;
     });
     handle('ext:history.deleteRange', async (_e, { startTime, endTime } = {}) => {
@@ -72,12 +72,12 @@ module.exports = ({ handle, needPerm, profileIdOf, wm }) => {
         for (const row of doomed)
             await store.removeFromHistory(row.url, row.timestamp);
         store.clearSearchesBetween(startTime || 0, endTime || Date.now());
-        extEvents.broadcast('ext:history.visitRemoved', { allHistory: false, urls: doomed.map(r => r.url) }, profileIdOf(_e), 'history');
+        extEvents.broadcast('ext:history.visitRemoved', { allHistory: false, urls: doomed.map(r => r.url) }, spaceIdOf(_e), 'history');
         return true;
     });
     handle('ext:history.deleteAll', async (_e) => {
         await historyStore(_e).clearHistory();
-        extEvents.broadcast('ext:history.visitRemoved', { allHistory: true, urls: [] }, profileIdOf(_e), 'history');
+        extEvents.broadcast('ext:history.visitRemoved', { allHistory: true, urls: [] }, spaceIdOf(_e), 'history');
         return true;
     });
 };

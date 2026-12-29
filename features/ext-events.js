@@ -25,8 +25,8 @@ const workers = new Map();
 let _wm = null;
 function setWindowManager(wm) { _wm = wm; }
 
-function addWorker(sw, profileId) {
-    workers.set(sw, String(profileId || '1'));
+function addWorker(sw, spaceId) {
+    workers.set(sw, String(spaceId || '1'));
 }
 /**
  * Spaces worth computing events for: those with a live service worker, plus
@@ -34,7 +34,7 @@ function addWorker(sw, profileId) {
  * bookmark listeners while the extension's worker is suspended, which is the
  * normal MV3 state rather than an edge case.
  */
-function activeProfiles() {
+function activeSpaceIds() {
     const out = new Set(workers.values());
     try {
         const { webContents } = require('electron');
@@ -44,10 +44,10 @@ function activeProfiles() {
             catch { continue; }
             if (!url.startsWith('chrome-extension://'))
                 continue;
-            out.add(_wm ? String(_wm.profileOf(wc)) : '1');
+            out.add(_wm ? String(_wm.spaceIdOf(wc)) : '1');
         }
     }
-    catch (e) { log.debug('ext-events', 'activeProfiles', e); }
+    catch (e) { log.debug('ext-events', 'activeSpaceIds', e); }
     return out;
 }
 
@@ -61,14 +61,14 @@ function activeProfiles() {
  * it: a visited URL or a bookmark is the user's data, and an extension that
  * never asked for history/bookmarks must not hear about it.
  */
-function broadcast(channel, data, profileId, perm) {
+function broadcast(channel, data, spaceId, perm) {
     const allowed = (extId, session) => !perm || hasPermission(extId, perm, session);
-    for (const [sw, pid] of [...workers]) {
+    for (const [sw, workerSpace] of [...workers]) {
         if (sw.isDestroyed()) {
             workers.delete(sw);
             continue;
         }
-        if (profileId != null && pid !== String(profileId))
+        if (spaceId != null && workerSpace !== String(spaceId))
             continue;
         let extId = null;
         try { extId = new URL(sw.scope).hostname; }
@@ -86,7 +86,7 @@ function broadcast(channel, data, profileId, perm) {
             catch { continue; }
             if (!url.startsWith('chrome-extension://'))
                 continue;
-            if (profileId != null && _wm && String(_wm.profileOf(wc)) !== String(profileId))
+            if (spaceId != null && _wm && String(_wm.spaceIdOf(wc)) !== String(spaceId))
                 continue;
             if (perm && !allowed(new URL(url).hostname, wc.session))
                 continue;
@@ -108,14 +108,14 @@ function toHistoryItem(entry) {
         typedCount: 0,
     };
 }
-function historyVisited(url, title, profileId) {
+function historyVisited(url, title, spaceId) {
     if (!workers.size || !url)
         return;
-    broadcast('ext:history.visited', toHistoryItem({ url, title, timestamp: new Date().toISOString() }), profileId, 'history');
+    broadcast('ext:history.visited', toHistoryItem({ url, title, timestamp: new Date().toISOString() }), spaceId, 'history');
 }
 /** `info`: { allHistory, urls }, as chrome.history.onVisitRemoved has it. */
-function historyRemoved(info, profileId) {
-    broadcast('ext:history.visitRemoved', info, profileId, 'history');
+function historyRemoved(info, spaceId) {
+    broadcast('ext:history.visitRemoved', info, spaceId, 'history');
 }
 
 // ── chrome.bookmarks ─────────────────────────────────────────────────────────
@@ -181,47 +181,47 @@ function snapshotOf(bar) {
 async function bookmarksChanged() {
     if (!_wm)
         return;
-    for (const pid of activeProfiles()) {
+    for (const spaceId of activeSpaceIds()) {
         let bar;
-        try { bar = await barNode(_wm.bookmarksFor(pid)); }
+        try { bar = await barNode(_wm.bookmarksFor(spaceId)); }
         catch { continue; }
         const next = snapshotOf(bar);
-        const prev = snapshots.get(pid);
-        snapshots.set(pid, next);
+        const prev = snapshots.get(spaceId);
+        snapshots.set(spaceId, next);
         if (!prev)
             continue; // first run establishes the baseline, it is not a change
         for (const [id, cur] of next) {
             const old = prev.get(id);
             if (!old) {
-                broadcast('ext:bookmarks.created', { id, node: cur.node }, pid, 'bookmarks');
+                broadcast('ext:bookmarks.created', { id, node: cur.node }, spaceId, 'bookmarks');
                 continue;
             }
             if (old.title !== cur.title || old.url !== cur.url)
-                broadcast('ext:bookmarks.changed', { id, info: { title: cur.title, url: cur.url } }, pid, 'bookmarks');
+                broadcast('ext:bookmarks.changed', { id, info: { title: cur.title, url: cur.url } }, spaceId, 'bookmarks');
             if (old.parentId !== cur.parentId || old.index !== cur.index) {
                 broadcast('ext:bookmarks.moved', {
                     id,
                     info: { parentId: cur.parentId, index: cur.index, oldParentId: old.parentId, oldIndex: old.index },
-                }, pid, 'bookmarks');
+                }, spaceId, 'bookmarks');
             }
         }
         for (const [id, old] of prev) {
             if (!next.has(id))
-                broadcast('ext:bookmarks.removed', { id, info: { parentId: old.parentId, index: old.index, node: old.node } }, pid, 'bookmarks');
+                broadcast('ext:bookmarks.removed', { id, info: { parentId: old.parentId, index: old.index, node: old.node } }, spaceId, 'bookmarks');
         }
     }
 }
 
 /** Seed the baseline so the first real edit does not look like a mass create. */
-async function primeBookmarks(profileId) {
-    if (!_wm || snapshots.has(String(profileId)))
+async function primeBookmarks(spaceId) {
+    if (!_wm || snapshots.has(String(spaceId)))
         return;
-    try { snapshots.set(String(profileId), snapshotOf(await barNode(_wm.bookmarksFor(profileId)))); }
+    try { snapshots.set(String(spaceId), snapshotOf(await barNode(_wm.bookmarksFor(spaceId)))); }
     catch (e) { log.debug('ext-events', 'primeBookmarks', e); }
 }
 
 module.exports = {
-    setWindowManager, addWorker, broadcast, activeProfiles,
+    setWindowManager, addWorker, broadcast, activeSpaceIds,
     toHistoryItem, historyVisited, historyRemoved,
     toNode, barNode, flatten, bookmarksChanged, primeBookmarks,
     ROOT_ID, BAR_ID,

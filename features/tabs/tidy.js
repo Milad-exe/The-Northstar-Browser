@@ -47,7 +47,7 @@ class TabTidier {
         const t = this.tabs;
         if (t.isPrivateWindow)
             return [];
-        return t.tabsInWorkspace(t.profileId).filter(i => !t.tab(i)?.private
+        return t.tabsInSpace(t.spaceId).filter(i => !t.tab(i)?.private
             && t.tab(i)?.searchFrom == null && t.essentialKeyOfTab(i) == null);
     }
 
@@ -86,7 +86,7 @@ class TabTidier {
         const loose = rows.filter(i => isWeb(url(i)) && !t.tab(i)?.pinned && !t.tab(i)?.folder);
         const bySite = new Map();
         for (const i of loose) bySite.set(siteOf(url(i)), [...(bySite.get(siteOf(url(i))) || []), i]);
-        const folderOf = (name) => t.foldersForWorkspace(t.profileId).find(f => !f.parent && f.name === name) || null;
+        const folderOf = (name) => t.foldersForSpace(t.spaceId).find(f => !f.parent && f.name === name) || null;
         let sites = [...bySite].filter(([name, list]) => name
             && (folderOf(name) || new Set(list.map(url)).size >= GROUP_MIN))
             .map(([name, tabs]) => ({ name, tabs, folder: folderOf(name)?.id || null }));
@@ -107,7 +107,7 @@ class TabTidier {
     /** Do one part of the plan. Returns how many tabs it touched. */
     run(kind) {
         const p = this.plan();
-        const undo = { space: this.tabs.profileId, closed: [], folders: [], moved: [], order: [...this.tabs.tabOrder] };
+        const undo = { space: this.tabs.spaceId, closed: [], folders: [], moved: [], order: [...this.tabs.tabOrder] };
         if (kind === 'sites') this._group(p.sites, undo);
         else if (kind === 'duplicates' || kind === 'idle') this._close(p[kind], kind === 'idle', undo);
         const n = undo.closed.length + undo.moved.length;
@@ -120,7 +120,7 @@ class TabTidier {
         for (const s of sites) {
             let id = s.folder;
             if (!id) {
-                id = t.createFolder(s.name, t.profileId);
+                id = t.createFolder(s.name, t.spaceId);
                 undo.folders.push(id);
             }
             for (const i of s.tabs) {
@@ -134,7 +134,7 @@ class TabTidier {
         const t = this.tabs;
         for (const i of list) {
             const record = tabRecord.capture(t, i);
-            const entry = toShelf ? this.shelf.archive({ url: record.url, title: record.title, space: t.profileId }) : null;
+            const entry = toShelf ? this.shelf.archive({ url: record.url, title: record.title, space: t.spaceId }) : null;
             if (toShelf && !entry) continue;
             const top = t.closedTabHistory.at(-1);
             try { t.removeTab(i); }

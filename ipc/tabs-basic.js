@@ -93,7 +93,7 @@ function register(ipcMain, { wm }) {
     ipcMain.handle('tab:getHome', (_e, index) => windowOf(_e)?.tabs?.tab(Number(index))?.home || '');
     ipcMain.handle('tab:unload', (_e, index) => windowOf(_e)?.tabs?.unloadTab(index) || false);
     ipcMain.handle('tab:closePinnedPage', (_e, index) => windowOf(_e)?.tabs?.closePinnedPage(index) || false);
-    ipcMain.handle('tab:unloadWorkspace', (_e, ws) => windowOf(_e)?.tabs?.unloadWorkspace(ws) || 0);
+    ipcMain.handle('tab:unloadWorkspace', (_e, space) => windowOf(_e)?.tabs?.unloadSpace(space) || 0);
     ipcMain.handle('tab:setIcon', forWindow((wd, index, icon) => {
         wd.tabs?.setTabIcon(index, icon);
     }));

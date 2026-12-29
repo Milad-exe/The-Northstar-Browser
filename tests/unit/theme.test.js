@@ -233,7 +233,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
             });
             const spaces = [{ id: '1', theme: null }, { id: '2', theme: 'ember' }, { id: '3', theme: 'custom:x' }, { id: '4', theme: 'teal' }];
             const wm = { persistence: store, getAllWindows: () => [], getWindowByWebContents: () => null };
-            themeRuntime.bind({ wm, profiles: fakeSpaces(spaces) });
+            themeRuntime.bind({ wm, spaces: fakeSpaces(spaces) });
             assert.deepStrictEqual(store.s.appearance, { mode: 'light', accent: 'blue', glow: 'off', tint: 'neutral' });
             assert.strictEqual(store.s.theme, 'halo-light');
             assert.deepStrictEqual(store.s.customThemes, []);
@@ -250,12 +250,12 @@ module.exports = ({ test, assert, root, path, fs }) => {
             const store = fakeStore({ appearance: { mode: 'dark', accent: 'green', glow: 'off', tint: 'warm' } });
             const spaces = [{ id: '1', theme: null }, { id: '2', theme: '#ff8800', look: { mode: 'light', glow: 'full' } }];
             const wm = { persistence: store, getAllWindows: () => [], getWindowByWebContents: () => null };
-            themeRuntime.bind({ wm, profiles: fakeSpaces(spaces) });
-            const g = themeRuntime.lookFor({ profileId: '1' });
+            themeRuntime.bind({ wm, spaces: fakeSpaces(spaces) });
+            const g = themeRuntime.lookFor({ spaceId: '1' });
             assert.strictEqual(g.id, 'halo');
             assert.strictEqual(g.css, halo.css('dark', halo.choose('green'), 'off', halo.tintById('warm')));
             assert.strictEqual(g.shell, '#100f0d');
-            const s = themeRuntime.lookFor({ profileId: '2' });
+            const s = themeRuntime.lookFor({ spaceId: '2' });
             assert.strictEqual(s.id, 'halo-light');
             assert.strictEqual(s.page, '#fffdf9');
             assert.strictEqual(s.css, halo.css('light', halo.choose('#ff8800'), 'full', halo.tintById('warm')));

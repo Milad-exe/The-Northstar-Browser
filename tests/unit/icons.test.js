@@ -52,7 +52,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
     // Spaces are drawn as line icons, not colour emoji (premium finish).
     test('spaceGlyphs maps space emoji to line icons, ignoring variation selectors', () => {
         const g = require(path.join(root, 'renderer/lib/space-glyphs'));
-        const profiles = require(path.join(root, 'features/profiles'));
+        const profiles = require(path.join(root, 'features/spaces'));
         for (const e of profiles.EMOJIS)
             assert.ok(g.pathFor(e), `default space emoji ${e} has a drawn glyph`);
         assert.ok(g.pathFor('✈️') && g.pathFor('✈'), 'with and without U+FE0F');

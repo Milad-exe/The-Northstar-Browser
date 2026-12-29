@@ -2,7 +2,7 @@
  * A space's icon, drawn: Iconaut (two-tone, MIT) line icons in the same
  * ink and stroke as the gear and the + beside them, never a 3D colour emoji.
  *
- * The space model stores an emoji (features/profiles.js), so the emoji is the
+ * The space model stores an emoji (features/spaces.js), so the emoji is the
  * KEY here: existing spaces need no migration, and an emoji with no drawn
  * equivalent (one set before icons were offered) still shows, as a monochrome
  * text glyph (.space-glyph-text).

@@ -314,7 +314,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
                 'features/app-icon': {},
                 'features/theme-runtime': { onAppearanceSet: (v) => record(`theme.onAppearanceSet ${JSON.stringify(v)}`) },
                 'features/ipc-guard': { isTrustedInternalSender: (s) => !!s?.trusted },
-                'features/profiles': { allSessions: () => ['default', 'work'].map((name) => ({
+                'features/spaces': { allSessions: () => ['default', 'work'].map((name) => ({
                     clearCache: async () => record(`${name} cache`),
                     clearStorageData: async ({ storages }) => record(`${name} ${storages[0]}`),
                     clearAuthCache: async () => record(`${name} auth`),
@@ -343,7 +343,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         calls.length = 0;
         assert.strictEqual((await clear({ range: 'all', types: { cookies: true } }, false)).ok, false);
         assert.deepStrictEqual(calls, []);
-        assert.strictEqual(typeof loadStore('features/profiles').allSessions, 'function');
+        assert.strictEqual(typeof loadStore('features/spaces').allSessions, 'function');
     });
 
     test('settings-set: each live setting runs its side effects after persisting, in order', () => {
@@ -506,7 +506,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         assert.deepStrictEqual(containers.list(), []);
     }));
 
-    // ── Profiles / spaces (features/profiles.js) ─────────────────────────────
+    // ── Profiles / spaces (features/spaces.js) ─────────────────────────────
 
     test('profiles: current plain JSON file round-trips, legacy essential `container` becomes `profile`', () => withUserData(({ dir, fire }) => {
         const file = path.join(dir, 'northstar', 'profiles.json');
@@ -514,7 +514,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         writeFixture(file, JSON.stringify({
             nextId: 2, list: [personal], essentials: [{ url: 'https://mail.test/', title: 'Mail', container: '7' }],
         }, null, 2));
-        const profiles = loadStore('features/profiles', containerStubs);
+        const profiles = loadStore('features/spaces', containerStubs);
         assert.deepStrictEqual(profiles.list().map((p) => p.name), ['Personal']);
         profiles.rename('1', 'Home');
         fire('before-quit');
@@ -524,7 +524,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
     }));
 
     test('profiles: a fresh profile writes the default Personal space', () => withUserData(({ dir, fire }) => {
-        const profiles = loadStore('features/profiles', containerStubs);
+        const profiles = loadStore('features/spaces', containerStubs);
         assert.deepStrictEqual(profiles.list().map((p) => [p.id, p.name, p.container]), [['1', 'Personal', 'default']]);
         fire('before-quit');
         const onDisk = JSON.parse(fs.readFileSync(path.join(dir, 'northstar', 'profiles.json'), 'utf8'));

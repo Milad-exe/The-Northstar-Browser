@@ -8,15 +8,15 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
     test('tab cycling never leaves the current space', () => {
         const Shortcuts = require(path.join(root, 'features/shortcuts'));
         // A fake tab manager with two spaces sharing one window, exposing the SAME
-        // surface both the correct (tabsInWorkspace) and the old buggy
+        // surface both the correct (tabsInSpace) and the old buggy
         // (tabOrder only) code read — so a regression to the unscoped filter fails
         // this test rather than passing silently.
         const shown = [];
         const tm = tabsWith({ 0: { workspace: '1' }, 1: { workspace: '1' }, 2: { workspace: '2' }, 3: { workspace: '2' } }, {
-            profileId: '1',
+            spaceId: '1',
             activeTabIndex: 0,
             tabOrder: [0, 1, 2, 3],
-            tabsInWorkspace(id) {
+            tabsInSpace(id) {
                 const key = String(id);
                 return this.tabOrder.filter(i => this.tab(i)?.workspace === key);
             },
@@ -46,11 +46,11 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         const Shortcuts = require(path.join(root, 'features/shortcuts'));
         const shown = [];
         const tm = tabsWith({ 0: { workspace: '1' }, 1: { workspace: '1' }, 2: { workspace: '1' }, 3: { workspace: '2' }, 4: { workspace: '1' } }, {
-            profileId: '1',
+            spaceId: '1',
             activeTabIndex: 0,
             tabOrder: [0, 1, 2, 3, 4],
             visualOrder: [2, 3, 1, 0, 99],   // 3 is another space's, 99 is gone, 4 unreported
-            tabsInWorkspace(id) {
+            tabsInSpace(id) {
                 const key = String(id);
                 return this.tabOrder.filter(i => this.tab(i)?.workspace === key);
             },

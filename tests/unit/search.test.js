@@ -137,7 +137,7 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
         return {
             historyFor: () => history,
             bookmarksFor: () => ({ getAll: async () => bookmarks }),
-            profileOf: () => '1',
+            spaceIdOf: () => '1',
             getWindowByWebContents: () => ({ tabs: tabsWith() }),
         };
     }

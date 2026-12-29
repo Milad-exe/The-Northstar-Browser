@@ -3,7 +3,7 @@ const { resolveAppFile } = require('../app-paths');
 const path = require('path');
 const Tabs = require('./tabs');
 const tabRecord = require('./tabs/tab-record');
-const profiles = require('./profiles');
+const spaces = require('./spaces');
 const Persistence = require('./persistence');
 const History = require('./history');
 const Bookmarks = require('./bookmarks');
@@ -130,88 +130,88 @@ class WindowManager {
         return this.cachedBookmarks;
     }
     // ── Per-profile stores ────────────────────────────────────────────────────
-    // Profile 1 keeps the legacy files (no migration); other profiles get their
+    // Profile 1 keeps the legacy files (no migration); other spaces get their
     // own '-p<id>'-suffixed history/bookmark files.
-    historyFor(profileId) {
-        const pid = String(profileId || '1');
-        if (pid === '1')
+    historyFor(spaceId) {
+        const key = String(spaceId || '1');
+        if (key === '1')
             return this.history;
-        if (!this.profileHistories)
-            this.profileHistories = new Map();
-        if (!this.profileHistories.has(pid))
-            this.profileHistories.set(pid, new History(`-p${pid}`));
-        return this.profileHistories.get(pid);
+        if (!this.spaceHistories)
+            this.spaceHistories = new Map();
+        if (!this.spaceHistories.has(key))
+            this.spaceHistories.set(key, new History(`-p${key}`));
+        return this.spaceHistories.get(key);
     }
     /** Clear every Space's history and past searches since `sinceMs` (0 = all). */
     async clearHistoryEverywhere(sinceMs) {
-        const spaces = profiles.list().map(p => p.id);
-        const cleared = await Promise.all(spaces.map(id => this._clearHistoryOf(id, sinceMs)));
+        const spaceIds = spaces.list().map(p => p.id);
+        const cleared = await Promise.all(spaceIds.map(id => this._clearHistoryOf(id, sinceMs)));
         // Spaces deleted before their history went with them left files behind.
         if (!sinceMs) {
-            const leftover = await History.leftoverSpaces(path.dirname(this.history.file), spaces);
+            const leftover = await History.leftoverSpaces(path.dirname(this.history.file), spaceIds);
             await Promise.all(leftover.map(id => this.deleteSpaceHistory(id)));
         }
         return cleared.every(Boolean);
     }
-    async _clearHistoryOf(profileId, sinceMs) {
-        const store = this.historyFor(profileId);
+    async _clearHistoryOf(spaceId, sinceMs) {
+        const store = this.historyFor(spaceId);
         const before = sinceMs ? await store.loadHistory() : [];
         if (!await store.clearSince(sinceMs))
             return false;
         const kept = new Set((await store.loadHistory()).map(e => e.url));
         const urls = before.map(e => e.url).filter(url => !kept.has(url));
         if (!sinceMs || urls.length)
-            lifecycle.emit('history-removed', { allHistory: !sinceMs, urls, profileId });
+            lifecycle.emit('history-removed', { allHistory: !sinceMs, urls, spaceId });
         return true;
     }
     /** A Space was deleted: its history and past searches go with it. */
     async deleteSpaceHistory(id) {
         try { await this.historyFor(id).destroy(); }
         catch (e) { log.error('window-manager', 'a deleted space’s history could not be removed', e); }
-        this.profileHistories?.delete(String(id));
+        this.spaceHistories?.delete(String(id));
     }
-    bookmarksFor(profileId) {
-        const pid = String(profileId || '1');
-        if (pid === '1')
+    bookmarksFor(spaceId) {
+        const key = String(spaceId || '1');
+        if (key === '1')
             return this.bookmarks;
-        if (!this.profileBookmarks)
-            this.profileBookmarks = new Map();
-        if (!this.profileBookmarks.has(pid))
-            this.profileBookmarks.set(pid, new Bookmarks(`-p${pid}`));
-        return this.profileBookmarks.get(pid);
+        if (!this.spaceBookmarks)
+            this.spaceBookmarks = new Map();
+        if (!this.spaceBookmarks.has(key))
+            this.spaceBookmarks.set(key, new Bookmarks(`-p${key}`));
+        return this.spaceBookmarks.get(key);
     }
     // Profile of the window owning `sender` (chrome, overlay, or tab wc).
-    profileOf(sender) {
+    spaceIdOf(sender) {
         const wd = this.getWindowByWebContents(sender);
-        return wd?.profileId || '1';
+        return wd?.spaceId || '1';
     }
     // Switch a window to another workspace IN PLACE: repoint its
     // profile + history store, reveal that workspace's tabs, and tell the chrome
     // to filter the strip + refresh essentials/bookmarks/profile chip.
-    switchWorkspace(wd, id) {
+    switchSpace(wd, id) {
         id = String(id);
-        if (!wd?.tabs || (wd.profileId || '1') === id)
+        if (!wd?.tabs || (wd.spaceId || '1') === id)
             return;
         // A locked space opens only after Windows Hello / Touch ID says so
         // (features/space-lock.js); a failed or cancelled check stays put.
         const spaceLock = require('./space-lock');
         if (!spaceLock.isOpen(id)) {
             let name = '';
-            try { name = require('./profiles').meta(id)?.name || ''; }
+            try { name = require('./spaces').meta(id)?.name || ''; }
             catch (e) { log.debug('window-manager', 'locked space name', e); }
             spaceLock.unlock(id, name).then((ok) => {
                 if (ok && !wd.window?.isDestroyed?.())
-                    this.switchWorkspace(wd, id);
+                    this.switchSpace(wd, id);
             }).catch((e) => log.warn('window-manager', 'unlock space', e));
             return;
         }
-        wd.profileId = id;
-        wd.tabs.profileId = id;
+        wd.spaceId = id;
+        wd.tabs.spaceId = id;
         wd.tabs.history = this.historyFor(id);
         try {
-            wd.tabs.applyWorkspace();
+            wd.tabs.applySpace();
         }
-        catch (e) { log.debug('window-manager', 'switchWorkspace', e); }
+        catch (e) { log.debug('window-manager', 'switchSpace', e); }
         /* A space carries its own theme, and this switch repoints the window's
            space in place — so the window now resolves to a different theme
            without anything having moved. Nothing else triggers that repaint,
@@ -219,9 +219,9 @@ class WindowManager {
            unrelated theme change. */
         // Essential tiles show whether THIS space has a tab for them.
         try { wd.tabs.sendEssentialTabs(); }
-        catch (e) { log.debug('window-manager', 'switchWorkspace essentials', e); }
+        catch (e) { log.debug('window-manager', 'switchSpace essentials', e); }
         try { require('./theme-runtime').repaintAll(this); }
-        catch (e) { log.debug('window-manager', 'switchWorkspace theme', e); }
+        catch (e) { log.debug('window-manager', 'switchSpace theme', e); }
         try {
             wd.window.webContents.send('workspace-switched', id);
             // These views are per-workspace — re-emit their change events so the
@@ -229,12 +229,12 @@ class WindowManager {
             wd.window.webContents.send('bookmarks-changed');
             wd.window.webContents.send('essentials-changed');
         }
-        catch (e) { log.debug('window-manager', 'switchWorkspace', e); }
+        catch (e) { log.debug('window-manager', 'switchSpace', e); }
         // Folders are per-workspace too. Without this the strip keeps the old
         // workspace's folders — and on the startup restore, which switches into
         // the saved workspace, they never appear at all.
         try { wd.tabs.broadcastFolders(); }
-        catch (e) { log.debug('window-manager', 'switchWorkspace', e); }
+        catch (e) { log.debug('window-manager', 'switchSpace', e); }
     }
     // Sidebar ⇄ top-strip, in one place so the Settings toggle, the ⌘⇧S shortcut
     // and the context-menu item all reflow identically: persist the choice, then
@@ -323,7 +323,7 @@ class WindowManager {
             ? this.persistence.get('windowState')
             : null;
         const window = this._buildWindow(width, height, this._boundsForNewWindow(savedState));
-        const windowData = { id: windowId, window, tabs: null, shortcuts: null, profileId: null, menu: null };
+        const windowData = { id: windowId, window, tabs: null, shortcuts: null, spaceId: null, menu: null };
         this._listenForWindowInput(window);
         this._listenForWindowState(window);
         this._showWhenPainted(window, savedState, options);
@@ -335,16 +335,16 @@ class WindowManager {
         // session and record into that profile's history/bookmarks.
         // A window never opens INTO a locked space (restore, a new window):
         // it starts in space 1 and the space asks when you go to it.
-        const requestedProfile = String(options?.profile || '1');
-        const profileId = require('./space-lock').safeSpace(requestedProfile);
-        const tabs = new Tabs(window, this.historyFor(profileId), this.persistence, { private: !!options?.private, profile: profileId, windowKey: windowId });
+        const requestedSpace = String(options?.space || '1');
+        const spaceId = require('./space-lock').safeSpace(requestedSpace);
+        const tabs = new Tabs(window, this.historyFor(spaceId), this.persistence, { private: !!options?.private, space: spaceId, windowKey: windowId });
         const shortcuts = new Shortcuts(window, tabs, this);
         tabs.setShortcuts(shortcuts);
         tabs.setWindowManager(this);
-        Object.assign(windowData, { tabs, shortcuts, profileId });
+        Object.assign(windowData, { tabs, shortcuts, spaceId });
         this._showContextMenus(window);
         this.windows.set(windowId, windowData);
-        this._openFirstPages(windowData, options, requestedProfile);
+        this._openFirstPages(windowData, options, requestedSpace);
         this._forgetWhenClosed(windowData);
         window.webContents.setWindowOpenHandler(({ url }) => {
             this.createWindow(1000, 700, isSafeExternal(url) ? { url, private: !!options?.private } : {});
@@ -700,8 +700,8 @@ class WindowManager {
         });
     }
     /** What the window starts on, once its chrome can show it. */
-    _openFirstPages(windowData, options, requestedProfile) {
-        const { window, tabs, shortcuts, profileId } = windowData;
+    _openFirstPages(windowData, options, requestedSpace) {
+        const { window, tabs, shortcuts, spaceId } = windowData;
         window.webContents.once('did-finish-load', () => {
             // Notify renderer if this is a private window
             if (options?.private) {
@@ -720,8 +720,8 @@ class WindowManager {
             // "New tab" must never come back on load, even from an existing state file.
             if (state && Array.isArray(state.tabs))
                 state.tabs = state.tabs.filter(t => t && t.url && t.url !== 'newtab');
-            if (state && state.tabs && state.tabs.length > 0 && String(state.profile || '1') === requestedProfile) {
-                try { this._restoreSession(windowData, state, profileId); }
+            if (state && state.tabs && state.tabs.length > 0 && String(state.profile || '1') === requestedSpace) {
+                try { this._restoreSession(windowData, state, spaceId); }
                 catch (e) {
                     // A failed restore used to be silent, so a session that came
                     // back empty looked like the state file was simply missing.
@@ -774,8 +774,8 @@ class WindowManager {
             catch (e) { log.debug('window-manager', 'startup theme', e); }
         });
     }
-    /** Rebuild a saved window's folders and tabs. `profileId`: the space the window was opened in. */
-    _restoreSession(windowData, state, profileId) {
+    /** Rebuild a saved window's folders and tabs. `spaceId`: the space the window was opened in. */
+    _restoreSession(windowData, state, spaceId) {
         const { tabs } = windowData;
         // Rebuild every workspace's tabs (each tagged with its own
         // workspace + container); only the active workspace's show.
@@ -802,13 +802,13 @@ class WindowManager {
                 wc.once('did-finish-load', () => { try { resendCustomised(); } catch (e) { log.debug('window-manager', 'resendCustomised', e); } });
         }
         catch (e) { log.debug('window-manager', 'resendCustomised', e); }
-        let activeWs = String(state.activeWorkspace || state.profile || '1');
-        if (!require('./space-lock').isOpen(activeWs))
-            activeWs = profileId; // last session ended in a locked space
-        if (activeWs !== profileId) {
-            tabs.profileId = activeWs;
-            windowData.profileId = activeWs;
-            tabs.history = this.historyFor(activeWs);
+        let activeSpace = String(state.activeWorkspace || state.profile || '1');
+        if (!require('./space-lock').isOpen(activeSpace))
+            activeSpace = spaceId; // last session ended in a locked space
+        if (activeSpace !== spaceId) {
+            tabs.spaceId = activeSpace;
+            windowData.spaceId = activeSpace;
+            tabs.history = this.historyFor(activeSpace);
         }
         // Restore assigns folders straight onto the Tabs instance, so
         // nothing tells the chrome about them: its own init fetch runs
@@ -824,7 +824,7 @@ class WindowManager {
         catch (e) { log.debug('window-manager', 'restored folders', e); }
         // Focus the saved active tab if it's in the active workspace,
         // else the active workspace's first tab.
-        const inWs = tabs.tabsInWorkspace(tabs.profileId);
+        const inWs = tabs.tabsInSpace(tabs.spaceId);
         const savedActive = (typeof state.activeIndex === 'number') ? tabKeys[state.activeIndex] : undefined;
         const focusIdx = (savedActive != null && inWs.includes(savedActive)) ? savedActive : inWs[0];
         if (typeof focusIdx === 'number')
@@ -914,7 +914,7 @@ class WindowManager {
         return null;
     }
     /** Register a satellite window record ({ satellite: true, window, appView,
-     *  profileId }); it is dropped when its window closes. */
+     *  spaceId }); it is dropped when its window closes. */
     addSatellite(wd) {
         if (!wd?.window)
             return;
@@ -993,7 +993,7 @@ class WindowManager {
         const [state, ...rest] = windows;
         const tabs = wd.tabs;
         // An untouched new-tab page gives way, as it does for a restored session.
-        const here = tabs.tabsInWorkspace(tabs.profileId);
+        const here = tabs.tabsInSpace(tabs.spaceId);
         const blank = here.length === 1 && tabs.tab(here[0])?.url === 'home' ? here[0] : null;
         // Usually its folders are still there (they are saved with the pinned
         // tabs), under their own numbers: match them by name.
@@ -1011,7 +1011,7 @@ class WindowManager {
         }
         const keys = this._addSavedTabs(tabs, state.tabs.map(t => ({ ...t, folder: folderHere.get(t.folder) || null })));
         tabs.broadcastFolders();
-        const drawn = keys.filter(k => (tabs.tab(k)?.workspace || '1') === tabs.profileId);
+        const drawn = keys.filter(k => (tabs.tab(k)?.workspace || '1') === tabs.spaceId);
         const active = keys[state.activeIndex];
         if (drawn.length)
             tabs.showTab(drawn.includes(active) ? active : drawn[0]);
@@ -1032,7 +1032,7 @@ class WindowManager {
             setTimeout(() => {
                 try {
                     this.createWindow(1000, 700, {
-                        profile: String(state.profile || '1'),
+                        space: String(state.profile || '1'),
                         restoreState: state,
                     });
                 }

@@ -79,14 +79,14 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         2: { folder: 'f3', workspace: '1', url: 'https://b.example/', view: pageView() },
         3: { workspace: '1', url: 'https://c.example/', view: pageView() },
     }, {
-        ...organize, activeTabIndex: 3, profileId: '1', tabOrder: [1, 2, 3],
+        ...organize, activeTabIndex: 3, spaceId: '1', tabOrder: [1, 2, 3],
         folders: [{ id: 'f0', workspace: '1' }, { id: 'f1', parent: 'f0', workspace: '1' }, { id: 'f2', parent: 'f1', workspace: '1' }, { id: 'f3', parent: 'f2', workspace: '1' }],
         mainWindow: { webContents: { send() { } } }, sendTabUpdate() { }, computeDisplayTitleFor: () => '', ...more,
     });
 
     test('a folder moved to another space takes the folders inside it, and leaves the one around it', () => {
         const tabs = foldersIn();
-        tabs.moveFolderToWorkspace('f1', '2');
+        tabs.moveFolderToSpace('f1', '2');
         assert.deepStrictEqual(tabs.folders.map((f) => [f.id, f.workspace, f.parent]),
             [['f0', '1', undefined], ['f1', '2', undefined], ['f2', '2', 'f1'], ['f3', '2', 'f2']]);
         assert.deepStrictEqual([1, 2, 3].map((i) => tabs.tab(i).workspace), ['2', '2', '1']);
@@ -99,7 +99,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         const opened = [];
         const tabs = foldersIn({ activeTabIndex: 1, openNewTabPage: () => opened.push('new tab') });
         tabs.updateTab(3, { workspace: '2' });
-        tabs.moveFolderToWorkspace('f0', '2');
+        tabs.moveFolderToSpace('f0', '2');
         assert.deepStrictEqual(opened, ['new tab']);
     });
 

@@ -157,7 +157,7 @@ class Extensions {
             selectTab: (wc) => this._selectTab(wc),
             closeTab: (wc) => this._removeTab(wc),
             openWindow: ({ urls, private: isPrivate }) => this.wm.createWindow(1000, 700, {
-                urls, private: isPrivate, profile: this._spaceOf(session),
+                urls, private: isPrivate, space: this._spaceOf(session),
             }).window,
             closeWindow: (win) => { try { win.close(); }
                 catch (e) { log.debug('extensions', '_makeHost', e); } },
@@ -319,7 +319,7 @@ class Extensions {
     /**
      * The host for a session, created on first use. Spaces and containers get
      * their own sessions, so each loads the same installed extensions with its
-     * own storage — the way Chrome profiles work.
+     * own storage — the way Chrome spaces work.
      */
     ensureForSession(session) {
         if (!session || !this.hosts.has(this.session))
@@ -544,20 +544,20 @@ class Extensions {
             || this._activeWindow();
         if (!wd)
             throw new Error('No current window');
-        const idx = wd.tabs.createTab(null, details.active !== false, false, this._profileFor(wd.tabs, session));
+        const idx = wd.tabs.createTab(null, details.active !== false, false, this._containerFor(wd.tabs, session));
         if (details.url)
             wd.tabs.loadUrl(idx, details.url);
         return [wd.tabs.tab(idx)?.view.webContents, wd.window];
     }
     /** The Space whose own session this is, or null (a Profile's). */
     _spaceOf(session) {
-        const profiles = require('./profiles');
-        return profiles.list().find(p => profiles.sessionFor(p.id) === session)?.id ?? null;
+        const spaces = require('./spaces');
+        return spaces.list().find(p => spaces.sessionFor(p.id) === session)?.id ?? null;
     }
     /** The profile a new tab in `tabs` needs to be signed in as the extension
      *  asking for it is; null when the space's own is that one. */
-    _profileFor(tabs, session) {
-        if (require('./profiles').sessionFor(tabs.profileId) === session)
+    _containerFor(tabs, session) {
+        if (require('./spaces').sessionFor(tabs.spaceId) === session)
             return null;
         for (const [, { view, container }] of tabs.records) {
             if (container && view?.webContents?.session === session)

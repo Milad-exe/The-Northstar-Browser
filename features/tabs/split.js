@@ -184,10 +184,10 @@ module.exports = {
             return;
         if (draggedIdx == null || !this.records.has(draggedIdx))
             return;
-        const ws = this.tab(draggedIdx)?.workspace || '1';
+        const space = this.tab(draggedIdx)?.workspace || '1';
         let partner = null, bestAt = -1;
         for (const [idx] of this.records) {
-            if (idx === draggedIdx || (this.tab(idx)?.workspace || '1') !== ws)
+            if (idx === draggedIdx || (this.tab(idx)?.workspace || '1') !== space)
                 continue;
             if (this.tab(idx)?.private || this.tab(draggedIdx)?.private)
                 continue;

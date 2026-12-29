@@ -2,7 +2,7 @@ const log = require('./log');
 const zoom = require('./zoom');
 const { app } = require('electron');
 const focusMode = require('./focus-mode');
-const profiles = require('./profiles'); // spaces, for P2-6 space-switch shortcuts
+const spaces = require('./spaces'); // spaces, for P2-6 space-switch shortcuts
 const commands = require('./commands');
 // ── Accelerator parsing and matching ─────────────────────────────────────────
 // An accelerator is parsed ONCE, when it is registered, and filed under its
@@ -858,12 +858,12 @@ class Shortcuts {
             this.tabManager.showTab(indexes[number - 1]);
     }
     // ── Space switching (P2-6) ───────────────────────────────────────────────
-    // Spaces are profiles here; switching is renderer-driven, so main asks the
+    // Spaces are spaces here; switching is renderer-driven, so main asks the
     // renderer to switch via the same 'switch-to-workspace' channel the auto-
-    // switch uses. profiles.list() is the foot order.
+    // switch uses. spaces.list() is the foot order.
     switchToSpaceByNumber(number) {
         try {
-            const list = profiles.list();
+            const list = spaces.list();
             const target = list[number - 1];
             if (target)
                 this.mainWindow.webContents.send('switch-to-workspace', target.id);
@@ -872,10 +872,10 @@ class Shortcuts {
     }
     switchSpaceBy(step) {
         try {
-            const list = profiles.list();
+            const list = spaces.list();
             if (list.length < 2)
                 return;
-            const cur = String(this.tabManager?.profileId ?? '1');
+            const cur = String(this.tabManager?.spaceId ?? '1');
             const i = list.findIndex(p => String(p.id) === cur);
             const next = list[((i < 0 ? 0 : i) + step + list.length) % list.length];
             if (next)
@@ -890,7 +890,7 @@ class Shortcuts {
         // Ctrl+Shift+Tab and Ctrl+1–9 walk straight into another space's tabs —
         // switching the whole window's context to a space you are not in. Cycling
         // must stay within the active space, exactly like the sidebar shows.
-        const inWs = this.tabManager.tabsInWorkspace(this.tabManager.profileId);
+        const inWs = this.tabManager.tabsInSpace(this.tabManager.spaceId);
         // ...and in the order they are DRAWN: pinned tabs and folders are
         // grouped first, which tabOrder doesn't know. The renderer reports its
         // drawn order (ipc 'tabs:visual-order'); any tab it hasn't reported yet

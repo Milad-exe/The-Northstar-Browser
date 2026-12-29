@@ -20,10 +20,10 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
             4: { url: 'https://d.example/', workspace: '2', view: page() },
             5: { url: 'https://e.example/', workspace: '1', view: page() },
         }, {
-            activeTabIndex: 2, profileId: '1', closedTabHistory: [],
+            activeTabIndex: 2, spaceId: '1', closedTabHistory: [],
             navigationHistory: { canGoBack: (i) => i === 3, canGoForward: () => false },
             persistence: { get: (k) => ({ bookmarkBarVisible: true, tabBarSide: 'top' }[k]) },
-            tabsInWorkspace(space) { return [...this.records.keys()].filter((i) => this.tab(i).workspace === space); },
+            tabsInSpace(space) { return [...this.records.keys()].filter((i) => this.tab(i).workspace === space); },
             essentialKeyOfTab: (i) => (i === 5 ? 'e|' : null),
             otherTabs: organize.otherTabs,
             askToClose(i, proceed) { did.push('ask ' + i); proceed(); },

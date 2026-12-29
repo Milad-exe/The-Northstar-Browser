@@ -11,7 +11,7 @@ const { addressParts } = require('../features/suggest');
 function register(ipcMain, { wm }) {
     ipcMain.handle('history-get', async (_e) => {
         try {
-            return await wm.historyFor(wm.profileOf(_e.sender)).loadHistory();
+            return await wm.historyFor(wm.spaceIdOf(_e.sender)).loadHistory();
         }
         catch (err) {
             log.warn('history', 'history-get', err);
@@ -22,7 +22,7 @@ function register(ipcMain, { wm }) {
     // a few rows instead of a copy of the whole history.
     ipcMain.handle('history-top-sites', async (_e, n, exclude) => {
         try {
-            return await wm.historyFor(wm.profileOf(_e.sender)).topSites(n, Array.isArray(exclude) ? exclude : null);
+            return await wm.historyFor(wm.spaceIdOf(_e.sender)).topSites(n, Array.isArray(exclude) ? exclude : null);
         }
         catch (err) {
             log.warn('history', 'history-top-sites', err);
@@ -31,7 +31,7 @@ function register(ipcMain, { wm }) {
     });
     ipcMain.handle('history-search', async (_e, query, limit = 50) => {
         try {
-            const items = await wm.historyFor(wm.profileOf(_e.sender)).loadHistory();
+            const items = await wm.historyFor(wm.spaceIdOf(_e.sender)).loadHistory();
             if (!query?.trim())
                 return [];
             const q = query.trim().toLowerCase();
@@ -62,10 +62,10 @@ function register(ipcMain, { wm }) {
     });
     ipcMain.handle('remove-history-entry', async (_e, url, timestamp) => {
         try {
-            const profileId = wm.profileOf(_e.sender);
-            const removed = await wm.historyFor(profileId).removeFromHistory(url, timestamp);
+            const spaceId = wm.spaceIdOf(_e.sender);
+            const removed = await wm.historyFor(spaceId).removeFromHistory(url, timestamp);
             if (removed)
-                lifecycle.emit('history-removed', { allHistory: false, urls: [url], profileId });
+                lifecycle.emit('history-removed', { allHistory: false, urls: [url], spaceId });
             return removed;
         }
         catch (err) {

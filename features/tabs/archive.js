@@ -106,7 +106,7 @@ class TabArchiver {
             let title = tab.lazyTitle || '';
             try { title = tab.webContents?.getTitle?.() || title; }
             catch (e) { log.debug('tab-archive', 'title', e); }
-            const entry = this.shelf.archive({ url: t.tab(i)?.url, title, space: t.tab(i)?.workspace ?? t.profileId });
+            const entry = this.shelf.archive({ url: t.tab(i)?.url, title, space: t.tab(i)?.workspace ?? t.spaceId });
             if (!entry)
                 continue;
             try {

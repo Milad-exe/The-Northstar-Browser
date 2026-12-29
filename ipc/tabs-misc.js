@@ -159,7 +159,7 @@ function register(ipcMain, { wm }) {
         try { idxs = wd.shortcuts?._orderedTabIndexes?.(); }
         catch (err) { log.debug('tabs', 'list-open order', err); }
         if (!Array.isArray(idxs))
-            idxs = t.tabsInWorkspace ? t.tabsInWorkspace(t.profileId) : [...t.records.keys()];
+            idxs = t.tabsInSpace ? t.tabsInSpace(t.spaceId) : [...t.records.keys()];
         const out = [];
         for (const i of idxs) {
             const url = String(t.tab(i)?.url || '');

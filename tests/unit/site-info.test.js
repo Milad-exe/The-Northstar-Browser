@@ -39,7 +39,7 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
 
     test('a bookmark divider goes to the bookmarks of the window that asked', async () => {
         const asked = [];
-        const wm = { profileOf: (sender) => sender.space, bookmarksFor: (space) => ({ addDivider: async () => { asked.push(space); return 'd1'; } }) };
+        const wm = { spaceIdOf: (sender) => sender.space, bookmarksFor: (space) => ({ addDivider: async () => { asked.push(space); return 'd1'; } }) };
         const handlers = handlersOf('ipc/bookmarks', { wm, webContents: { getAllWebContents: () => [] } });
         assert.strictEqual(await handlers['bookmarks-add-divider']({ sender: { space: '4' } }), 'd1');
         assert.deepStrictEqual(asked, ['4']);

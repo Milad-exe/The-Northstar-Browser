@@ -11,7 +11,7 @@ const pageGround = require('./tabs/page-ground');
 const { isTrustedInternalUrl } = require('./ipc-guard');
 const UserAgent = require('./user-agent');
 const containers = require('./containers');
-const profiles = require('./profiles');
+const spaces = require('./spaces');
 const permissionUI = require('./permission-ui');
 const captivePortal = require('./captive-portal');
 const contextMenu = require('./tab-context-menu');
@@ -186,12 +186,12 @@ class Tabs {
         // window may still maximize after this constructor runs.
         this.sidebarWidth = this._computeSidebarWidth();
         this.sidePanelWidth = 0; // set while an extension side panel is docked
-        // Which workspace/profile this window is currently browsing as ('1' =
+        // Which space/profile this window is currently browsing as ('1' =
         // default session + legacy stores). Containers scope within it. Tabs are
-        // tagged with the workspace they were opened in (record.workspace) so
+        // tagged with the space they were opened in (record.space) so
         // switching workspaces swaps the visible tab set IN PLACE.
-        this.profileId = options?.profile ? String(options.profile) : '1';
-        this.folders = []; // [{ id, name, collapsed, workspace }] — tab folders
+        this.spaceId = options?.space ? String(options.space) : '1';
+        this.folders = []; // [{ id, name, collapsed, space }] — tab folders
         this._folderSeq = 1;
         this.splitPair = null; // [firstIdx, secondIdx] when split view is active
         this.splitOrient = 'row'; // 'row' = side by side, 'col' = stacked
@@ -291,7 +291,7 @@ class Tabs {
     /** A page view for a tab: its session (private, a container, or its
      *  space's profile), preload, UA, background, extensions and page menu.
      *  `blank` loads the empty page into it, before anything listens. */
-    _buildPageView(url, { makePrivate = false, container = null, workspace = this.profileId, blank = false } = {}) {
+    _buildPageView(url, { makePrivate = false, container = null, workspace: space = this.spaceId, blank = false } = {}) {
         const webPrefs = {
             autoplayPolicy: 'user-gesture-required',
             preload: preloadForPage(url),
@@ -316,7 +316,7 @@ class Tabs {
         else {
             // The tab's OWN space's profile — a restore rebuilds other spaces'
             // tabs too, and they must not sign in as the space you are in.
-            webPrefs.session = profiles.sessionFor(workspace);
+            webPrefs.session = spaces.sessionFor(space);
         }
         const tab = new WebContentsView({ webPreferences: webPrefs });
         try { tab.setBorderRadius(this._pageRadius()); } catch (e) { log.debug('tabs', 'page corners', e); }
@@ -406,11 +406,11 @@ class Tabs {
      * Private and container tabs keep their own jars; internal pages hold no
      * logins. The active tab reloads straight away, the rest wait to be shown.
      */
-    rebindWorkspaceSession(ws) {
-        const space = String(ws || this.profileId);
-        const sess = profiles.sessionFor(space);
+    rebindSpaceSession(spaceId) {
+        const space = String(spaceId || this.spaceId);
+        const sess = spaces.sessionFor(space);
         let n = 0;
-        for (const idx of this.tabsInWorkspace(space)) {
+        for (const idx of this.tabsInSpace(space)) {
             const old = this.tab(idx)?.view;
             const url = this.tab(idx)?.url || '';
             if (!old || old.isPrivate || this.tab(idx)?.container || !/^https?:/i.test(url))
@@ -476,19 +476,19 @@ class Tabs {
             setImmediate(() => this.broadcastFolders());
         }
     }
-    createLazyTab(url, title, isPinned, isPrivate = false, insertAfterActive = false, eager = false, containerId = null, workspaceId = null) {
+    createLazyTab(url, title, isPinned, isPrivate = false, insertAfterActive = false, eager = false, containerId = null, spaceId = null) {
         const tabIndex = this.nextTabIndex;
         this.nextTabIndex++;
         const makePrivate = isPrivate || this.isPrivateWindow;
-        // Restore may rebuild tabs of a non-active workspace — honour the saved
-        // workspace tag; live-created lazy tabs use the current one.
-        const workspace = workspaceId ? String(workspaceId) : this.profileId;
+        // Restore may rebuild tabs of a non-active space — honour the saved
+        // space tag; live-created lazy tabs use the current one.
+        const space = spaceId ? String(spaceId) : this.spaceId;
         // Container binding is fixed here (chosen at creation, like private) and
         // only applies to non-private tabs.
         const container = (!makePrivate && containerId != null && String(containerId) !== '') ? String(containerId) : null;
-        const tab = this._buildPageView(url, { makePrivate, container, workspace });
+        const tab = this._buildPageView(url, { makePrivate, container, workspace: space });
         tabRecord.add(this, tabIndex, tab, {
-            url: url || 'newtab', workspace, container,
+            url: url || 'newtab', workspace: space, container,
             private: makePrivate, pinned: !!isPinned, lastActive: Date.now(),
         });
         // Placement: user "open in new tab" actions drop the tab right after the
@@ -538,7 +538,7 @@ class Tabs {
             container: container,
             containerColor: container ? containers.colorFor(container) : null,
             containerMeta: container ? containers.meta(container) : null,
-            workspace: workspace,
+            workspace: space,
         });
         this.sendTabUpdate(tabIndex, tab, url || 'newtab', tab.lazyTitle);
         // Eager background load (user-initiated "open in new tab"): start loading
@@ -654,7 +654,7 @@ class Tabs {
         const container = (!makePrivate && containerId != null) ? String(containerId) : null;
         const tab = this._buildPageView('newtab', { makePrivate, container, blank: true });
         tabRecord.add(this, tabIndex, tab, {
-            workspace: this.profileId, container, private: makePrivate, lastActive: Date.now(),
+            workspace: this.spaceId, container, private: makePrivate, lastActive: Date.now(),
         });
         tab.isPrivate = makePrivate;
         tab.containerId = container;
@@ -699,7 +699,7 @@ class Tabs {
             container: container,
             containerColor: container ? containers.colorFor(container) : null,
             containerMeta: container ? containers.meta(container) : null,
-            workspace: this.profileId,
+            workspace: this.spaceId,
             // An Essential's view is represented by its tile, never by a strip
             // row — say so at creation so the row is never drawn visible.
             essential: !!this._creatingEssential,
@@ -730,7 +730,7 @@ class Tabs {
     // independent logins, so switching tabs never carries one session over to the
     // other. This is the primary "open an isolated instance" action.
     openIsolatedInstance(url, insertAfterIndex = null) {
-        const c = containers.createForUrl(url, this.profileId);
+        const c = containers.createForUrl(url, this.spaceId);
         return this.openInContainer(url, c.id, insertAfterIndex);
     }
     // Open (url) in an EXISTING instance (reuse its session — stay signed in).
@@ -835,7 +835,7 @@ class Tabs {
         const token = section ? `${pageType}/${section}` : pageType;
         // With the space it was opened in: left out, a Settings/History tab
         // opened in another space showed up in space 1.
-        tabRecord.add(this, tabIndex, tab, { url: token, workspace: this.profileId });
+        tabRecord.add(this, tabIndex, tab, { url: token, workspace: this.spaceId });
         // Position: after a given tab (for in-place replacement of the new-tab
         // page), -1 for the front, otherwise append.
         const afterPos = (opts.insertAfter != null) ? this.tabOrder.indexOf(opts.insertAfter) : -1;
@@ -859,7 +859,7 @@ class Tabs {
             title: pageTitle || pageType,
             totalTabs: this.records.size,
             afterIndex: opts.insertAfter === -1 || afterPos !== -1 ? opts.insertAfter : null,
-            workspace: this.profileId,
+            workspace: this.spaceId,
             active: !background,
         });
         this.sendTabUpdate(tabIndex, tab, token, pageTitle);
@@ -1258,10 +1258,10 @@ class Tabs {
                 this.history.noteSearch(searched);
             const profileName = profile ? (containers.meta(profile)?.name || null) : null;
             this.history.addToHistory(url, title || url, profile || null, profileName).catch((e) => log.warn('tabs', 'add to history', e));
-            lifecycle.emit('history-visited', { url, title, profileId: this.profileId || '1' });
+            lifecycle.emit('history-visited', { url, title, spaceId: this.spaceId || '1' });
         }
     }
-    // Split view, glance and workspace/folder management live in
+    // Split view, glance and space/folder management live in
     // features/tabs/{split,glance,organize}.js and are mixed into this
     // prototype at the bottom of the file — this class was 3k lines and the
     // three of them are self-contained.
@@ -1579,7 +1579,7 @@ class Tabs {
             // first tab had no anchor and came back at the end of the strip.
             let after = null;
             try {
-                const own = this.tabsInWorkspace(String(this.tab(index)?.workspace || this.profileId || '1'));
+                const own = this.tabsInSpace(String(this.tab(index)?.workspace || this.spaceId || '1'));
                 const ordered = this.tabOrder.filter(i => own.includes(i));
                 const at = ordered.indexOf(index);
                 if (at === 0) after = -1;
@@ -1613,11 +1613,11 @@ class Tabs {
        new tab) takes you back to where you were, not to whatever row sits
        beside it. Creation counts as use, so a fresh background tab ranks by
        when it was made. */
-    _successorInWorkspace(index) {
-        const ws = String(this.tab(index)?.workspace || this.profileId || '1');
+    _lastUsedTabInSpace(index) {
+        const space = String(this.tab(index)?.workspace || this.spaceId || '1');
         let best = null, bestAt = -Infinity;
         for (const i of this.records.keys()) {
-            if (i === index || String(this.tab(i)?.workspace || '1') !== ws)
+            if (i === index || String(this.tab(i)?.workspace || '1') !== space)
                 continue;
             const at = this.tab(i)?.lastActive || 0;
             if (at > bestAt) { best = i; bestAt = at; }
@@ -1650,7 +1650,7 @@ class Tabs {
     removeTab(index, { closed = true, keepPage = false } = {}) {
         if (this.records.has(index)) {
             const wasActive = this.activeTabIndex === index;
-            const nextActive = wasActive ? this._successorInWorkspace(index) : null;
+            const nextActive = wasActive ? this._lastUsedTabInSpace(index) : null;
             this._dropTab(index, closed, keepPage);
             if (wasActive) {
                 if (nextActive !== null && this.records.has(nextActive)) {
@@ -1764,11 +1764,11 @@ class Tabs {
         if (this.records.has(index)) {
             const wasActive = this.activeTabIndex === index;
             // Prefer an explicit valid target; otherwise the most recently
-            // used tab IN THIS TAB'S SPACE (_successorInWorkspace). The
+            // used tab IN THIS TAB'S SPACE (_lastUsedTabInSpace). The
             // whole-strip neighbour (and the old tabOrder[0] fallback) showed
             // another space's tab while you stayed in this one.
             const nextActive = (targetTabIndex !== null && this.records.has(targetTabIndex))
-                ? targetTabIndex : this._successorInWorkspace(index);
+                ? targetTabIndex : this._lastUsedTabInSpace(index);
             this._dropTab(index, true);
             if (this.records.size === 0)
                 this._onEmptied();
@@ -1939,7 +1939,7 @@ class Tabs {
         // full tab order — filtered-out tabs (private / unpinned) would shift
         // the index and the wrong tab would be focused on restore.
         const activeOrdinal = Math.max(0, selected.indexOf(this.activeTabIndex));
-        return { tabs, activeIndex: activeOrdinal, persistAllTabs: includeAll, profile: this.profileId, activeWorkspace: this.profileId, folders: this.folders.map(f => ({ ...f })) };
+        return { tabs, activeIndex: activeOrdinal, persistAllTabs: includeAll, profile: this.spaceId, activeWorkspace: this.spaceId, folders: this.folders.map(f => ({ ...f })) };
     }
     /** The window is closing by hand and forgotten: a save still waiting (or
      *  set off by its pages going) would bring it back at the next start. */

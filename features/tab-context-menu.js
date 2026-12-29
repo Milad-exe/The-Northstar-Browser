@@ -340,11 +340,11 @@ class TabContextMenu {
                     // Bookmarks are per-space, so it has to be THIS window's
                     // store — the same one the star and the bar write to.
                     const wm = this.tabManager.windowManager;
-                    const store = wm?.bookmarksFor(this.tabManager.profileId || '1');
+                    const store = wm?.bookmarksFor(this.tabManager.spaceId || '1');
                     if (!store)
                         return;
                     const url = sanitizeUrl(params.linkURL);
-                    await store.add(url, params.linkText || url, String(this.tabManager.profileId || '1'));
+                    await store.add(url, params.linkText || url, String(this.tabManager.spaceId || '1'));
                     this.tabManager.mainWindow.webContents.send('bookmarks-changed');
                 }
                 catch (e) { log.warn('tab-context-menu', 'bookmark link failed', e); }

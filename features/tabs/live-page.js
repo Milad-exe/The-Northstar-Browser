@@ -84,7 +84,7 @@ const onTabs = {
         this.mainWindow.contentView.addChildView(view);
         this.raiseFloatingViews();
         tabRecord.add(this, index, view, {
-            ...page, url: record.url, workspace: this.profileId,
+            ...page, url: record.url, workspace: this.spaceId,
             container: record.container || null, private: !!record.private, lastActive: Date.now(),
         });
         const at = after === -1 ? -1 : this.tabOrder.indexOf(after);
@@ -118,7 +118,7 @@ const onTabs = {
             container: record.container || null,
             containerColor: record.container ? containers.colorFor(record.container) : null,
             containerMeta: record.container ? containers.meta(record.container) : null,
-            workspace: this.profileId,
+            workspace: this.spaceId,
         });
         this.showTab(index);
         // The page said these things to its old window and will not say them again.

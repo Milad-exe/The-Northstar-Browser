@@ -58,7 +58,7 @@ module.exports = ({ test, assert, root, path }) => {
             getMostRecentlyFocusedWindow: () => windows[0] || null,
             getPrimaryWindow: () => windows[0] || null,
             getWindowByWebContents: () => null,
-            profileOf: () => '1',
+            spaceIdOf: () => '1',
             bookmarksFor: () => store,
             historyFor: () => ({ loadHistory: async () => [] }),
         };
@@ -161,10 +161,10 @@ module.exports = ({ test, assert, root, path }) => {
         const may = worker(['history']), mayNot = worker([]), elsewhere = worker(['history']), gone = worker(['history'], true);
         for (const [sw, space] of [[may, '7'], [mayNot, '7'], [elsewhere, '8'], [gone, '9']])
             extEvents.addWorker(sw, space);
-        lifecycle.emit('history-removed', { allHistory: false, urls: ['https://a.example/'], profileId: '7' });
+        lifecycle.emit('history-removed', { allHistory: false, urls: ['https://a.example/'], spaceId: '7' });
         assert.deepStrictEqual(may.heard, [['ext:history.visitRemoved', { allHistory: false, urls: ['https://a.example/'] }]]);
         assert.deepStrictEqual([mayNot.heard, elsewhere.heard, gone.heard], [[], [], []]);
-        const spaces = extEvents.activeProfiles();
+        const spaces = extEvents.activeSpaceIds();
         assert.deepStrictEqual(['7', '8', '9'].map((id) => spaces.has(id)), [true, true, false]);
         for (const sw of [may, mayNot, elsewhere])
             sw.isDestroyed = () => true;

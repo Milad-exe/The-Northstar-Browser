@@ -108,7 +108,7 @@ function spaceTabs(wd) {
     try { idxs = wd.shortcuts?._orderedTabIndexes?.(); }
     catch { idxs = null; }
     if (!Array.isArray(idxs))
-        idxs = t.tabsInWorkspace ? t.tabsInWorkspace(t.profileId) : [...t.records.keys()];
+        idxs = t.tabsInSpace ? t.tabsInSpace(t.spaceId) : [...t.records.keys()];
     const out = [];
     for (const i of idxs) {
         if (t.tab(i)?.private)
@@ -131,7 +131,7 @@ function saveSpace(wd, now = Date.now()) {
     if (!wd?.tabs || wd.tabs.isPrivateWindow)
         return null;
     let space = '';
-    try { space = require('./profiles').meta(wd.tabs.profileId)?.name || ''; }
+    try { space = require('./spaces').meta(wd.tabs.spaceId)?.name || ''; }
     catch { space = ''; }
     const when = new Date(now).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
     return saveSession(space ? `${space} · ${when}` : when, spaceTabs(wd), now);

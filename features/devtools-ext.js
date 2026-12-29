@@ -108,8 +108,8 @@ function listPanels() {
 async function discover(wd) {
     let session = null;
     try {
-        const profiles = require('./profiles');
-        session = profiles.sessionFor(wd.profileId || '1');
+        const spaces = require('./spaces');
+        session = spaces.sessionFor(wd.spaceId || '1');
     }
     catch (e) { log.debug('devtools-ext', 'discover', e); }
     const found = candidates(session || require('electron').session.defaultSession);

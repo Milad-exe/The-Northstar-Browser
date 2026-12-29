@@ -60,7 +60,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub, tabsWith }) => {
             mainWindow: { isDestroyed: () => false },
             persistence: { get: (k) => (k === 'tabArchiveHours' ? 12 : undefined) },
             activeTabIndex: 9,
-            profileId: '1',
+            spaceId: '1',
             splitPair: null,
             essentialKeyOfTab: () => null,
             removeTab(i) { removed.push(i); this.records.delete(i); },

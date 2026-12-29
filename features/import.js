@@ -6,7 +6,7 @@
  *   • Chromium family — Chrome (+ Beta/Dev/Canary), Edge (+ Beta/Dev), Brave,
  *     Vivaldi, Opera, Opera GX, Chromium. Every profile is enumerated with its
  *     real display name (read from the browser's `Local State`), not just Default.
- *   • Firefox — every profile in profiles.ini, bookmarks AND history read from
+ *   • Firefox — every profile in spaces.ini, bookmarks AND history read from
  *     places.sqlite. The active default profile is surfaced first.
  *   • Safari (macOS only) — bookmarks from Bookmarks.plist (via `plutil`) and
  *     history from History.db.
@@ -115,7 +115,7 @@ function chromiumBrowsers() {
     return out.filter(b => exists(b.base));
 }
 
-// The profiles inside one Chromium base, with their friendly display names.
+// The spaces inside one Chromium base, with their friendly display names.
 function chromiumProfiles(base) {
     let info = {};
     try {
@@ -378,8 +378,8 @@ function detectSources() {
     const out = [];
     // Chromium
     for (const { browser, base } of chromiumBrowsers()) {
-        for (const prof of chromiumProfiles(base)) {
-            const pdir = path.join(base, prof.dir);
+        for (const profile of chromiumProfiles(base)) {
+            const pdir = path.join(base, profile.dir);
             const bm = path.join(pdir, 'Bookmarks');
             const hist = path.join(pdir, 'History');
             const logins = path.join(pdir, 'Login Data');
@@ -390,20 +390,20 @@ function detectSources() {
             const hasHistory = exists(hist);
             if (count === 0 && !hasHistory) continue;
             out.push({
-                id: `chromium|${browser}|${prof.dir}`, kind: 'chromium', browser, profile: prof.name || 'Default',
+                id: `chromium|${browser}|${profile.dir}`, kind: 'chromium', browser, profile: profile.name || 'Default',
                 bookmarks: count, history: hasHistory, passwords: exists(logins), engines: exists(web),
                 _paths: { bookmarks: exists(bm) ? bm : null, history: hasHistory ? hist : null, logins, webdata: exists(web) ? web : null },
             });
         }
     }
     // Firefox
-    for (const prof of firefoxProfiles()) {
-        const places = path.join(prof.dir, 'places.sqlite');
+    for (const profile of firefoxProfiles()) {
+        const places = path.join(profile.dir, 'places.sqlite');
         if (!exists(places)) continue;
         out.push({
-            id: `firefox|${prof.dir}`, kind: 'firefox', browser: 'Firefox', profile: prof.name || 'default',
+            id: `firefox|${profile.dir}`, kind: 'firefox', browser: 'Firefox', profile: profile.name || 'default',
             bookmarks: firefoxBookmarkCount(places), history: true,
-            passwords: exists(path.join(prof.dir, 'logins.json')), engines: false,
+            passwords: exists(path.join(profile.dir, 'logins.json')), engines: false,
             _paths: { places },
         });
     }

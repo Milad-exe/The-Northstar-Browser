@@ -98,11 +98,11 @@ function reopenWindow(wm, entry) {
         closedWindows.splice(at, 1);
     const { closedAt, ...state } = entry;
     // Tabs of a space deleted since come back in the first one.
-    const { meta } = require('./profiles');
+    const { meta } = require('./spaces');
     const home = (space) => (meta(space || '1') ? String(space || '1') : '1');
     state.profile = state.activeWorkspace = home(state.profile);
     state.tabs = state.tabs.map(t => ({ ...t, workspace: home(t.workspace) }));
-    try { wm.createWindow(1000, 700, { profile: state.profile, restoreState: state }); }
+    try { wm.createWindow(1000, 700, { space: state.profile, restoreState: state }); }
     catch (e) { log.warn('recently-closed', 'could not reopen the window', e); }
 }
 

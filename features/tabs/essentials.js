@@ -11,7 +11,7 @@
  * TAB it owns is not, so the binding is keyed by space. What each rule is
  * modelled on is written down in features/tabs/essential-rules.js.
  *
- * The Essential itself (url, title, home, icon) lives in features/profiles.js;
+ * The Essential itself (url, title, home, icon) lives in features/spaces.js;
  * this file is only the binding between a tile and a live tab, which is
  * per-window and dies with it.
  */
@@ -21,8 +21,8 @@ const rules = require('./essential-rules');
 /* The Essentials of a space's cookie jar, or [] — read lazily so unit tests
    need no Electron. The space id matters: Essentials are per jar, so a window
    in a work space must not resolve a tile that belongs to a personal one. */
-function stored(profileId) {
-    try { return require('../profiles').essentials(profileId || '1') || []; }
+function stored(spaceId) {
+    try { return require('../spaces').essentials(spaceId || '1') || []; }
     catch (e) { log.debug('essentials', 'stored', e); return []; }
 }
 
@@ -31,7 +31,7 @@ module.exports = {
        meant clicking a tile in space B showed the tab it had opened in space A
        — an Essential behaving like a pinned tab that roams between spaces. */
     _essentialKey(key) {
-        return rules.bindingKey(this.profileId || '1', key);
+        return rules.bindingKey(this.spaceId || '1', key);
     },
     _essentialMap() {
         if (!this.essentialTabs)
@@ -57,7 +57,7 @@ module.exports = {
         const key = this.essentialKeyOfTab(index);
         if (!key)
             return null;
-        const it = stored(this.profileId).find(e => rules.identity(e.url, e.profile) === key);
+        const it = stored(this.spaceId).find(e => rules.identity(e.url, e.profile) === key);
         return it ? (it.home || it.url) : null;
     },
     bindEssentialTab(key, index) {
@@ -93,7 +93,7 @@ module.exports = {
             return this.essentialTabIndex(key);
         const own = rules.urlOfIdentity(key);
         const wanted = new Set([home, own].filter(Boolean));
-        const space = String(this.profileId || '1');
+        const space = String(this.spaceId || '1');
         const taken = new Set(this._essentialMap().values());
         for (const idx of this.tabOrder) {
             if (!this.records.has(idx) || taken.has(idx))
@@ -171,7 +171,7 @@ module.exports = {
     sendEssentialTabs() {
         try {
             const live = [];
-            const prefix = rules.bindingKey(this.profileId || '1', '');
+            const prefix = rules.bindingKey(this.spaceId || '1', '');
             for (const [composite, idx] of this._essentialMap()) {
                 // Only THIS space's bindings — a tile shows "has a tab" for the
                 // space you are in, not for one you left.
@@ -214,7 +214,7 @@ module.exports = {
         });
     },
     _rebindRestoredEssentials() {
-        const items = stored(this.profileId);
+        const items = stored(this.spaceId);
         if (!items.length || !this.records.size)
             return;
         const map = this._essentialMap();

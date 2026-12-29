@@ -19,7 +19,7 @@ const appIcon = require('../features/app-icon');
 const themeRuntime = require('../features/theme-runtime');
 const { isTrustedInternalSender } = require('../features/ipc-guard');
 const gpuPref = require('../features/gpu-pref');
-const profiles = require('../features/profiles');
+const spaces = require('../features/spaces');
 const commands = require('../features/commands');
 const settingsBus = require('../features/settings-bus');
 const { onSetting } = settingsBus;
@@ -208,10 +208,10 @@ function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
     ipcMain.handle('settings-clear-history', async (_e) => {
         if (!trusted(_e, 'settings-clear-history'))
             return false;
-        const profileId = wm.profileOf(_e.sender);
-        const cleared = await wm.historyFor(profileId).clearHistory();
+        const spaceId = wm.spaceIdOf(_e.sender);
+        const cleared = await wm.historyFor(spaceId).clearHistory();
         if (cleared)
-            lifecycle.emit('history-removed', { allHistory: true, urls: [], profileId });
+            lifecycle.emit('history-removed', { allHistory: true, urls: [], spaceId });
         return cleared;
     });
     // Clear browsing data in every Space and Profile, across a time range.
@@ -228,7 +228,7 @@ function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
         const SPANS = { hour: 3600e3, day: 864e5, week: 6048e5, month: 24192e5, all: Infinity };
         const span = SPANS[range] ?? Infinity;
         const since = span === Infinity ? 0 : Date.now() - span;
-        const jars = profiles.allSessions();
+        const jars = spaces.allSessions();
         try {
             let ok = true;
             if (types.history) {

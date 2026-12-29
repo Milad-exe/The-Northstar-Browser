@@ -141,7 +141,7 @@ function listNamed() {
 /**
  * Adopt an existing cookie jar as a named Profile: a space that kept its own
  * logins before Profiles existed becomes a Profile of the same name over the
- * SAME partition, so nobody is signed out by the change (profiles.js load()).
+ * SAME partition, so nobody is signed out by the change (spaces.js load()).
  */
 function adoptNamed(name, partition) {
     const c = _create(_uniqueName((name || 'Profile').trim().slice(0, 32), '1'), null, '1');
@@ -201,12 +201,12 @@ function get(id) {
     catch (e) { log.debug('containers', 'get', e); }
     try { downloadManager.attach(sess); }
     catch (e) { log.debug('containers', 'get', e); }
-    for (const [pid, f] of [
+    for (const [preloadId, f] of [
         [`chrome-spoof-ctr-${key}`, 'chrome-spoof.js'],
         [`adblock-cosmetic-ctr-${key}`, 'ad-block-cosmetic.js'],
     ]) {
         try {
-            sess.registerPreloadScript({ type: 'frame', id: pid, filePath: path.join(__dirname, '../preload', f) });
+            sess.registerPreloadScript({ type: 'frame', id: preloadId, filePath: path.join(__dirname, '../preload', f) });
         }
         catch (e) { log.debug('containers', 'register a preload', e); }
     }

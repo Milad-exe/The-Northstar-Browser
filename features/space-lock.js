@@ -31,17 +31,17 @@ let availability = null;    // Promise<boolean>, cached
 let pending = null;         // the verification in flight (one prompt at a time)
 let watching = false;
 let verifierOverride = null; // tests: stand in for the OS prompt
-let profilesRef = null;
+let spacesRef = null;
 let wmRef = null;
 
-const profiles = () => profilesRef || (profilesRef = require('./profiles'));
+const spaces = () => spacesRef || (spacesRef = require('./spaces'));
 
 /** Is this space set to be locked? (Space 1 never is.) */
 function isLockedSpace(id) {
     id = String(id || DEFAULT_SPACE);
     if (id === DEFAULT_SPACE)
         return false;
-    try { return !!profiles().meta(id)?.locked; }
+    try { return !!spaces().meta(id)?.locked; }
     catch (e) { log.warn('space-lock', 'read lock flag', e); return true; } // fail closed
 }
 
@@ -183,9 +183,9 @@ function relockAll(why) {
     unlocked.clear();
     log.info('space-lock', `spaces locked again (${why})`);
     for (const wd of wmRef?.getAllWindows?.() || []) {
-        const id = String(wd.profileId || DEFAULT_SPACE);
+        const id = String(wd.spaceId || DEFAULT_SPACE);
         if (!isOpen(id)) {
-            try { wmRef.switchWorkspace(wd, DEFAULT_SPACE); }
+            try { wmRef.switchSpace(wd, DEFAULT_SPACE); }
             catch (e) { log.warn('space-lock', 'leave locked space', e); }
         }
     }
@@ -219,11 +219,11 @@ async function setLocked(id, on) {
     id = String(id);
     if (id === DEFAULT_SPACE || !(await available()))
         return false;
-    const name = profiles().meta(id)?.name || '';
+    const name = spaces().meta(id)?.name || '';
     const ok = await verify(on ? `Lock ${name || 'this space'}` : `Stop locking ${name || 'this space'}`);
     if (!ok)
         return false;
-    profiles().update(id, { locked: !!on });
+    spaces().update(id, { locked: !!on });
     if (on) {
         unlocked.add(id); // you just verified; it locks with the rest
         watch();
@@ -240,9 +240,9 @@ function bind(wm) { wmRef = wm; }
 function _setVerifier(fn) { verifierOverride = typeof fn === 'function' ? fn : null; }
 
 /** Tests only. */
-function _reset({ profilesStub = null } = {}) {
+function _reset({ spacesStub = null } = {}) {
     unlocked.clear();
-    profilesRef = profilesStub;
+    spacesRef = spacesStub;
     availability = null;
     pending = null;
 }

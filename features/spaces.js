@@ -5,7 +5,7 @@
  * A profile is WHO you are: its own cookies/logins, its own history, its own
  * bookmarks + Essentials, its own containers, and its own THEME — a window
  * belongs to one profile, so it wears that profile's colours (null follows the
- * global setting). Settings and extensions stay shared across profiles
+ * global setting). Settings and extensions stay shared across spaces
  * (per-profile extensions is heavy and rarely wanted). Each window belongs to one profile; the toolbar switcher opens (or
  * focuses) a window per profile.
  *
@@ -209,12 +209,12 @@ function sessionFor(id) {
     catch (e) { log.debug('profiles', 'ad blocking', e); }
     try { downloadManager.attach(sess); }
     catch (e) { log.debug('profiles', 'downloads', e); }
-    for (const [pid, f] of [
+    for (const [preloadId, f] of [
         [`chrome-spoof-prof-${key}`, 'chrome-spoof.js'],
         [`adblock-cosmetic-prof-${key}`, 'ad-block-cosmetic.js'],
     ]) {
         try {
-            sess.registerPreloadScript({ type: 'frame', id: pid, filePath: path.join(__dirname, '../preload', f) });
+            sess.registerPreloadScript({ type: 'frame', id: preloadId, filePath: path.join(__dirname, '../preload', f) });
         }
         catch (e) { log.debug('profiles', 'register a preload', e); }
     }

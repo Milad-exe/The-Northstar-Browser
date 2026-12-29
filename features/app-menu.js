@@ -83,22 +83,22 @@ function spacesSubmenu() {
     let list = [];
     let currentId = null;
     try {
-        list = require('./profiles').list() || [];
-        currentId = focusedWd()?.profileId ?? null;
+        list = require('./spaces').list() || [];
+        currentId = focusedWd()?.spaceId ?? null;
     }
     catch (e) { log.debug('app-menu', 'profiles', e); }
     const items = list.map(p => ({
         label: String(p.name || ('Space ' + p.id)),
         type: 'radio',
         checked: String(p.id) === String(currentId),
-        click: () => { const wd = focusedWd(); if (wd) { try { wmRef.switchWorkspace(wd, p.id); } catch (e) { log.debug('app-menu', 'switch', e); } } },
+        click: () => { const wd = focusedWd(); if (wd) { try { wmRef.switchSpace(wd, p.id); } catch (e) { log.debug('app-menu', 'switch', e); } } },
     }));
     items.push({ type: 'separator' });
     items.push({
         label: 'New space',
         click: () => {
             const wd = focusedWd();
-            try { const p = require('./profiles').create(); if (wd && p) wmRef.switchWorkspace(wd, p.id); refresh(); }
+            try { const p = require('./spaces').create(); if (wd && p) wmRef.switchSpace(wd, p.id); refresh(); }
             catch (e) { log.debug('app-menu', 'new space', e); }
         },
     });

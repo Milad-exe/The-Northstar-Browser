@@ -7,7 +7,7 @@ module.exports = ({ test, assert, root, path }) => {
     const stub = (locked) => ({ meta: (id) => ({ id, name: 'S' + id, locked: locked.includes(String(id)) }), update() { } });
 
     test('space lock: locked spaces stay shut; space 1 never locks', () => {
-        lock._reset({ profilesStub: stub(['1', '3']) });
+        lock._reset({ spacesStub: stub(['1', '3']) });
         assert.strictEqual(lock.isLockedSpace('1'), false, 'space 1 is the way out');
         assert.strictEqual(lock.isLockedSpace('2'), false);
         assert.strictEqual(lock.isLockedSpace('3'), true);
@@ -20,16 +20,16 @@ module.exports = ({ test, assert, root, path }) => {
     });
 
     test('space lock: a broken profile store fails closed', () => {
-        lock._reset({ profilesStub: { meta() { throw new Error('disk'); } } });
+        lock._reset({ spacesStub: { meta() { throw new Error('disk'); } } });
         assert.strictEqual(lock.isLockedSpace('4'), true);
         assert.strictEqual(lock.isOpen('4'), false);
     });
 
     test('space lock: relocking moves windows in a locked space to space 1', () => {
-        lock._reset({ profilesStub: stub(['3']) });
+        lock._reset({ spacesStub: stub(['3']) });
         const switched = [];
-        const wins = [{ profileId: '3' }, { profileId: '2' }];
-        lock.bind({ getAllWindows: () => wins, switchWorkspace: (wd, id) => switched.push([wd.profileId, id]) });
+        const wins = [{ spaceId: '3' }, { spaceId: '2' }];
+        lock.bind({ getAllWindows: () => wins, switchSpace: (wd, id) => switched.push([wd.spaceId, id]) });
         lock._unlocked.add('3');
         lock.relockAll('test');
         assert.deepStrictEqual(switched, [['3', '1']]);
@@ -37,7 +37,7 @@ module.exports = ({ test, assert, root, path }) => {
     });
 
     test('space lock: space 1 can never be set locked', async () => {
-        lock._reset({ profilesStub: stub([]) });
+        lock._reset({ spacesStub: stub([]) });
         assert.strictEqual(await lock.setLocked('1', true), false);
     });
 };

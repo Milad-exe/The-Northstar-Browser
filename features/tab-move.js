@@ -36,9 +36,9 @@ function canMove(from, to) {
  */
 function enterSpace(wm, wd, space, retry = null) {
     const id = String(space || '1');
-    if (String(wd.profileId || '1') === id)
+    if (String(wd.spaceId || '1') === id)
         return { switched: false, done() {} };
-    const meta = require('./profiles').meta(id);
+    const meta = require('./spaces').meta(id);
     if (!meta)
         return { switched: false, done() {} };
     if (!spaceLock.isOpen(id)) {
@@ -48,7 +48,7 @@ function enterSpace(wm, wd, space, retry = null) {
         return null;
     }
     const before = new Set(wd.tabs.records.keys());
-    wm.switchWorkspace(wd, id);
+    wm.switchSpace(wd, id);
     const blank = [...wd.tabs.records.keys()].find(i => !before.has(i) && wd.tabs.tab(i)?.url === 'home');
     return {
         switched: true,
@@ -113,7 +113,7 @@ function tearOff(wm, from, index, bounds) {
     const record = from.tabs.tab(index);
     const wd = wm.createWindow(bounds.width, bounds.height, {
         private: record.private,
-        profile: record.workspace,
+        space: record.workspace,
         // Called when the window is ready; false if the tab has gone meanwhile.
         takeTab(tabs) {
             if (from.tabs.tab(index) !== record || !settled(from, index))

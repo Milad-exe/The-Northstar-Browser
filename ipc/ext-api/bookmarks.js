@@ -11,10 +11,10 @@ const extEvents = require('../../features/ext-events');
 const { broadcastBookmarksChanged } = require('../utils');
 const { ROOT_ID, BAR_ID, flatten } = extEvents;
 
-module.exports = ({ handle, needPerm, profileIdOf, wm }) => {
+module.exports = ({ handle, needPerm, spaceIdOf, wm }) => {
     const bmStore = (e) => {
         needPerm(e, 'bookmarks');
-        return wm.bookmarksFor(profileIdOf(e));
+        return wm.bookmarksFor(spaceIdOf(e));
     };
     // Keep the bookmark bar / bookmarks page in sync when an extension writes.
     const broadcastBookmarks = () => {
@@ -60,7 +60,7 @@ module.exports = ({ handle, needPerm, profileIdOf, wm }) => {
     // only set the snapshot and its own event would be lost.
     const ensurePrimed = async (e) => {
         needPerm(e, 'bookmarks');
-        return extEvents.primeBookmarks(profileIdOf(e));
+        return extEvents.primeBookmarks(spaceIdOf(e));
     };
     handle('ext:bookmarks.create', async (_e, { bookmark } = {}) => {
         await ensurePrimed(_e);

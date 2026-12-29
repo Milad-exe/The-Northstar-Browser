@@ -56,17 +56,17 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
         class Tabs {
             constructor(window, history, persistence, options) {
                 did.push('new Tabs');
-                Object.assign(this, { options, records: new Map(), folders: [], activeTabIndex: -1, profileId: options.profile, isPrivateWindow: options.private });
+                Object.assign(this, { options, records: new Map(), folders: [], activeTabIndex: -1, spaceId: options.space, isPrivateWindow: options.private });
             }
             setShortcuts() { } setWindowManager() { }
             tab(i) { return this.records.get(i); }
-            add(url) { const i = this.records.size; this.records.set(i, { url, workspace: this.profileId }); return i; }
+            add(url) { const i = this.records.size; this.records.set(i, { url, workspace: this.spaceId }); return i; }
             createTab(_from, front, priv) { did.push(`tab front=${front} private=${priv}`); return this.add(''); }
             loadUrl(i, url) { did.push(`go ${i} ${url}`); }
             showTab(i) { did.push(`show tab ${i}`); this.activeTabIndex = i; }
             openInternalPage(page) { did.push(`open ${page}`); }
             broadcastFolders() { did.push(`folders ${this.folders.length} next ${this._folderSeq}`); }
-            tabsInWorkspace(space) { return [...this.records].filter(([, r]) => r.workspace === space).map(([i]) => i); }
+            tabsInSpace(space) { return [...this.records].filter(([, r]) => r.workspace === space).map(([i]) => i); }
             buildSerializableState() { return 'state'; }
             stopSaving() { did.push('stop saving'); }
             windowClosed() { did.push('tabs closed'); }
@@ -225,13 +225,13 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
             const wd = open();
             assert.deepStrictEqual(did, ['folders 1 next 5', 'show tab 2', 'timer 400', ...READY]);
             assert.deepStrictEqual([...wd.tabs.records.values()].map((r) => r.url), ['https://a.example/', 'https://b.example/', 'https://c.example/']);
-            assert.deepStrictEqual([wd.profileId, wd.tabs.profileId, wd.tabs.history], ['2', '2', 'history 2']);
+            assert.deepStrictEqual([wd.spaceId, wd.tabs.spaceId, wd.tabs.history], ['2', '2', 'history 2']);
             assert.strictEqual(wm.restored, true);
             open();
             assert.deepStrictEqual(did, ['open home', ...READY]);
         }, { saved });
-        assert.deepStrictEqual(opensOn({ profile: '3' }, { saved }), ['open home', ...READY], 'saved in another space');
-        withManager(({ open }) => assert.strictEqual(open().profileId, '1'), { saved, locked: true });
+        assert.deepStrictEqual(opensOn({ space: '3' }, { saved }), ['open home', ...READY], 'saved in another space');
+        withManager(({ open }) => assert.strictEqual(open().spaceId, '1'), { saved, locked: true });
         assert.deepStrictEqual(opensOn({ restoreState: { profile: '1', tabs: [{ url: 'https://e.example/' }] } }), ['folders 0 next undefined', 'show tab 0', ...READY]);
     });
 

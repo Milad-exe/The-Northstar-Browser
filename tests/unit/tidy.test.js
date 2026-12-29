@@ -11,7 +11,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         const ids = urls.map((_, i) => i + 1);
         const items = [];
         const t = tabsWith(Object.fromEntries(ids.map(i => [i, { url: urls[i - 1], lastActive: now, view: { lazyTitle: 'T' + i } }])), {
-            profileId: '1', isPrivateWindow: false, activeTabIndex: ids.length, splitPair: null,
+            spaceId: '1', isPrivateWindow: false, activeTabIndex: ids.length, splitPair: null,
             tabOrder: ids, folders: [], closedTabHistory: [],
             navigationHistory: {
                 restored: [], restoreTab(...a) { this.restored.push(a); },
@@ -20,8 +20,8 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
             sendTabUpdate() {},
             next: 100, seq: 1,
             essentialKeyOfTab: () => null,
-            tabsInWorkspace(id) { return this.tabOrder.filter(i => this.tab(i).workspace === String(id)); },
-            foldersForWorkspace(id) { return this.folders.filter(f => f.workspace === String(id)); },
+            tabsInSpace(id) { return this.tabOrder.filter(i => this.tab(i).workspace === String(id)); },
+            foldersForSpace(id) { return this.folders.filter(f => f.workspace === String(id)); },
             createFolder(name, workspace) { const id = 'f' + this.seq++; this.folders.push({ id, name, workspace }); return id; },
             deleteFolder(id) { this.folders = this.folders.filter(f => f.id !== id); },
             setTabFolder(i, id) { this.updateTab(i, { folder: id || null }); },
@@ -30,9 +30,9 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
                 this.closedTabHistory.push({ url: this.tab(i).url });
                 this.records.delete(i); this.tabOrder = this.tabOrder.filter(x => x !== i);
             },
-            createLazyTab(url, title, _p, _priv, _after, _eager, container, ws) {
+            createLazyTab(url, title, _p, _priv, _after, _eager, container, space) {
                 const i = this.next++;
-                rec.add(this, i, { lazyTitle: title }, { url, workspace: String(ws) });
+                rec.add(this, i, { lazyTitle: title }, { url, workspace: String(space) });
                 this.tabOrder.push(i);
                 return i;
             },
@@ -101,7 +101,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         t.updateTab(1, { folder: 'f9', label: 'Mine' }); age(t, 1); age(t, 2);
         assert.strictEqual(tidy.run('idle'), 2);
         assert.deepStrictEqual([urlsOf(t), shelf.items.length], [['https://c.com/'], 2]);
-        t.profileId = '2'; // looking at another space when you undo
+        t.spaceId = '2'; // looking at another space when you undo
         const order = tidy.undo();
         assert.deepStrictEqual(urlsOf(t), ['https://a.com/', 'https://b.com/', 'https://c.com/']);
         assert.deepStrictEqual(order, t.tabOrder);
@@ -110,7 +110,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
         assert.strictEqual(t.tab(order[0]).label, 'Mine');
         assert.strictEqual(t.navigationHistory.restored.length, 2);
         assert.deepStrictEqual([shelf.items.length, t.closedTabHistory.length], [0, 0], 'open again, so listed nowhere as closed');
-        t.profileId = '1';
+        t.spaceId = '1';
         assert.strictEqual(tidy.plan().idle.length, 2, 'still as old as they were');
         assert.strictEqual(tidy.undo(), null, 'once');
     });

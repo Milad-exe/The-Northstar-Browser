@@ -27,7 +27,7 @@ const prompt = definePanel({
 function register(ipcMain, { wm, webContents }) {
     const broadcast = () => broadcastBookmarksChanged(webContents);
     // Bookmarks store of the SENDER's window's profile.
-    const bmFor = (e) => wm.bookmarksFor(wm.profileOf(e.sender));
+    const bmFor = (e) => wm.bookmarksFor(wm.spaceIdOf(e.sender));
     const getSenderTabIndex = (wd, senderWebContents) => {
         if (!wd?.tabs?.records)
             return null;
@@ -194,7 +194,7 @@ function showBookmarkBarContextMenu(wd, item, wm, webContents) {
         { type: 'separator' },
         { label: 'Add bookmark…', click: () => wd.window.webContents.send('bookmark-add-from-bar') },
         { label: 'Add folder…', click: () => wd.window.webContents.send('bookmark-new-folder-prompt') },
-        { label: 'Add divider', click: async () => { await wm.bookmarksFor(wd.profileId || "1").addDivider(); broadcast(); } },
+        { label: 'Add divider', click: async () => { await wm.bookmarksFor(wd.spaceId || "1").addDivider(); broadcast(); } },
         { type: 'separator' },
         commands.menuItem('bookmarksPage', { tabs: wd.tabs }),
     ];
@@ -207,7 +207,7 @@ function showBookmarkBarContextMenu(wd, item, wm, webContents) {
         catch (e) { log.warn('bookmarks', 'open in window failed', e); }
     };
     const folderUrls = async () => {
-        const all = await wm.bookmarksFor(wd.profileId || "1").getAll();
+        const all = await wm.bookmarksFor(wd.spaceId || "1").getAll();
         const find = (list) => { for (const b of list || []) { if (b.id === id) return b; const f = find(b.children); if (f) return f; } return null; };
         return (find(all)?.children || []).filter(c => c.type === 'bookmark').map(c => c.url);
     };
@@ -222,7 +222,7 @@ function showBookmarkBarContextMenu(wd, item, wm, webContents) {
             { type: 'separator' },
             { label: 'Edit…', click: () => wd.window.webContents.send('bookmark-edit-prompt', { id, url, title }) },
             { label: 'Copy link address', click: () => require('electron').clipboard.writeText(url || '') },
-            { label: 'Delete', click: async () => { await wm.bookmarksFor(wd.profileId || "1").removeById(id); broadcast(); } },
+            { label: 'Delete', click: async () => { await wm.bookmarksFor(wd.spaceId || "1").removeById(id); broadcast(); } },
             ...addItems,
         ];
     }
@@ -231,7 +231,7 @@ function showBookmarkBarContextMenu(wd, item, wm, webContents) {
             { label: 'Open all in new window', click: async () => openInWindow(await folderUrls(), false) },
             { label: 'Open all in new private window', click: async () => openInWindow(await folderUrls(), true) },
             { label: 'Open all in new tabs', click: async () => {
-                    const all = await wm.bookmarksFor(wd.profileId || "1").getAll();
+                    const all = await wm.bookmarksFor(wd.spaceId || "1").getAll();
                     const folder = all.find(b => b.id === id);
                     if (folder?.children) {
                         folder.children.filter(c => c.type === 'bookmark').forEach(c => {
@@ -242,13 +242,13 @@ function showBookmarkBarContextMenu(wd, item, wm, webContents) {
                 } },
             { type: 'separator' },
             { label: 'Rename…', click: () => wd.window.webContents.send('bookmark-folder-rename', { id, title }) },
-            { label: 'Delete', click: async () => { await wm.bookmarksFor(wd.profileId || "1").removeById(id); broadcast(); } },
+            { label: 'Delete', click: async () => { await wm.bookmarksFor(wd.spaceId || "1").removeById(id); broadcast(); } },
             ...addItems,
         ];
     }
     else if (type === 'divider') {
         template = [
-            { label: 'Delete divider', click: async () => { await wm.bookmarksFor(wd.profileId || "1").removeById(id); broadcast(); } },
+            { label: 'Delete divider', click: async () => { await wm.bookmarksFor(wd.spaceId || "1").removeById(id); broadcast(); } },
         ];
     }
     else {
@@ -256,7 +256,7 @@ function showBookmarkBarContextMenu(wd, item, wm, webContents) {
         template = [
             { label: 'Add bookmark…', click: () => wd.window.webContents.send('bookmark-add-from-bar') },
             { label: 'Add folder…', click: () => wd.window.webContents.send('bookmark-new-folder-prompt') },
-            { label: 'Add divider', click: async () => { await wm.bookmarksFor(wd.profileId || "1").addDivider(); broadcast(); } },
+            { label: 'Add divider', click: async () => { await wm.bookmarksFor(wd.spaceId || "1").addDivider(); broadcast(); } },
             { type: 'separator' },
             commands.menuItem('bookmarksPage', { tabs: wd.tabs }),
             commands.menuItem('toggleBookmarkBar', { tabs: wd.tabs }),

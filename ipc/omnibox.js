@@ -135,7 +135,7 @@ function register(ipcMain, { wm }) {
         if (!q.trim())
             return [];
         const n = Math.min(Number.isFinite(limit) && limit >= 0 ? Math.floor(limit) : 12, 50);
-        const cands = await candidatesFor(wm, wm.profileOf(e.sender));
+        const cands = await candidatesFor(wm, wm.spaceIdOf(e.sender));
         for (const t of Array.isArray(tabs) ? tabs : []) {
             const idx = Number.isInteger(t?.index) && t.index >= 0 ? t.index : null;
             cands.push(suggest.candidate(suggest.SOURCE.TAB, String(t?.url || ''), String(t?.title || ''), { tab: idx }));
@@ -147,18 +147,18 @@ function register(ipcMain, { wm }) {
         if (!trusted(e) || isPrivate(wm.getWindowByWebContents(e.sender)))
             return [];
         const n = Math.min(Number.isInteger(limit) && limit > 0 ? limit : 3, 10);
-        return wm.historyFor(wm.profileOf(e.sender)).pastSearches(String(query || ''), n);
+        return wm.historyFor(wm.spaceIdOf(e.sender)).pastSearches(String(query || ''), n);
     });
 
     ipcMain.handle('omnibox-forget-search', (e, text) => {
         if (trusted(e))
-            wm.historyFor(wm.profileOf(e.sender)).forgetSearch(String(text || ''));
+            wm.historyFor(wm.spaceIdOf(e.sender)).forgetSearch(String(text || ''));
     });
 
     ipcMain.handle('omnibox-sites', async (e) => {
         if (!trusted(e))
             return [];
-        const cands = await candidatesFor(wm, wm.profileOf(e.sender));
+        const cands = await candidatesFor(wm, wm.spaceIdOf(e.sender));
         return suggest.completionSites(cands, 600).map(s => s.host);
     });
 
@@ -168,7 +168,7 @@ function register(ipcMain, { wm }) {
         const wd = wm.getWindowByWebContents(e.sender);
         if (isPrivate(wd))
             return null;
-        try { wm.historyFor(wm.profileOf(e.sender)).noteTyped(String(url || '')); }
+        try { wm.historyFor(wm.spaceIdOf(e.sender)).noteTyped(String(url || '')); }
         catch (err) { log.warn('omnibox', 'omnibox-typed', err); }
         return null;
     });

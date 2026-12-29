@@ -22,7 +22,7 @@ const extIdentity = require('../../features/ext-identity');
 const extLibrary = require('../../features/ext-library');
 const extPerms = require('../../features/ext-permissions');
 const extProxy = require('../../features/ext-proxy');
-const profiles = require('../../features/profiles');
+const spaces = require('../../features/spaces');
 const sidePanel = require('../../features/side-panel');
 
 const APIS = [require('./windows'), require('./tab-capture'), require('./history'), require('./bookmarks'), require('./devtools')];
@@ -56,8 +56,8 @@ function logListenerError(id, { channel, name } = {}) {
     log.warn('extensions', `${id}: its listener for ${event} threw ${String(name).replace(/\W/g, '').slice(0, 40)}`);
 }
 
-/** Install every API onto one transport ({ handle, extIdOf, profileIdOf, sessionOf, wm }). */
-function install({ handle, extIdOf, profileIdOf, sessionOf, wm }) {
+/** Install every API onto one transport ({ handle, extIdOf, spaceIdOf, sessionOf, wm }). */
+function install({ handle, extIdOf, spaceIdOf, sessionOf, wm }) {
     const needId = (e) => {
         const id = extIdOf(e);
         if (!id)
@@ -75,7 +75,7 @@ function install({ handle, extIdOf, profileIdOf, sessionOf, wm }) {
     // For a caller with no window of its own (a service worker).
     const focusedWindow = () => wm.getMostRecentlyFocusedWindow?.() || wm.getPrimaryWindow?.() || null;
     for (const api of APIS)
-        api({ handle, needId, needPerm, focusedWindow, profileIdOf, wm });
+        api({ handle, needId, needPerm, focusedWindow, spaceIdOf, wm });
 
     // ── chrome.contextMenus.update ───────────────────────────────────────────
     handle('ext:contextMenus.update', (_e, { id, changes } = {}) => {
@@ -107,7 +107,7 @@ function install({ handle, extIdOf, profileIdOf, sessionOf, wm }) {
     // ── chrome.identity and chrome.proxy ─────────────────────────────────────
     // Per session, so an extension in one space cannot reroute the others.
     const spaceSession = (e) => {
-        try { return profiles.sessionFor(profileIdOf(e)); }
+        try { return spaces.sessionFor(spaceIdOf(e)); }
         catch (err) {
             log.debug('extensions', 'space session', err);
             return null;
@@ -141,26 +141,26 @@ function attachGapHandlers(sw, wm) {
     // Which space this worker belongs to — its session is the space's session,
     // and history/bookmarks are per-space stores. Resolved once, up front, so
     // the event fan-out can route by space.
-    let cachedProfile = '1';
+    let cachedSpaceId = '1';
     try {
-        for (const p of profiles.list() || []) {
+        for (const p of spaces.list() || []) {
             const id = String(p?.id ?? p);
-            if (profiles.sessionFor(id) === sw.session) {
-                cachedProfile = id;
+            if (spaces.sessionFor(id) === sw.session) {
+                cachedSpaceId = id;
                 break;
             }
         }
     }
     catch (e) { log.debug('extensions', 'worker space', e); }
-    const profileIdOf = () => cachedProfile;
-    extEvents.addWorker(sw, cachedProfile);
+    const spaceIdOf = () => cachedSpaceId;
+    extEvents.addWorker(sw, cachedSpaceId);
     // Establish the bookmark baseline now, so this worker's first real edit
     // does not arrive as a create event for every existing bookmark.
-    extEvents.primeBookmarks(cachedProfile);
+    extEvents.primeBookmarks(cachedSpaceId);
     install({
         handle: (channel, fn) => router.handle(channel, fn),
         extIdOf,
-        profileIdOf,
+        spaceIdOf,
         sessionOf: () => sw.session,
         wm,
     });
@@ -191,7 +191,7 @@ function registerFrameGapHandlers(ipcMain, wm) {
             return fn(e, ...args);
         }),
         extIdOf,
-        profileIdOf: (e) => wm.profileOf(e.sender),
+        spaceIdOf: (e) => wm.spaceIdOf(e.sender),
         sessionOf: (e) => e.sender?.session || null,
         wm,
     });

@@ -25,7 +25,7 @@ const { frameAlive } = require('./wc-ready');
 
 let bound = false;
 let wm = null;
-let profiles = null;
+let spaces = null;
 
 /* wc.id → the insertCSS key currently applied, so a change removes the old
    rule instead of stacking a new one on top of it; and the CSS text, so an
@@ -102,9 +102,9 @@ const modeOf = pref => halo.resolveMode(pref, pref === 'system' && systemLight()
 
 /** The space a window belongs to (its profile meta), or null. */
 function spaceOf(wd) {
-    if (!wd || !profiles)
+    if (!wd || !spaces)
         return null;
-    try { return profiles.meta(wd.profileId || '1'); }
+    try { return spaces.meta(wd.spaceId || '1'); }
     catch (e) { log.debug('theme-runtime', 'space meta', e); return null; }
 }
 
@@ -166,7 +166,7 @@ function migrate() {
     p.set('appearance', halo.appearanceToJson(a));
     p.set('theme', halo.themeId(halo.resolveMode(a.mode, false)));
     try {
-        for (const sp of (profiles?.list?.() || [])) {
+        for (const sp of (spaces?.list?.() || [])) {
             const t = sp.theme;
             if (!t || halo.choose(t))
                 continue;
@@ -174,7 +174,7 @@ function migrate() {
             // one: the same colour stored twice would pin the space to it.
             const mm = halo.migrate(t, customs);
             const accent = mm && mm[1] !== a.accent.id ? mm[1] : null;
-            if (!profiles.update(sp.id, { theme: accent }))
+            if (!spaces.update(sp.id, { theme: accent }))
                 log.warn('theme-runtime', `could not move space ${sp.id}'s theme`);
         }
     }
@@ -366,7 +366,7 @@ function repaintAll(w = wm) {
 function followsSystem() {
     if (appearance().mode === 'system')
         return true;
-    try { return (profiles?.list?.() || []).some(p => p.look && p.look.mode === 'system'); }
+    try { return (spaces?.list?.() || []).some(p => p.look && p.look.mode === 'system'); }
     catch (e) { log.debug('theme-runtime', 'followsSystem', e); return false; }
 }
 
@@ -465,7 +465,7 @@ function lookPatch(patch) {
  */
 function bind(deps) {
     wm = deps.wm;
-    profiles = deps.profiles;
+    spaces = deps.spaces;
     migrate();
     if (!bound) {
         bound = true;

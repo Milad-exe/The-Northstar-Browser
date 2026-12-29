@@ -1,9 +1,9 @@
 /**
  * Tabs — workspaces, folders and per-tab metadata (mixed into Tabs.prototype).
  *
- * A workspace IS a profile: the window keeps every workspace's tabs alive in
+ * A space IS a profile: the window keeps every space's tabs alive in
  * its records and only the active one is shown, so switching swaps the visible set
- * rather than reloading anything. Folders are tab groups WITHIN a workspace.
+ * rather than reloading anything. Folders are tab groups WITHIN a space.
  * User-set labels/icons override whatever the page reports, and keep doing so
  * as it navigates.
  */
@@ -13,15 +13,15 @@ const tabRecord = require('./tab-record');
 const { enterSpace } = require('../tab-move');
 
 module.exports = {
-    // ── Workspaces (a workspace IS a profile, switched in place) ───────────────
-    // The window keeps tabs of every workspace alive in its records; only the active
-    // workspace's tabs are shown/counted. Switching swaps the visible set.
-    tabsInWorkspace(id) {
+    // ── Workspaces (a space IS a profile, switched in place) ───────────────
+    // The window keeps tabs of every space alive in its records; only the active
+    // space's tabs are shown/counted. Switching swaps the visible set.
+    tabsInSpace(id) {
         const key = String(id);
         return this.tabOrder.filter(i => this.records.has(i) && (this.tab(i)?.workspace || '1') === key);
     },
-    // ── Folders (tab groups within a workspace) ────────────────────────────────
-    foldersForWorkspace(id) {
+    // ── Folders (tab groups within a space) ────────────────────────────────
+    foldersForSpace(id) {
         const key = String(id);
         return this.folders.filter(f => String(f.workspace) === key);
     },
@@ -36,8 +36,8 @@ module.exports = {
     },
     broadcastFolders() {
         try {
-            const ws = this.profileId;
-            const folders = this.foldersForWorkspace(ws).map(f => ({ ...f }));
+            const space = this.spaceId;
+            const folders = this.foldersForSpace(space).map(f => ({ ...f }));
             const ids = new Set(folders.map(f => f.id));
             this.mainWindow.webContents.send('folders-changed', { folders, assignments: this.folderAssignments(ids) });
         }
@@ -49,13 +49,13 @@ module.exports = {
         while (cur?.parent && d < 10) { cur = this.folders.find(f => f.id === cur.parent); d++; }
         return d;
     },
-    createFolder(name, workspace, parent) {
+    createFolder(name, space, parent) {
         const id = 'f' + (this._folderSeq++);
-        let pid = parent ? String(parent) : null;
+        let parentId = parent ? String(parent) : null;
         // Refuse to nest past the cap — the folder is created at the root instead.
-        if (pid && this._folderDepth(pid) >= 4)
-            pid = null;
-        this.folders.push({ id, name: (name || 'New Folder').slice(0, 40), collapsed: false, workspace: String(workspace || this.profileId), ...(pid ? { parent: pid } : {}) });
+        if (parentId && this._folderDepth(parentId) >= 4)
+            parentId = null;
+        this.folders.push({ id, name: (name || 'New Folder').slice(0, 40), collapsed: false, workspace: String(space || this.spaceId), ...(parentId ? { parent: parentId } : {}) });
         this.broadcastFolders();
         this.saveStateDebounced?.();
         return id;
@@ -72,8 +72,8 @@ module.exports = {
         const f = this.folders.find(x => x.id === id);
         if (f) { f.collapsed = (collapsed == null) ? !f.collapsed : !!collapsed; this.broadcastFolders(); this.saveStateDebounced?.(); }
     },
-    // Reorder folders within the current workspace. `ids` is the new order for
-    // this workspace only — folders in other workspaces keep their relative
+    // Reorder folders within the current space. `ids` is the new order for
+    // this space only — folders in other workspaces keep their relative
     // positions, so a reorder here can't disturb them.
     // Rename a tab. Passing a blank label clears the override so the page title
     // takes over again (the reference's "reset" behaviour).
@@ -132,7 +132,7 @@ module.exports = {
         if (!this.tab(i)?.pinned || !this.records.has(i))
             return false;
         if (i === this.activeTabIndex) {
-            const next = this._successorInWorkspace(i);
+            const next = this._lastUsedTabInSpace(i);
             if (next != null && next !== i && this.records.has(next))
                 this.showTab(next);
             else
@@ -189,22 +189,22 @@ module.exports = {
         setTimeout(restore, 900); // in case the blank load reports nothing
         return true;
     },
-    // Unload every tab in a workspace except the active one.
-    unloadWorkspace(ws) {
+    // Unload every tab in a space except the active one.
+    unloadSpace(space) {
         let n = 0;
-        for (const idx of this.tabsInWorkspace(ws || this.profileId))
+        for (const idx of this.tabsInSpace(space || this.spaceId))
             if (this.unloadTab(idx)) n++;
         return n;
     },
     reorderFolders(ids) {
-        const ws = String(this.profileId);
+        const space = String(this.spaceId);
         const wanted = (ids || []).map(String);
-        const mine = this.folders.filter(f => String(f.workspace) === ws);
+        const mine = this.folders.filter(f => String(f.workspace) === space);
         const byId = new Map(mine.map(f => [f.id, f]));
         const ordered = wanted.map(id => byId.get(id)).filter(Boolean);
         if (ordered.length !== mine.length) return; // stale list — ignore
         let i = 0;
-        this.folders = this.folders.map(f => String(f.workspace) === ws ? ordered[i++] : f);
+        this.folders = this.folders.map(f => String(f.workspace) === space ? ordered[i++] : f);
         this.broadcastFolders();
         this.saveStateDebounced?.();
     },
@@ -215,47 +215,47 @@ module.exports = {
     reparentFolder(id, parent) {
         const f = this.folders.find(x => x.id === id);
         if (!f) return;
-        const pid = parent ? String(parent) : null;
-        if (pid === id) return;
-        if (!pid) {
+        const parentId = parent ? String(parent) : null;
+        if (parentId === id) return;
+        if (!parentId) {
             if (f.parent) { delete f.parent; this.broadcastFolders(); this.saveStateDebounced?.(); }
             return;
         }
-        const p = this.folders.find(x => x.id === pid);
+        const p = this.folders.find(x => x.id === parentId);
         if (!p || String(p.workspace) !== String(f.workspace)) return;
         // Walk up from the intended parent: hitting `id` would make a loop.
         for (let cur = p, d = 0; cur && d < 20; d++) {
             if (cur.id === id) return;
             cur = cur.parent ? this.folders.find(x => x.id === cur.parent) : null;
         }
-        if (this._folderDepth(pid) >= 4) return;
-        f.parent = pid;
+        if (this._folderDepth(parentId) >= 4) return;
+        f.parent = parentId;
         this.broadcastFolders();
         this.saveStateDebounced?.();
     },
-    // Move a folder to another workspace, with its tabs and the folders inside
+    // Move a folder to another space, with its tabs and the folders inside
     // it: left behind they would hang from a folder their space doesn't have.
-    moveFolderToWorkspace(id, workspace) {
+    moveFolderToSpace(id, spaceId) {
         const f = this.folders.find(x => x.id === id);
         if (!f) return;
-        const ws = String(workspace);
-        if (ws === String(f.workspace)) return;
+        const space = String(spaceId);
+        if (space === String(f.workspace)) return;
         const tree = new Set(this.folderTree(id));
         for (const x of this.folders)
-            if (tree.has(x.id)) x.workspace = ws;
+            if (tree.has(x.id)) x.workspace = space;
         delete f.parent; // the folder it was in stays
         const moved = [];
         for (const [idx, record] of this.records) {
             if (!tree.has(record.folder)) continue;
-            record.workspace = ws;
+            record.workspace = space;
             moved.push(idx);
         }
         if (moved.length) {
-            try { this.mainWindow.webContents.send('tabs-workspace-changed', { indices: moved, workspace: ws }); }
-            catch (e) { log.debug('organize', 'moveFolderToWorkspace', e); }
-            // A moved-away tab must not stay on screen in the old workspace.
+            try { this.mainWindow.webContents.send('tabs-workspace-changed', { indices: moved, workspace: space }); }
+            catch (e) { log.debug('organize', 'moveFolderToSpace', e); }
+            // A moved-away tab must not stay on screen in the old space.
             if (moved.includes(this.activeTabIndex)) {
-                const stay = this.tabsInWorkspace(this.profileId)[0];
+                const stay = this.tabsInSpace(this.spaceId)[0];
                 if (stay !== undefined) this.showTab(stay);
                 else this.openNewTabPage();
             }
@@ -297,7 +297,7 @@ module.exports = {
         stack.splice(stack.lastIndexOf(last), 1);
         // Back after the tab it sat after, if that is still in this space's
         // strip. -1: it was the space's first tab, so it goes back to the front.
-        const inSpace = new Set(this.tabsInWorkspace(this.profileId));
+        const inSpace = new Set(this.tabsInSpace(this.spaceId));
         const after = last.after === -1 ? -1
             : (last.after != null && inSpace.has(last.after) ? last.after : null);
         const i = tabRecord.open(this, last, { as: 'reopen', after });
@@ -308,7 +308,7 @@ module.exports = {
      *  on the bar, the way Chrome's "Bookmark all tabs" does. */
     async bookmarkAllTabs() {
         const items = [];
-        for (const i of this.tabsInWorkspace(this.profileId)) {
+        for (const i of this.tabsInSpace(this.spaceId)) {
             const url = this.tab(i)?.url;
             if (!/^https?:/i.test(url || '') || this.tab(i)?.private)
                 continue;
@@ -320,7 +320,7 @@ module.exports = {
         if (!items.length)
             return null;
         const wm = this.windowManager;
-        const store = wm?.bookmarksFor(this.profileId || '1');
+        const store = wm?.bookmarksFor(this.spaceId || '1');
         if (!store)
             return null;
         const name = 'Tabs ' + new Date().toLocaleDateString();
@@ -338,7 +338,7 @@ module.exports = {
     /** What "close other tabs" closes, seen from tab `index`: the rest of the
      *  space on show, but never a pinned tab or an Essential. */
     otherTabs(index) {
-        return this.tabsInWorkspace(this.profileId)
+        return this.tabsInSpace(this.spaceId)
             .filter(i => i !== index && !this.tab(i)?.pinned && this.essentialKeyOfTab(i) == null);
     },
     toggleCompact() {
@@ -356,20 +356,20 @@ module.exports = {
         this.broadcastFolders();
         this.saveStateDebounced?.();
     },
-    // Focus the active workspace after a switch: show its most-recent tab, or
-    // open a fresh one if it has none. (this.profileId already points at it.)
-    applyWorkspace() {
-        const mine = this.tabsInWorkspace(this.profileId);
+    // Focus the active space after a switch: show its most-recent tab, or
+    // open a fresh one if it has none. (this.spaceId already points at it.)
+    applySpace() {
+        const mine = this.tabsInSpace(this.spaceId);
         if (!mine.length) {
             /* An empty space shows an EMPTY space. Hide EVERY tab view first —
                otherwise the space you came from keeps its active tab painted over
                the empty one (the "new space brought my current tab with it" bug).
                A window with no tabs is a supported state (CLAUDE.md): empty rail,
                card in the theme's colour. */
-            this.records.forEach(({ view: tab }) => { try { tab.setVisible(false); } catch (e) { log.debug('organize', 'applyWorkspace hide', e); } });
+            this.records.forEach(({ view: tab }) => { try { tab.setVisible(false); } catch (e) { log.debug('organize', 'applySpace hide', e); } });
             this.activeTabIndex = -1;
             try { this.mainWindow.webContents.send('tab-switched', { index: -1 }); }
-            catch (e) { log.debug('organize', 'applyWorkspace', e); }
+            catch (e) { log.debug('organize', 'applySpace', e); }
             // A space with no tab opens on a new-tab page, as a new window does
             // (an empty card had nothing to type into). Same as the native
             // build's switch; the hide above still runs first.
@@ -377,7 +377,7 @@ module.exports = {
                 if (this.openInternalPage('home') != null)
                     return;
             }
-            catch (e) { log.warn('organize', 'applyWorkspace new-tab page', e); }
+            catch (e) { log.warn('organize', 'applySpace new-tab page', e); }
             // Its tab views are all hidden now, focused one included — without
             // this the keyboard went nowhere and Ctrl+Alt+1–9 stopped working.
             this._focusChromeWhenEmpty();

@@ -13,17 +13,17 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
     // The stored Essentials are read lazily through features/profiles; stub it so
     // these never touch (or invent) a profiles.json on disk.
     let STORED_ESSENTIALS = [];
-    const id = require.resolve(path.join(root, 'features/profiles'));
-    const realProfiles = require.cache[id];
+    const id = require.resolve(path.join(root, 'features/spaces'));
+    const realSpaces = require.cache[id];
     {
         require.cache[id] = {
             id, filename: id, loaded: true,
             exports: { essentials: () => STORED_ESSENTIALS.map(e => ({ ...e, home: e.home || e.url })) },
         };
     }
-    function fakeTabs(profileId = '1') {
+    function fakeTabs(spaceId = '1') {
         const t = tabsWith({}, {
-            profileId,
+            spaceId,
             activeTabIndex: -1,
             _next: 1,
             tabOrder: [],
@@ -33,7 +33,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
             mainWindow: { webContents: { send: (ch, payload) => t.sent.push({ ch, payload }) } },
             createTab() {
                 const i = t._next++;
-                addTab(t, i, {}, { workspace: t.profileId });   // createTab opens a BLANK tab
+                addTab(t, i, {}, { workspace: t.spaceId });   // createTab opens a BLANK tab
                 t.tabOrder.push(i);
                 t.activeTabIndex = i;
                 return i;
@@ -47,7 +47,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
             loadUrl(i, url) { t.loads.push([i, url]); t.updateTab(i, { url }); },
             showTab(i) { t.shown.push(i); t.activeTabIndex = i; },
             // A tab that already exists — a restored one, or one the user opened.
-            seed(url, space = profileId) {
+            seed(url, space = spaceId) {
                 const i = t.createTab();
                 t.updateTab(i, { workspace: space, url });
                 t.loads.length = 0;
@@ -105,10 +105,10 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
     test('an Essential owns one tab PER SPACE — the tile is global, its tab is not', () => {
         const t = fakeTabs('1');
         const first = t.openEssential(KEY, HOME);
-        t.profileId = '2';
+        t.spaceId = '2';
         const second = t.openEssential(KEY, HOME);
         assert.notStrictEqual(second, first, 'space 2 gets its own tab');
-        t.profileId = '1';
+        t.spaceId = '1';
         assert.strictEqual(t.essentialTabIndex(KEY), first, 'and space 1 still has its own');
     });
 
@@ -183,8 +183,8 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
     });
 
     // The stub is for the tests above only.
-    if (realProfiles)
-        require.cache[id] = realProfiles;
+    if (realSpaces)
+        require.cache[id] = realSpaces;
     else
         delete require.cache[id];
 };
