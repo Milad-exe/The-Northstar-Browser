@@ -446,10 +446,10 @@
                 const a = look.appearance;
                 const start = picker.isHex(a.accent) ? a.accent : look.current?.dark;
                 wheelHost.hidden = false;
-                const sw = () => document.querySelector('#look-accent .lk-swatch-custom');
+                const customSwatch = () => document.querySelector('#look-accent .lk-swatch-custom');
                 const w = picker.wheel(wheelHost, start, {
                     mode: look.mode,
-                    onLive: (hex) => { const b = sw(); b?.classList.remove('lk-swatch-empty'); b?.style.setProperty('--sw', hex); },
+                    onLive: (hex) => { const b = customSwatch(); b?.classList.remove('lk-swatch-empty'); b?.style.setProperty('--sw', hex); },
                     onPick: (hex) => pick('accent')(hex),
                 });
                 if (!pickNow)
@@ -1365,12 +1365,12 @@
             const isMac = /Mac/i.test(navigator.platform);
             let sheet = [];
             let recording = null; // { id, index, button }
-            const pretty = (a) => String(a).split('+').map((p) => ({
+            const formatShortcut = (a) => String(a).split('+').map((p) => ({
                 CmdOrCtrl: isMac ? '⌘' : 'Ctrl', Cmd: '⌘', Ctrl: 'Ctrl', Alt: isMac ? '⌥' : 'Alt', Shift: isMac ? '⇧' : 'Shift',
                 Plus: '+', Escape: 'Esc', Left: '←', Right: '→', Up: '↑', Down: '↓', Delete: 'Del',
             }[p] || p)).join(isMac ? '' : '+');
             const normalizeShortcut = (a) => String(a).split('+').map((p) => p.toLowerCase()).map((p) => (p === 'cmdorctrl' ? 'ctrl' : p)).sort().join('+');
-            const overrides = () => ({ ...(settings.customShortcuts || {}) });
+            const customShortcuts = () => ({ ...(settings.customShortcuts || {}) });
             async function load() {
                 try { sheet = await window.northstarSettings.shortcutSheet(); }
                 catch (e) { window.northstarLog?.warn('settings', 'shortcut sheet: ' + e); sheet = []; }
@@ -1382,17 +1382,17 @@
                 await load();
             }
             function setKeys(id, keys) {
-                const o = overrides();
+                const o = customShortcuts();
                 o[id] = keys;
                 return store(o);
             }
             function resetOne(id) {
-                const o = overrides();
+                const o = customShortcuts();
                 delete o[id];
                 return store(o);
             }
             /** Keyboard event → accelerator ('CmdOrCtrl+Shift+K'), or null for a bare modifier. */
-            function accelOf(e) {
+            function acceleratorFrom(e) {
                 const k = e.key;
                 if (['Control', 'Shift', 'Alt', 'Meta', 'OS'].includes(k))
                     return null;
@@ -1442,7 +1442,7 @@
                     showToast('Shortcut removed');
                     return;
                 }
-                const a = accelOf(e);
+                const a = acceleratorFrom(e);
                 if (!a)
                     return; // still holding modifiers
                 const plain = !(e.ctrlKey || e.metaKey || e.altKey) && !/^F\d{1,2}$/.test(e.key);
@@ -1454,14 +1454,14 @@
                 const other = sheet.find((r) => r.id !== id && r.keys.some((k) => normalizeShortcut(k) === normalizeShortcut(a)));
                 stopRecording();
                 await setKeys(id, [...new Set(keys)]);
-                showToast(other ? `${pretty(a)} now does "${row?.label}" instead of "${other.label}"` : `${row?.label}: ${pretty(a)}`);
+                showToast(other ? `${formatShortcut(a)} now does "${row?.label}" instead of "${other.label}"` : `${row?.label}: ${formatShortcut(a)}`);
             }, true);
             function keyButton(row, key, index) {
                 const b = document.createElement('button');
                 b.type = 'button';
                 b.className = 'sc-key' + (key ? '' : ' none');
-                b.textContent = key ? pretty(key) : 'Add key';
-                b.setAttribute('aria-label', key ? `${row.label}: ${pretty(key)}. Change` : `Add a key for ${row.label}`);
+                b.textContent = key ? formatShortcut(key) : 'Add key';
+                b.setAttribute('aria-label', key ? `${row.label}: ${formatShortcut(key)}. Change` : `Add a key for ${row.label}`);
                 b.addEventListener('click', () => startRecording(row.id, index, b));
                 return b;
             }
@@ -1469,7 +1469,7 @@
                 const q = (search.value || '').trim().toLowerCase();
                 list.textContent = '';
                 const rows = sheet.filter((r) => !q || r.label.toLowerCase().includes(q) ||
-                    r.keys.some((k) => pretty(k).toLowerCase().includes(q) || k.toLowerCase().includes(q)));
+                    r.keys.some((k) => formatShortcut(k).toLowerCase().includes(q) || k.toLowerCase().includes(q)));
                 if (!rows.length) {
                     const empty = document.createElement('div');
                     empty.className = 'sc-note';

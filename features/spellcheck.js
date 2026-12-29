@@ -111,7 +111,7 @@ async function words() {
     }
 }
 
-const each = (fn) => {
+const forEachSession = (fn) => {
     const all = new Set([session.defaultSession, ...live]);
     for (const s of all) {
         try { fn(s); }
@@ -122,7 +122,7 @@ function addWord(word, extra) {
     const w = String(word || '').trim();
     if (!w || /\s/.test(w))
         return false;
-    each(s => s.addWordToSpellCheckerDictionary(w));
+    forEachSession(s => s.addWordToSpellCheckerDictionary(w));
     // The session the word came from (a private tab's, say) learns it too.
     if (extra) {
         try { extra.addWordToSpellCheckerDictionary(w); }
@@ -134,7 +134,7 @@ function removeWord(word) {
     const w = String(word || '').trim();
     if (!w)
         return false;
-    each(s => s.removeWordFromSpellCheckerDictionary(w));
+    forEachSession(s => s.removeWordFromSpellCheckerDictionary(w));
     return true;
 }
 

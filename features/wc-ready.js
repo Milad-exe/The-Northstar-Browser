@@ -12,7 +12,7 @@
  * is gone. Accessing a property of a disposed WebFrameMain throws, so a live
  * frame is one whose mainFrame exposes a numeric routingId.
  */
-function frameAlive(wc) {
+function isFrameAlive(wc) {
     try {
         if (!wc || wc.isDestroyed() || wc.isCrashed())
             return false;
@@ -24,4 +24,4 @@ function frameAlive(wc) {
     }
 }
 
-module.exports = { frameAlive };
+module.exports = { isFrameAlive };

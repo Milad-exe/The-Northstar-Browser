@@ -81,7 +81,7 @@
 
     // title → data-tip (+ aria-label for an icon-only control). Opt out with
     // data-native-title on an ancestor.
-    function convert(el) {
+    function replaceTitle(el) {
         if (!el || el.nodeType !== 1 || !el.hasAttribute('title') || el.closest('[data-native-title]'))
             return;
         const t = el.getAttribute('title');
@@ -92,10 +92,10 @@
             el.setAttribute('aria-label', t);
         if (current === el && label && (!label.hidden || overPage)) render(el); // label text follows a live title change
     }
-    function sweep(node) {
+    function replaceTitlesIn(node) {
         if (!node || node.nodeType !== 1) return;
-        convert(node);
-        node.querySelectorAll?.('[title]').forEach(convert);
+        replaceTitle(node);
+        node.querySelectorAll?.('[title]').forEach(replaceTitle);
     }
 
     // What to show for `el`: opts.content wins (null = nothing; undefined =
@@ -200,11 +200,11 @@
         label.setAttribute('role', 'tooltip');
         label.hidden = true;
         document.body.appendChild(label);
-        sweep(document.body);
+        replaceTitlesIn(document.body);
         new MutationObserver((muts) => {
             for (const m of muts) {
-                if (m.type === 'attributes') convert(m.target);
-                else m.addedNodes.forEach(sweep);
+                if (m.type === 'attributes') replaceTitle(m.target);
+                else m.addedNodes.forEach(replaceTitlesIn);
             }
         }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['title'] });
         // A label put away by a press, key or wheel stays away until the

@@ -39,7 +39,7 @@ const UNSEEN_MS = 250;
 // A page takes the keyboard within this long of starting to load.
 const PAGE_LOAD_MS = 1500;
 
-const alive = (view) => {
+const isAlive = (view) => {
     try { return !!view && !view.webContents.isDestroyed() && !view.webContents.isCrashed(); }
     catch { return false; }
 };
@@ -72,7 +72,7 @@ function definePanel(spec) {
     /** Its view, made if there is none; `ready` once its page can hear. */
     function viewOf(windowRecord, bounds) {
         const state = stateOf(windowRecord);
-        if (!alive(windowRecord[field])) {
+        if (!isAlive(windowRecord[field])) {
             drop(windowRecord);
             const view = createOverlayView(windowRecord.window, {
                 preload: spec.preload, page: spec.page, webPreferences: spec.webPreferences,
@@ -89,7 +89,7 @@ function definePanel(spec) {
             // must not take it from what you are typing. (Not from inside the
             // event: handed back there, it does not stick.)
             wc.on('focus', () => setImmediate(() => {
-                if (state.open && state.unasked && !state.shownAt && alive(view) && wc.isFocused())
+                if (state.open && state.unasked && !state.shownAt && isAlive(view) && wc.isFocused())
                     focusReturn.handBack(windowRecord, view);
             }));
             wc.on('render-process-gone', (_e, details) => {
@@ -114,7 +114,7 @@ function definePanel(spec) {
             return; // (while it loads, only a press closes it)
         setTimeout(() => {
             try {
-                if (state.turn !== turn || !alive(view) || view.webContents.isFocused())
+                if (state.turn !== turn || !isAlive(view) || view.webContents.isFocused())
                     return;
                 if (state.ownPress >= at - PRESS_LAG_MS || spec.extraViews?.(windowRecord).length)
                     return; // its button's click decides; or a menu of its own has them
@@ -173,7 +173,7 @@ function definePanel(spec) {
             await state.ready;
             if (state.turn !== turn || windowRecord.window.isDestroyed())
                 return false;
-            if (!alive(view))
+            if (!isAlive(view))
                 throw new Error('its page did not load');
             view.setBounds(fresh ? view.getBounds() : bounds); // a fresh page may have asked for its size
             raise(windowRecord);
@@ -240,7 +240,7 @@ function definePanel(spec) {
     /** Its page measured itself. `stay` keeps its corner where it is, sliding
      *  up only as far as the window needs, instead of placing it again. */
     function resize(windowRecord, { height, width = spec.width, stay = false }) {
-        if (!isOpen(windowRecord) || !alive(windowRecord[field]) || !Number.isFinite(height))
+        if (!isOpen(windowRecord) || !isAlive(windowRecord[field]) || !Number.isFinite(height))
             return false;
         let bounds = place(windowRecord, height);
         if (stay) {
@@ -267,7 +267,7 @@ function definePanel(spec) {
 
     /** Tell its page something, if it has one. */
     function send(windowRecord, channel, data) {
-        if (!alive(windowRecord?.[field]))
+        if (!isAlive(windowRecord?.[field]))
             return;
         try { windowRecord[field].webContents.send(channel, data); }
         catch (e) { log.debug(name, channel, e); }

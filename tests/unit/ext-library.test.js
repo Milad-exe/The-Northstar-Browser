@@ -78,14 +78,14 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
     }
 
     test('the installed extension library still has every part we rely on', () => {
-        assert.deepStrictEqual(extLibrary.missing(setup().library.host), {});
+        assert.deepStrictEqual(extLibrary.missingParts(setup().library.host), {});
     });
 
     test('a part an update took away is named, with what stops working', () => {
         const { host } = setup().library;
         const api = { ...host.api, runtime: {} };
-        assert.deepStrictEqual(extLibrary.missing({ ctx: host.ctx, api }), { 'looking for desktop apps': ['api.runtime.hostMap'] });
-        const bare = extLibrary.missing({});
+        assert.deepStrictEqual(extLibrary.missingParts({ ctx: host.ctx, api }), { 'looking for desktop apps': ['api.runtime.hostMap'] });
+        const bare = extLibrary.missingParts({});
         assert.ok(bare['which tab is active'].includes('ctx.store.setActiveTab'));
         assert.ok(bare['toolbar buttons'].includes('ctx.router.handlers#browserAction.activate'));
     });

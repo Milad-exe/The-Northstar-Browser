@@ -972,13 +972,13 @@
            is read off those same buttons, so "is this bookmarked?" has exactly
            one answer and it is the one the toolbar already had. */
         function pageActionsState() {
-            const shown = (id) => {
+            const isVisible = (id) => {
                 const b = document.getElementById(id);
                 return !!b && !b.classList.contains('hidden');
             };
             const available = [];
-            if (shown('reader-btn')) available.push('reader');
-            if (shown('pip-btn')) available.push('pip');
+            if (isVisible('reader-btn')) available.push('reader');
+            if (isVisible('pip-btn')) available.push('pip');
             /* Downloads is always offered. Reader and PiP genuinely depend on
                what the page contains, but the downloads list is browser-level:
                the toolbar icon hid itself when the list was empty because an
@@ -2709,8 +2709,8 @@
                 .filter(p => String(p.id) !== String(spacesUi.active()))
                 .map(p => [p.name, () => window.folders.move(id, p.id), '', p.emoji ? { icon: p.emoji } : { glyph: 'spaces' }]);
             // A folder's menu is about all of it, the folders inside included.
-            const inside = (fid) => [fid, ...folderState.folders.filter(f => f.parent === fid).flatMap(f => inside(f.id))];
-            const tree = inside(id);
+            const folderAndChildren = (fid) => [fid, ...folderState.folders.filter(f => f.parent === fid).flatMap(f => folderAndChildren(f.id))];
+            const tree = folderAndChildren(id);
             const members = [...folderState.assign].filter(([, fid]) => tree.includes(fid)).map(([i]) => i);
             const removeAll = () => {
                 for (const i of members) { try { window.tab.remove(i); } catch (e) { window.northstarLog?.debug('renderer', 'delete folder: ' + e); } }
@@ -3319,10 +3319,10 @@
            tab out downwards. Hidden rows (other spaces, collapsed members,
            Essentials) are skipped: they take no room on screen. */
         function folderAtSlot(btn) {
-            const shown = (el) => el && el.offsetParent !== null;
+            const isVisible = (el) => el && el.offsetParent !== null;
             const step = (el, dir) => {
                 let s = dir < 0 ? el.previousElementSibling : el.nextElementSibling;
-                while (s && (!shown(s) || s === btn)) s = dir < 0 ? s.previousElementSibling : s.nextElementSibling;
+                while (s && (!isVisible(s) || s === btn)) s = dir < 0 ? s.previousElementSibling : s.nextElementSibling;
                 return s;
             };
             const folderOf = (el) => {

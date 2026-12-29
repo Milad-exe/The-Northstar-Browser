@@ -894,18 +894,18 @@ class WindowManager {
        a tab. This runs on every keystroke (_routeShortcuts) and on most IPC
        calls, so a hit is remembered per webContents. The remembered window is
        not trusted blindly: it must still be open and still own the
-       webContents by the same checks the full scan uses (_owns), so a tab
+       webContents by the same checks the full scan uses (_ownsWebContents), so a tab
        that moved or an overlay that was replaced falls through to the scan.
        The overlay registry stays the single source of truth (invariant 4). */
     getWindowByWebContents(webContents) {
         const isKey = webContents !== null && typeof webContents === 'object';
         if (isKey) {
             const cached = this._windowByWebContents.get(webContents);
-            if (cached && (this.windows.get(cached.id) === cached || this.satellites.has(cached)) && this._owns(cached, webContents))
+            if (cached && (this.windows.get(cached.id) === cached || this.satellites.has(cached)) && this._ownsWebContents(cached, webContents))
                 return cached;
         }
         for (const windowRecord of [...this.windows.values(), ...this.satellites]) {
-            if (this._owns(windowRecord, webContents)) {
+            if (this._ownsWebContents(windowRecord, webContents)) {
                 if (isKey)
                     this._windowByWebContents.set(webContents, windowRecord);
                 return windowRecord;
@@ -922,7 +922,7 @@ class WindowManager {
         windowRecord.window.once('closed', () => this.satellites.delete(windowRecord));
     }
     /** Does `webContents` belong to `windowRecord`? The checks, in scan order. */
-    _owns(windowRecord, webContents) {
+    _ownsWebContents(windowRecord, webContents) {
         if (windowRecord.window.webContents === webContents)
             return true;
         // A satellite's one page (an installed site app).

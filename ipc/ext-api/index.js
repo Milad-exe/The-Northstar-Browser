@@ -36,7 +36,7 @@ const GAP_HINTS = {
     'chrome.tabCapture.capture': 'use chrome.tabCapture.getMediaStreamId with getUserMedia',
 };
 const seenGaps = new Set();
-function logGap({ id, api } = {}) {
+function logMissingApi({ id, api } = {}) {
     const key = `${id}:${api}`;
     if (seenGaps.has(key))
         return;
@@ -58,7 +58,7 @@ function logListenerError(id, { channel, name } = {}) {
 
 /** Install every API onto one transport ({ handle, extIdOf, spaceIdOf, sessionOf, windowManager }). */
 function install({ handle, extIdOf, spaceIdOf, sessionOf, windowManager }) {
-    const needId = (e) => {
+    const requireId = (e) => {
         const id = extIdOf(e);
         if (!id)
             throw new Error('cannot identify the calling extension');
@@ -67,20 +67,20 @@ function install({ handle, extIdOf, spaceIdOf, sessionOf, windowManager }) {
     // The calling extension, after checking its manifest declares `perm`.
     // Every API this layer adds is gated here — the library enforces
     // permissions only for the APIs it implements itself.
-    const needPerm = (e, perm) => {
-        const id = needId(e);
+    const requirePermission = (e, perm) => {
+        const id = requireId(e);
         extPerms.requirePermission(id, perm, sessionOf(e));
         return id;
     };
     // For a caller with no window of its own (a service worker).
     const focusedWindow = () => windowManager.getMostRecentlyFocusedWindow?.() || windowManager.getPrimaryWindow?.() || null;
     for (const api of APIS)
-        api({ handle, needId, needPerm, focusedWindow, spaceIdOf, windowManager });
+        api({ handle, needId: requireId, needPerm: requirePermission, focusedWindow, spaceIdOf, windowManager });
 
     // ── chrome.contextMenus.update ───────────────────────────────────────────
     handle('ext:contextMenus.update', (_e, { id, changes } = {}) => {
         const library = extLibrary.of(sessionOf(_e));
-        library?.updateMenuItem(needPerm(_e, 'contextMenus'), id, changes);
+        library?.updateMenuItem(requirePermission(_e, 'contextMenus'), id, changes);
         return true;
     });
 
@@ -92,15 +92,15 @@ function install({ handle, extIdOf, spaceIdOf, sessionOf, windowManager }) {
     // they are behind the separate feedback permission.
     const DNR = 'declarativeNetRequest';
     const DNR_FEEDBACK = 'declarativeNetRequestFeedback';
-    handle('ext:dnr.updateRules', (_e, { kind, removeRuleIds, addRules } = {}) => dnr.updateRules(needPerm(_e, DNR), { removeRuleIds, addRules }, kind === 'session' ? 'session' : 'dynamic'));
-    handle('ext:dnr.getRules', (_e, { kind } = {}) => dnr.getRules(needPerm(_e, DNR), kind === 'session' ? 'session' : 'dynamic'));
-    handle('ext:dnr.updateEnabledRulesets', (_e, o = {}) => dnr.updateEnabledRulesets(needPerm(_e, DNR), o));
-    handle('ext:dnr.getEnabledRulesets', (_e) => dnr.getEnabledRulesets(needPerm(_e, DNR)));
-    handle('ext:dnr.getAvailableStaticRuleCount', (_e) => dnr.getAvailableStaticRuleCount(needPerm(_e, DNR)));
-    handle('ext:dnr.getMatchedRules', (_e, { filter } = {}) => dnr.getMatchedRules(needPerm(_e, DNR_FEEDBACK), filter));
-    handle('ext:dnr.testMatchOutcome', (_e, { request } = {}) => dnr.testMatchOutcome(needPerm(_e, DNR_FEEDBACK), request || {}));
+    handle('ext:dnr.updateRules', (_e, { kind, removeRuleIds, addRules } = {}) => dnr.updateRules(requirePermission(_e, DNR), { removeRuleIds, addRules }, kind === 'session' ? 'session' : 'dynamic'));
+    handle('ext:dnr.getRules', (_e, { kind } = {}) => dnr.getRules(requirePermission(_e, DNR), kind === 'session' ? 'session' : 'dynamic'));
+    handle('ext:dnr.updateEnabledRulesets', (_e, o = {}) => dnr.updateEnabledRulesets(requirePermission(_e, DNR), o));
+    handle('ext:dnr.getEnabledRulesets', (_e) => dnr.getEnabledRulesets(requirePermission(_e, DNR)));
+    handle('ext:dnr.getAvailableStaticRuleCount', (_e) => dnr.getAvailableStaticRuleCount(requirePermission(_e, DNR)));
+    handle('ext:dnr.getMatchedRules', (_e, { filter } = {}) => dnr.getMatchedRules(requirePermission(_e, DNR_FEEDBACK), filter));
+    handle('ext:dnr.testMatchOutcome', (_e, { request } = {}) => dnr.testMatchOutcome(requirePermission(_e, DNR_FEEDBACK), request || {}));
     handle('ext:dnr.isRegexSupported', (_e, { regex, isCaseSensitive } = {}) => {
-        needPerm(_e, DNR);
+        requirePermission(_e, DNR);
         return dnr.isRegexSupported(regex, isCaseSensitive);
     });
 
@@ -114,16 +114,16 @@ function install({ handle, extIdOf, spaceIdOf, sessionOf, windowManager }) {
         }
     };
     handle('ext:identity.launchWebAuthFlow', (_e, { url, interactive } = {}) => extIdentity
-        .launchWebAuthFlow(needPerm(_e, 'identity'), { url, interactive }, focusedWindow()?.window || null, spaceSession(_e)));
-    handle('ext:proxy.set', (_e, { value } = {}) => extProxy.set(needPerm(_e, 'proxy'), spaceSession(_e), { value }));
-    handle('ext:proxy.get', (_e) => extProxy.get(needPerm(_e, 'proxy'), spaceSession(_e)));
-    handle('ext:proxy.clear', (_e) => extProxy.clear(needPerm(_e, 'proxy'), spaceSession(_e)));
+        .launchWebAuthFlow(requirePermission(_e, 'identity'), { url, interactive }, focusedWindow()?.window || null, spaceSession(_e)));
+    handle('ext:proxy.set', (_e, { value } = {}) => extProxy.set(requirePermission(_e, 'proxy'), spaceSession(_e), { value }));
+    handle('ext:proxy.get', (_e) => extProxy.get(requirePermission(_e, 'proxy'), spaceSession(_e)));
+    handle('ext:proxy.clear', (_e) => extProxy.clear(requirePermission(_e, 'proxy'), spaceSession(_e)));
 
     // ── chrome.sidePanel ─────────────────────────────────────────────────────
-    handle('ext:sidePanel.setOptions', (_e, o = {}) => sidePanel.setOptions(needPerm(_e, 'sidePanel'), o));
-    handle('ext:sidePanel.getOptions', (_e, o = {}) => sidePanel.getOptions(needPerm(_e, 'sidePanel'), o));
-    handle('ext:sidePanel.setPanelBehavior', (_e, o = {}) => sidePanel.setPanelBehavior(needPerm(_e, 'sidePanel'), o));
-    handle('ext:sidePanel.open', (_e, o = {}) => sidePanel.open(needPerm(_e, 'sidePanel'), o, windowManager));
+    handle('ext:sidePanel.setOptions', (_e, o = {}) => sidePanel.setOptions(requirePermission(_e, 'sidePanel'), o));
+    handle('ext:sidePanel.getOptions', (_e, o = {}) => sidePanel.getOptions(requirePermission(_e, 'sidePanel'), o));
+    handle('ext:sidePanel.setPanelBehavior', (_e, o = {}) => sidePanel.setPanelBehavior(requirePermission(_e, 'sidePanel'), o));
+    handle('ext:sidePanel.open', (_e, o = {}) => sidePanel.open(requirePermission(_e, 'sidePanel'), o, windowManager));
 }
 
 /**
@@ -165,7 +165,7 @@ function attachGapHandlers(sw, windowManager) {
         windowManager,
     });
     // One line per missing API, so the next gap is named in the log.
-    router.on('ext:unsupported', (_e, payload = {}) => logGap(payload));
+    router.on('ext:unsupported', (_e, payload = {}) => logMissingApi(payload));
     router.on('ext:listener-error', (_e, payload = {}) => logListenerError(extIdOf(), payload));
 }
 
@@ -195,7 +195,7 @@ function registerFrameGapHandlers(ipcMain, windowManager) {
         sessionOf: (e) => e.sender?.session || null,
         windowManager,
     });
-    ipcMain.on('ext:unsupported', (_e, payload = {}) => logGap(payload));
+    ipcMain.on('ext:unsupported', (_e, payload = {}) => logMissingApi(payload));
 }
 
 module.exports = { attachGapHandlers, registerFrameGapHandlers };

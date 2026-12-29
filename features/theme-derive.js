@@ -152,7 +152,7 @@ const isCustomChoice = c => String(c?.id || '').startsWith('#');
  * lightness set per mode the way the curated ones are, and the ink on it is
  * near-black in dark mode, white in light.
  */
-function custom(hex) {
+function customAccent(hex) {
     const rgb = hexRgb(hex);
     if (!rgb)
         return null;
@@ -174,7 +174,7 @@ function custom(hex) {
 function accentFromStored(v) {
     const s = typeof v === 'string' ? v.trim() : '';
     const a = accentById(s);
-    return a ? choiceOf(a) : custom(s);
+    return a ? choiceOf(a) : customAccent(s);
 }
 
 /** `{ id, name, dark, light, custom }`: an accent's colour in each mode. */
@@ -366,7 +366,7 @@ module.exports = {
     // modes
     parseMode, parseModePref, resolveMode, themeId,
     // accents, glow, tints
-    ACCENTS, DEFAULT_ACCENT, accentById, accentFromStored, custom, accentColors, isCustomChoice,
+    ACCENTS, DEFAULT_ACCENT, accentById, accentFromStored, custom: customAccent, accentColors, isCustomChoice,
     parseGlow, glowAlphas,
     TINTS, DEFAULT_TINT, tintById,
     // appearance

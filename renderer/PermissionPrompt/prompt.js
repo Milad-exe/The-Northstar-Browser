@@ -17,7 +17,7 @@
         // appears, must not answer it.
         const UNSEEN_MS = 500;
         let shownAt = 0;
-        const allow = () => { if (Date.now() - shownAt > UNSEEN_MS) answerRequest(true); };
+        const allowIfSeen = () => { if (Date.now() - shownAt > UNSEEN_MS) answerRequest(true); };
         function hostOf(origin) {
             try {
                 return new URL(origin).host;
@@ -71,13 +71,13 @@
             }
             catch (e) { window.northstarLog?.debug('prompt', 'decide: ' + e); }
         }
-        allowBtn.addEventListener('click', allow);
+        allowBtn.addEventListener('click', allowIfSeen);
         blockBtn.addEventListener('click', () => answerRequest(false));
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape')
                 answerRequest(false, true);
             if (e.key === 'Enter' && !e.repeat && e.target.tagName !== 'BUTTON') // a button answers for itself
-                allow();
+                allowIfSeen();
         });
         window.permissionUI.onData(render);
     })();

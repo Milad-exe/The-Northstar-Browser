@@ -52,7 +52,7 @@ function oldestFor(list, wcId) {
 }
 
 /** What the card says about who is asking: the page's host, or Northstar for its own pages. */
-function asker(origin) {
+function askerLabel(origin) {
     const o = String(origin || '');
     if (!o || o.startsWith('file:') || o.startsWith('northstar:'))
         return 'Northstar';
@@ -286,7 +286,7 @@ function onPageDialog(e, kind, message, value) {
     let origin = '';
     try { origin = e.senderFrame?.origin || wc.getURL(); }
     catch (err) { log.debug('page-dialogs', 'origin', err); }
-    const data = { kind: k, host: asker(origin), message: String(message || ''), value: String(value || '') };
+    const data = { kind: k, host: askerLabel(origin), message: String(message || ''), value: String(value || '') };
     const reply = (ok, text) => {
         try {
             e.returnValue = k === 'confirm' ? !!ok : (k === 'prompt' && ok ? String(text ?? '') : null);
@@ -355,7 +355,7 @@ function onWillPreventUnload(wc, e) {
     const intent = wc.__nsIntent && Date.now() - wc.__nsIntent.at < INTENT_FRESH_MS ? wc.__nsIntent : null;
     wc.__nsIntent = null;
     const kind = intent?.kind === 'reload' ? 'reload' : 'leave';
-    open(wc, { kind, host: asker((() => { try { return wc.getURL(); } catch { return ''; } })()) }, (ok) => {
+    open(wc, { kind, host: askerLabel((() => { try { return wc.getURL(); } catch { return ''; } })()) }, (ok) => {
         if (wc.isDestroyed())
             return;
         if (!ok) {
@@ -439,4 +439,4 @@ function bind({ ipcMain, app, windowManager: manager }) {
     });
 }
 
-module.exports = { bind, refresh, isWaiting, oldestFor, asker, signinData, wrapIntent };
+module.exports = { bind, refresh, isWaiting, oldestFor, asker: askerLabel, signinData, wrapIntent };

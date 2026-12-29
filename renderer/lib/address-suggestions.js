@@ -36,7 +36,7 @@
         duckduckgo: q => `https://duckduckgo.com/ac/?q=${q}&type=list`,
     };
     /** Not a search in the making: an address, an e-mail, or pasted prose. */
-    const keepToYourself = text => text.length > 100 || /:\/\/|\S@\S/.test(text);
+    const isTooPrivateToSend = text => text.length > 100 || /:\/\/|\S@\S/.test(text);
 
     /** The rest of the site `typed` starts to spell ("you" → "tube.com"), or ''.
      *  `sites` is most used first, so the first match is the one you mean. */
@@ -55,7 +55,7 @@
 
     /** The list, in order: the completed site (if any), what was typed, places
      *  you know, then searches: your own, then the engine's. */
-    function arrange({ top, links, past }, suggested) {
+    function arrangeRows({ top, links, past }, suggested) {
         const rows = [...top];
         const site = top[0].completion ? util.normalizeUrl('https://' + top[0].query) : null;
         rows.push(...links.filter(l => !site || util.normalizeUrl(l.url) !== site).slice(0, MAX_LINKS));
@@ -102,11 +102,11 @@
             return cache.get(cacheKey(text))
                 || last.rows.filter(r => r.query.length > t.length && r.query.toLowerCase().startsWith(t));
         }
-        const show = () => onRows(arrange(current, searchesFor(current.text)));
+        const show = () => onRows(arrangeRows(current, searchesFor(current.text)));
 
         async function askEngine() {
             const service = SERVICES[engine()];
-            if (!current || !service || !mayAsk() || keepToYourself(current.text))
+            if (!current || !service || !mayAsk() || isTooPrivateToSend(current.text))
                 return;
             const { text } = current;
             const mine = turn, key = cacheKey(text), type = engine();
@@ -151,10 +151,10 @@
             }, STALE_AFTER_MS);
             onRows(top);
             const room = SERVICES[engine()] && mayAsk() ? MAX_PAST_BESIDE_ENGINE : MAX_PAST;
-            const orNone = (list, what) => list.then(l => l || [], (e) => { log(what + ': ' + e); return []; });
+            const orEmptyList = (list, what) => list.then(l => l || [], (e) => { log(what + ': ' + e); return []; });
             const [links, searches] = await Promise.all([
-                orNone(rank(text), 'local suggestions'),
-                orNone(past(text, room), 'past searches'),
+                orEmptyList(rank(text), 'local suggestions'),
+                orEmptyList(past(text, room), 'past searches'),
             ]);
             if (mine !== turn)
                 return;
@@ -168,9 +168,9 @@
         function forget(row) {
             if (!current)
                 return;
-            const other = r => util.suggestionKey(r) !== util.suggestionKey(row);
-            current.links = current.links.filter(other);
-            current.past = current.past.filter(other);
+            const isOtherRow = r => util.suggestionKey(r) !== util.suggestionKey(row);
+            current.links = current.links.filter(isOtherRow);
+            current.past = current.past.filter(isOtherRow);
         }
 
         /** Nothing more is wanted: no request goes out and no row comes back. */

@@ -24,7 +24,7 @@ const MAX_ROWS = 10;
 const closedWindows = []; // oldest first: a window's saved state (Tabs.buildSerializableState) + closedAt
 
 // A locked space keeps its tabs' names to itself until it is opened.
-const shown = (space) => spaceLock.isOpen(space || '1');
+const isSpaceOpen = (space) => spaceLock.isOpen(space || '1');
 const isWebUrl = (u) => typeof u === 'string' && /^https?:/i.test(u);
 const translate = (key, fallback, vars) => {
     const v = i18n.t(key, vars);
@@ -38,7 +38,7 @@ const iconFor = (url) => {
     catch (e) { return ''; }
 };
 /** A title short enough for a menu row. */
-const clip = (s, n = 48) => {
+const truncate = (s, n = 48) => {
     const t = String(s || '').trim();
     return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t;
 };
@@ -64,7 +64,7 @@ function addWindow(state) {
 }
 
 /** The tabs of a closed window that may be named right now. */
-const nameable = (w) => w.tabs.filter(t => shown(t.workspace));
+const nameableTabs = (w) => w.tabs.filter(t => isSpaceOpen(t.workspace));
 
 /** Newest-first entries for `windowRecord`: its closed tabs and every closed window. */
 function entries(windowRecord) {
@@ -74,10 +74,10 @@ function entries(windowRecord) {
         return [];
     const out = [];
     for (const t of (windowRecord?.tabs?.closedTabHistory || []))
-        if (t && isWebUrl(t.url) && shown(t.workspace))
+        if (t && isWebUrl(t.url) && isSpaceOpen(t.workspace))
             out.push({ kind: 'tab', item: t, at: t.closedAt || 0 });
     for (const w of closedWindows)
-        if (shown(w.profile) && nameable(w).length)
+        if (isSpaceOpen(w.profile) && nameableTabs(w).length)
             out.push({ kind: 'window', item: w, at: w.closedAt || 0 });
     // Stable: equal timestamps keep their stack order (newest last → reversed).
     return out.map((e, i) => ({ ...e, i })).sort((a, b) => (b.at - a.at) || (b.i - a.i)).slice(0, MAX_ROWS);
@@ -99,9 +99,9 @@ function reopenWindow(windowManager, entry) {
     const { closedAt, ...state } = entry;
     // Tabs of a space deleted since come back in the first one.
     const { getSpace } = require('./spaces');
-    const home = (space) => (getSpace(space || '1') ? String(space || '1') : '1');
-    state.profile = state.activeWorkspace = home(state.profile);
-    state.tabs = state.tabs.map(t => ({ ...t, workspace: home(t.workspace) }));
+    const spaceOrFirst = (space) => (getSpace(space || '1') ? String(space || '1') : '1');
+    state.profile = state.activeWorkspace = spaceOrFirst(state.profile);
+    state.tabs = state.tabs.map(t => ({ ...t, workspace: spaceOrFirst(t.workspace) }));
     try { windowManager.createWindow(1000, 700, { space: state.profile, restoreState: state }); }
     catch (e) { log.warn('recently-closed', 'could not reopen the window', e); }
 }
@@ -120,13 +120,13 @@ function template(windowRecord, windowManager) {
     out.push({ type: 'separator' });
     for (const e of rows) {
         if (e.kind === 'tab') {
-            out.push({ label: clip(e.item.title || e.item.url), iconUrl: iconFor(e.item.url), click: () => reopenTab(windowRecord, e.item) });
+            out.push({ label: truncate(e.item.title || e.item.url), iconUrl: iconFor(e.item.url), click: () => reopenTab(windowRecord, e.item) });
         }
         else {
-            const named = nameable(e.item), n = named.length;
+            const named = nameableTabs(e.item), n = named.length;
             const label = n === 1
-                ? translate('closed.window1', 'Window: {title}', { title: clip(named[0].title, 44) })
-                : translate('closed.windowN', 'Window: {title} and {more} more', { title: clip(named[0].title, 36), more: n - 1 });
+                ? translate('closed.window1', 'Window: {title}', { title: truncate(named[0].title, 44) })
+                : translate('closed.windowN', 'Window: {title} and {more} more', { title: truncate(named[0].title, 36), more: n - 1 });
             out.push({ label, iconUrl: iconFor(named[0].url), click: () => reopenWindow(windowManager, e.item) });
         }
     }

@@ -111,7 +111,7 @@ function register(ipcMain, { windowManager, screen, webContents }) {
         clearTimeout(pollBackstop);
         pollBackstop = null;
         if (dragSource) {
-            const had = focusReturn.idOf(dragSource);
+            const had = focusReturn.webContentsIdOf(dragSource);
             destroyOverlayView(polledRecord?.window, dragSource, 'folder-dropdown drag source');
             focusReturn.handBack(polledRecord, had);
             dragSource = null;

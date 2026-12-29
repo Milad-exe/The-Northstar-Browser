@@ -125,15 +125,15 @@
             // their order, leaving a slot for the chip.
             const icon = Math.min(...widths.filter(Boolean));
             const activeIdx = Math.max(0, avatars.findIndex(a => a.classList.contains('active')));
-            const shown = new Set([activeIdx]);
+            const isVisible = new Set([activeIdx]);
             let used = widths[activeIdx] + GAP + icon;
             avatars.forEach((_, i) => {
                 if (i === activeIdx || used + widths[i] + GAP > room) return;
-                shown.add(i);
+                isVisible.add(i);
                 used += widths[i] + GAP;
             });
-            avatars.forEach((a, i) => { a.style.display = shown.has(i) ? '' : 'none'; });
-            const hidden = avatars.length - shown.size;
+            avatars.forEach((a, i) => { a.style.display = isVisible.has(i) ? '' : 'none'; });
+            const hidden = avatars.length - isVisible.size;
             if (chip) {
                 chip.style.display = '';
                 chip.textContent = '+' + hidden;
@@ -345,10 +345,10 @@
                     // that IS on screen: the toolbar's space button (top strip)
                     // or the active avatar in the sidebar's foot, which opens
                     // its menu upward.
-                    const shown = (el) => !!el && el.getClientRects().length > 0;
+                    const isVisible = (el) => !!el && el.getClientRects().length > 0;
                     const top = document.getElementById('profile-btn');
                     const foot = document.querySelector('#sb-workspaces .sb-ws.active') || document.getElementById('sb-workspaces');
-                    const btn = shown(top) ? top : (shown(foot) ? foot : null);
+                    const btn = isVisible(top) ? top : (isVisible(foot) ? foot : null);
                     if (btn) {
                         btn.setAttribute('aria-expanded', 'true');
                         openSpaceList(btn, btn === top);

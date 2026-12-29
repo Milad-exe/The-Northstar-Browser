@@ -22,8 +22,8 @@ const MAX_SEARCHES = 5000;
 const SAVE_DELAY_MS = 3000;
 const WORD_BREAK = /[^\p{Alphabetic}\p{N}\p{M}]+/gu;
 
-const tidy = (text) => String(text || '').normalize('NFKC').trim().replace(/\s+/g, ' ');
-const keyOf = (text) => tidy(text).toLowerCase();
+const normalizeSearch = (text) => String(text || '').normalize('NFKC').trim().replace(/\s+/g, ' ');
+const keyOf = (text) => normalizeSearch(text).toLowerCase();
 /** Every word with a space before it, so " how" finds a word's start. */
 const wordsOf = (key) => ' ' + key.replace(WORD_BREAK, ' ').trim();
 
@@ -83,7 +83,7 @@ class PastSearches {
         if (now - entry.last >= SAME_SEARCH_MS)
             entry.weight = entry.weight * 2 ** ((entry.last - now) / HALF_LIFE_MS) + 1;
         entry.last = Math.max(entry.last, now);
-        entry.text = tidy(text);
+        entry.text = normalizeSearch(text);
         this._remove(entry);
         this._insert(entry);
         if (this._sorted.length > MAX_SEARCHES)

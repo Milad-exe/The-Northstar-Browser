@@ -16,12 +16,12 @@ const path = require('path');
 const { app } = require('electron');
 const log = require('./log');
 
-const file = () => path.join(app.getPath('userData'), 'northstar', 'gpu.json');
+const prefFile = () => path.join(app.getPath('userData'), 'northstar', 'gpu.json');
 let launchedWith = true;
 
 function read() {
     try {
-        return JSON.parse(fs.readFileSync(file(), 'utf-8')).hardwareAcceleration !== false;
+        return JSON.parse(fs.readFileSync(prefFile(), 'utf-8')).hardwareAcceleration !== false;
     }
     catch (e) {
         if (e.code !== 'ENOENT')
@@ -42,8 +42,8 @@ function applyAtStartup() {
 /** Mirror the persisted value for the next launch. */
 function save(on) {
     try {
-        fs.mkdirSync(path.dirname(file()), { recursive: true });
-        fs.writeFileSync(file(), JSON.stringify({ hardwareAcceleration: !!on }));
+        fs.mkdirSync(path.dirname(prefFile()), { recursive: true });
+        fs.writeFileSync(prefFile(), JSON.stringify({ hardwareAcceleration: !!on }));
     }
     catch (e) { log.warn('gpu', 'could not save the graphics setting', e); }
 }

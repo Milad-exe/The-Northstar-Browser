@@ -32,7 +32,7 @@ const store = createJsonStore({
 
 const isWebUrl = (u) => typeof u === 'string' && /^https?:/i.test(u);
 const newId = () => crypto.randomBytes(6).toString('hex');
-const clean = (t) => ({ url: String(t.url), title: String(t.title || '').slice(0, 300) });
+const toSavedTab = (t) => ({ url: String(t.url), title: String(t.title || '').slice(0, 300) });
 
 function load() {
     if (data)
@@ -52,7 +52,7 @@ function archive({ url, title, space }, now = Date.now()) {
     const d = load();
     // One row per page: archiving it again moves it to the top.
     d.archive = d.archive.filter(a => a.url !== url);
-    const entry = { id: newId(), ...clean({ url, title }), space: space != null ? String(space) : null, at: now };
+    const entry = { id: newId(), ...toSavedTab({ url, title }), space: space != null ? String(space) : null, at: now };
     d.archive.unshift(entry);
     d.archive.length = Math.min(d.archive.length, MAX_ARCHIVE);
     store.save();
@@ -61,7 +61,7 @@ function archive({ url, title, space }, now = Date.now()) {
 
 /** Save a set of tabs; blank/non-web tabs are skipped. Null when none qualify. */
 function saveSession(name, tabs, now = Date.now()) {
-    const list = (tabs || []).filter(t => t && isWebUrl(t.url)).slice(0, MAX_SESSION_TABS).map(clean);
+    const list = (tabs || []).filter(t => t && isWebUrl(t.url)).slice(0, MAX_SESSION_TABS).map(toSavedTab);
     if (!list.length)
         return null;
     const d = load();

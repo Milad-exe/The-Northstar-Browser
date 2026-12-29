@@ -81,21 +81,21 @@ function guardLoads(session) {
     guarded.add(session);
     // Once leaving, a caller hears nothing more: the store loader would go on
     // to start the worker, or the next extension.
-    const never = () => new Promise(() => {});
+    const neverResolve = () => new Promise(() => {});
     const load = api.loadExtension.bind(api);
     api.loadExtension = (...args) => {
         if (leaving)
-            return never();
+            return neverResolve();
         const p = load(...args);
         const done = () => { loading.delete(p); };
         loading.add(p);
         p.then(done, done);
-        return p.then((ext) => (leaving ? never() : ext));
+        return p.then((ext) => (leaving ? neverResolve() : ext));
     };
 }
 
 /** Resolves true when `promise` settles within `ms`. */
-function within(promise, ms) {
+function withTimeout(promise, ms) {
     let timer;
     const late = new Promise(r => { timer = setTimeout(() => r(false), ms); });
     return Promise.race([promise.then(() => true), late]).finally(() => clearTimeout(timer));
@@ -138,7 +138,7 @@ function holdQuit(event) {
 }
 
 async function shutDown() {
-    if (!await within(Promise.allSettled([...loading]), LOAD_WAIT_MS))
+    if (!await withTimeout(Promise.allSettled([...loading]), LOAD_WAIT_MS))
         log.warn('ext-worker-guard', 'an extension was still loading; quitting anyway');
     for (const session of guarded)
         unloadAll(session);

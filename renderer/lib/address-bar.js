@@ -81,10 +81,10 @@
         let pressedRow = false; // a press on the dropdown is being handled
 
         const isFocused = () => win.document.activeElement === field;
-        const caretAtEnd = () => field.selectionStart === field.value.length && field.selectionEnd === field.value.length;
-        const caretToEnd = () => field.setSelectionRange(field.value.length, field.value.length);
+        const isCaretAtEnd = () => field.selectionStart === field.value.length && field.selectionEnd === field.value.length;
+        const moveCaretToEnd = () => field.setSelectionRange(field.value.length, field.value.length);
         const announce = (message) => { live.textContent = message; };
-        const navigable = (text) => { const e = ctx.engines(); return util.toNavigableUrl(text, e.list, e.id); };
+        const toNavigable = (text) => { const e = ctx.engines(); return util.toNavigableUrl(text, e.list, e.id); };
         const searchFor = (text) => { const e = ctx.engines(); return util.searchUrl(text, e.list, e.id); };
         /** The engine a search for `text` would use (a leading keyword picks one). */
         function engineName(text) {
@@ -170,7 +170,7 @@
         }
         function clearCompletion() { paintCompletion(''); }
         function complete() {
-            paintCompletion(isFocused() && caretAtEnd() ? completeSite(field.value, sites) : '');
+            paintCompletion(isFocused() && isCaretAtEnd() ? completeSite(field.value, sites) : '');
             // Text too long for the field scrolls, and the completion would be
             // drawn over the wrong letters.
             if (rest && (field.scrollWidth > field.clientWidth + 1 || field.scrollLeft > 0))
@@ -181,14 +181,14 @@
             field.value = before + rest;
             clearCompletion();
             accepted = { typed: before, full: field.value };
-            caretToEnd();
+            moveCaretToEnd();
             suggest();
         }
         function giveBackCompletion() {
             const { typed: before, full } = accepted;
             accepted = null;
             field.value = before;
-            caretToEnd();
+            moveCaretToEnd();
             paintCompletion(full.slice(before.length));
             suggest();
         }
@@ -298,11 +298,11 @@
         /** Where a row leads, in a tab of its own or this one. */
         function targetOf(row) {
             const { list, id } = ctx.engines();
-            return row.type === 'past-search' ? util.exactSearchUrl(row.query, list, id) : row.url || navigable(row.query);
+            return row.type === 'past-search' ? util.exactSearchUrl(row.query, list, id) : row.url || toNavigable(row.query);
         }
         /** Go to what `text` means: an address, or a search for it. */
         function commit(text) {
-            const target = navigable(text);
+            const target = toNavigable(text);
             // An address you typed or picked counts as typed, which is what ranks
             // and completes it first next time. A search doesn't.
             if (/^https?:\/\//i.test(target) && (util.looksLikeUrl(text) || /^https?:\/\//i.test(text)))
@@ -331,7 +331,7 @@
             if (shiftOnly && rest && (!row || row.completion))
                 return go(searchFor(text));
             if (e.altKey || (shiftOnly && row?.type !== 'switch-tab')) {
-                const target = row ? targetOf(row) : navigable(text);
+                const target = row ? targetOf(row) : toNavigable(text);
                 if (!target)
                     return;
                 // As private as the tab you are on (ipc/bookmarks.js).
@@ -357,7 +357,7 @@
                 // A row's address was in the field: what you typed comes back.
                 if (arrowed) {
                     field.value = typed;
-                    caretToEnd();
+                    moveCaretToEnd();
                 }
                 close();
                 return;
@@ -385,7 +385,7 @@
                     return true;
                 case 'ArrowRight':
                 case 'End':
-                    if (!rest || !caretAtEnd())
+                    if (!rest || !isCaretAtEnd())
                         return false;
                     acceptCompletion();
                     return true;
@@ -526,6 +526,6 @@
                 field.select();
             });
         }
-        return { init, show, leave, close, navigable, url: () => url };
+        return { init, show, leave, close, navigable: toNavigable, url: () => url };
     };
 });

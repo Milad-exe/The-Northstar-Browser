@@ -220,9 +220,9 @@ function openApp(id) {
         webPreferences: { session: sess, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: true },
     });
     win.contentView.addChildView(view);
-    const fit = () => { const [w, h] = win.getContentSize(); view.setBounds({ x: 0, y: 0, width: w, height: h }); };
-    fit();
-    win.on('resize', fit);
+    const fitView = () => { const [w, h] = win.getContentSize(); view.setBounds({ x: 0, y: 0, width: w, height: h }); };
+    fitView();
+    win.on('resize', fitView);
     const wc = view.webContents;
     wc.setWindowOpenHandler(({ url }) => {
         if (/^https?:\/\//i.test(url)) inBrowser(url);

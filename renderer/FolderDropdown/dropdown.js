@@ -512,7 +512,7 @@
         // No icon saved for the site: the globe a tab row shows, so the labels
         // stay in one column.
         const img = document.createElement('img');
-        const globe = () => {
+        const showGlobe = () => {
             const g = document.createElement('span');
             g.className = 'item-globe';
             img.replaceWith(g);
@@ -522,10 +522,10 @@
             // From the local favicon cache (visited sites) — no network fetch.
             const host = new URL(entry.url).host;
             window.folderDropdown?.cachedFavicon?.(host).then((d) => {
-                if (d) img.src = d; else globe();
-            }).catch(globe);
+                if (d) img.src = d; else showGlobe();
+            }).catch(showGlobe);
         }
-        catch (e) { globe(); window.northstarLog?.debug('dropdown', 'buildBookmarkItem: ' + e); }
+        catch (e) { showGlobe(); window.northstarLog?.debug('dropdown', 'buildBookmarkItem: ' + e); }
         const label = document.createElement('span');
         label.className = 'item-label';
         try {
@@ -729,9 +729,9 @@
         input.value = currentTitle || label.textContent || '';
         label.style.display = 'none';
         btn.appendChild(input);
-        const block = (e) => e.stopPropagation();
-        btn.addEventListener('mouseup', block, true);
-        btn.addEventListener('click', block, true);
+        const stopPropagation = (e) => e.stopPropagation();
+        btn.addEventListener('mouseup', stopPropagation, true);
+        btn.addEventListener('click', stopPropagation, true);
         requestAnimationFrame(() => { input.focus(); input.select(); });
         let done = false;
         async function commit() {
@@ -739,8 +739,8 @@
                 return;
             done = true;
             renamingId = null;
-            btn.removeEventListener('mouseup', block, true);
-            btn.removeEventListener('click', block, true);
+            btn.removeEventListener('mouseup', stopPropagation, true);
+            btn.removeEventListener('click', stopPropagation, true);
             const newTitle = input.value.trim() || currentTitle || 'New Folder';
             input.remove();
             label.style.display = '';
@@ -754,8 +754,8 @@
                 return;
             done = true;
             renamingId = null;
-            btn.removeEventListener('mouseup', block, true);
-            btn.removeEventListener('click', block, true);
+            btn.removeEventListener('mouseup', stopPropagation, true);
+            btn.removeEventListener('click', stopPropagation, true);
             input.remove();
             label.style.display = '';
         }

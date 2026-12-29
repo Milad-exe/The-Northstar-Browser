@@ -11,9 +11,9 @@ const extEvents = require('../../features/ext-events');
 const { broadcastBookmarksChanged } = require('../utils');
 const { ROOT_ID, BAR_ID, flatten } = extEvents;
 
-module.exports = ({ handle, needPerm, spaceIdOf, windowManager }) => {
+module.exports = ({ handle, needPerm: requirePermission, spaceIdOf, windowManager }) => {
     const bmStore = (e) => {
-        needPerm(e, 'bookmarks');
+        requirePermission(e, 'bookmarks');
         return windowManager.bookmarksFor(spaceIdOf(e));
     };
     // Keep the bookmark bar / bookmarks page in sync when an extension writes.
@@ -59,7 +59,7 @@ module.exports = ({ handle, needPerm, spaceIdOf, windowManager }) => {
     // Establish the diff baseline before mutating, or the first change would
     // only set the snapshot and its own event would be lost.
     const ensurePrimed = async (e) => {
-        needPerm(e, 'bookmarks');
+        requirePermission(e, 'bookmarks');
         return extEvents.primeBookmarks(spaceIdOf(e));
     };
     handle('ext:bookmarks.create', async (_e, { bookmark } = {}) => {

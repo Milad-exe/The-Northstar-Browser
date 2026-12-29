@@ -89,7 +89,7 @@ function buildUrl(engine, query) {
 }
 
 const bareHost = (host) => host.toLowerCase().replace(/^www\./, '');
-const folder = (pathname) => pathname.replace(/\/$/, '');
+const withoutTrailingSlash = (pathname) => pathname.replace(/\/$/, '');
 // Google sends you to your country's site: google.ca, google.co.uk.
 const GOOGLE = /^google\.[a-z]{2,3}(\.[a-z]{2})?$/;
 const MARK = 'northstarquery';
@@ -116,7 +116,7 @@ function queryFrom(engine, page) {
         return null;
     const param = [...shape.searchParams].find(([, value]) => value === MARK)?.[0];
     if (param)
-        return folder(page.pathname) === folder(shape.pathname) ? page.searchParams.get(param)?.trim() || null : null;
+        return withoutTrailingSlash(page.pathname) === withoutTrailingSlash(shape.pathname) ? page.searchParams.get(param)?.trim() || null : null;
     // The words are part of the path: site.example/find/%s
     const [before, after] = shape.pathname.split(MARK);
     if (after === undefined || !page.pathname.startsWith(before) || !page.pathname.endsWith(after))

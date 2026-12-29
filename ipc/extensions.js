@@ -136,19 +136,19 @@ function register(ipcMain, { windowManager }) {
     });
     // Installing/removing/toggling extensions is a trusted-surface action:
     // answer only the app's own internal pages, never web or local-file content.
-    const extTrusted = (e, channel) => {
+    const isTrustedExtSender = (e, channel) => {
         if (isTrustedInternalSender(e.sender))
             return true;
         log.warn('extensions', `blocked ${channel} from untrusted sender`);
         return false;
     };
     ipcMain.handle('extensions-list', () => listWithPinned());
-    ipcMain.handle('extensions-remove', (_e, id) => extTrusted(_e, 'extensions-remove') ? extensions.remove(id) : false);
-    ipcMain.handle('extensions-set-enabled', (_e, id, enabled) => extTrusted(_e, 'extensions-set-enabled') ? extensions.setEnabled(id, enabled) : false);
-    ipcMain.handle('extensions-open-options', (_e, id) => extTrusted(_e, 'extensions-open-options') ? extensions.openOptions(id) : false);
+    ipcMain.handle('extensions-remove', (_e, id) => isTrustedExtSender(_e, 'extensions-remove') ? extensions.remove(id) : false);
+    ipcMain.handle('extensions-set-enabled', (_e, id, enabled) => isTrustedExtSender(_e, 'extensions-set-enabled') ? extensions.setEnabled(id, enabled) : false);
+    ipcMain.handle('extensions-open-options', (_e, id) => isTrustedExtSender(_e, 'extensions-open-options') ? extensions.openOptions(id) : false);
     // Install by Chrome Web Store ID or URL.
     ipcMain.handle('extensions-install-id', async (_e, idOrUrl) => {
-        if (!extTrusted(_e, 'extensions-install-id')) return { ok: false, error: 'blocked' };
+        if (!isTrustedExtSender(_e, 'extensions-install-id')) return { ok: false, error: 'blocked' };
         try {
             const info = await extensions.installById(idOrUrl);
             return { ok: true, ...info };
@@ -159,7 +159,7 @@ function register(ipcMain, { windowManager }) {
     });
     // mode: 'unpacked' (folder) | 'crx' (file)
     ipcMain.handle('extensions-add', async (_e, mode) => {
-        if (!extTrusted(_e, 'extensions-add')) return { canceled: true };
+        if (!isTrustedExtSender(_e, 'extensions-add')) return { canceled: true };
         const windowRecord = windowManager.getWindowByWebContents(_e.sender);
         const parent = windowRecord?.window;
         const opts = mode === 'crx'

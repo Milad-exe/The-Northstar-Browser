@@ -65,12 +65,12 @@ function allowedFor(wc, origin) {
     }
 }
 
-function tell(wc, page, what) {
+function notifyPage(wc, page, what) {
     try {
         if (wc && !wc.isDestroyed())
             wc.send('page-notify:event', page, what);
     }
-    catch (e) { log.debug('page-notify', 'tell page', e); }
+    catch (e) { log.debug('page-notify', 'notifyPage', e); }
 }
 
 function tabOf(wc) {
@@ -87,7 +87,7 @@ function tabOf(wc) {
 }
 
 /** Bring up the window and the tab that made it. */
-function bringUp(wc) {
+function bringTabToFront(wc) {
     const t = tabOf(wc);
     if (!t)
         return;
@@ -155,7 +155,7 @@ async function show(e, page, title, options = {}) {
     }
     catch (err) { log.debug('page-notify', 'origin', err); }
     if (!origin || !allowedFor(wc, origin) || !Notification.isSupported()) {
-        tell(wc, page, 'error');
+        notifyPage(wc, page, 'error');
         return;
     }
     const site = siteOf(origin);
@@ -169,7 +169,7 @@ async function show(e, page, title, options = {}) {
                 live.delete(k);
                 try { n.toast.close(); }
                 catch (err) { log.debug('page-notify', 'replace', err); }
-                tell(n.wc, n.page, 'close');
+                notifyPage(n.wc, n.page, 'close');
             }
         }
     }
@@ -188,7 +188,7 @@ async function show(e, page, title, options = {}) {
     try { toast = new Notification(opts); }
     catch (err) {
         log.warn('page-notify', 'making the toast', err);
-        tell(wc, page, 'error');
+        notifyPage(wc, page, 'error');
         return;
     }
     const key = nextKey++;
@@ -197,12 +197,12 @@ async function show(e, page, title, options = {}) {
         if (!live.has(key))
             return;
         live.delete(key);
-        tell(wc, page, what);
+        notifyPage(wc, page, what);
     };
-    toast.on('show', () => tell(wc, page, 'show'));
+    toast.on('show', () => notifyPage(wc, page, 'show'));
     toast.on('click', () => {
-        bringUp(wc);
-        tell(wc, page, 'click');
+        bringTabToFront(wc);
+        notifyPage(wc, page, 'click');
         end('close');
     });
     toast.on('close', () => end('close'));
@@ -234,7 +234,7 @@ function close(e, page) {
             live.delete(k);
             try { n.toast.close(); }
             catch (err) { log.debug('page-notify', 'close', err); }
-            tell(n.wc, n.page, 'close');
+            notifyPage(n.wc, n.page, 'close');
         }
     }
 }

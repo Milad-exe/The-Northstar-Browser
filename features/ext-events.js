@@ -62,7 +62,7 @@ function activeSpaceIds() {
  * never asked for history/bookmarks must not hear about it.
  */
 function broadcast(channel, data, spaceId, perm) {
-    const allowed = (extId, session) => !perm || hasPermission(extId, perm, session);
+    const isAllowed = (extId, session) => !perm || hasPermission(extId, perm, session);
     for (const [sw, workerSpace] of [...workers]) {
         if (sw.isDestroyed()) {
             workers.delete(sw);
@@ -73,7 +73,7 @@ function broadcast(channel, data, spaceId, perm) {
         let extId = null;
         try { extId = new URL(sw.scope).hostname; }
         catch { continue; }
-        if (!allowed(extId, sw.session))
+        if (!isAllowed(extId, sw.session))
             continue;
         try { sw.send(channel, data); }
         catch { workers.delete(sw); }
@@ -88,7 +88,7 @@ function broadcast(channel, data, spaceId, perm) {
                 continue;
             if (spaceId != null && windowManager && String(windowManager.spaceIdOf(wc)) !== String(spaceId))
                 continue;
-            if (perm && !allowed(new URL(url).hostname, wc.session))
+            if (perm && !isAllowed(new URL(url).hostname, wc.session))
                 continue;
             try { wc.send(channel, data); }
             catch (e) { log.debug('ext-events', 'send to an extension page', e); }

@@ -95,8 +95,8 @@ function findSpace(id) { return load().list.find(p => p.id === String(id)) || nu
    space's own { mode?, glow?, tint? }; what it leaves out (or null) follows
    Settings. A window belongs to one space, so this is what that window wears —
    see features/theme-runtime.js. */
-const _look = (l) => (l && typeof l === 'object' && !Array.isArray(l) && Object.keys(l).length ? { ...l } : null);
-const publicFields = (p) => ({ id: p.id, name: p.name, color: p.color, emoji: p.emoji || null, container: p.container || null, theme: p.theme || null, look: _look(p.look), locked: !!p.locked });
+const cleanLook = (l) => (l && typeof l === 'object' && !Array.isArray(l) && Object.keys(l).length ? { ...l } : null);
+const publicFields = (p) => ({ id: p.id, name: p.name, color: p.color, emoji: p.emoji || null, container: p.container || null, theme: p.theme || null, look: cleanLook(p.look), locked: !!p.locked });
 function list() { return load().list.map(publicFields); }
 function getSpace(id) { const p = findSpace(id); return p ? publicFields(p) : null; }
 
@@ -136,7 +136,7 @@ function update(id, patch) {
     // look: the space's own mode/glow/tint, already filtered to known keys and
     // values (theme-runtime.lookPatch); null follows Settings.
     if (patch && 'look' in patch) {
-        const l = _look(patch.look);
+        const l = cleanLook(patch.look);
         if (l) p.look = l;
         else delete p.look;
     }

@@ -57,7 +57,7 @@
         window.location.assign(url);
     }
     // Make a row/tile open on click, middle-click and Enter.
-    function openable(el, url) {
+    function makeOpenable(el, url) {
         el.addEventListener('click', (e) => open(url, e));
         el.addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); open(url, e); } });
         el.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); }); // no autoscroll
@@ -157,7 +157,7 @@
     }
     function render() {
         box.innerHTML = '';
-        const none = rows.length ? '' : nothingText();
+        const none = rows.length ? '' : emptyText();
         if (none) {
             const el = document.createElement('div');
             el.className = 'ntp-sug-none';
@@ -311,7 +311,7 @@
         },
     };
     let searched = false; // the current mode has answered: nothing found means nothing there
-    function nothingText() {
+    function emptyText() {
         if (!mode || !searched)
             return '';
         const q = input.value.trim();
@@ -544,7 +544,7 @@
         label.className = 'ntp-tile-label';
         label.textContent = t.title || hostOf(t.url) || t.url;
         b.append(favicon(t.url), label);
-        openable(b, t.url);
+        makeOpenable(b, t.url);
         wrap.appendChild(b);
         if (t.source === 'custom') {
             wrap.appendChild(iconButton('is-edit', translate('ntp.editShortcut', 'Edit shortcut'), '\u270E', () => openTileDialog(t)));

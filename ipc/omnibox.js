@@ -126,10 +126,10 @@ function isPrivate(windowRecord) {
 }
 
 function register(ipcMain, { windowManager }) {
-    const trusted = (e) => { try { return isTrustedInternalSender(e.sender); } catch { return false; } };
+    const isTrusted = (e) => { try { return isTrustedInternalSender(e.sender); } catch { return false; } };
 
     ipcMain.handle('omnibox-rank', async (e, query, tabs, limit) => {
-        if (!trusted(e))
+        if (!isTrusted(e))
             return [];
         const q = String(query || '');
         if (!q.trim())
@@ -144,26 +144,26 @@ function register(ipcMain, { windowManager }) {
     });
 
     ipcMain.handle('omnibox-searches', (e, query, limit) => {
-        if (!trusted(e) || isPrivate(windowManager.getWindowByWebContents(e.sender)))
+        if (!isTrusted(e) || isPrivate(windowManager.getWindowByWebContents(e.sender)))
             return [];
         const n = Math.min(Number.isInteger(limit) && limit > 0 ? limit : 3, 10);
         return windowManager.historyFor(windowManager.spaceIdOf(e.sender)).pastSearches(String(query || ''), n);
     });
 
     ipcMain.handle('omnibox-forget-search', (e, text) => {
-        if (trusted(e))
+        if (isTrusted(e))
             windowManager.historyFor(windowManager.spaceIdOf(e.sender)).forgetSearch(String(text || ''));
     });
 
     ipcMain.handle('omnibox-sites', async (e) => {
-        if (!trusted(e))
+        if (!isTrusted(e))
             return [];
         const cands = await candidatesFor(windowManager, windowManager.spaceIdOf(e.sender));
         return suggest.completionSites(cands, 600).map(s => s.host);
     });
 
     ipcMain.handle('omnibox-typed', (e, url) => {
-        if (!trusted(e))
+        if (!isTrusted(e))
             return null;
         const windowRecord = windowManager.getWindowByWebContents(e.sender);
         if (isPrivate(windowRecord))
@@ -174,7 +174,7 @@ function register(ipcMain, { windowManager }) {
     });
 
     ipcMain.handle('search-suggest', async (e, url) => {
-        if (!trusted(e))
+        if (!isTrusted(e))
             return '';
         const windowRecord = windowManager.getWindowByWebContents(e.sender);
         if (isPrivate(windowRecord) || !isSuggestUrl(url))

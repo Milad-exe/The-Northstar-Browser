@@ -25,7 +25,7 @@ function register(ipcMain, { windowManager, webContents, app }) {
     const windowOf = (e) => windowManager.getWindowByWebContents(e.sender)?.window || null;
     // Credential import/export and cert-exception clearing answer only the app's
     // own internal pages — never web content or a local file:// page.
-    const trusted = (e, channel) => {
+    const isTrusted = (e, channel) => {
         if (isTrustedInternalSender(e.sender))
             return true;
         log.warn('user-data', `blocked ${channel} from untrusted sender`);
@@ -96,7 +96,7 @@ function register(ipcMain, { windowManager, webContents, app }) {
 
     // ── Passwords ────────────────────────────────────────────────────────────
     ipcMain.handle('data:import-passwords', async (e) => {
-        if (!trusted(e, 'data:import-passwords')) return { ok: false };
+        if (!isTrusted(e, 'data:import-passwords')) return { ok: false };
         const win = windowOf(e);
         const { canceled, filePaths } = await dialog.showOpenDialog(win, {
             title: 'Import passwords',
@@ -125,7 +125,7 @@ function register(ipcMain, { windowManager, webContents, app }) {
     });
 
     ipcMain.handle('data:export-passwords', async (e) => {
-        if (!trusted(e, 'data:export-passwords')) return { ok: false };
+        if (!isTrusted(e, 'data:export-passwords')) return { ok: false };
         const win = windowOf(e);
         // Exporting passwords writes them in the clear. That is what the format
         // is, so say it plainly and make the user choose it twice.
@@ -200,7 +200,7 @@ function register(ipcMain, { windowManager, webContents, app }) {
             try { e.sender.loadURL(target); } catch (err) { log.error('cert', 'reload after accept failed', err); }
     });
     ipcMain.handle('cert:clear-exceptions', (e) => {
-        if (!trusted(e, 'cert:clear-exceptions')) return false;
+        if (!isTrusted(e, 'cert:clear-exceptions')) return false;
         certErrors.clear();
         return true;
     });
@@ -212,7 +212,7 @@ function register(ipcMain, { windowManager, webContents, app }) {
     ipcMain.handle('app:check-update', () => updates.check());
     ipcMain.handle('app:update-state', () => updates.state());
     ipcMain.handle('app:install-update', (e) => {
-        if (!trusted(e, 'app:install-update')) return false;
+        if (!isTrusted(e, 'app:install-update')) return false;
         return updates.install();
     });
     // Settings › About › Open-source licences. The file ships as an extra

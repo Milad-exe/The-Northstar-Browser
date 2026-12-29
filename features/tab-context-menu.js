@@ -12,14 +12,14 @@ const textRow = (id) => {
 /* A text-fragment link (#:~:text=) to `text` on `url`: start,end words for a
    long selection, the whole of a short one. */
 function highlightLink(url, text) {
-    const enc = (s) => encodeURIComponent(s).replace(/-/g, '%2D');
+    const encodeFragment = (s) => encodeURIComponent(s).replace(/-/g, '%2D');
     const words = String(text || '').trim().split(/\s+/).filter(Boolean);
     const base = String(url).split('#')[0];
     if (!words.length)
         return base;
     const frag = words.length > 8
-        ? enc(words.slice(0, 4).join(' ')) + ',' + enc(words.slice(-4).join(' '))
-        : enc(words.join(' '));
+        ? encodeFragment(words.slice(0, 4).join(' ')) + ',' + encodeFragment(words.slice(-4).join(' '))
+        : encodeFragment(words.join(' '));
     return `${base}#:~:text=${frag}`;
 }
 /** Search-by-image-URL endpoints of the built-in engines that have one. */

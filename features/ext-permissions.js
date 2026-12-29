@@ -41,11 +41,11 @@ function manifestHasPermission(manifest, perm) {
 function findExtension(extensionId, session) {
     if (!extensionId)
         return null;
-    const lookup = (s) => {
+    const permissionsOf = (s) => {
         try { return (s?.extensions || s)?.getExtension?.(extensionId) || null; }
         catch { return null; }
     };
-    const own = lookup(session);
+    const own = permissionsOf(session);
     if (own)
         return own;
     try {

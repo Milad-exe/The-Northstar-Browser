@@ -56,7 +56,7 @@ function register(ipcMain, { windowManager }) {
         broadcastSpaces();
         // A new profile for a space: its open tabs move onto it, in every window.
         if (patch && 'container' in patch) rebindSpace(id);
-        broadcastLogins(); // Settings › Profiles lists which allSpaces use which
+        broadcastLogins(); // Settings › Profiles lists which Spaces use which
         // A space's theme is worn by every window in that space, so changing it
         // has to re-resolve the surfaces — nothing moved, but what they resolve
         // to did.
@@ -170,7 +170,7 @@ function register(ipcMain, { windowManager }) {
         const containers = require('../features/containers');
         return containers.listNamed();
     });
-    /* Every profile with the allSpaces that use it, Default first — what the
+    /* Every profile with the Spaces that use it, Default first — what the
        Settings page and the pickers draw. */
     ipcMain.handle('containers:profiles', () => {
         const containers = require('../features/containers');

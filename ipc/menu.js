@@ -64,11 +64,11 @@ function watchWindow(win, windowManager) {
         win.on(ev, dismiss);
     if (process.platform === 'win32') {
         // Deferred: the hook runs inside the window procedure.
-        const later = () => setImmediate(dismiss);
+        const dismissSoon = () => setImmediate(dismiss);
         try {
-            win.hookWindowMessage(WM_NCLBUTTONDOWN, later);
-            win.hookWindowMessage(WM_NCRBUTTONDOWN, later);
-            win.hookWindowMessage(WM_ENTERSIZEMOVE, later);
+            win.hookWindowMessage(WM_NCLBUTTONDOWN, dismissSoon);
+            win.hookWindowMessage(WM_NCRBUTTONDOWN, dismissSoon);
+            win.hookWindowMessage(WM_ENTERSIZEMOVE, dismissSoon);
         }
         catch (e) { log.debug('menu', 'hookWindowMessage', e); }
     }

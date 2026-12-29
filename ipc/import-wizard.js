@@ -36,7 +36,7 @@ function open(windowRecord, { background = false } = {}) {
 }
 
 /** Is the window as it opened — its one tab blank or the new-tab page? */
-function untouched(windowRecord) {
+function isUntouched(windowRecord) {
     try {
         const t = windowRecord?.tabs;
         if (!t || t.records.size !== 1)
@@ -45,7 +45,7 @@ function untouched(windowRecord) {
         return !url || url === 'newtab' || url === 'home' || url === 'about:blank' || url.startsWith('northstar://home');
     }
     catch (e) {
-        log.debug('import-wizard', 'untouched', e);
+        log.debug('import-wizard', 'isUntouched', e);
         return false;
     }
 }
@@ -55,7 +55,7 @@ function untouched(windowRecord) {
  *  took the keyboard from someone already typing an address (the native
  *  build's looks.rs import_prompt). Otherwise it waits behind. */
 function openFirstRun(windowRecord) {
-    open(windowRecord, { background: !untouched(windowRecord) });
+    open(windowRecord, { background: !isUntouched(windowRecord) });
 }
 
 function register(ipcMain, deps) {
@@ -98,4 +98,4 @@ function register(ipcMain, deps) {
     });
 }
 
-module.exports = { register, open, openFirstRun, untouched };
+module.exports = { register, open, openFirstRun, isUntouched };

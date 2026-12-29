@@ -10,7 +10,7 @@ const { webContents } = require('electron');
 const log = require('../../features/log');
 const extPerms = require('../../features/ext-permissions');
 
-module.exports = ({ handle, needPerm, focusedWindow, windowManager }) => {
+module.exports = ({ handle, needPerm: requirePermission, focusedWindow, windowManager }) => {
     // electron-chrome-extensions uses the webContents id as the chrome tab id.
     const tabWcById = (id) => {
         if (id == null) return null;
@@ -33,7 +33,7 @@ module.exports = ({ handle, needPerm, focusedWindow, windowManager }) => {
     };
     const isPrivateTab = (windowRecord, idx) => !!(windowRecord?.tabs?.isPrivateWindow || windowRecord?.private || windowRecord?.tabs?.tab(idx)?.private);
     handle('ext:getMediaStreamId', (_e, { targetTabId, consumerTabId } = {}) => {
-        const id = needPerm(_e, 'tabCapture');
+        const id = requirePermission(_e, 'tabCapture');
         // This hands back an id the CONSUMER can pass to getUserMedia with
         // chromeMediaSource:'tab'. Electron's equivalent is target.getMediaSourceId
         // (requestWebContents), so both ends have to resolve to real contents.

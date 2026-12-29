@@ -41,7 +41,7 @@ function register(ipcMain, { windowManager, webContents, nativeTheme, app, focus
     // Seed every privacy layer from persisted settings (defaults are maximal).
     PRIVACY_KEYS.forEach(k => privacy.setConfig(k, windowManager.persistence.get(k)));
     // Configuration-mutating handlers answer only the app's own internal pages.
-    const trusted = (e, channel) => {
+    const isTrusted = (e, channel) => {
         if (isTrustedInternalSender(e.sender))
             return true;
         log.warn('settings', `blocked ${channel} from untrusted sender`);
@@ -116,7 +116,7 @@ function register(ipcMain, { windowManager, webContents, nativeTheme, app, focus
     // ── Language ──────────────────────────────────────────────────────────────
     ipcMain.handle('i18n:locales', () => i18n.locales());
     ipcMain.handle('i18n:set', (_e, id) => {
-        if (!trusted(_e, 'i18n:set')) return i18n.currentLocale();
+        if (!isTrusted(_e, 'i18n:set')) return i18n.currentLocale();
         const resolved = i18n.setLanguage(id);
         // Every window re-reads its labels; the pages that own their own markup
         // localise on load.
@@ -129,7 +129,7 @@ function register(ipcMain, { windowManager, webContents, nativeTheme, app, focus
     // ── Per-site zoom ─────────────────────────────────────────────────────────
     ipcMain.handle('zoom:list', () => zoom.all());
     ipcMain.handle('zoom:clear', (_e, origin) => {
-        if (!trusted(_e, 'zoom:clear')) return false;
+        if (!isTrusted(_e, 'zoom:clear')) return false;
         zoom.clear(origin || null);
         // Apply immediately to anything currently showing that origin.
         windowManager.getAllWindows().forEach(w => {
@@ -144,7 +144,7 @@ function register(ipcMain, { windowManager, webContents, nativeTheme, app, focus
     // ── Search engines ────────────────────────────────────────────────────────
     ipcMain.handle('engines:list', () => searchEngines.all());
     ipcMain.handle('engines:save', (_e, engine) => {
-        if (!trusted(_e, 'engines:save')) return { ok: false };
+        if (!isTrusted(_e, 'engines:save')) return { ok: false };
         try {
             const saved = searchEngines.upsert(engine);
             broadcastEngines();
@@ -155,7 +155,7 @@ function register(ipcMain, { windowManager, webContents, nativeTheme, app, focus
         }
     });
     ipcMain.handle('engines:remove', (_e, id) => {
-        if (!trusted(_e, 'engines:remove')) return false;
+        if (!isTrusted(_e, 'engines:remove')) return false;
         const removed = searchEngines.remove(id);
         if (removed)
             broadcastEngines();
@@ -206,7 +206,7 @@ function register(ipcMain, { windowManager, webContents, nativeTheme, app, focus
     ipcMain.handle('privacy-get-stats', () => privacy.getStats());
     // The History page's "Clear history": the Space it is showing.
     ipcMain.handle('settings-clear-history', async (_e) => {
-        if (!trusted(_e, 'settings-clear-history'))
+        if (!isTrusted(_e, 'settings-clear-history'))
             return false;
         const spaceId = windowManager.spaceIdOf(_e.sender);
         const cleared = await windowManager.historyFor(spaceId).clearHistory();
@@ -258,7 +258,7 @@ function register(ipcMain, { windowManager, webContents, nativeTheme, app, focus
     // ipc/appearance.js.
 
     ipcMain.handle('google-login', async (_e, clientId, clientSecret) => {
-        if (!trusted(_e, 'google-login')) return { success: false, error: 'blocked' };
+        if (!isTrusted(_e, 'google-login')) return { success: false, error: 'blocked' };
         try {
             const data = await loginWithGoogle(clientId, clientSecret);
             return { success: true, data };

@@ -241,9 +241,9 @@ function install() {
 function start(manager) {
     windowManager = manager;
     if (timer) return;
-    const tick = () => { if (autoEnabled()) check().catch((e) => log.debug('updates', 'tick', e)); };
-    setTimeout(tick, FIRST_CHECK_MS);
-    timer = setInterval(tick, CHECK_EVERY_MS);
+    const checkIfEnabled = () => { if (autoEnabled()) check().catch((e) => log.debug('updates', 'checkIfEnabled', e)); };
+    setTimeout(checkIfEnabled, FIRST_CHECK_MS);
+    timer = setInterval(checkIfEnabled, CHECK_EVERY_MS);
     if (timer.unref) timer.unref();
 }
 

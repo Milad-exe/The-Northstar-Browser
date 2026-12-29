@@ -379,7 +379,7 @@ exposeInternal('essentials', {
     open: (url, profile) => ipcRenderer.invoke('essentials:open', url, profile),
     goHome: (url, profile) => ipcRenderer.invoke('essentials:goHome', url, profile),
     setHome: (url, profile, home) => ipcRenderer.invoke('essentials:setHome', url, profile, home),
-    onTabs: (cb) => ipcRenderer.on('essential-tabs', (_e, live) => cb(live)),
+    onTabs: (cb) => ipcRenderer.on('essential-tabs', (_e, livePlayers) => cb(livePlayers)),
     onChanged: (cb) => ipcRenderer.on('essentials-changed', () => cb()),
 });
 // Glance — floating page preview over the current tab.
@@ -856,7 +856,7 @@ exposeInternal('downloads', {
                 setVal(pw, cred.password);
         }).catch(() => { });
     }
-    function capture(form) {
+    function captureLogin(form) {
         const pw = form && form.querySelector && form.querySelector('input[type="password"]');
         if (!pw || !pw.value)
             return;
@@ -864,7 +864,7 @@ exposeInternal('downloads', {
         ipcRenderer.invoke('passwords-offer', { username: user ? user.value : '', password: pw.value }).catch(() => { });
     }
     document.addEventListener('submit', (e) => { try {
-        capture(e.target);
+        captureLogin(e.target);
     }
     catch { } }, true);
     // SPA logins that never fire 'submit': capture on click of a likely submit control.
@@ -873,7 +873,7 @@ exposeInternal('downloads', {
             const btn = e.target?.closest?.('button,[type="submit"],[role="button"]');
             const form = btn && btn.closest('form');
             if (form && form.querySelector('input[type="password"]'))
-                setTimeout(() => capture(form), 0);
+                setTimeout(() => captureLogin(form), 0);
         }
         catch { }
     }, true);
@@ -985,7 +985,7 @@ exposeInternal('urlUtils', {
             const known = new WeakSet();
             let lastPlayed = null;
             const watch = (m) => { if (m && !known.has(m)) { known.add(m); refs.add(new WeakRef(m)); } };
-            const live = () => { const out = []; for (const r of refs) { const m = r.deref(); if (m) out.push(m); else refs.delete(r); } return out; };
+            const livePlayers = () => { const out = []; for (const r of refs) { const m = r.deref(); if (m) out.push(m); else refs.delete(r); } return out; };
             const mediaProto = window.HTMLMediaElement && HTMLMediaElement.prototype;
             if (mediaProto && typeof mediaProto.play === 'function') {
                 const realPlay = mediaProto.play;
@@ -1012,7 +1012,7 @@ exposeInternal('urlUtils', {
                     } }.setPositionState);
                 }
             }
-            const call = (action, extra) => {
+            const callHandler = (action, extra) => {
                 const h = handlers.get(action);
                 if (!h) return false;
                 try { h(Object.assign({ action }, extra || {})); } catch (e) { /* the site's handler threw */ }
@@ -1020,9 +1020,9 @@ exposeInternal('urlUtils', {
             };
             // The element the panel is about: playing, else the last one
             // started, else any with a length.
-            const primary = () => {
+            const mainPlayer = () => {
                 for (const m of document.querySelectorAll('audio, video')) watch(m);
-                const all = live();
+                const all = livePlayers();
                 const playing = all.filter((m) => !m.paused && !m.ended);
                 if (playing.length) return playing.find((m) => !m.muted && m.volume > 0) || playing[0];
                 const last = lastPlayed && lastPlayed.deref();
@@ -1030,7 +1030,7 @@ exposeInternal('urlUtils', {
                 return all.find((m) => (m.duration || 0) > 0) || null;
             };
             const state = () => {
-                const m = primary();
+                const m = mainPlayer();
                 const metadata = session && session.metadata;
                 if (!m && !metadata && !handlers.size) return null;
                 let paused = m ? m.paused : true;
@@ -1056,32 +1056,32 @@ exposeInternal('urlUtils', {
                 };
             };
             const runAction = (what, value) => {
-                const m = primary();
+                const m = mainPlayer();
                 switch (what) {
                     case 'toggle': {
                         const s = state();
                         if (s && !s.paused) {
-                            if (!call('pause')) for (const x of live()) if (!x.paused) x.pause();
+                            if (!callHandler('pause')) for (const x of livePlayers()) if (!x.paused) x.pause();
                         }
-                        else if (!call('play') && m) {
+                        else if (!callHandler('play') && m) {
                             const p = m.play();
                             if (p && p.catch) p.catch(() => {});
                         }
                         return true;
                     }
-                    case 'next': return call('nexttrack');
-                    case 'prev': return call('previoustrack');
+                    case 'next': return callHandler('nexttrack');
+                    case 'prev': return callHandler('previoustrack');
                     case 'seek': {
                         const s = state();
                         if (!s || !(s.dur > 0)) return false;
                         const t = Math.min(1, Math.max(0, Number(value) || 0)) * s.dur;
-                        if (call('seekto', { seekTime: t, fastSeek: false })) return true;
+                        if (callHandler('seekto', { seekTime: t, fastSeek: false })) return true;
                         if (m) m.currentTime = t;
                         return !!m;
                     }
                     case 'volume': {
                         const v = Math.min(1, Math.max(0, Number(value) || 0));
-                        for (const x of live()) x.volume = v;
+                        for (const x of livePlayers()) x.volume = v;
                         return true;
                     }
                     default: return false;

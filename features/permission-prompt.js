@@ -223,7 +223,7 @@ function hasTempAllow(origin, name) {
     }
     return false;
 }
-function liveUse(name) { return LIVE_USE.has(name); }
+function usesLiveDevice(name) { return LIVE_USE.has(name); }
 // Private tab closed → its session record is dead weight; drop it.
 function detach(sess) { sessions.delete(sess); }
 /**
@@ -381,4 +381,4 @@ function attach(sess, { persist = true } = {}) {
     });
 }
 
-module.exports = { attach, detach, setOverride, effectiveState, listStates, hasTempAllow, liveUse };
+module.exports = { attach, detach, setOverride, effectiveState, listStates, hasTempAllow, liveUse: usesLiveDevice };

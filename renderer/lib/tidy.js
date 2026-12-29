@@ -66,21 +66,21 @@
                 btn.hidden = !rowsFor(s).length;
             };
             let timer = null;
-            const soon = () => {
+            const runSoon = () => {
                 clearTimeout(timer);
                 timer = setTimeout(() => paint().catch(e => root.northstarLog?.debug('renderer', 'tidy: ' + e)), 150);
             };
             for (const on of ['onTabCreated', 'onTabRemoved', 'onTabSwitched', 'onUrlUpdated'])
-                root.tab[on]?.(soon);
-            ctx.onFolders(soon);
-            root.addEventListener('focus', soon); // a tab goes idle with nothing happening
+                root.tab[on]?.(runSoon);
+            ctx.onFolders(runSoon);
+            root.addEventListener('focus', runSoon); // a tab goes idle with nothing happening
             btn.addEventListener('click', async () => {
                 const r = btn.getBoundingClientRect();
                 const list = await rows();
                 if (list.length) openCtxMenu(r.left, r.bottom + 4, list);
-                else soon();
+                else runSoon();
             });
-            soon();
+            runSoon();
         }
         return { init, rows };
     };

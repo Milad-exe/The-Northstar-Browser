@@ -21,7 +21,7 @@
 const { app, nativeTheme, webContents } = require('electron');
 const halo = require('./theme-derive');
 const log = require('./log');
-const { frameAlive } = require('./wc-ready');
+const { isFrameAlive } = require('./wc-ready');
 
 let bound = false;
 let windowManager = null;
@@ -217,7 +217,7 @@ function applyCssTo(wc, css) {
 }
 
 async function applyCssNow(wc, css) {
-    if (!isAppSurface(wc) || !frameAlive(wc))
+    if (!isAppSurface(wc) || !isFrameAlive(wc))
         return;
     if (css && lastCss.get(wc.id) === css)
         return;
@@ -241,7 +241,7 @@ async function applyCssNow(wc, css) {
 }
 
 function paintSurface(wc, look) {
-    if (!frameAlive(wc) || !isAppSurface(wc))
+    if (!isFrameAlive(wc) || !isAppSurface(wc))
         return;
     try { wc.send('theme-changed', look.id); }
     catch (e) { log.debug('theme-runtime', 'theme-changed', e); }
@@ -254,7 +254,7 @@ function attach(wc) {
         return;
     wc.__themeAttached = true;
     const paint = () => {
-        if (!frameAlive(wc))
+        if (!isFrameAlive(wc))
             return;
         // A fresh document: insertCSS did not survive the navigation.
         applied.delete(wc.id);
@@ -390,7 +390,7 @@ function refreshSystem() {
 /** Send `channel` to every app surface. */
 function broadcast(channel, ...args) {
     for (const wc of webContents.getAllWebContents()) {
-        if (!frameAlive(wc) || !isAppSurface(wc))
+        if (!isFrameAlive(wc) || !isAppSurface(wc))
             continue;
         try { wc.send(channel, ...args); }
         catch (e) { log.debug('theme-runtime', `broadcast ${channel}`, e); }
@@ -445,12 +445,12 @@ function lookPatch(patch) {
     const v = patch.look;
     if (!v || typeof v !== 'object' || Array.isArray(v))
         return null;
-    const ok = (k, x) => (k === 'mode' ? ['dark', 'light', 'system'].includes(x)
+    const isValidLookValue = (k, x) => (k === 'mode' ? ['dark', 'light', 'system'].includes(x)
         : k === 'glow' ? ['off', 'subtle', 'full'].includes(x)
             : k === 'tint' ? halo.TINTS.some(t => t.id === x) : false);
     const kept = {};
     for (const [k, x] of Object.entries(v)) {
-        if (typeof x === 'string' && ok(k, x))
+        if (typeof x === 'string' && isValidLookValue(k, x))
             kept[k] = x;
     }
     return Object.keys(kept).length ? kept : null;

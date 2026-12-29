@@ -85,7 +85,7 @@ function parse(b) {
             name: b.toString('utf16le', name + 4, name + 4 + b.readUInt32LE(name)).split(/[\\/]/).pop(),
         });
     }
-    const where = (addr) => {
+    const moduleAndOffset = (addr) => {
         const m = modules.find(x => addr >= x.base && addr < x.base + x.size);
         return m ? { module: m.name, offset: (addr - m.base).toString(16) } : null;
     };
@@ -93,7 +93,7 @@ function parse(b) {
     if (!exception)
         return null;
     const thread = b.readUInt32LE(exception);
-    const site = where(b.readBigUInt64LE(exception + 24));
+    const site = moduleAndOffset(b.readBigUInt64LE(exception + 24));
     const out = {
         code: '0x' + b.readUInt32LE(exception + 8).toString(16).padStart(8, '0'),
         at: site ? `${site.module}+0x${site.offset}` : 'unknown',
@@ -125,7 +125,7 @@ function parse(b) {
         const size = b.readUInt32LE(at + 32), data = b.readUInt32LE(at + 36);
         const skip = Number(rsp - b.readBigUInt64LE(at + 24));
         for (let o = Math.max(0, skip); o + 8 <= size && out.stack.length < FRAMES; o += 8) {
-            const w = where(b.readBigUInt64LE(data + o));
+            const w = moduleAndOffset(b.readBigUInt64LE(data + o));
             if (w && w.module === site.module)
                 out.stack.push(w.offset);
         }
@@ -200,8 +200,8 @@ function start({ app, crashReporter }) {
         log.warn('crash', 'crash reporter could not start', e);
         return;
     }
-    const soon = () => { setTimeout(() => collect().catch((e) => log.warn('crash', 'collect', e)), REREAD_MS).unref?.(); };
-    app.whenReady().then(soon);
+    const collectSoon = () => { setTimeout(() => collect().catch((e) => log.warn('crash', 'collect', e)), REREAD_MS).unref?.(); };
+    app.whenReady().then(collectSoon);
     // Every renderer with something to show. A renderer crash with no line here
     // was an extension's background worker, which has no webContents.
     app.on('render-process-gone', (_e, wc, d) => {
@@ -209,13 +209,13 @@ function start({ app, crashReporter }) {
             return;
         if (d?.exitCode !== ENDED)
             log.error('crash', `renderer process gone (${surfaceOf(wc)}): ${d?.reason} (exit ${d?.exitCode})`);
-        soon();
+        collectSoon();
     });
     app.on('child-process-gone', (_e, d) => {
         if (!d || d.reason === 'clean-exit')
             return;
         log.error('crash', `${d.type} process gone: ${d.reason} (exit ${d.exitCode})`);
-        soon();
+        collectSoon();
     });
 }
 

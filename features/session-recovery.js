@@ -30,8 +30,8 @@ let lost = null;         // the windows on offer, read once
 let offeredTo = null;    // the window asking
 const windows = new Map(); // window id → its tabs, as Tabs.buildSerializableState
 
-const marker = () => path.join(dir, 'session-running.json');
-const copy = () => path.join(dir, 'session-recovery.json');
+const markerFile = () => path.join(dir, 'session-running.json');
+const recoveryFile = () => path.join(dir, 'session-recovery.json');
 
 function remove(file) {
     for (const f of [file, file + '.bak']) {
@@ -56,7 +56,7 @@ function start(app, { enabled = app.isPackaged || process.env.NORTHSTAR_RECOVERY
     try {
         fs.mkdirSync(dir, { recursive: true });
         let last = null;
-        try { last = fs.readFileSync(marker(), 'utf8'); }
+        try { last = fs.readFileSync(markerFile(), 'utf8'); }
         catch (e) {
             if (e.code !== 'ENOENT')
                 log.warn('recovery', 'marker unreadable', e);
@@ -69,8 +69,8 @@ function start(app, { enabled = app.isPackaged || process.env.NORTHSTAR_RECOVERY
             let saved = 'never';
             // The new session writes the same file, so set the old one aside.
             try {
-                saved = fs.statSync(copy()).mtime.toISOString();
-                fs.renameSync(copy(), path.join(dir, `session-lost-${Date.now()}.json`));
+                saved = fs.statSync(recoveryFile()).mtime.toISOString();
+                fs.renameSync(recoveryFile(), path.join(dir, `session-lost-${Date.now()}.json`));
             }
             catch (e) {
                 if (e.code !== 'ENOENT')
@@ -82,7 +82,7 @@ function start(app, { enabled = app.isPackaged || process.env.NORTHSTAR_RECOVERY
         }
         else
             lostFiles().forEach(remove);
-        fs.writeFileSync(marker(), JSON.stringify({ version: app.getVersion(), started: new Date().toISOString() }));
+        fs.writeFileSync(markerFile(), JSON.stringify({ version: app.getVersion(), started: new Date().toISOString() }));
     }
     catch (e) { log.warn('recovery', 'could not start', e); }
     app.on('before-quit', freeze);
@@ -97,7 +97,7 @@ function finish() {
     if (!dir)
         return;
     freeze();
-    remove(copy());
+    remove(recoveryFile());
     lostFiles().forEach(remove);
 }
 /** You chose to quit (Persistence.freeze: the session is saved, the windows are
@@ -107,7 +107,7 @@ function freeze() {
     frozen = true;
     pending = null;
     if (dir)
-        remove(marker());
+        remove(markerFile());
 }
 
 /** A window's tabs changed. `state` null drops the window (closed by hand, or
@@ -130,7 +130,7 @@ async function write() {
         pending = null;
         try {
             const { encrypt } = require('./encryption');
-            await atomicWriteFile(copy(), encrypt(JSON.stringify({ windows: w })), { stillWanted: () => !frozen });
+            await atomicWriteFile(recoveryFile(), encrypt(JSON.stringify({ windows: w })), { stillWanted: () => !frozen });
         }
         catch (e) { log.warn('recovery', 'could not save the recovery copy', e); }
     }

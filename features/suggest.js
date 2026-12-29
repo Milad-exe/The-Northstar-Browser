@@ -217,7 +217,7 @@ function withHistory(c, h) {
 
 /** Does `r` take the address from `prev`? An open tab wins its address (you
  *  switch rather than reopen), then a bookmark, then history; else the better score. */
-function displaces(r, prev) {
+function shouldReplace(r, prev) {
     if (!prev)
         return true;
     const a = precedence(r.c.source), b = precedence(prev.c.source);
@@ -247,7 +247,7 @@ function rank(query, candidates, limit) {
         if (!s)
             continue;
         const r = { c: c === orig ? { ...orig } : c, score: s.score, hostMatch: s.hostMatch };
-        if (displaces(r, best.get(facts.key)))
+        if (shouldReplace(r, best.get(facts.key)))
             best.set(facts.key, r);
     }
     return [...best.values()].sort((a, b) => b.score - a.score).slice(0, limit);
@@ -295,7 +295,7 @@ function complete(typed, sites) {
 }
 
 /** A ranked row as the chrome's dropdown takes it (history.rs row()). */
-function row(r) {
+function toRow(r) {
     const c = r.c;
     const title = c.title || c.url;
     let v;
@@ -311,4 +311,4 @@ function row(r) {
     return v;
 }
 
-module.exports = { SOURCE, candidate, prepare, addressParts, frecency, rank, completionSites, complete, row, terms };
+module.exports = { SOURCE, candidate, prepare, addressParts, frecency, rank, completionSites, complete, row: toRow, terms };

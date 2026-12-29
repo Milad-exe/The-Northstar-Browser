@@ -39,7 +39,7 @@ const { isBlockedProtocol } = require('./url-security');
 
 const isFn = (v) => typeof v === 'function';
 const isA = (type) => (v) => v instanceof type;
-const handler = (v) => typeof v?.callback === 'function';
+const hasCallback = (v) => typeof v?.callback === 'function';
 const NEEDS = {
     'which tab is active': {
         'ctx.store.tabs': isA(Set), 'ctx.store.windows': isA(Set),
@@ -49,7 +49,7 @@ const NEEDS = {
         'ctx.router.broadcastEvent': isFn,
     },
     'toolbar buttons': {
-        'ctx.router.handlers#browserAction.getState': handler, 'ctx.router.handlers#browserAction.activate': handler,
+        'ctx.router.handlers#browserAction.getState': hasCallback, 'ctx.router.handlers#browserAction.activate': hasCallback,
         'api.browserAction.activateClick': isFn, 'api.browserAction.activateContextMenu': isFn,
         'api.browserAction.getPopupUrl': isFn, 'api.browserAction.observers': isA(Set),
         'ctx.store.getActiveTabOfCurrentWindow': isFn,
@@ -57,8 +57,8 @@ const NEEDS = {
     'toolbar icons': { 'api.browserAction.handleCRXRequest': isFn },
     'waking extension workers': { 'ctx.router.sendEvent': isFn, 'ctx.router.listeners': isA(Map) },
     'changing right-click items': { 'api.contextMenus.menus': isA(Map) },
-    'opening windows': { 'ctx.router.handlers#windows.create': handler },
-    'looking for desktop apps': { 'ctx.router.handlers#runtime.connectNative': handler, 'api.runtime.hostMap': (v) => !!v },
+    'opening windows': { 'ctx.router.handlers#windows.create': hasCallback },
+    'looking for desktop apps': { 'ctx.router.handlers#runtime.connectNative': hasCallback, 'api.runtime.hostMap': (v) => !!v },
 };
 
 function read(host, path) {
@@ -68,7 +68,7 @@ function read(host, path) {
 }
 
 /** Private parts `host` no longer has, by the feature that needs them. */
-function missing(host) {
+function missingParts(host) {
     const out = {};
     for (const [feature, parts] of Object.entries(NEEDS)) {
         const gone = Object.entries(parts).filter(([path, fits]) => !fits(read(host, path))).map(([path]) => path);
@@ -99,7 +99,7 @@ class Library {
             removeWindow: (window) => browser.closeWindow(window),
         });
         this.host.on?.('browser-action-popup-created', (popup) => browser.popupOpened(popup));
-        const gone = missing(this.host);
+        const gone = missingParts(this.host);
         for (const [feature, parts] of Object.entries(gone)) {
             log.error('ext-library', `electron-chrome-extensions has changed: "${feature}" works without `
                 + `this browser's fixes, because it no longer has ${parts.join(', ')}`);
@@ -258,7 +258,7 @@ class Library {
     menuItems(page, params) {
         if (this.has('which tab is active') && !this.host.ctx.store.tabs.has(page))
             return [];
-        return this.host.getContextMenuItems(page, params).map(row);
+        return this.host.getContextMenuItems(page, params).map(menuRowFrom);
     }
 
     /** chrome.contextMenus.update, which the library leaves out: an item kept
@@ -334,14 +334,14 @@ class Library {
 }
 
 /** One of Electron's MenuItems as a row of this browser's own menus. */
-function row(item) {
+function menuRowFrom(item) {
     if (item.type === 'separator')
         return { type: 'separator' };
     return {
         label: item.label,
         enabled: item.enabled,
         ...(item.icon && !item.icon.isEmpty() ? { icon: item.icon, iconUrl: item.icon.toDataURL() } : {}),
-        ...(item.submenu ? { submenu: item.submenu.items.map(row) } : { click: () => item.click() }),
+        ...(item.submenu ? { submenu: item.submenu.items.map(menuRowFrom) } : { click: () => item.click() }),
     };
 }
 
@@ -381,4 +381,4 @@ function serveIcons(session) {
     });
 }
 
-module.exports = { attach, of: libraryFor, serveIcons, missing };
+module.exports = { attach, of: libraryFor, serveIcons, missingParts };

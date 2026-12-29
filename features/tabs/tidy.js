@@ -60,7 +60,7 @@ class TabTidier {
         const tabs = this.tabs;
         const rows = this._rows();
         const url = (i) => tabs.tab(i)?.url || '';
-        const canClose = (i) => (isBlank(url(i)) ? this._blankClosable(i) : tabs.archiver.closable(i, now));
+        const canClose = (i) => (isBlank(url(i)) ? this._blankClosable(i) : tabs.archiver.isClosable(i, now));
 
         const same = new Map();
         for (const i of rows) {
@@ -81,7 +81,7 @@ class TabTidier {
 
         const gone = new Set(duplicates);
         const idle = rows.filter(i => !gone.has(i) && isWebUrl(url(i))
-            && this.seenAt(i) != null && this.seenAt(i) <= now - IDLE_MS && tabs.archiver.closable(i, now));
+            && this.seenAt(i) != null && this.seenAt(i) <= now - IDLE_MS && tabs.archiver.isClosable(i, now));
 
         const loose = rows.filter(i => isWebUrl(url(i)) && !tabs.tab(i)?.pinned && !tabs.tab(i)?.folder);
         const bySite = new Map();

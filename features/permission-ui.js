@@ -219,12 +219,12 @@ function register(ipcMain, { windowManager }) {
 /** Tab `tab` of `windowRecord` came from another window with its page still running:
  *  what that page asked for, and nobody has answered, is asked here. */
 function takeOverRequests(windowRecord, tab, wc) {
-    const mine = (q) => q.wc === wc;
+    const isFromThisPage = (q) => q.wc === wc;
     for (const from of windowManager?.getAllWindows() || []) {
         if (from === windowRecord)
             continue;
-        const asked = (from.permQueue || []).filter(mine);
-        const parked = [...(from.permParked?.values() || [])].filter(mine);
+        const asked = (from.permQueue || []).filter(isFromThisPage);
+        const parked = [...(from.permParked?.values() || [])].filter(isFromThisPage);
         for (const item of parked) {
             from.permParked.delete(item.tab);
         }
@@ -235,7 +235,7 @@ function takeOverRequests(windowRecord, tab, wc) {
         parked.forEach(item => parkRequest(windowRecord, item));
         if (!asked.length)
             continue;
-        from.permQueue = from.permQueue.filter(q => !mine(q));
+        from.permQueue = from.permQueue.filter(q => !isFromThisPage(q));
         if (asked.some(q => q.id === from.permShowing)) {
             from.permShowing = null;
             panel.close(from);

@@ -517,9 +517,9 @@ class Northstar {
                     return; // a read/touch, not a write since launch → spurious
                 clearTimeout(reloadTimer);
                 reloadTimer = setTimeout(() => {
-                    const { frameAlive } = require('./features/wc-ready');
+                    const { isFrameAlive } = require('./features/wc-ready');
                     for (const wc of webContents.getAllWebContents()) {
-                        if (!frameAlive(wc))
+                        if (!isFrameAlive(wc))
                             continue;
                         const url = wc.getURL();
                         if (!url.startsWith('file://'))

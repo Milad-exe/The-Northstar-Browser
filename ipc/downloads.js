@@ -30,13 +30,13 @@ const panel = definePanel({
 });
 // Private means silent: a window lists private downloads only if it has
 // something private open (a private window, or a private tab).
-const seesPrivate = (windowRecord) => !!(windowRecord && windowRecord.tabs && (windowRecord.tabs.isPrivateWindow || [...windowRecord.tabs.records?.values() || []].some(r => r.private)));
-const listFor = (windowRecord) => downloadManager.getAll({ includePrivate: seesPrivate(windowRecord) });
+const hasPrivateTabs = (windowRecord) => !!(windowRecord && windowRecord.tabs && (windowRecord.tabs.isPrivateWindow || [...windowRecord.tabs.records?.values() || []].some(r => r.private)));
+const listFor = (windowRecord) => downloadManager.getAll({ includePrivate: hasPrivateTabs(windowRecord) });
 function register(ipcMain, { windowManager }) {
     // Push every item change to all windows: chrome button + open panels.
     downloadManager.onChanged((record) => {
         for (const windowRecord of windowManager.getAllWindows()) {
-            if (record.private && !seesPrivate(windowRecord))
+            if (record.private && !hasPrivateTabs(windowRecord))
                 continue; // a normal window never hears about a private download
             try {
                 windowRecord.window.webContents.send('downloads-changed', record);
@@ -77,7 +77,7 @@ function register(ipcMain, { windowManager }) {
     // When the last private window closes, its downloads are forgotten.
     const forgetIfNoPrivate = () => setImmediate(() => {
         try {
-            if (!windowManager.getAllWindows().some(seesPrivate))
+            if (!windowManager.getAllWindows().some(hasPrivateTabs))
                 downloadManager.forgetPrivate();
         }
         catch (e) { log.debug('downloads', 'forget private', e); }

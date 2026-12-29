@@ -118,7 +118,7 @@ function powershellOffThread(script, timeoutMs) {
 }
 
 /** Can this computer verify you? Cached for the run. */
-function available() {
+function isAvailable() {
     if (availability)
         return availability;
     if (process.platform === 'darwin') {
@@ -217,7 +217,7 @@ function watch() {
  */
 async function setLocked(id, on) {
     id = String(id);
-    if (id === DEFAULT_SPACE || !(await available()))
+    if (id === DEFAULT_SPACE || !(await isAvailable()))
         return false;
     const name = spaces().getSpace(id)?.name || '';
     const ok = await verify(on ? `Lock ${name || 'this space'}` : `Stop locking ${name || 'this space'}`);
@@ -248,6 +248,6 @@ function _reset({ spacesStub = null } = {}) {
 }
 
 module.exports = {
-    bind, isLockedSpace, isOpen, safeSpace, available, verify, unlock, setLocked, relockAll,
+    bind, isLockedSpace, isOpen, safeSpace, isAvailable, verify, unlock, setLocked, relockAll,
     IDLE_LOCK_SECONDS, _reset, _setVerifier, _unlocked: unlocked,
 };

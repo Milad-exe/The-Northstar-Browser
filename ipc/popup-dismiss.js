@@ -16,5 +16,5 @@ module.exports = {
     register,
     dismissAll: popupDismiss.dismissAll,
     arm: popupDismiss.arm,
-    anyOpen: popupDismiss.anyOpen,
+    isAnyOpen: popupDismiss.isAnyOpen,
 };

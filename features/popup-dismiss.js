@@ -93,7 +93,7 @@ function dismissAll(windowRecord, { blur = false, except = '' } = {}) {
 
 const PRESS = new Set(['mouseDown', 'touchStart', 'gestureTapDown']);
 
-const anyOpen = windowRecord => POPUPS.some(p => { try { return p.isOpen(windowRecord); } catch { return false; } });
+const isAnyOpen = windowRecord => POPUPS.some(p => { try { return p.isOpen(windowRecord); } catch { return false; } });
 
 /** `wc` was pressed at input.x, input.y (its own coordinates). */
 function onPress(windowRecord, wc, input) {
@@ -114,7 +114,7 @@ function onPress(windowRecord, wc, input) {
         }
         closeOne(windowRecord, p);
     }
-    if (!anyOpen(windowRecord))
+    if (!isAnyOpen(windowRecord))
         disarm(windowRecord);
 }
 
@@ -137,7 +137,7 @@ function arm(windowRecord) {
         state = { wcs: new Map(), sweep: null };
         state.sweep = setInterval(() => {
             try {
-                if (windowRecord.window.isDestroyed() || !anyOpen(windowRecord))
+                if (windowRecord.window.isDestroyed() || !isAnyOpen(windowRecord))
                     disarm(windowRecord);
             }
             catch (e) { log.debug('popup-dismiss', 'sweep', e); disarm(windowRecord); }
@@ -220,4 +220,4 @@ function start(manager) {
     catch (e) { log.warn('popup-dismiss', 'could not watch extension popups', e); }
 }
 
-module.exports = { add, start, dismissAll, arm, anyOpen, pressed: onPress };
+module.exports = { add, start, dismissAll, arm, isAnyOpen, pressed: onPress };

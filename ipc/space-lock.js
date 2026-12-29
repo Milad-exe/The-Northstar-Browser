@@ -13,7 +13,7 @@ function register(ipcMain, { windowManager }) {
     ipcMain.handle('space-lock:available', (e) => {
         if (!isTrustedInternalSender(e.sender))
             return false;
-        return spaceLock.available();
+        return spaceLock.isAvailable();
     });
     ipcMain.handle('space-lock:set', async (e, id, on) => {
         if (!isTrustedInternalSender(e.sender)) {

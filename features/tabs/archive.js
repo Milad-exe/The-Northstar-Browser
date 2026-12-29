@@ -49,14 +49,14 @@ class TabArchiver {
     }
 
     /** May tab `i` be archived now? Closable, and unused since `cutoff`. */
-    eligible(i, cutoff, now = Date.now()) {
+    isEligible(i, cutoff, now = Date.now()) {
         const at = this.tabs.tab(i)?.lastActive;
-        return at != null && at <= cutoff && this.closable(i, now); // unknown counts as just used
+        return at != null && at <= cutoff && this.isClosable(i, now); // unknown counts as just used
     }
 
     /** Can tab `i` close without losing anything? (Pure checks on Tabs state;
      *  fails safe. Tidy asks this too: features/tabs/tidy.js.) */
-    closable(i, now = Date.now()) {
+    isClosable(i, now = Date.now()) {
         const tabs = this.tabs;
         const tab = tabs.tab(i)?.view;
         if (!tab || i === tabs.activeTabIndex)
@@ -100,7 +100,7 @@ class TabArchiver {
         const cutoff = now - h * 3600_000;
         const done = [];
         for (const i of [...tabs.records.keys()]) {
-            if (!this.eligible(i, cutoff, now))
+            if (!this.isEligible(i, cutoff, now))
                 continue;
             const tab = tabs.tab(i)?.view;
             let title = tab.lazyTitle || '';

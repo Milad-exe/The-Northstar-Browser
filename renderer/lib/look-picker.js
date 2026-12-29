@@ -97,8 +97,8 @@
             group.appendChild(b);
             return b;
         });
-        const sel = (v) => (isHex(v) ? 'custom' : v);
-        const ctl = radio(group, buttons, sel(value), (v) => {
+        const selectedValue = (v) => (isHex(v) ? 'custom' : v);
+        const ctl = radio(group, buttons, selectedValue(value), (v) => {
             if (v === 'custom')
                 onCustom?.();
             else
@@ -106,7 +106,7 @@
         });
         if (hadFocus)
             buttons.find((b) => b.tabIndex === 0)?.focus();
-        return { set: (v) => ctl.set(sel(v)) };
+        return { set: (v) => ctl.set(selectedValue(v)) };
     }
 
     // ── The accent wheel ────────────────────────────────────────────────────
@@ -252,7 +252,7 @@
             pct.textContent = `${Math.round(t * 100)}%`;
         };
         show();
-        const live = () => onLive?.(stored());
+        const previewLive = () => onLive?.(stored());
         const pick = () => onPick?.(stored());
 
         slider(ring, {
@@ -268,7 +268,7 @@
                 else return false;
                 return true;
             },
-            show, onLive: live, onPick: pick,
+            show, onLive: previewLive, onPick: pick,
         });
         slider(range, {
             fromPoint: (e) => {
@@ -284,7 +284,7 @@
                 else return false;
                 return true;
             },
-            show, onLive: live, onPick: pick,
+            show, onLive: previewLive, onPick: pick,
         });
         return { focus: () => ring.focus({ preventScroll: true }) };
     }

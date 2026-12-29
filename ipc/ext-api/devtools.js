@@ -7,14 +7,14 @@
 const log = require('../../features/log');
 const devtoolsExt = require('../../features/devtools-ext');
 
-module.exports = ({ handle, needId, focusedWindow, windowManager }) => {
+module.exports = ({ handle, needId: requireId, focusedWindow, windowManager }) => {
     const activeWindow = () => focusedWindow() || windowManager.getAllWindows?.()[0] || null;
-    const needDevtoolsPage = (e) => {
+    const requireDevtoolsPage = (e) => {
         if (!devtoolsExt.isHostSender(e?.sender))
             throw new Error('chrome.devtools is only available to a devtools_page');
     };
     handle('ext:devtools.eval', async (_e, { expression } = {}) => {
-        needDevtoolsPage(_e);
+        requireDevtoolsPage(_e);
         const wc = devtoolsExt.inspectedTab(activeWindow());
         if (!wc)
             return { value: undefined, error: 'no inspected tab' };
@@ -22,11 +22,11 @@ module.exports = ({ handle, needId, focusedWindow, windowManager }) => {
         catch (err) { return { value: undefined, error: String(err && err.message || err) }; }
     });
     handle('ext:devtools.reload', (_e, { ignoreCache } = {}) => {
-        needDevtoolsPage(_e);
+        requireDevtoolsPage(_e);
         const wc = devtoolsExt.inspectedTab(activeWindow());
         try { ignoreCache ? wc?.reloadIgnoringCache() : wc?.reload(); }
         catch (e) { log.debug('extensions', 'devtools reload', e); }
         return true;
     });
-    handle('ext:devtools.createPanel', (_e, panel = {}) => { needDevtoolsPage(_e); return devtoolsExt.registerPanel(needId(_e), panel); });
+    handle('ext:devtools.createPanel', (_e, panel = {}) => { requireDevtoolsPage(_e); return devtoolsExt.registerPanel(requireId(_e), panel); });
 };

@@ -70,7 +70,7 @@ function mainWorldScript() {
     // ── helpers ──────────────────────────────────────────────────────────────
     // Chrome APIs are dual-mode: a trailing callback OR a returned promise.
     // Extensions use both, so every method below has to honour whichever it got.
-    const dual = (fn) => function (...args) {
+    const withCallback = (fn) => function (...args) {
         let cb = null;
         if (typeof args[args.length - 1] === 'function')
             cb = args.pop();
@@ -123,15 +123,15 @@ function mainWorldScript() {
     // ── chrome.tabCapture ────────────────────────────────────────────────────
     if (!current.tabCapture) {
         add.tabCapture = {
-            getMediaStreamId: dual((options = {}) => api.invoke('ext:getMediaStreamId', {
+            getMediaStreamId: withCallback((options = {}) => api.invoke('ext:getMediaStreamId', {
                 targetTabId: options.targetTabId ?? null,
                 consumerTabId: options.consumerTabId ?? null,
             })),
-            capture: dual(() => {
+            capture: withCallback(() => {
                 api.reportGap(current.runtime && current.runtime.id, 'chrome.tabCapture.capture');
                 throw new Error('chrome.tabCapture.capture is not implemented');
             }),
-            getCapturedTabs: dual(() => []),
+            getCapturedTabs: withCallback(() => []),
             onStatusChanged: makeEvent('ext:tabCapture.status'),
         };
     }
@@ -143,7 +143,7 @@ function mainWorldScript() {
         const menus = current.contextMenus;
         add.contextMenus = {
             ...menus,
-            update: dual((id, props) => {
+            update: withCallback((id, props) => {
                 const { onclick, ...changes } = props || {};
                 return api.invoke('ext:contextMenus.update', { id, changes });
             }),
@@ -163,19 +163,19 @@ function mainWorldScript() {
     // replace it wholesale with an implementation that actually enforces.
     {
         add.declarativeNetRequest = {
-            updateDynamicRules: dual((o = {}) => api.invoke('ext:dnr.updateRules', { kind: 'dynamic', ...o })),
-            getDynamicRules: dual(() => api.invoke('ext:dnr.getRules', { kind: 'dynamic' })),
-            updateSessionRules: dual((o = {}) => api.invoke('ext:dnr.updateRules', { kind: 'session', ...o })),
-            getSessionRules: dual(() => api.invoke('ext:dnr.getRules', { kind: 'session' })),
-            updateEnabledRulesets: dual((o = {}) => api.invoke('ext:dnr.updateEnabledRulesets', o)),
-            getEnabledRulesets: dual(() => api.invoke('ext:dnr.getEnabledRulesets', {})),
-            getAvailableStaticRuleCount: dual(() => api.invoke('ext:dnr.getAvailableStaticRuleCount', {})),
-            getMatchedRules: dual((filter) => api.invoke('ext:dnr.getMatchedRules', { filter: filter || null })),
-            testMatchOutcome: dual((request) => api.invoke('ext:dnr.testMatchOutcome', { request })),
-            isRegexSupported: dual((o = {}) => api.invoke('ext:dnr.isRegexSupported', o)),
-            setExtensionActionOptions: dual(() => undefined),
-            updateStaticRules: dual(() => undefined),
-            getDisabledRuleIds: dual(() => []),
+            updateDynamicRules: withCallback((o = {}) => api.invoke('ext:dnr.updateRules', { kind: 'dynamic', ...o })),
+            getDynamicRules: withCallback(() => api.invoke('ext:dnr.getRules', { kind: 'dynamic' })),
+            updateSessionRules: withCallback((o = {}) => api.invoke('ext:dnr.updateRules', { kind: 'session', ...o })),
+            getSessionRules: withCallback(() => api.invoke('ext:dnr.getRules', { kind: 'session' })),
+            updateEnabledRulesets: withCallback((o = {}) => api.invoke('ext:dnr.updateEnabledRulesets', o)),
+            getEnabledRulesets: withCallback(() => api.invoke('ext:dnr.getEnabledRulesets', {})),
+            getAvailableStaticRuleCount: withCallback(() => api.invoke('ext:dnr.getAvailableStaticRuleCount', {})),
+            getMatchedRules: withCallback((filter) => api.invoke('ext:dnr.getMatchedRules', { filter: filter || null })),
+            testMatchOutcome: withCallback((request) => api.invoke('ext:dnr.testMatchOutcome', { request })),
+            isRegexSupported: withCallback((o = {}) => api.invoke('ext:dnr.isRegexSupported', o)),
+            setExtensionActionOptions: withCallback(() => undefined),
+            updateStaticRules: withCallback(() => undefined),
+            getDisabledRuleIds: withCallback(() => []),
             onRuleMatchedDebug: makeEvent('ext:dnr.ruleMatched'),
             // Constants extensions branch on.
             DYNAMIC_RULESET_ID: '_dynamic',
@@ -205,12 +205,12 @@ function mainWorldScript() {
     // ── chrome.history ───────────────────────────────────────────────────────
     if (!current.history) {
         add.history = {
-            search: dual((q = {}) => api.invoke('ext:history.search', q)),
-            getVisits: dual((o = {}) => api.invoke('ext:history.getVisits', o)),
-            addUrl: dual((o = {}) => api.invoke('ext:history.addUrl', o)),
-            deleteUrl: dual((o = {}) => api.invoke('ext:history.deleteUrl', o)),
-            deleteRange: dual((o = {}) => api.invoke('ext:history.deleteRange', o)),
-            deleteAll: dual(() => api.invoke('ext:history.deleteAll', {})),
+            search: withCallback((q = {}) => api.invoke('ext:history.search', q)),
+            getVisits: withCallback((o = {}) => api.invoke('ext:history.getVisits', o)),
+            addUrl: withCallback((o = {}) => api.invoke('ext:history.addUrl', o)),
+            deleteUrl: withCallback((o = {}) => api.invoke('ext:history.deleteUrl', o)),
+            deleteRange: withCallback((o = {}) => api.invoke('ext:history.deleteRange', o)),
+            deleteAll: withCallback(() => api.invoke('ext:history.deleteAll', {})),
             onVisited: makeEvent('ext:history.visited'),
             onVisitRemoved: makeEvent('ext:history.visitRemoved'),
         };
@@ -219,17 +219,17 @@ function mainWorldScript() {
     // ── chrome.bookmarks ─────────────────────────────────────────────────────
     if (!current.bookmarks) {
         add.bookmarks = {
-            get: dual((id) => api.invoke('ext:bookmarks.get', { id })),
-            getChildren: dual((id) => api.invoke('ext:bookmarks.getChildren', { id })),
-            getTree: dual(() => api.invoke('ext:bookmarks.getTree', {})),
-            getSubTree: dual((id) => api.invoke('ext:bookmarks.getSubTree', { id })),
-            getRecent: dual((count) => api.invoke('ext:bookmarks.getRecent', { count })),
-            search: dual((query) => api.invoke('ext:bookmarks.search', { query })),
-            create: dual((b) => api.invoke('ext:bookmarks.create', { bookmark: b })),
-            update: dual((id, changes) => api.invoke('ext:bookmarks.update', { id, changes })),
-            move: dual((id, dest) => api.invoke('ext:bookmarks.move', { id, dest })),
-            remove: dual((id) => api.invoke('ext:bookmarks.remove', { id })),
-            removeTree: dual((id) => api.invoke('ext:bookmarks.remove', { id, tree: true })),
+            get: withCallback((id) => api.invoke('ext:bookmarks.get', { id })),
+            getChildren: withCallback((id) => api.invoke('ext:bookmarks.getChildren', { id })),
+            getTree: withCallback(() => api.invoke('ext:bookmarks.getTree', {})),
+            getSubTree: withCallback((id) => api.invoke('ext:bookmarks.getSubTree', { id })),
+            getRecent: withCallback((count) => api.invoke('ext:bookmarks.getRecent', { count })),
+            search: withCallback((query) => api.invoke('ext:bookmarks.search', { query })),
+            create: withCallback((b) => api.invoke('ext:bookmarks.create', { bookmark: b })),
+            update: withCallback((id, changes) => api.invoke('ext:bookmarks.update', { id, changes })),
+            move: withCallback((id, dest) => api.invoke('ext:bookmarks.move', { id, dest })),
+            remove: withCallback((id) => api.invoke('ext:bookmarks.remove', { id })),
+            removeTree: withCallback((id) => api.invoke('ext:bookmarks.remove', { id, tree: true })),
             onCreated: makeEvent('ext:bookmarks.created', (d) => [d.id, d.node]),
             onRemoved: makeEvent('ext:bookmarks.removed', (d) => [d.id, d.info]),
             onChanged: makeEvent('ext:bookmarks.changed', (d) => [d.id, d.info]),
@@ -241,7 +241,7 @@ function mainWorldScript() {
     // ── chrome.identity ──────────────────────────────────────────────────────
     if (!current.identity) {
         add.identity = {
-            launchWebAuthFlow: dual((details = {}) => api.invoke('ext:identity.launchWebAuthFlow', {
+            launchWebAuthFlow: withCallback((details = {}) => api.invoke('ext:identity.launchWebAuthFlow', {
                 url: details.url, interactive: details.interactive !== false,
             })),
             // Synchronous in Chrome. The id is derivable from our own origin, so
@@ -270,14 +270,14 @@ function mainWorldScript() {
              * and is worse: those client_ids are registered as Chrome-app
              * type, so the flow dies at Google with redirect_uri_mismatch.
              */
-            getAuthToken: dual(() => {
+            getAuthToken: withCallback(() => {
                 api.reportGap(current.runtime && current.runtime.id, 'chrome.identity.getAuthToken');
                 throw new Error('The user is not signed in.');
             }),
-            removeCachedAuthToken: dual(() => ({})),
-            clearAllCachedAuthTokens: dual(() => undefined),
-            getProfileUserInfo: dual(() => ({ email: '', id: '' })),
-            getAccounts: dual(() => []),
+            removeCachedAuthToken: withCallback(() => ({})),
+            clearAllCachedAuthTokens: withCallback(() => undefined),
+            getProfileUserInfo: withCallback(() => ({ email: '', id: '' })),
+            getAccounts: withCallback(() => []),
             onSignInChanged: makeEvent('ext:identity.signInChanged'),
         };
     }
@@ -287,9 +287,9 @@ function mainWorldScript() {
         // chrome.proxy exposes one ChromeSetting, not plain methods.
         add.proxy = {
             settings: {
-                set: dual((details = {}) => api.invoke('ext:proxy.set', { value: details.value, scope: details.scope })),
-                get: dual(() => api.invoke('ext:proxy.get', {})),
-                clear: dual(() => api.invoke('ext:proxy.clear', {})),
+                set: withCallback((details = {}) => api.invoke('ext:proxy.set', { value: details.value, scope: details.scope })),
+                get: withCallback(() => api.invoke('ext:proxy.get', {})),
+                clear: withCallback(() => api.invoke('ext:proxy.clear', {})),
                 onChange: makeEvent('ext:proxy.change'),
             },
             onProxyError: makeEvent('ext:proxy.error'),
@@ -329,7 +329,7 @@ function mainWorldScript() {
                 reload: (opts = {}) => { api.invoke('ext:devtools.reload', { ignoreCache: !!opts.ignoreCache }); },
                 // Backed by the DevTools resource tracker in Chrome; we have no
                 // equivalent, so report nothing rather than invent entries.
-                getResources: dual(() => []),
+                getResources: withCallback(() => []),
                 onResourceAdded: makeEvent('ext:devtools.never'),
                 onResourceContentCommitted: makeEvent('ext:devtools.never'),
             },
@@ -360,7 +360,7 @@ function mainWorldScript() {
                 openResource: noop,
             },
             network: {
-                getHAR: dual(() => ({ log: { version: '1.2', creator: { name: 'northstar', version: '1' }, entries: [] } })),
+                getHAR: withCallback(() => ({ log: { version: '1.2', creator: { name: 'northstar', version: '1' }, entries: [] } })),
                 onRequestFinished: makeEvent('ext:devtools.requestFinished'),
                 onNavigated: makeEvent('ext:devtools.navigated'),
             },
@@ -370,10 +370,10 @@ function mainWorldScript() {
     // ── chrome.sidePanel ─────────────────────────────────────────────────────
     if (!current.sidePanel) {
         add.sidePanel = {
-            setOptions: dual((o = {}) => api.invoke('ext:sidePanel.setOptions', o)),
-            getOptions: dual((o = {}) => api.invoke('ext:sidePanel.getOptions', o)),
-            setPanelBehavior: dual((o = {}) => api.invoke('ext:sidePanel.setPanelBehavior', o)),
-            open: dual((o = {}) => api.invoke('ext:sidePanel.open', o)),
+            setOptions: withCallback((o = {}) => api.invoke('ext:sidePanel.setOptions', o)),
+            getOptions: withCallback((o = {}) => api.invoke('ext:sidePanel.getOptions', o)),
+            setPanelBehavior: withCallback((o = {}) => api.invoke('ext:sidePanel.setPanelBehavior', o)),
+            open: withCallback((o = {}) => api.invoke('ext:sidePanel.open', o)),
         };
     }
 
