@@ -2,7 +2,7 @@
 module.exports = ({ test, assert, root, path, fs }) => {
     test('no new raw font sizes, radii or durations in component CSS', () => {
         const BASELINE = { // [raw font sizes, raw border radii] allowed per file
-            'renderer/Browser/styles.css': [0, 22],
+            'renderer/Browser/styles.css': [0, 15],
             'renderer/Menu/styles.css': [0, 0],
             'renderer/CtxMenu/styles.css': [0, 0],
             'renderer/NewTab/styles.css': [0, 0],
