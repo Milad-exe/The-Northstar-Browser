@@ -5,13 +5,12 @@
 // two gotchas:
 // a preload runs in an isolated world, so it needs executeInMainWorld to reach the worker's globals
 // electron-chrome-extensions freezes `chrome` before this runs, so we copy and rebind it
-// mainWorldScript() gets serialized and can't use anything else in this file, it goes through
-// __inkExtBridge
+// mainWorldScript() gets serialized and can't use anything else in this file, it
+// goes through __inkExtBridge
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 
-// extensions are third-party code, w/o this check they could call any IPC channel, passwords
-// included
+// extensions are third-party code, w/o this check they could call any IPC channel, passwords included
 const ALLOWED = /^ext:/;
 const guard = (channel) => {
     if (!ALLOWED.test(String(channel)))
@@ -41,8 +40,8 @@ function mainWorldScript() {
         const p = Promise.resolve()
             .then(() => fn(...args))
             .catch((err) => {
-                // strip Electron's "Error invoking remote method" prefix, extensions check for the
-                // exact error text
+                // strip Electron's "Error invoking remote method" prefix, extensions
+                // check for the exact error text
                 const raw = String(err && err.message || err);
                 const message = raw.replace(/^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/, '');
                 // chrome.runtime may be frozen, callers then only get the rejection
@@ -233,8 +232,8 @@ function mainWorldScript() {
         });
         add.devtools = {
             inspectedWindow: {
-                // there's one hidden devtools page for all tabs, so this is the tab that was active
-                // when it loaded
+                // there's one hidden devtools page for all tabs, so this is the tab
+                // that was active when it loaded
                 // eval() below uses whichever tab is active now
                 tabId: api.devtoolsTabId ?? -1,
                 // eval(expr, options?, callback), and the callback gets (result, exceptionInfo)

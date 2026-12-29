@@ -1,7 +1,3 @@
-/**
- * IPC handlers — Tidy (features/tabs/tidy.js): what could be cleared up in the
- * window's tabs, doing one part of it, and undoing that.
- */
 const { senderLookup } = require('./sender');
 function register(ipcMain, { windowManager }) {
     const { forWindow } = senderLookup(windowManager);

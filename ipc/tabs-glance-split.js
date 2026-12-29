@@ -1,17 +1,8 @@
-/**
- * IPC handlers — Glance (a page previewed over the current tab) and split
- * view (divider resize, pane moves, drop zones).
- *
- * Split out of the former ipc/tabs.js; channel names are unchanged.
- */
 const log = require('../features/log');
 const { sanitizeUrl } = require('../features/url-security');
 const { senderLookup } = require('./sender');
 function register(ipcMain, { windowManager }) {
     const { windowOf, forWindow } = senderLookup(windowManager);
-    // ── Glance: peek a page in a floating preview over the current tab ──────────
-    // Alt+click a link in a PAGE — the reference's primary Glance trigger. The
-    // sender is the tab's webContents, not the chrome, so resolve its window.
     ipcMain.on('glance:from-page', (_e, url) => {
         const windowRecord = windowOf(_e);
         if (windowRecord?.tabs && /^https?:/i.test(url || '')) windowRecord.tabs.openGlance(sanitizeUrl(url));
@@ -23,7 +14,6 @@ function register(ipcMain, { windowManager }) {
     ipcMain.handle('glance:close', forWindow((windowRecord) => {
         windowRecord.tabs?.closeGlance();
     }));
-    // The glance header strip's two buttons.
     ipcMain.on('glance:bar-close', forWindow((windowRecord) => {
         windowRecord.tabs?.closeGlance();
     }));
@@ -36,10 +26,6 @@ function register(ipcMain, { windowManager }) {
     ipcMain.handle('tab:closeSplit', forWindow((windowRecord) => {
         windowRecord.tabs?.closeSplit();
     }));
-    // ── Split view: divider resize, pane reposition, drop zones ───────────────
-    // The divider is a thin overlay view, so the pointer is over a PAGE view for
-    // all but the first pixel of the drag. Same trick as the sidebar resizer:
-    // watch the panes' raw input streams and drive the ratio from there.
     function endSplitResize(tabs) {
         if (!tabs?._splitResize)
             return;
@@ -58,8 +44,7 @@ function register(ipcMain, { windowManager }) {
             const wc = tabs.tab(idx)?.view?.webContents;
             if (!wc)
                 return;
-            // input.x/y are relative to that pane's own top-left corner — and the
-            // pane moves as the ratio changes, so re-read its bounds every event.
+            // x/y are relative to the pane, and it moves during the drag, so read its bounds every time
             const onInput = (_ev, input) => {
                 if (input.type === 'mouseMove') {
                     const pane = tabs._splitHalves()[i];
@@ -84,8 +69,7 @@ function register(ipcMain, { windowManager }) {
     ipcMain.on('split:move', forWindow((windowRecord, pane, dir) => {
         windowRecord.tabs?.moveSplitPane(Number(pane), dir);
     }));
-    // A tab drag released over the page card (the chrome never sees that release
-    // — the drop overlay does).
+    // released over the page, the chrome never sees this one
     ipcMain.on('split-drop:drop', (_e, zone) => {
         const windowRecord = windowOf(_e);
         if (!windowRecord?.tabs)

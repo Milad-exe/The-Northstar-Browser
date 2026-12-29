@@ -1,6 +1,6 @@
 'use strict';
-// encrypts big stores in a worker, history can hit ~9 MB and that blocked the main process ~15 ms
-// per write
+// encrypts big stores in a worker, history can hit ~9 MB and that blocked the
+// main process ~15 ms per write
 // same format as encryption.js, and it falls back to that if the worker fails
 const log = require('./log');
 const encryption = require('./encryption');

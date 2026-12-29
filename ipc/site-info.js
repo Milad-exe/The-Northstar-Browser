@@ -1,9 +1,4 @@
-/**
- * IPC — lock-icon site-info panel (connection, permissions, clear data).
- *
- * A panel (features/panel.js), so it draws above the page. Opened from the chrome renderer when the address-bar lock icon
- * is clicked; the panel's own preload (siteinfo-preload.js) reads/writes data.
- */
+// the panel behind the lock icon
 const log = require('../features/log');
 const { session } = require('electron');
 const { W_MD } = require('../features/overlay-bounds');
@@ -16,10 +11,10 @@ const panel = definePanel({
     fresh: true,
     preload: 'siteinfo-preload.js',
     page: 'renderer/SiteInfo/index.html',
-    // Hangs from the lock glyph, so from the left edge of the address field.
+    // lines up with the lock icon
     align: 'left',
     width: W_MD,
-    height: 300, // a first guess; its page measures itself (site-info-resize)
+    height: 300, // a first guess, the page measures itself (site-info-resize)
     aboutPage: true,
     onClose: (windowRecord) => { windowRecord.siteInfoInfo = windowRecord.siteInfoSession = null; },
 });
@@ -49,7 +44,7 @@ function activeUrlOf(windowRecord) {
         return '';
     }
 }
-// The active tab's webContents (permission changes are scoped to its session).
+// permission changes go to this tab's session
 function activeTabOf(windowRecord) {
     try {
         return windowRecord.tabs.tab(windowRecord.tabs.activeTabIndex)?.view || null;
@@ -58,10 +53,8 @@ function activeTabOf(windowRecord) {
         return null;
     }
 }
-// Revoking an in-use grant (camera/mic/location) only takes effect on reload —
-// an already-open stream keeps running otherwise. Reload every tab currently on
-// the origin, in the scope the change applies to: just this private tab's
-// session for a private override, all non-private tabs for a stored change.
+// an open camera or mic stream keeps running after you revoke it, so reload
+// for a private tab only that tab, otherwise every normal tab on the origin
 function reloadOriginTabs(windowManager, origin, { privateSession = null } = {}) {
     for (const w of windowManager.getAllWindows()) {
         if (!w.tabs)
@@ -81,7 +74,7 @@ function reloadOriginTabs(windowManager, origin, { privateSession = null } = {})
         });
     }
 }
-// Cookies whose domain belongs to the site (eTLD+1) — for the panel's counter.
+// counts the whole site (eTLD+1), subdomains included
 async function countCookies(site, sess) {
     if (!site)
         return 0;
@@ -99,7 +92,6 @@ async function countCookies(site, sess) {
 function register(ipcMain, { windowManager }) {
     const sitePermissions = require('../features/site-permissions');
     const permissionPrompt = require('../features/permission-prompt');
-    // Toggle open at the lock icon's rect.
     ipcMain.handle('open-site-info', (e, anchor) => {
         const windowRecord = windowManager.getWindowByWebContents(e.sender);
         if (!windowRecord)
@@ -108,10 +100,8 @@ function register(ipcMain, { windowManager }) {
             return false;
         const info = computeInfo(activeUrlOf(windowRecord), sitePermissions);
         if (info.internal || !info.origin)
-            return false; // nothing to show for internal pages
-        // Permission changes apply to the active tab's session: private tabs get
-        // in-memory, session-scoped overrides (never written to disk); normal
-        // tabs get the persistent per-origin store.
+            return false; // our own pages have nothing to show
+        // private tabs keep theirs in memory, nothing gets saved
         const tab = activeTabOf(windowRecord);
         info.private = !!(tab && tab.isPrivate);
         windowRecord.siteInfoSession = tab && !tab.webContents.isDestroyed() ? tab.webContents.session : null;
@@ -120,8 +110,7 @@ function register(ipcMain, { windowManager }) {
         }
         info.site = sitePermissions.siteOf(info.host);
         info.protectionOff = sitePermissions.isProtectionOff(info.site);
-        // Your own CSS for this host (features/site-styles.js). Read-only in a
-        // private window: private leaves nothing behind.
+        // read-only in a private window
         info.styleHost = siteStyles.hostOf(info.origin);
         info.siteStyle = siteStyles.get(info.styleHost);
         windowRecord.siteInfoInfo = info;
@@ -139,8 +128,7 @@ function register(ipcMain, { windowManager }) {
         const info = windowRecord && windowRecord.siteInfoInfo;
         if (!info || !info.origin)
             return true;
-        // Was the permission usable before this change? (stored/override allow,
-        // or a doorhanger grant without "Remember" that's still live)
+        // also true for a one-time grant that's still active
         const prev = info.private && windowRecord.siteInfoSession
             ? permissionPrompt.effectiveState(windowRecord.siteInfoSession, info.origin, name)
             : sitePermissions.state(info.origin, name);
@@ -150,18 +138,14 @@ function register(ipcMain, { windowManager }) {
                 permissionPrompt.setOverride(windowRecord.siteInfoSession, info.origin, name, value);
         }
         else {
-            sitePermissions.set(info.origin, name, value); // also clears temp grants (change event)
+            sitePermissions.set(info.origin, name, value); // also clears one-time grants
         }
-        // Revoking camera/mic/location that a page may be actively using only
-        // takes effect on reload (an open stream keeps running) — reload the
-        // origin's tabs stopping the device when you block it.
         if (value !== 'allow' && wasUsable && permissionPrompt.liveUse(name)) {
             reloadOriginTabs(windowManager, info.origin, { privateSession: info.private ? windowRecord.siteInfoSession : null });
         }
         return true;
     });
-    // Site style edits from the panel: saved (debounced) and applied live to
-    // every open tab of the host.
+    // saved with a delay, applied to open tabs right away
     ipcMain.handle('site-style-set', (e, css) => {
         const windowRecord = windowManager.getWindowByWebContents(e.sender);
         const info = windowRecord && windowRecord.siteInfoInfo;
@@ -175,7 +159,7 @@ function register(ipcMain, { windowManager }) {
         const windowRecord = windowManager.getWindowByWebContents(e.sender);
         const info = windowRecord && windowRecord.siteInfoInfo;
         if (info && info.origin) {
-            // The tab's own: a Space or Profile keeps its site data apart.
+            // a space or profile has its own site data
             const sess = windowRecord.siteInfoSession || session.defaultSession;
             try {
                 await sess.clearStorageData({ origin: info.origin });
@@ -185,12 +169,10 @@ function register(ipcMain, { windowManager }) {
         }
         return false;
     });
-    // Panel reports its content height so we can size the view snugly.
     ipcMain.handle('site-info-resize', (e, height) => {
         panel.resize(windowManager.getWindowByWebContents(e.sender), { height: Math.max(80, Math.min(560, Math.round(height))) });
     });
-    // Per-site protections shield: persist, close the panel, reload the page so
-    // the change takes effect immediately (most browsers do the same).
+    // reload so it takes effect right away
     ipcMain.handle('site-protection-set', (e, off) => {
         const windowRecord = windowManager.getWindowByWebContents(e.sender);
         const info = windowRecord && windowRecord.siteInfoInfo;
@@ -204,9 +186,8 @@ function register(ipcMain, { windowManager }) {
         catch (e) { log.debug('site-info', 'site-protection-set', e); }
         return true;
     });
-    // One async round trip answering "should cosmetic hiding stay on for this
-    // host?" (ad-block enabled AND the site's shield is not off). Replaces the
-    // old sendSync channel that blocked every page's document-start.
+    // on when ad blocking is on and the site isn't excluded
+    // async, a sync call here blocked every page's document-start
     ipcMain.handle('cosmetic-filter-state', (_e, host) => {
         try {
             const privacy = require('../features/privacy');

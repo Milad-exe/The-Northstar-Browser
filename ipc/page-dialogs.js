@@ -1,14 +1,5 @@
 'use strict';
-/**
- * Wires the page-facing ports of the native build's dialogs and notices
- * (auto-loaded by ipc/index.js):
- *   - features/page-dialogs.js — alert/confirm/prompt, "Leave site?", sign-in;
- *   - features/page-notify.js  — web notifications;
- *   - features/focus-return.js — the focus order a closing panel hands back to;
- *   - preload/page-shims.js    — the frame preload both page sides live in,
- *     registered on EVERY session (default, profiles, containers, private
- *     tabs) as it is created.
- */
+// page-shims.js has to be registered on every session as it's created, private tabs included
 const path = require('path');
 const log = require('../features/log');
 const pageDialogs = require('../features/page-dialogs');
@@ -31,7 +22,7 @@ function register(ipcMain, { app, windowManager }) {
     pageDialogs.bind({ ipcMain, app, windowManager });
     pageNotify.bind({ ipcMain, windowManager });
     app.on('session-created', attachSession);
-    // The default session may already exist by the time this runs.
+    // the default session may already exist by now
     app.whenReady().then(() => {
         try { attachSession(require('electron').session.defaultSession); }
         catch (e) { log.warn('page-dialogs', 'default session', e); }

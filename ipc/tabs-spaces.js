@@ -1,12 +1,3 @@
-/**
- * IPC handlers — Spaces and the profiles (cookie jars) they use.
- *
- * Covers: the space list (current, rename, update, create, reorder, delete,
- * switch in place), the space switcher menu, and the named spaces
- * ("containers") a space can be bound to.
- *
- * Split out of the former ipc/tabs.js; channel names are unchanged.
- */
 const log = require('../features/log');
 const { isTrustedInternalSender } = require('../features/ipc-guard');
 const overlayMenu = require('../features/overlay-menu');
@@ -14,7 +5,6 @@ const { Menu } = require('electron');
 const { senderLookup } = require('./sender');
 function register(ipcMain, { windowManager }) {
     const { windowOf, forWindow } = senderLookup(windowManager);
-    // ── Profiles (browsing selves; windows belong to one) ─────────
     const spaces = require('../features/spaces');
     const broadcastSpaces = () => {
         try {
@@ -38,13 +28,12 @@ function register(ipcMain, { windowManager }) {
             log.warn('tabs', 'blocked profiles:update from untrusted sender');
             return null;
         }
-        // The lock flag is set only through space-lock:set, which verifies you
-        // first — never by a plain update.
+        // only space-lock:set can change this, it verifies you first
         if (patch && typeof patch === 'object' && 'locked' in patch) {
             patch = { ...patch };
             delete patch.locked;
         }
-        // A space's own look keeps only known keys with known values.
+        // drops unknown keys and values
         const themeRuntime = require('../features/theme-runtime');
         if (patch && typeof patch === 'object' && 'look' in patch)
             patch = { ...patch, look: themeRuntime.lookPatch(patch) };
@@ -54,19 +43,16 @@ function register(ipcMain, { windowManager }) {
             return null;
         }
         broadcastSpaces();
-        // A new profile for a space: its open tabs move onto it, in every window.
+        // its open tabs have to move too, in every window
         if (patch && 'container' in patch) rebindSpace(id);
-        broadcastLogins(); // Settings › Profiles lists which Spaces use which
-        // A space's theme is worn by every window in that space, so changing it
-        // has to re-resolve the surfaces — nothing moved, but what they resolve
-        // to did.
+        broadcastLogins(); // Settings lists which spaces use which profile
+        // every window in this space has to repaint
         if (patch && ('theme' in patch || 'look' in patch)) {
             try { themeRuntime.onSpaceLookChanged(); }
             catch (e) { log.warn('tabs', 'profiles:update look', e); }
         }
         return p;
     });
-    // Switch this window to a workspace IN PLACE.
     ipcMain.handle('workspaces:switch', forWindow((windowRecord, id) => {
         windowManager.switchSpace(windowRecord, id);
     }));
@@ -78,9 +64,6 @@ function register(ipcMain, { windowManager }) {
             windowManager.switchSpace(windowRecord, p.id);
         return p;
     });
-    // Delete a space: close its tabs, move off it if it is active, then drop the
-    // record and wipe its jar. Destructive and not recoverable — the renderer
-    // confirms first.
     ipcMain.handle('workspaces:reorder', (_e, ids) => {
         const ok = spaces.reorder(ids);
         if (ok) broadcastSpaces();
@@ -100,7 +83,6 @@ function register(ipcMain, { windowManager }) {
         for (const idx of windowRecord.tabs.tabsInSpace(key))
             try { windowRecord.tabs.removeTab(idx); }
             catch (e) { log.debug('tabs', 'workspaces:delete', e); }
-        // Folders belonging to the space go with it.
         try {
             windowRecord.tabs.folders = windowRecord.tabs.folders.filter(f => String(f.workspace) !== key);
             windowRecord.tabs.broadcastFolders();
@@ -113,8 +95,6 @@ function register(ipcMain, { windowManager }) {
         }
         return ok;
     });
-    // Switcher menu: pick a workspace (switches in place), open one in a NEW
-    // window, add a workspace, or rename the current one.
     ipcMain.on('profiles:menu', (_e, x, y, targetId) => {
         const windowRecord = windowOf(_e);
         if (!windowRecord)
@@ -134,7 +114,8 @@ function register(ipcMain, { windowManager }) {
                 const p = spaces.create();
                 broadcastSpaces();
                 windowManager.switchSpace(windowRecord, p.id);
-                try { windowRecord.window.webContents.send('rename-profile', p.id); } catch (e) { log.debug('tabs', 'profiles:menu', e); } // prompt to name it
+                // asks for a name
+                try { windowRecord.window.webContents.send('rename-profile', p.id); } catch (e) { log.debug('tabs', 'profiles:menu', e); }
             },
         }, {
             label: 'Open in new window',
@@ -150,10 +131,6 @@ function register(ipcMain, { windowManager }) {
         }
         catch (e) { log.debug('tabs', 'profiles:menu', e); }
     });
-    // ── Profiles: which cookie jar ("who you are signed in as") a space uses ──
-    // Internally these are named containers; a space's binding is its
-    // `container` ('default' = the shared Default profile). The Spaces
-    // themselves live in features/spaces.js — historical.
     function rebindSpace(spaceId) {
         for (const w of windowManager.windows.values()) {
             try { w.tabs?.rebindSpaceSession?.(String(spaceId)); }
@@ -170,8 +147,7 @@ function register(ipcMain, { windowManager }) {
         const containers = require('../features/containers');
         return containers.listNamed();
     });
-    /* Every profile with the Spaces that use it, Default first — what the
-       Settings page and the pickers draw. */
+    // default one first
     ipcMain.handle('containers:profiles', () => {
         const containers = require('../features/containers');
         const allSpaces = spaces.list();
@@ -191,8 +167,7 @@ function register(ipcMain, { windowManager }) {
     ipcMain.handle('containers:remove', (_e, id) => {
         if (!isTrustedInternalSender(_e.sender)) return false;
         const containers = require('../features/containers');
-        // Spaces on this profile go back to Default (and their tabs with them)
-        // before its jar is wiped.
+        // move its spaces back to Default before the data gets wiped
         const moved = [];
         for (const p of spaces.list()) {
             if (String(p.container) === String(id)) {

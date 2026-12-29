@@ -1,8 +1,3 @@
-/**
- * IPC handlers — hamburger menu overlay and click-outside dismissal.
- *
- * The menu is a panel (features/panel.js) under the hamburger button.
- */
 const log = require('../features/log');
 const { app, BrowserWindow } = require('electron');
 const { cardRect, W_MD } = require('../features/overlay-bounds');
@@ -16,30 +11,21 @@ const panel = definePanel({
     fresh: true,
     preload: 'menu-preload.js',
     page: 'renderer/Menu/index.html',
-    // W_MD (340): at W_SM "New private window" + its Ctrl+Shift+N hint
-    // truncated, and a menu label never truncates (U1-3).
+    // at W_SM "New private window" and its shortcut got cut off
     width: W_MD,
-    // A first guess: 12 rows + the zoom row + separators, at --row-h. The page
-    // measures its card and calls back (menu-report-height).
+    // a first guess, the page measures itself (menu-report-height)
     height: 520,
     onClose: (windowRecord) => windowRecord.window.webContents.send('menu-capture', false),
 });
 
-// Win32: the frameless window's resize borders are hit-tested by Windows. A
-// press there reaches no page and moves no focus, so neither the click-outside
-// path nor the menu's blur sees it — the menu just stayed open. The press lands
-// on Chromium's child HWND, not this window, so its WM_NC*BUTTONDOWN never
-// reaches a hook here; what does is the size/move loop Windows enters on that
-// press (even with no movement after it). The NC button messages still cover
-// a caption press that does land on the top-level window.
+// Windows handles clicks on the resize borders itself, so nothing here sees them and the menu stays open
+// what we do get is the size/move loop it starts on that click, even w/o any movement
 const WM_NCLBUTTONDOWN = 0x00A1;
 const WM_NCRBUTTONDOWN = 0x00A4;
 const WM_ENTERSIZEMOVE = 0x0231;
-// Window changes that leave a popup menu stranded (Win+Up, Aero Snap, a drag
-// on the border): a native menu closes on all of them.
+// native menus close on all of these too
 const DISMISS_EVENTS = ['will-move', 'will-resize', 'maximize', 'unmaximize', 'minimize', 'enter-full-screen', 'leave-full-screen'];
 
-/** Close the window's drop-down menus (app menu, bookmark folder). */
 function dismissMenus(windowRecord) {
     if (!windowRecord)
         return;
@@ -55,7 +41,6 @@ function watchWindow(win, windowManager) {
         try {
             if (win.isDestroyed())
                 return;
-            // Every popup, not just the menus (features/popup-dismiss.js).
             popupDismiss.dismissAll(windowManager.getWindowByWebContents(win.webContents));
         }
         catch (e) { log.debug('menu', 'window dismiss', e); }
@@ -63,7 +48,7 @@ function watchWindow(win, windowManager) {
     for (const ev of DISMISS_EVENTS)
         win.on(ev, dismiss);
     if (process.platform === 'win32') {
-        // Deferred: the hook runs inside the window procedure.
+        // the hook runs inside the window procedure, so wait a tick
         const dismissSoon = () => setImmediate(dismiss);
         try {
             win.hookWindowMessage(WM_NCLBUTTONDOWN, dismissSoon);
@@ -75,47 +60,35 @@ function watchWindow(win, windowManager) {
 }
 
 function register(ipcMain, { windowManager }) {
-    // Every window, present and future (devtools and other non-browser windows
-    // resolve to no window data and are left alone).
+    // devtools windows etc. have no record and are skipped
     for (const w of BrowserWindow.getAllWindows())
         watchWindow(w, windowManager);
     app.on('browser-window-created', (_e, w) => watchWindow(w, windowManager));
-    // ── Open ─────────────────────────────────────────────────────────────────
     ipcMain.handle('open', async (_e, anchor) => {
         const windowRecord = windowManager.getWindowByWebContents(_e.sender);
         if (!windowRecord)
             return false;
         const opening = panel.toggle(windowRecord, {
-            // Its space's theme directly (the same id the runtime injects the
-            // sheet for): a page made just now would wear the default palette.
+            // a page that was just created would still have the default theme
             anchor, show: (wc) => wc.send('theme-changed', require('../features/theme-runtime').themeFor(wc)),
         });
-        // While it is open, the strip's drag regions stand down (as for the
-        // right-click menus, ctxmenu.js): a click there is then a click the
-        // chrome sees, and closes the menu.
+        // a click on a drag region never reaches the chrome, so turn those off while the menu is open
         if (panel.isOpen(windowRecord))
             windowRecord.window.webContents.send('menu-capture', true);
         return opening;
     });
-    // Size the overlay to the menu card's real height so nothing is clipped into
-    // a scroll. panelBounds still trims it to the window, so a short window falls
-    // back to scrolling — but a normal one shows every row.
+    // a short window falls back to scrolling
     ipcMain.on('menu-report-height', (_e, h) => {
-        const height = Math.max(0, Math.ceil(h || 0)); // up, never down: a lost pixel clips the last row
+        const height = Math.max(0, Math.ceil(h || 0)); // round up, losing a pixel clips the last row
         const windowRecord = windowManager.getWindowByWebContents(_e.sender);
         if (height && windowRecord?.menu?.webContents === _e.sender)
             panel.resize(windowRecord, { height });
     });
-    // ── Recently closed ───────────────────────────────────────────────────────
-    // The app menu's "Recently closed" row: close the app menu and open the
-    // list (features/recently-closed.js) as a menu at that row.
     ipcMain.handle('recently-closed-menu', (_e, row) => {
         const windowRecord = windowManager.getWindowByWebContents(_e.sender);
         if (!windowRecord)
             return false;
-        // Beside the row, as a submenu sits: level with it, against the app
-        // menu's right edge (the overlay clamps the list into the window, so
-        // near the right edge it lines up under the menu instead).
+        // to the right of the app menu, level with the row. the overlay clamps it if there's no room
         let x = 0, y = 0;
         try {
             const b = windowRecord.menu.getBounds();
@@ -128,32 +101,23 @@ function register(ipcMain, { windowManager }) {
         const tpl = require('../features/recently-closed').template(windowRecord, windowManager);
         return require('../features/overlay-menu').popup(windowRecord, tpl, x, y);
     });
-    // ── Close ─────────────────────────────────────────────────────────────────
     ipcMain.handle('close-menu', (_e) => panel.close(windowManager.getWindowByWebContents(_e.sender)));
-    // ── Click-outside detection ───────────────────────────────────────────────
-    // Any mousedown in the chrome or a tab sends this.
     ipcMain.on('content-view-click', (_e, x, y) => {
         const windowRecord = windowManager.getWindowByWebContents(_e.sender);
         if (!windowRecord)
             return;
-        // The page was clicked, so the page is what the keyboard should be
-        // aimed at — otherwise the chrome keeps focus and the NEXT press in
-        // the page pays for the handover.
+        // the page was clicked so give it the focus, otherwise the next key press goes to the chrome
         try {
             if (!_e.sender.isDestroyed())
                 _e.sender.focus();
         }
         catch (e) { log.debug('menu', 'content-view-click focus', e); }
         popupDismiss.pressed(windowRecord, _e.sender, { x, y });
-        // Forward click to chrome renderer only when it came from a child view
-        // (e.g. a tab), not from the chrome renderer itself.
+        // the chrome already handles its own clicks
         if (_e.sender !== windowRecord.window.webContents) {
             windowRecord.window.webContents.send('content-clicked');
         }
     });
-    // ── In-chrome menu bar (the Firefox-style Alt bar on frameless Windows) ─────
-    // The bar's labels and every dropdown come from features/menu-bar.js, which
-    // is the same eight menus the native bar uses on mac/Linux — see there.
     ipcMain.handle('menubar:labels', (_e) => {
         try { return require('../features/menu-bar').items(); }
         catch { return []; }
@@ -163,9 +127,7 @@ function register(ipcMain, { windowManager }) {
         try { return require('../features/menu-bar').openDropdown(windowRecord, Number(index) || 0, anchor); }
         catch { return false; }
     });
-    // The chrome reports when the bar opens/closes, so Shortcuts (which sees every
-    // keystroke via before-input-event, regardless of which surface holds focus)
-    // can drive the bar's mnemonics and arrows even while a page holds OS focus.
+    // Shortcuts sees every key press, so it can drive the menu bar even while a page has focus
     ipcMain.on('menubar:state', (_e, open) => {
         const windowRecord = windowManager.getWindowByWebContents(_e.sender);
         if (windowRecord) windowRecord.menuBarOpen = !!open;

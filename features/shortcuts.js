@@ -107,8 +107,7 @@ class Shortcuts {
         this._trackAltTap(input);
         if (input.type !== 'keyDown')
             return;
-        // the page still has the focus while the menu bar is open, so its keys have to be handled
-        // here
+        // the page still has the focus while the menu bar is open, so its keys have to be handled here
         if (this._routeMenuBarKey(input)) {
             event.preventDefault();
             return;

@@ -1,9 +1,6 @@
 'use strict';
-/**
- * chrome.devtools. The polyfill only installs the namespace on a devtools_page,
- * but the raw bridge reaches every extension page and worker — so the sender
- * itself must be a devtools_page view we loaded (features/devtools-ext.js).
- */
+// every extension page and worker can reach the bridge, so check that the sender
+// is a devtools page we loaded
 const log = require('../../features/log');
 const devtoolsExt = require('../../features/devtools-ext');
 

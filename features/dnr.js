@@ -310,8 +310,8 @@ class CompiledRule {
             return false;
         if (this.excludedResourceTypes && this.excludedResourceTypes.has(req.type))
             return false;
-        // no resourceTypes means everything except main_frame, so ||ads.example^ can't block a page
-        // you open
+        // no resourceTypes means everything except main_frame, so ||ads.example^
+        // can't block a page you open
         if (!this.resourceTypes && req.type === 'main_frame')
             return false;
         if (this.requestMethods && !this.requestMethods.has(req.method))
@@ -344,8 +344,8 @@ class CompiledRule {
 
 class Dnr {
     constructor() {
-        // extension id -> { staticSets: Map(rulesetId -> { enabled, rules }), dynamic, session,
-        // manifest }
+        // extension id -> { staticSets: Map(rulesetId -> { enabled, rules }),
+        // dynamic, session, manifest }
         this.exts = new Map();
         this._flat = null; // rebuilt when needed
         this._hasHeaderRules = false;
@@ -416,8 +416,7 @@ class Dnr {
         for (const record of this.exts.values()) {
             for (const set of record.staticSets.values())
                 if (set.enabled)
-                    // push(...set) with 100k rules is too many arguments and throws in
-                    // onBeforeRequest
+                    // push(...set) with 100k rules is too many arguments and throws in onBeforeRequest
                     for (const r of this._loadSet(set)) out.push(r);
             for (const r of record.dynamic) out.push(r);
             for (const r of record.session) out.push(r);

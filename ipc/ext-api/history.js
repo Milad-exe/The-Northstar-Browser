@@ -1,9 +1,5 @@
 'use strict';
-/**
- * chrome.history. Our store keeps one entry per URL (most recent visit), so
- * visitCount and the per-visit list are single-visit approximations rather than
- * fabricated.
- */
+// we only store the latest visit per url, so visitCount and getVisits are approximate
 const extEvents = require('../../features/ext-events');
 
 module.exports = ({ handle, needPerm: requirePermission, spaceIdOf, windowManager }) => {

@@ -1,10 +1,7 @@
 'use strict';
-/**
- * chrome.bookmarks. The API's tree is rooted at '0' with fixed folders beneath
- * it; ours is a flat top level. '1' is presented as the bar so extensions that
- * hardcode the well-known ids (most of them do) land somewhere sensible. The
- * tree itself is ext-events.js's, so its events and these agree.
- */
+// the API expects a tree with '0' as root and fixed folders in it, ours is flat
+// the bar is '1' because most extensions hardcode that id
+// uses the same tree as ext-events.js so the ids match its events
 const { webContents } = require('electron');
 const log = require('../../features/log');
 const extEvents = require('../../features/ext-events');
@@ -16,7 +13,6 @@ module.exports = ({ handle, needPerm: requirePermission, spaceIdOf, windowManage
         requirePermission(e, 'bookmarks');
         return windowManager.bookmarksFor(spaceIdOf(e));
     };
-    // Keep the bookmark bar / bookmarks page in sync when an extension writes.
     const broadcastBookmarks = () => {
         try { broadcastBookmarksChanged(webContents); }
         catch (e) { log.debug('extensions', 'broadcastBookmarks', e); }
@@ -56,8 +52,7 @@ module.exports = ({ handle, needPerm: requirePermission, spaceIdOf, windowManage
         return flatten(await barNode(_e)).filter(n => n.id !== BAR_ID && (
             (n.title || '').toLowerCase().includes(q) || (n.url || '').toLowerCase().includes(q)));
     });
-    // Establish the diff baseline before mutating, or the first change would
-    // only set the snapshot and its own event would be lost.
+    // needs a snapshot before the first change, otherwise that change's event gets lost
     const ensurePrimed = async (e) => {
         requirePermission(e, 'bookmarks');
         return extEvents.primeBookmarks(spaceIdOf(e));

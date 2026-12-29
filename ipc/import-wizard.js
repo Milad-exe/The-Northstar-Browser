@@ -1,16 +1,5 @@
 'use strict';
-/**
- * Import from another browser — the IPC behind Settings > Import & export.
- *
- * It used to be a frameless popup window over the browser; it is a Settings
- * page now (renderer/Settings: the browsers found on this computer, what to
- * bring over, and the result, inline). This file is the glue: list the
- * detected browsers and run an import into the sender's profile. Detection and
- * reading live in features/import.js.
- *
- * On first launch the page is opened once in a tab (main.js), the way other
- * browsers offer it — but only if there is another browser to import from.
- */
+// behind Settings > Import & export, reading the other browsers' data is in features/import.js
 const log = require('../features/log');
 const importer = require('../features/import');
 const engines = require('../features/search-engines');
@@ -18,24 +7,22 @@ const engines = require('../features/search-engines');
 let windowManager = null;
 let _webContents = null;
 
-// The profile the sender's window is in (Settings is a tab in a window).
 function spaceIdOf(e) {
     try { return windowManager.spaceIdOf(e.sender); } catch (err) { return '1'; }
 }
 function broadcast(channel, ...args) {
     try {
-        for (const wc of _webContents.getAllWebContents()) { try { wc.send(channel, ...args); } catch (e) { /* window gone */ } }
+        for (const wc of _webContents.getAllWebContents()) { try { wc.send(channel, ...args); } catch (e) { /* window is gone */ } }
     }
     catch (e) { log.debug('import-wizard', 'broadcast', e); }
 }
 
-/** Open Settings > Import & export in `windowRecord` (first run, or a menu entry). */
 function open(windowRecord, { background = false } = {}) {
     try { windowRecord?.tabs?.openInternalPage('settings', 'import', false, { background }); }
     catch (e) { log.warn('import-wizard', 'could not open the import page', e); }
 }
 
-/** Is the window as it opened — its one tab blank or the new-tab page? */
+// one tab, and it's blank or the new-tab page
 function isUntouched(windowRecord) {
     try {
         const t = windowRecord?.tabs;
@@ -50,10 +37,8 @@ function isUntouched(windowRecord) {
     }
 }
 
-/** First run: the Import page in front only while the window is as it opened
- *  (one blank tab) — the detection takes a moment, and a tab jumping in front
- *  took the keyboard from someone already typing an address (the native
- *  build's looks.rs import_prompt). Otherwise it waits behind. */
+// only comes to the front if the window is still untouched
+// looking for browsers takes a moment, and a tab popping up would interrupt someone already typing
 function openFirstRun(windowRecord) {
     open(windowRecord, { background: !isUntouched(windowRecord) });
 }
@@ -62,14 +47,13 @@ function register(ipcMain, deps) {
     windowManager = deps.windowManager;
     _webContents = deps.webContents;
 
-    // The detected browsers, without any on-disk paths.
+    // w/o their paths on disk
     ipcMain.handle('import-wizard:sources', () => {
         try { return importer.listSources(); }
         catch (e) { log.debug('import-wizard', 'sources', e); return []; }
     });
 
-    // Import the chosen data types from one source into the sender's profile.
-    // `types` ⊆ ['bookmarks','history','engines'].
+    // types: any of 'bookmarks', 'history', 'engines'
     ipcMain.handle('import-wizard:run', async (e, id, types) => {
         const spaceId = spaceIdOf(e);
         try {

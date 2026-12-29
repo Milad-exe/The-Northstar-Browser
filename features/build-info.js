@@ -1,7 +1,7 @@
 'use strict';
 // which build is this? logged at startup and shown in Settings > About
-// packaged builds read build-stamp.json (written by scripts/dist.js), dev asks git, "+" =
-// uncommitted changes
+// packaged builds read build-stamp.json (written by scripts/dist.js), dev asks
+// git, "+" = uncommitted changes
 const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');

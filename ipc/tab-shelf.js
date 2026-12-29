@@ -1,9 +1,5 @@
 'use strict';
-/**
- * IPC for the tab shelf (features/tab-shelf.js): archived tabs and saved
- * sessions, as tab search (Ctrl+Shift+A) lists and opens them. A private
- * window sees an empty shelf and can't add to it.
- */
+// private windows get an empty shelf and can't add to it
 const log = require('../features/log');
 const shelf = require('../features/tab-shelf');
 const { senderLookup } = require('./sender');
@@ -11,7 +7,7 @@ const { senderLookup } = require('./sender');
 function register(ipcMain, { windowManager }) {
     const { windowOf } = senderLookup(windowManager);
     const isPrivate = (windowRecord) => !!windowRecord?.tabs?.isPrivateWindow;
-    /** The tab-search page that sent this, so it can close first. */
+    // the search page that sent this, so it can be closed first
     const searchIndexOf = (windowRecord, sender) => {
         for (const [i, { view: tab }] of windowRecord?.tabs?.records || [])
             if (tab.webContents === sender)
@@ -25,8 +21,7 @@ function register(ipcMain, { windowManager }) {
             return { archive: [], sessions: [] };
         return shelf.list();
     });
-    // "Save tabs as session" from tab search: saved, and the page stays up to
-    // show it.
+    // the search page stays open to show it
     ipcMain.handle('shelf:save-session', (e) => {
         const windowRecord = windowOf(e);
         if (!windowRecord || isPrivate(windowRecord))

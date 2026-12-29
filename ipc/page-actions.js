@@ -1,17 +1,4 @@
-/**
- * IPC handlers — the page-actions panel.
- *
- * The utility bar used to carry eight trailing icons, several of them hidden
- * until they applied, so the row changed width as you browsed. They collapse
- * into one button now; this module owns the panel behind it.
- *
- * It deliberately holds NO state. The chrome renderer already tracks which
- * actions apply to the active tab — it is what used to show and hide those
- * icons — so it sends that down on open, and an action press is routed straight
- * back to the chrome, which already has the handler for it. Anything else would
- * be a second copy of "is this page bookmarked?" waiting to disagree with the
- * first.
- */
+// keeps no state of its own, the chrome sends it on open and handles the action when one is picked
 const log = require('../features/log');
 const { clipboard } = require('electron');
 const { definePanel } = require('../features/panel');
@@ -24,7 +11,6 @@ const panel = definePanel({
     page: 'renderer/PageActions/index.html',
     webPreferences: { transparent: true },
     width: W_SM,
-    // Its content: one action row, three rows, a separator pair, the security line.
     height: 236,
     aboutPage: true,
 });
@@ -34,14 +20,8 @@ function register(ipcMain, { windowManager }) {
         anchor, show: (wc) => wc.send('page-actions-state', state || {}),
     }));
 
-    /* An action press goes back to the CHROME, which already owns every one of
-       these behaviours — the panel only says which was pressed.
-
-       `copy-link` is the exception and is done HERE. navigator.clipboard in a
-       renderer needs that renderer to be focused, and the panel has just taken
-       focus to be clicked at all — so the copy either threw or hung waiting on
-       a permission prompt that never came. Electron's clipboard has no such
-       requirement. */
+    // everything goes back to the chrome except copy-link, navigator.clipboard needs a focused page
+    // and the panel just took the focus
     ipcMain.handle('page-actions-run', (_e, action) => {
         const windowRecord = windowManager.getWindowByWebContents(_e.sender);
         if (!windowRecord)

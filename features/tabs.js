@@ -198,8 +198,7 @@ class Tabs {
                 this.userFullScreenActive = true;
         });
         this.mainWindow.on('leave-full-screen', () => {
-            // read it before it's reset. true = the page asked for full screen, so it cleans up
-            // itself
+            // read it before it's reset. true = the page asked for full screen, so it cleans up itself
             // clicking YouTube's button here too would put it back into full screen on macOS
             const wasHtmlRequested = this.htmlFullScreenRequested;
             this.userFullScreenActive = false;
@@ -423,8 +422,7 @@ class Tabs {
             url: url || 'newtab', workspace: space, container,
             private: makePrivate, pinned: !!isPinned, lastActive: Date.now(),
         });
-        // next to the current tab if the user opened it, else at the end so a restore keeps its
-        // order
+        // next to the current tab if the user opened it, else at the end so a restore keeps its order
         const opener = (insertAfterActive && this.tabOrder.includes(this.activeTabIndex))
             ? this.activeTabIndex : null;
         const afterIdx = opener !== null ? this._relatedAnchor(opener) : null;
@@ -538,8 +536,7 @@ class Tabs {
             return;
         const content = windowRecord.window.contentView;
         const overlays = [...overlayViewsOf(windowRecord)];
-        // skip it if the order is right already, adding a view again is slow and this runs all the
-        // time
+        // skip it if the order is right already, adding a view again is slow and this runs all the time
         try {
             const kids = content.children;
             const tail = kids.slice(kids.length - overlays.length);

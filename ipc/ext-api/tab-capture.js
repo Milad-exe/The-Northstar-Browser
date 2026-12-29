@@ -1,24 +1,18 @@
 'use strict';
-/**
- * chrome.tabCapture. Capturing a tab hands its pixels and audio to the
- * extension, so the API's rules apply in full: the extension must declare
- * tabCapture, the target must be a normal (non-private) tab of the caller's
- * window, and the user must have invoked the extension on that tab by clicking
- * its toolbar button (features/ext-permissions.js records that grant).
- */
+// gives an extension the tab's picture and sound, so it needs the permission, a non-private tab in
+// the same window, and a click on its button on that tab (see ext-permissions.js)
 const { webContents } = require('electron');
 const log = require('../../features/log');
 const extPerms = require('../../features/ext-permissions');
 
 module.exports = ({ handle, needPerm: requirePermission, focusedWindow, windowManager }) => {
-    // electron-chrome-extensions uses the webContents id as the chrome tab id.
+    // the library uses the webContents id as the tab id
     const tabWcById = (id) => {
         if (id == null) return null;
         try { return webContents.fromId(Number(id)) || null; }
         catch { return null; }
     };
-    // The window a call acts on: an extension page's own window when it has
-    // one, else the one the user last focused (a service worker has none).
+    // a service worker has no window, so use the last focused one
     const callerWindow = (e) => {
         let windowRecord = null;
         try { windowRecord = e?.sender ? windowManager.getWindowByWebContents?.(e.sender) : null; }
@@ -34,9 +28,8 @@ module.exports = ({ handle, needPerm: requirePermission, focusedWindow, windowMa
     const isPrivateTab = (windowRecord, idx) => !!(windowRecord?.tabs?.isPrivateWindow || windowRecord?.private || windowRecord?.tabs?.tab(idx)?.private);
     handle('ext:getMediaStreamId', (_e, { targetTabId, consumerTabId } = {}) => {
         const id = requirePermission(_e, 'tabCapture');
-        // This hands back an id the CONSUMER can pass to getUserMedia with
-        // chromeMediaSource:'tab'. Electron's equivalent is target.getMediaSourceId
-        // (requestWebContents), so both ends have to resolve to real contents.
+        // the id is for getUserMedia with chromeMediaSource: 'tab', getMediaSourceId needs
+        // the webContents on both ends
         const windowRecord = callerWindow(_e);
         let target = null;
         if (targetTabId != null) {
@@ -53,10 +46,9 @@ module.exports = ({ handle, needPerm: requirePermission, focusedWindow, windowMa
             throw new Error('tabCapture: cannot capture a private tab');
         if (!extPerms.hasActionGrant(id, target.id))
             throw new Error('tabCapture: the extension has not been invoked on this tab');
-        // A service-worker IPC event has no .sender, so resolve the consumer
-        // ourselves: the extension's own page (its offscreen document is what
-        // calls getUserMedia), else the chrome window. A consumer tab id is
-        // honoured only for a normal tab of the same window.
+        // worker events have no .sender, so find the extension's own page (its offscreen document
+        // calls getUserMedia), else use the chrome
+        // a consumer tab id only counts for a normal tab in the same window
         const origin = `chrome-extension://${id}/`;
         let consumer = null;
         if (consumerTabId != null) {

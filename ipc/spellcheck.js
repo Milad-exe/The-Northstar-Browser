@@ -1,9 +1,5 @@
 'use strict';
-/**
- * Spell-check settings IPC (features/spellcheck.js). Changing them is a
- * trusted-surface action, like every other setting: a web page must not be
- * able to reconfigure the browser.
- */
+// our own pages only, like any other setting
 const spellcheck = require('../features/spellcheck');
 const log = require('../features/log');
 const { isTrustedInternalSender } = require('../features/ipc-guard');

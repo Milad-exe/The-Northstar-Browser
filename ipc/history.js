@@ -1,9 +1,3 @@
-/**
- * IPC handlers — browsing history.
- *
- * History is stored by Features/history.js and accessed here read-only
- * (writes happen inside Features/tabs.js as pages load).
- */
 const log = require('../features/log');
 const lifecycle = require('../features/lifecycle');
 const { isPlaceholderTitle, isSearchResultUrl } = require('../features/history');
@@ -18,8 +12,7 @@ function register(ipcMain, { windowManager }) {
             return [];
         }
     });
-    // The new-tab page's tiles and recent list, worked out here so it receives
-    // a few rows instead of a copy of the whole history.
+    // worked out here so the page doesn't get a copy of the whole history
     ipcMain.handle('history-top-sites', async (_e, n, exclude) => {
         try {
             return await windowManager.historyFor(windowManager.spaceIdOf(_e.sender)).topSites(n, Array.isArray(exclude) ? exclude : null);
@@ -35,8 +28,7 @@ function register(ipcMain, { windowManager }) {
             if (!query?.trim())
                 return [];
             const q = query.trim().toLowerCase();
-            // Score once per entry, THEN sort — scoring inside the comparator
-            // recomputed both scores on every comparison (O(n log n) rescans).
+            // score each entry once and then sort, doing it in the comparator was slow
             const scored = [];
             for (const e of items) {
                 const facts = addressFacts(e);
@@ -47,10 +39,8 @@ function register(ipcMain, { windowManager }) {
                 scored.push([relevanceScore(e, q, facts), e]);
             }
             scored.sort((a, b) => b[0] - a[0]);
-            // Entries written before titles were recorded properly still carry
-            // the URL-shaped placeholder. Blank it on the way out rather than
-            // rewriting the store: the row then falls back to showing the url
-            // once instead of twice, and fixes itself on the next visit.
+            // older entries have a url-like placeholder as their title, blank it so the row
+            // doesn't show the url twice
             return scored.slice(0, limit).map(([, e]) => (
                 isPlaceholderTitle(e.title, e.url) ? { ...e, title: '' } : e
             ));
@@ -79,13 +69,7 @@ function register(ipcMain, { windowManager }) {
             require('../features/commands').run('history', { tabs: windowRecord.tabs });
     });
 }
-// ── Helpers ──────────────────────────────────────────────────────────────────
-/**
- * What the search needs from an entry's address, worked out once per entry
- * (an entry's url never changes; a different url is worked out again):
- * { url: lower-cased, searchResult, host, path } (host and path as
- * suggest.addressParts gives them).
- */
+// parsed once per entry, an entry's url never changes
 const addressMemo = new WeakMap();
 function addressFacts(entry) {
     const raw = entry.url;
@@ -98,23 +82,9 @@ function addressFacts(entry) {
     }
     return facts;
 }
-/**
- * Rank a history entry against the typed query.
- *
- * Higher is better. Two things drive it, in this order:
- *
- *   WHERE the query matched. A hit on the host beats a hit buried in a path or
- *   a title — typing "youtube.com" means the site, not a video you happened to
- *   watch on it.
- *
- *   HOW DEEP the URL is. The bare domain outranks a deep link on the same host,
- *   which is what was wrong before: every youtube.com URL scored identically on
- *   "contains the query", so the ordering fell through to insertion order and
- *   the list filled with /shorts/ links while youtube.com itself was nowhere.
- *
- * Recency stays, but only as a nudge — it cannot lift a random deep link above
- * the domain the user actually typed.
- */
+// higher is better. a match on the host beats one in the path or title, and shorter paths beat deep
+// links, so typing "youtube.com" gives you the site and not some video
+// recency is only a small nudge
 function relevanceScore(entry, q, { host, path: pathAndQuery }) {
     const t = (entry.title || '').toLowerCase();
     const bareQuery = q.replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/$/, '');
@@ -131,19 +101,16 @@ function relevanceScore(entry, q, { host, path: pathAndQuery }) {
     else if (t.includes(q))
         score += 60;
     if (!score && pathAndQuery.includes(q))
-        score += 30;              // last resort: it only matched deep in the url
+        score += 30;              // only matched somewhere deep in the url
 
-    // Depth. "/" is the front door; every extra segment is further from what
-    // someone typing a bare domain asked for. Capped so a deep link is pushed
-    // below the root without being pushed out of the list entirely.
+    // every path segment costs a bit, capped so deep links still show up
     const depth = pathAndQuery.split('/').filter(Boolean).length;
     score -= Math.min(depth, 6) * 25;
     if (pathAndQuery === '' || pathAndQuery === '/')
         score += 90;
-    // A query string is nearly always a session artefact, not a destination.
+    // usually session junk
     if (pathAndQuery.includes('?'))
         score -= 30;
-    // An untitled entry is one we know less about; prefer the one we can name.
     if (!entry.title)
         score -= 15;
 

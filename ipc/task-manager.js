@@ -1,8 +1,5 @@
 'use strict';
-/**
- * IPC for the task manager window (features/task-manager.js). Both channels
- * answer only the task manager's own page.
- */
+// only answers the task manager's own page
 const taskManager = require('../features/task-manager');
 
 function register(ipcMain, { windowManager }) {

@@ -191,8 +191,7 @@ function start({ app, crashReporter }) {
     }
     const collectSoon = () => { setTimeout(() => collect().catch((e) => log.warn('crash', 'collect', e)), REREAD_MS).unref?.(); };
     app.whenReady().then(collectSoon);
-    // a renderer crash w/o a line here was an extension's background worker, those have no
-    // webContents
+    // a renderer crash w/o a line here was an extension's background worker, those have no webContents
     app.on('render-process-gone', (_e, wc, d) => {
         if (d?.reason === 'clean-exit')
             return;

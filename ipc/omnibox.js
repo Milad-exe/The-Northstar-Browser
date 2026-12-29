@@ -1,20 +1,5 @@
 'use strict';
-/**
- * IPC handlers — the address bar's local suggestion engine and its search
- * suggestions (the native build's history.rs omnibox-* channels and
- * handlers/omnibox.rs search-suggest, answered the same way).
- *
- *   omnibox-rank (query, tabs, limit) → ranked rows: this space's history and
- *       bookmarks plus the open tabs the chrome sends (features/suggest.js).
- *   omnibox-sites () → hosts sure enough to complete inline, most used first.
- *   omnibox-typed (url) → the visit that follows counts as typed (never from
- *       a private window or tab).
- *   omnibox-searches (query, limit) → your own past searches in this space
- *       (features/past-searches.js); omnibox-forget-search (text) drops one.
- *       Nothing is asked of anyone, and a private window or tab gets none.
- *   search-suggest (url) → the engine's suggestion text, fetched here, without
- *       cookies; only the known services, never for a private window or tab.
- */
+// nothing here is recorded or sent from a private window or tab
 const log = require('../features/log');
 const { isTrustedInternalSender } = require('../features/ipc-guard');
 const { isPlaceholderTitle } = require('../features/history');
@@ -23,26 +8,19 @@ const suggest = require('../features/suggest');
 const DAY_MS = 86400000;
 const SUGGEST_TIMEOUT_MS = 3000;
 const SUGGEST_MAX = 64 * 1024;
-/* Only services that publish this address for browsers to use, in their own
-   OpenSearch file (https://duckduckgo.com/opensearch.xml). Google restricts its
-   to approved clients (2015 notice) and Bing offers none, so neither is here:
-   add one only with its permission. */
+// only services that publish this address for browsers: https://duckduckgo.com/opensearch.xml
+// Google limits its own to approved clients and Bing doesn't have one, so don't add either w/o permission
 const SUGGEST_PREFIXES = [
     'https://duckduckgo.com/ac/?',
 ];
 
-/** The suggestion services the chrome asks (renderer/lib/address-suggestions.js). */
+// keep in sync with renderer/lib/address-suggestions.js
 function isSuggestUrl(url) {
     return typeof url === 'string' && SUGGEST_PREFIXES.some(p => url.startsWith(p));
 }
 
-/**
- * A history store's entries as suggestion candidates, kept per store and
- * rebuilt only when its version moves (a visit, a title, a removal…), so a
- * keystroke no longer re-reads and re-parses the whole history. Ages are not
- * part of it: they are measured at each use (withAges), so the index never
- * goes stale with time.
- */
+// only rebuilt when the store's version changes, so a key press doesn't re-read the whole history
+// ages are left out since they'd go stale, see withAges
 const historyIndexes = new WeakMap();
 
 function historyIndexFor(store, entries) {
@@ -56,7 +34,7 @@ function historyIndexFor(store, entries) {
     return index;
 }
 
-/** { candidates, times }: one history candidate per usable entry, and its visit time (ms, NaN if unknown). */
+// times are in ms, NaN if unknown
 function indexEntries(entries) {
     const candidates = [];
     const times = [];
@@ -75,7 +53,7 @@ function indexEntries(entries) {
     return { candidates, times };
 }
 
-/** The index's candidates with each one's age in days as of `now`. */
+// age in days
 function withAges(index, now) {
     const { candidates, times } = index;
     for (let i = 0; i < candidates.length; i++) {
@@ -97,11 +75,7 @@ function bookmarkCandidates(bookmarks) {
     return out;
 }
 
-/**
- * History and bookmarks of a space, as suggestion candidates (history.rs
- * candidates()). A fresh array each call; the history candidates in it are
- * shared with later calls, so callers must not change them.
- */
+// the array is new but the history items in it are shared, so don't change them
 async function candidatesFor(windowManager, space) {
     let store = null;
     let hist = [];
@@ -117,7 +91,7 @@ async function candidatesFor(windowManager, space) {
     return history.concat(bookmarkCandidates(bms));
 }
 
-/** A private window, or its active tab is private: nothing recorded or sent. */
+// a private tab in a normal window counts too
 function isPrivate(windowRecord) {
     const t = windowRecord?.tabs;
     if (!t)

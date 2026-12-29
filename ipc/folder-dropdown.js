@@ -1,14 +1,6 @@
-/**
- * IPC handlers — folder-dropdown WebContentsView and extern bookmark drag.
- *
- * The folder dropdown is a panel (features/panel.js) that appears when the
- * user clicks a folder in the bookmark bar. Because HTML5 drag events don't
- * cross WebContentsView boundaries, dragging an item out of the dropdown uses
- * a cursor-polling loop to forward position events to the bar renderer.
- *
- * The bar's overflow list ("» N") opens here too, as a folder whose id is
- * BAR_ROOT and whose children are the entries that did not fit.
- */
+// HTML5 drag events don't cross views, so dragging out of the dropdown polls the cursor and
+// sends the position to the bar
+// the bar's overflow list opens here too, as a folder with the id BAR_ROOT
 const log = require('../features/log');
 const overlayMenu = require('../features/overlay-menu');
 const { W_SM } = require('../features/overlay-bounds');
@@ -18,13 +10,12 @@ const { sanitizeUrl } = require('../features/url-security');
 const focusReturn = require('../features/focus-return');
 const { destroyOverlayView } = require('../features/overlay-view');
 const { definePanel } = require('../features/panel');
-// Cursor-poll interval when dragging a bookmark out of the dropdown (ms)
+// ms
 const EXTERN_DRAG_POLL_MS = 30;
-// Backstop: a drag whose end never reaches us (the page died, the drop landed
-// outside every surface) stops polling and frees the dropdown after this long.
+// in case the end of a drag never reaches us, e.g. the page crashed
 const EXTERN_DRAG_MAX_MS = 20000;
-// Not a real folder: its rows sit at the top level of the bookmark tree.
-// Mirrored in renderer/lib/bookmark-bar.js and renderer/FolderDropdown/dropdown.js.
+// not a real folder, these rows sit at the top level
+// same value in renderer/lib/bookmark-bar.js and renderer/FolderDropdown/dropdown.js
 const BAR_ROOT = '__root__';
 const MAX_H = 500;
 
@@ -36,16 +27,12 @@ const panel = definePanel({
     page: 'renderer/FolderDropdown/index.html',
     width: W_SM,
     align: 'left',
-    // A row's right-click menu works on the list under it (New folder here,
-    // Rename): choosing from it is not leaving the list.
+    // clicking in a row's right-click menu shouldn't close the list under it
     extraViews: windowRecord => windowRecord.ctxMenuPending ? [windowRecord.ctxMenu, ...(windowRecord.ctxSubs || [])] : [],
     onClose: (windowRecord) => { windowRecord.folderDropdownId = null; },
 });
 
 function register(ipcMain, { windowManager, screen, webContents }) {
-    // ── Open / close ──────────────────────────────────────────────────────────
-    // The same folder again closes it; another folder takes its place.
-    // `dragging`: a bookmark held over the folder sprang it open.
     ipcMain.handle('folder-dropdown-open', (_e, anchor, folder, { dragging = false } = {}) => {
         const windowRecord = windowManager.getWindowByWebContents(_e.sender);
         if (!windowRecord)
@@ -61,14 +48,12 @@ function register(ipcMain, { windowManager, screen, webContents }) {
         });
     });
     ipcMain.on('folder-dropdown-close', (_e) => panel.close(windowManager.getWindowByWebContents(_e.sender)));
-    // Called from dragstart — Electron's drag system can silently demote the
-    // view's z-order when another WebContentsView has focus.
+    // starting a drag can push this view below the others
     ipcMain.on('folder-dropdown-raise', (_e) => {
         const windowRecord = windowManager.getWindowByWebContents(_e.sender);
         if (windowRecord?.folderDropdown)
             panel.raise(windowRecord);
     });
-    // ── Resize / navigate ─────────────────────────────────────────────────────
     ipcMain.on('folder-dropdown-update-bounds', (_e, width, height) => {
         panel.resize(windowManager.getWindowByWebContents(_e.sender), { width, height: Math.min(height, MAX_H), stay: true });
     });
@@ -76,7 +61,6 @@ function register(ipcMain, { windowManager, screen, webContents }) {
         const windowRecord = windowManager.getWindowByWebContents(_e.sender);
         if (!windowRecord)
             return;
-        // A bookmark opened here: the keyboard goes to the page it loads in.
         panel.close(windowRecord, { to: 'page' });
         windowRecord.tabs?.loadUrl(windowRecord.tabs.activeTabIndex, sanitizeUrl(url));
     });
@@ -90,18 +74,15 @@ function register(ipcMain, { windowManager, screen, webContents }) {
             windowRecord.tabs.loadUrl(idx, sanitizeUrl(url));
         }
     });
-    // ── Context menu ──────────────────────────────────────────────────────────
     ipcMain.on('folder-dropdown-ctx-menu', (_e, item) => {
         const windowRecord = windowManager.getWindowByWebContents(_e.sender);
         if (windowRecord)
             showFolderDropdownContextMenu(windowRecord, item, windowManager, webContents);
     });
-    // ── Extern drag (from dropdown → bookmark bar) ────────────────────────────
     let pollInterval = null;
     let polledRecord = null;
     let pollBackstop = null;
-    // The dropdown the drag left from: off screen but alive until the drag
-    // ends, because its page is the one that reports the end.
+    // off screen but still alive, its page is the one that reports the end of the drag
     let dragSource = null;
     function stopPoll() {
         if (pollInterval) {
@@ -125,8 +106,7 @@ function register(ipcMain, { windowManager, screen, webContents }) {
         stopPoll();
         dragSource = panel.close(windowRecord, { keepPage: true }) || null;
         windowRecord.window.webContents.send('extern-bookmark-drag-start', id, folderId);
-        // Poll cursor position and forward to the bar renderer so it can
-        // highlight drop targets (HTML5 drag doesn't cross view boundaries).
+        // lets the bar highlight drop targets
         polledRecord = windowRecord;
         pollBackstop = setTimeout(() => {
             log.debug('folder-dropdown', 'extern drag never reported its end; stopping');
@@ -149,8 +129,8 @@ function register(ipcMain, { windowManager, screen, webContents }) {
         }, EXTERN_DRAG_POLL_MS);
     });
     ipcMain.on('folder-dropdown-drag-end', (_e) => {
-        // The sender is the off-screen drag source, which no longer resolves
-        // to its window — the poll remembers which window it was.
+        // the drag source is off screen and no longer maps to a window, so use
+        // the one the poll remembered
         const windowRecord = windowManager.getWindowByWebContents(_e.sender) || polledRecord;
         stopPoll();
         if (windowRecord)
@@ -163,16 +143,14 @@ function register(ipcMain, { windowManager, screen, webContents }) {
             windowRecord.window.webContents.send('extern-bookmark-drag-end');
     });
 }
-// ── showFolderDropdownContextMenu ─────────────────────────────────────────────
 function showFolderDropdownContextMenu(windowRecord, item, windowManager, webContents) {
     const { type, id, url, title } = item || {};
     if (id === BAR_ROOT)
-        return; // the gaps of the overflow list; the bar has its own menu
+        return; // right-click between rows in the overflow list, the bar has its own menu for that
     const parentFolderId = item?.parentFolderId === BAR_ROOT ? null : item?.parentFolderId;
     const broadcast = () => broadcastBookmarksChanged(webContents);
     const closeAndFocus = () => panel.close(windowRecord);
-    // Refresh the open dropdown panel for a specific folder without closing it.
-    // Optionally triggers inline rename for a newly-created item.
+    // renameId starts an inline rename, for an item that was just created
     async function refreshPanel(folderId, renameId = null) {
         if (!windowRecord.folderDropdown)
             return;
@@ -187,7 +165,6 @@ function showFolderDropdownContextMenu(windowRecord, item, windowManager, webCon
         catch (e) { log.debug('folder-dropdown', 'refreshPanel', e); }
     }
     const startInlineRename = (itemId, itemTitle) => panel.send(windowRecord, 'folder-dropdown-start-rename', { id: itemId, title: itemTitle });
-    // "New folder / divider here" items scoped to the parent folder being viewed
     const addHereItems = parentFolderId ? [
         { type: 'separator' },
         { label: 'New folder here', click: async () => {
@@ -282,17 +259,12 @@ function showFolderDropdownContextMenu(windowRecord, item, windowManager, webCon
         if (!overlayMenu.popup(windowRecord, template, 0, 0))
             Menu.buildFromTemplate(template).popup({ window: windowRecord.window });
 }
-// ── Helpers ──────────────────────────────────────────────────────────────────
-/** The list's height, near enough for its first frame. */
 function guessHeight(children) {
     const itemCount = children.filter(c => c.type !== 'divider').length || 1;
     const sepCount = children.filter(c => c.type === 'divider').length;
-    // First-frame estimate only — the page measures itself and reports back
-    // (updateBounds). Rows are --row-h and separators are 1px inside --sp-2
-    // margins, so an estimate built from 28px rows clipped the last item.
+    // only for the first frame, the page then measures itself
     return Math.min(itemCount * 32 + sepCount * 9 + 8, 480);
 }
-/** Recursively find a folder node by id inside the bookmark tree. */
 function findFolderDeep(items, targetId) {
     for (const it of items) {
         if (it.id === targetId)

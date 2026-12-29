@@ -236,8 +236,7 @@ class Extensions {
                 id: 'northstar-ext-polyfill-frame',
                 filePath: path.join(__dirname, '../preload/ext-polyfill.js'),
             });
-            // a worker's IPC doesn't go through ipcMain, so add the handlers to each one as it
-            // starts
+            // a worker's IPC doesn't go through ipcMain, so add the handlers to each one as it starts
             session.serviceWorkers.on('running-status-changed', ({ versionId, runningStatus }) => {
                 if (runningStatus !== 'running')
                     return;
@@ -349,8 +348,8 @@ class Extensions {
         catch {
             this.disabled = {};
         }
-        // has to run before installChromeWebStore, extensions only get a button if the library sees
-        // them load
+        // has to run before installChromeWebStore, extensions only get a button if
+        // the library sees them load
         this.hosts.set(session, this._makeHost(session));
         // has to run before the store loader, it would load the extension again
         this._finishPendingRemovals();
@@ -385,8 +384,7 @@ class Extensions {
         this._saveDisabled();
         extApi(session).on?.('extension-loaded', () => this._emit());
         extApi(session).on?.('extension-unloaded', () => this._emit());
-        // don't load devtools pages here. there's no tab yet, so tabId would be -1 and React
-        // DevTools
+        // don't load devtools pages here. there's no tab yet, so tabId would be -1 and React DevTools
         // can't connect. ipc/extensions.js does it when the panel list is asked for
         this.ready.add(session);
         this._settle();

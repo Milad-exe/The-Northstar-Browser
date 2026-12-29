@@ -42,8 +42,7 @@ class NavigationHistory {
             return;
         tabHistory.titles.set(tabHistory.currentIndex, title);
     }
-    // `exact` = the page pushed it itself (pushState or a #link), so don't fold it into a similar
-    // url
+    // `exact` = the page pushed it itself (pushState or a #link), so don't fold it into a similar url
     // folding is for redirects, it made Back skip steps in web apps
     addEntry(tabIndex, url, { exact = false } = {}) {
         if (!this.tabHistories.has(tabIndex)) {

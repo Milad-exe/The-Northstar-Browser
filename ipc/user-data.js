@@ -1,11 +1,4 @@
-/**
- * IPC — import / export, certificate exceptions, update checks, default-browser
- * status. The things that let a person move INTO this browser, get their data
- * back OUT of it, and understand the state it is in.
- *
- * Every file path comes from a native dialog the user drove: nothing here reads
- * or writes a path chosen by a renderer.
- */
+// paths always come from a native dialog, never from a renderer
 'use strict';
 const { app, dialog, shell } = require('electron');
 const path = require('path');
@@ -23,8 +16,7 @@ const { isTrustedInternalSender } = require('../features/ipc-guard');
 
 function register(ipcMain, { windowManager, webContents, app }) {
     const windowOf = (e) => windowManager.getWindowByWebContents(e.sender)?.window || null;
-    // Credential import/export and cert-exception clearing answer only the app's
-    // own internal pages — never web content or a local file:// page.
+    // our own pages only
     const isTrusted = (e, channel) => {
         if (isTrustedInternalSender(e.sender))
             return true;
@@ -34,7 +26,6 @@ function register(ipcMain, { windowManager, webContents, app }) {
     const bookmarksFor = (e) => windowManager.bookmarksFor(windowManager.spaceIdOf(e.sender));
     const historyFor = (e) => windowManager.historyFor(windowManager.spaceIdOf(e.sender));
 
-    // ── Bookmarks ────────────────────────────────────────────────────────────
     ipcMain.handle('data:import-bookmarks', async (e) => {
         const win = windowOf(e);
         const { canceled, filePaths } = await dialog.showOpenDialog(win, {
@@ -50,8 +41,7 @@ function register(ipcMain, { windowManager, webContents, app }) {
             if (!parsed.length)
                 return { ok: false, error: 'No bookmarks found in that file.' };
             const store = bookmarksFor(e);
-            // Source folders become Northstar folders, created once and reused; the
-            // rest land at the top level.
+            // folders are created once and reused, everything else goes to the top level
             const folders = new Map();
             let added = 0, skipped = 0;
             for (const item of parsed) {
@@ -94,7 +84,6 @@ function register(ipcMain, { windowManager, webContents, app }) {
         }
     });
 
-    // ── Passwords ────────────────────────────────────────────────────────────
     ipcMain.handle('data:import-passwords', async (e) => {
         if (!isTrusted(e, 'data:import-passwords')) return { ok: false };
         const win = windowOf(e);
@@ -127,8 +116,7 @@ function register(ipcMain, { windowManager, webContents, app }) {
     ipcMain.handle('data:export-passwords', async (e) => {
         if (!isTrusted(e, 'data:export-passwords')) return { ok: false };
         const win = windowOf(e);
-        // Exporting passwords writes them in the clear. That is what the format
-        // is, so say it plainly and make the user choose it twice.
+        // they're exported as plain text, so ask first
         const { response } = await dialog.showMessageBox(win, {
             type: 'warning',
             buttons: ['Cancel', 'Export anyway'],
@@ -162,7 +150,6 @@ function register(ipcMain, { windowManager, webContents, app }) {
         }
     });
 
-    // ── History ──────────────────────────────────────────────────────────────
     ipcMain.handle('data:export-history', async (e) => {
         const win = windowOf(e);
         const { canceled, filePath } = await dialog.showSaveDialog(win, {
@@ -188,9 +175,6 @@ function register(ipcMain, { windowManager, webContents, app }) {
             shell.showItemInFolder(filePath);
     });
 
-    // ── Certificate exceptions ───────────────────────────────────────────────
-    // Sent by the interstitial's "continue anyway". The exception is scoped to
-    // the host AND that certificate, and lives only for this session.
     ipcMain.on('cert:proceed', (e, host, fingerprint, url) => {
         if (!host)
             return;
@@ -205,9 +189,6 @@ function register(ipcMain, { windowManager, webContents, app }) {
         return true;
     });
 
-    // ── Updates / diagnostics / default browser ──────────────────────────────
-    // Updates (features/updates.js): background checks from launch, a check on
-    // demand, the live state for the chrome and About, and Relaunch.
     updates.start(windowManager);
     ipcMain.handle('app:check-update', () => updates.check());
     ipcMain.handle('app:update-state', () => updates.state());
@@ -215,8 +196,7 @@ function register(ipcMain, { windowManager, webContents, app }) {
         if (!isTrusted(e, 'app:install-update')) return false;
         return updates.install();
     });
-    // Settings › About › Open-source licences. The file ships as an extra
-    // resource (scripts/notices.js); a source run reads the repo copy.
+    // a packaged build has it in resources, a source run uses the repo's copy
     ipcMain.handle('app:open-notices', async (e) => {
         if (!isTrustedInternalSender(e.sender))
             return false;
@@ -229,8 +209,7 @@ function register(ipcMain, { windowManager, webContents, app }) {
         return !err;
     });
     ipcMain.handle('app:open-release', async (_e, url) => {
-        // openExternal hands the URL to the OS, so only http/https — not the
-        // file:/about:/view-source: that sanitizeUrl would let through.
+        // this goes to the OS, so http/https only. sanitizeUrl would let file: through
         if (isSafeExternal(url))
             await shell.openExternal(url.trim());
     });
@@ -242,10 +221,8 @@ function register(ipcMain, { windowManager, webContents, app }) {
         if (!seen.includes(key))
             windowManager.persistence.set('dismissedNotices', [...seen, key]);
     });
-    /* Offer to become the default browser ONCE, in the app, where the answer can
-       be remembered. This used to be the OS asking on every single launch
-       (setAsDefaultProtocolClient at startup), which no answer could stop. */
-    /** The window whose own chrome is asking (a page never is). */
+    // only asks once, the answer gets saved
+    // null if the sender is a page
     const chromeOf = (e) => {
         const windowRecord = windowManager.getWindowByWebContents(e.sender);
         return windowRecord?.window?.webContents === e.sender ? windowRecord : null;
@@ -264,7 +241,6 @@ function register(ipcMain, { windowManager, webContents, app }) {
         catch (e) { log.debug('user-data', 'notices:pending', e); }
         return out;
     });
-    // The answer to it, from the window that asked.
     ipcMain.on('session:lost-tabs', (_e, reopen) => {
         const windowRecord = chromeOf(_e);
         if (!windowRecord)
@@ -284,9 +260,7 @@ function register(ipcMain, { windowManager, webContents, app }) {
         return p;
     });
     ipcMain.handle('app:log-tail', () => log.tail(300));
-    // The chrome's renderer scripts report their own swallowed failures here
-    // (preload exposes this to internal pages only). Sender-supplied text is
-    // clipped: a log line is a diagnostic, not a channel.
+    // internal pages only, and the text gets clipped
     ipcMain.on('log:write', (_e, level, scope, message) => {
         const lvl = ['debug', 'warn', 'error'].includes(level) ? level : 'debug';
         log[lvl](String(scope || 'renderer').slice(0, 40), String(message || '').slice(0, 200));

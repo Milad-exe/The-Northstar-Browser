@@ -1,21 +1,10 @@
-/**
- * IPC handlers — tab drag and drop across windows.
- *
- * Covers: tracking a dragged tab over other windows, resolving the drop (move
- * into another window's strip or page card, split this window, or tear off into
- * a new window) and the window under a point. The moving itself, and its rules,
- * is features/tab-move.js.
- *
- * Split out of the former ipc/tabs.js; channel names are unchanged.
- */
+// tracks the drag and works out what a drop means, the move itself is in features/tab-move.js
 const log = require('../features/log');
 const { canMove, moveTab, tearOff } = require('../features/tab-move');
 const { senderLookup } = require('./sender');
 function register(ipcMain, { windowManager, BrowserWindow, screen }) {
     const { windowOf } = senderLookup(windowManager);
-    // Chromium reports screenX/screenY as (0,0) on `dragend` when the drop lands
-    // outside the window — which is exactly the tear-off case. Read the real OS
-    // cursor position in the main process instead; fall back to the passed coords.
+    // dragend reports (0,0) when the drop is outside the window, so read the OS cursor
     const dropPoint = (screenX, screenY) => {
         try {
             const p = screen && screen.getCursorScreenPoint && screen.getCursorScreenPoint();
@@ -25,10 +14,7 @@ function register(ipcMain, { windowManager, BrowserWindow, screen }) {
         catch (e) { log.debug('tabs', 'dropPoint', e); }
         return { x: screenX || 0, y: screenY || 0 };
     };
-    /* Tear a tab off into its own window at screen point `p`, the way Chrome
-       does: the new window is the size of the one it left, its title bar sits
-       under the cursor, and it is kept wholly on the display it was dropped
-       on. */
+    // same size as the old window, title bar under the cursor, and kept on that display
     const tearOffAt = (src, tabIndex, p) => {
         const nb = (() => {
             try { return src.window.isMaximized() || src.window.isFullScreen() ? src.window.getNormalBounds() : src.window.getBounds(); }
@@ -43,19 +29,13 @@ function register(ipcMain, { windowManager, BrowserWindow, screen }) {
         const y = Math.max(wa.y, Math.min(Math.round(p.y - 20), wa.y + wa.height - height));
         return tearOff(windowManager, src, tabIndex, { x, y, width, height });
     };
-    // ── Tab drag / drop across windows ───────────────────────────────────────
     ipcMain.handle('get-this-window-id', (_e) => {
         const windowRecord = windowOf(_e);
         return windowRecord ? windowRecord.id : null;
     });
-    // ── Tab drag (nothing moves until RELEASE) ────────────────
-    // While a tab is dragged outside its strip, the main process only tracks
-    // the cursor: it raises the window under the pointer (so the user can see
-    // the drop target) and highlights that window's strip. The actual move /
-    // detach happens on drop. Escape in the renderer aborts everything.
-    const MERGE_STRIP_H = 48; // top region of a window that counts as its tab strip
-    let dragTrack = null; // { timer, raisedId, hoverTarget }
-    let lastRaisedId = null; // kept for get-window-at-point tie-breaking
+    const MERGE_STRIP_H = 48; // px from the top that count as the tab strip
+    let dragTrack = null;
+    let lastRaisedId = null; // used by get-window-at-point when windows overlap
     const windowAtCursor = (p, excludeId) => {
         const matches = windowManager.getAllWindows().filter(w => {
             if (w.id === excludeId || w.window.isDestroyed() || w.window.isMinimized())
@@ -63,13 +43,11 @@ function register(ipcMain, { windowManager, BrowserWindow, screen }) {
             const b = w.window.getBounds();
             return p.x >= b.x && p.x <= b.x + b.width && p.y >= b.y && p.y <= b.y + b.height;
         });
-        // getAllWindows() is creation order, not z-order. When windows overlap,
-        // prefer the one we raised under the cursor — it's the one the user sees.
+        // getAllWindows() is creation order, not z-order, so prefer the one we raised
         return matches.find(w => w.id === lastRaisedId) || matches[0] || null;
     };
-    // Which edge of a window's page card a screen point falls in — the same
-    // thirds rule the drop sheet paints with (EDGE in renderer/SplitDrop/drop.js).
-    // null = the middle, i.e. no split.
+    // which edge of the page the point is near, null = middle, so no split
+    // keep in sync with EDGE in renderer/SplitDrop/drop.js
     const DROP_EDGE = 0.32;
     const cardPointIn = (windowRecord, p) => {
         try {
@@ -118,8 +96,7 @@ function register(ipcMain, { windowManager, BrowserWindow, screen }) {
             senderRecord?.tabs?.hideSplitDrop();
             return;
         }
-        // Catch the drag the moment it leaves the strip for the page card: the
-        // page is a native view, so only an overlay of our own can see it there.
+        // the page is a native view, only our own overlay can see the drag over it
         try { senderRecord?.tabs?.showSplitDrop(Number(tabIndex)); }
         catch (e) { log.debug('tabs', 'tab-drag-track', e); }
         if (dragTrack)
@@ -134,15 +111,14 @@ function register(ipcMain, { windowManager, BrowserWindow, screen }) {
                         dragTrack.raisedId = overId;
                         lastRaisedId = overId;
                         over.window.moveTop();
-                        // Source window stays on top so its dragged-tab ghost is visible.
+                        // keeps the dragged tab's ghost visible
                         try {
                             if (sourceRecord && !sourceRecord.window.isDestroyed())
                                 sourceRecord.window.moveTop();
                         }
                         catch (e) { log.debug('tabs', 'tab-drag-track', e); }
                     }
-                    // Highlight the strip we'd drop into (other windows only,
-                    // and only one that would take the tab).
+                    // only other windows, and only if they'd take the tab
                     const takes = canMove(sourceRecord, over);
                     const overStrip = takes && p.y <= over.window.getBounds().y + MERGE_STRIP_H;
                     const hoverTarget = overStrip ? over : null;
@@ -153,9 +129,7 @@ function register(ipcMain, { windowManager, BrowserWindow, screen }) {
                             setMergeHover(hoverTarget, true);
                         dragTrack.hoverTarget = hoverTarget;
                     }
-                    // Over ANOTHER window's page card: that window's sheet can't
-                    // see the pointer (the drag belongs to the source window), so
-                    // drive its highlight from this poll instead.
+                    // the drag belongs to the source window, so the other one can't see the pointer
                     const f = (takes && !overStrip) ? cardPointIn(over, p) : null;
                     const cardTarget = f ? over : null;
                     if (dragTrack.cardTarget && dragTrack.cardTarget !== cardTarget)
@@ -167,11 +141,10 @@ function register(ipcMain, { windowManager, BrowserWindow, screen }) {
                 catch (e) { log.debug('tabs', 'f', e); }
             }, 60) };
     });
-    // Resolve a drop that ended OUTSIDE the source strip. Returns what happened.
+    // for drops outside the source strip
     ipcMain.handle('tab-drag-drop', async (_e, tabIndex) => {
-        // The strip highlighted during the drag is the drop target the user
-        // saw — prefer it over recomputing from scratch (which can pick a
-        // different window when several overlap).
+        // use the window that was highlighted, working it out again can pick
+        // another one when they overlap
         const hovered = (dragTrack && dragTrack.hoverTarget && !dragTrack.hoverTarget.window.isDestroyed())
             ? dragTrack.hoverTarget : null;
         stopDragTrack();
@@ -182,15 +155,12 @@ function register(ipcMain, { windowManager, BrowserWindow, screen }) {
         try {
             const p = screen.getCursorScreenPoint();
             const target = hovered || windowAtCursor(p);
-            // Private onto normal, or normal onto private: the tab stays put.
+            // can't mix private and normal, so the tab stays put
             if (target && target.id !== src.id && !canMove(src, target))
                 return 'none';
-            // ── Drop on ANOTHER window's tab strip → move the tab there ──────
             const onStrip = hovered ? true
                 : (target && p.y <= target.window.getBounds().y + MERGE_STRIP_H);
             if (target && target.id !== src.id && onStrip) {
-                // Ask the target chrome where the cursor lands in its strip so
-                // the tab is inserted AT the drop position.
                 let insertAfter = null;
                 try {
                     const tb = target.window.getBounds();
@@ -200,11 +170,6 @@ function register(ipcMain, { windowManager, BrowserWindow, screen }) {
                 setMergeHover(target, false);
                 return moveTab(windowManager, src, tabIndex, target, { after: Number.isInteger(insertAfter) ? insertAfter : null }) ? 'moved' : 'none';
             }
-            // ── Drop on THIS window's own page card → split ──────────────────
-            // Normally the drop sheet over the card reports that release itself;
-            // this is the fallback for when the chrome sees it instead (event
-            // routing between the chrome and the native page views is the
-            // platform's call). The timestamp keeps the two from both firing.
             if (target && target.id === src.id && Date.now() - (src.tabs._splitDropAt || 0) > 400) {
                 const f = cardPointIn(src, p);
                 if (f) {
@@ -213,11 +178,6 @@ function register(ipcMain, { windowManager, BrowserWindow, screen }) {
                     return 'split';
                 }
             }
-            // ── Drop on ANOTHER window's page card → move the tab there ──────
-            // Dropped on an edge it splits against that window's current page,
-            // dropped in the middle it just joins as a tab. (The release is
-            // delivered to the source window — a drag keeps its origin window —
-            // so this side resolves it; the target only showed the hint sheet.)
             if (target && target.id !== src.id) {
                 const f = cardPointIn(target, p);
                 if (f) {
@@ -226,9 +186,8 @@ function register(ipcMain, { windowManager, BrowserWindow, screen }) {
                     return moveTab(windowManager, src, tabIndex, target, { zone: edgeZone(f) }) ? 'moved' : 'none';
                 }
             }
-            // ── Drop anywhere else → detach into its own window ──────────────
             if (src.tabs.records.size <= 1) {
-                // Only tab: the "detached window" is just the source window moved.
+                // it's the only tab, so just move the window
                 const b = src.window.getBounds();
                 src.window.setBounds({ x: Math.round(p.x - 140), y: Math.round(p.y - 20), width: b.width, height: b.height });
                 try {
@@ -255,10 +214,6 @@ function register(ipcMain, { windowManager, BrowserWindow, screen }) {
             return null;
         if (matches.length === 1)
             return { id: matches[0].id };
-        // Multiple overlapping windows. getAllWindows() is CREATION order, not
-        // z-order, so it can't tell which window is visually on top. But during
-        // a tab drag we raised the window under the cursor (moveTop) — that one
-        // is the topmost and is the drop target the user is looking at.
         const raised = matches.find(w => w.id === lastRaisedId);
         if (raised && !raised.window.isDestroyed() && raised.window.isVisible()) {
             return { id: raised.id };

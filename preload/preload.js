@@ -1,7 +1,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 // this preload also runs in every web page, so the bridges below are only exposed on our own pages
-// file:// isn't enough of a check, an html file the user opens is file:// too, so main decides
-// (ipc-guard.js)
+// file:// isn't enough of a check, an html file the user opens is file:// too, so
+// main decides (ipc-guard.js)
 // web pages never get here, so they skip the sync call
 const INTERNAL = location.protocol === 'file:' && (() => {
     try { return ipcRenderer.sendSync('ipc-guard:is-internal') === true; }
@@ -439,8 +439,8 @@ exposeInternal('tabsUI', {
     menuOpened: () => ipcRenderer.send('chrome-menu-open'),
     menuClosed: () => ipcRenderer.send('chrome-menu-close'),
     onCloseMenus: (handler) => ipcRenderer.on('close-chrome-menus', () => handler()),
-    // drag regions get turned off while a menu is open, on Windows a click there never reaches the
-    // menu's view
+    // drag regions get turned off while a menu is open, on Windows a click there
+    // never reaches the menu's view
     onMenuCapture: (handler) => ipcRenderer.on('menu-capture', (_e, on) => handler(!!on)),
     startSidebarResize: () => ipcRenderer.invoke('sidebar:resize-start'),
     resizeSidebar: (w) => ipcRenderer.invoke('sidebar:resize', w),
@@ -726,8 +726,8 @@ exposeInternal('downloads', {
             catch { }
         }
     };
-    // most certain first, a sign-up form with an email above the username used to save the email as
-    // the login
+    // most certain first, a sign-up form with an email above the username used to
+    // save the email as the login
     const USER_SELECTORS = ['input[autocomplete~="username"]', 'input[type="email"]',
         'input[name*="user" i]', 'input[id*="user" i]', 'input[name*="email" i]', 'input[id*="email" i]',
         'input[name*="login" i]', 'input[type="text"]'];
@@ -744,8 +744,8 @@ exposeInternal('downloads', {
         ipcRenderer.invoke('passwords-get-for-origin').then((creds) => {
             if (!Array.isArray(creds) || creds.length !== 1)
                 return; // can't tell which one it is
-            // never fill a new-password field or a form with two passwords, that's a sign-up or a
-            // password change
+            // never fill a new-password field or a form with two passwords, that's a
+            // sign-up or a password change
             const pw = [...document.querySelectorAll('input[type="password"]:not([disabled])')]
                 .find(el => !isNewPassword(el)
                     && (!el.form || el.form.querySelectorAll('input[type="password"]').length === 1));
@@ -973,8 +973,7 @@ exposeInternal('urlUtils', {
         } });
     }
     catch (e) {
-        // the mini player falls back to the page's elements w/o this, and pages can't write to our
-        // log
+        // the mini player falls back to the page's elements w/o this, and pages can't write to our log
         console.warn('[northstar] media bridge:', e);
     }
 })();

@@ -199,8 +199,8 @@ function attach(sess, { persist = true } = {}) {
                 const grant = async (allowed) => {
                     if (allowed) {
                         await ensureOsMediaAccess(names);
-                        // there's no event for when capture starts, so use the grant to show the
-                        // recording indicator
+                        // there's no event for when capture starts, so use the grant to
+                        // show the recording indicator
                         if (names.includes('camera') || names.includes('microphone')) {
                             try {
                                 wc?.emit('media-capture-started', names);
@@ -210,8 +210,7 @@ function attach(sess, { persist = true } = {}) {
                     }
                     callback(allowed);
                 };
-                // stored choices beat temporary ones. one blocked part blocks a camera + mic
-                // request
+                // stored choices beat temporary ones. one blocked part blocks a camera + mic request
                 const states = names.map(n => stateOf(record, origin, n));
                 if (states.some(s => s === 'block'))
                     return callback(false);

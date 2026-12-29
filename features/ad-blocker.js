@@ -1,5 +1,4 @@
-// network blocking from hosts/ABP lists, plus preload/ad-block-cosmetic.js to hide leftover ad
-// boxes
+// network blocking from hosts/ABP lists, plus preload/ad-block-cosmetic.js to hide leftover ad boxes
 // lists are cached on disk and refreshed in the background once they expire
 // the hardcoded domains cover the first launch, before anything is downloaded
 'use strict';

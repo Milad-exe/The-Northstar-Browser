@@ -97,8 +97,7 @@ function init(windowManager) {
         event.preventDefault();
         handleUrl(url);
     });
-    // the OS starts a second copy with the url in argv, the single-instance lock turns that into
-    // this
+    // the OS starts a second copy with the url in argv, the single-instance lock turns that into this
     app.on('second-instance', (_event, argv) => {
         const url = firstUrlIn(argv);
         if (url)

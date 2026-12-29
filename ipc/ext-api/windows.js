@@ -1,17 +1,7 @@
 'use strict';
-/**
- * chrome.windows, when the browser has no tabs.
- *
- * electron-chrome-extensions learns about a window only through addTab(), so a
- * window with NO tabs does not exist as far as extensions are concerned:
- * windows.getCurrent() answers null and getAll() answers []. The browser opens
- * with no tabs, so a password manager asking for the current window at startup
- * got null and its background script died on `.id`.
- *
- * These describe the real windows in the same shape and with the same ids the
- * library uses (Electron's BrowserWindow.id), so the two agree once tabs do
- * exist — the polyfill only falls back when the library is empty.
- */
+// the library only learns about a window from its tabs, so with none getCurrent() is null
+// and extensions crash on `.id`
+// same shape and ids as the library's, the polyfill only uses this when the library has nothing
 module.exports = ({ handle, focusedWindow, windowManager }) => {
     const windowDetails = (windowRecord) => {
         const win = windowRecord?.window;
@@ -35,8 +25,7 @@ module.exports = ({ handle, focusedWindow, windowManager }) => {
             sessionId: 'default',
         };
     };
-    // Private windows are not reported: extensions do not run in them, so they
-    // have no business seeing them.
+    // extensions don't run in private windows, so leave those out
     const isPrivateWindow = (windowRecord) => !!(windowRecord?.private || windowRecord?.tabs?.isPrivateWindow);
     const allWindowDetails = () => {
         const out = [];

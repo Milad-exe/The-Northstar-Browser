@@ -165,8 +165,7 @@ class Library {
         store.addWindow(window);
     }
 
-    // the toolbar always asks the default session's library, so send it to the one the page belongs
-    // to
+    // the toolbar always asks the default session's library, so send it to the one the page belongs to
     _routeButtons() {
         const { router } = this.host.ctx;
         const browserAction = this.host.api.browserAction;
@@ -207,8 +206,7 @@ class Library {
             browserAction.activateClick({ ...details, tabId: page.id });
             return;
         }
-        // the popup still opens over Settings or a private tab, but the library can't open one w/o
-        // a tab,
+        // the popup still opens over Settings or a private tab, but the library can't open one w/o a tab,
         // so it gets a stand-in that only carries the window
         if (!browserAction.getPopupUrl(details.extensionId, -1))
             return;

@@ -16,8 +16,8 @@ process.on('uncaughtException', (err) => {
 process.on('unhandledRejection', (reason) => {
     log.error('main', 'unhandled rejection (survived)', reason);
 });
-// has to match build.appId and be set before any window, otherwise the taskbar won't group us under
-// the installed shortcut
+// has to match build.appId and be set before any window, otherwise the taskbar won't group us
+// under the installed shortcut
 // source runs get their own id, or Windows draws the installed app's icon on the dev window
 if (process.platform === 'win32') {
     app.setAppUserModelId(app.isPackaged ? 'com.northstar.browser' : 'com.northstar.browser.dev');
@@ -68,22 +68,21 @@ if (gotSingleInstanceLock) {
 app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
 // already the default, set here so an Electron upgrade can't quietly turn it off
 app.commandLine.appendSwitch('enable-quic');
-// stops the keychain prompt on every launch of an unsigned mac build, our own passwords go through
-// features/encryption.js
+// stops the keychain prompt on every launch of an unsigned mac build, our own passwords go
+// through features/encryption.js
 if (process.platform === 'darwin')
     app.commandLine.appendSwitch('use-mock-keychain');
-// FedCM: Electron has no account chooser for it, so Google sign-in hangs forever, w/o it the popup
-// flow is used
-// media router: scans the LAN for cast devices at startup, which pops a permission prompt on macOS
-// 15+
+// FedCM: Electron has no account chooser for it, so Google sign-in hangs forever,
+// w/o it the popup flow is used
+// media router: scans the LAN for cast devices at startup, which pops a permission prompt on macOS 15+
 // merged with any --disable-features from the command line, appending would replace them
 {
     const own = ['FedCm', 'MediaRouter', 'DialMediaRouteProvider', 'CastMediaRouteProvider', 'GlobalMediaControlsCastStartStop'];
     const given = String(app.commandLine.getSwitchValue('disable-features') || '').split(',').map(f => f.trim()).filter(Boolean);
     app.commandLine.appendSwitch('disable-features', [...new Set([...given, ...own])].join(','));
 }
-// prefetching starts a spare page process, and if an extension worker picks it up the whole browser
-// crashes
+// prefetching starts a spare page process, and if an extension worker picks it
+// up the whole browser crashes
 // "Unsuitable process reused for site", seen on Electron 38.8.6
 {
     const own = 'PrefetchUseContentRefactor:start_spare_renderer/false';
@@ -175,8 +174,8 @@ class Northstar {
         // shows our own certificate warning page instead of the generic network error
         certErrors.register(app);
         // links from the OS: open-url on macOS, argv on Windows and Linux
-        // don't call registerProtocols() here, macOS would ask to change the default browser on
-        // every launch
+        // don't call registerProtocols() here, macOS would ask to change the
+        // default browser on every launch
         try {
             defaultBrowser.init(this.windowManager);
         }
@@ -192,8 +191,7 @@ class Northstar {
         const savedTheme = this.windowManager.persistence.get('theme');
         // native widgets (scrollbars, pickers) follow this
         nativeTheme.themeSource = themeRuntime.globalMode() === 'light' ? 'light' : 'dark';
-        // set early and always, otherwise the dock shows the bundle's icon until Widevine has
-        // loaded
+        // set early and always, otherwise the dock shows the bundle's icon until Widevine has loaded
         // the bundle icon still flashes before 'ready', can't fix that from here
         appIcon.apply(savedTheme || 'default', this.windowManager);
         app.on('web-contents-created', (_ev, wc) => themeRuntime.attach(wc));
@@ -222,12 +220,12 @@ class Northstar {
     }
     // has to run before any window is created
     _secureDefaultSession() {
-        // not awaited, parsing ~250k rules would hold up the first window. shouldBlock() returns
-        // false until it's done
+        // not awaited, parsing ~250k rules would hold up the first window. shouldBlock()
+        // returns false until it's done
         adBlocker.init().catch((e) => log.warn('main', 'ad blocker init failed', e));
         privacy.setup(session.defaultSession);
-        // don't force a DoH provider, it bypasses a VPN's own DNS and video CDNs then reset the
-        // connection
+        // don't force a DoH provider, it bypasses a VPN's own DNS and video
+        // CDNs then reset the connection
         // 'automatic' still upgrades when the system resolver supports it
         try {
             app.configureHostResolver({ secureDnsMode: 'automatic' });
@@ -317,8 +315,8 @@ class Northstar {
         // the chrome only swaps its CSS, a full reload would lose the tab strip's state
         const fs = require('fs');
         let reloadTimer = null;
-        // on Windows fs.watch also fires when a file is just read, so opening a panel would reload
-        // everything
+        // on Windows fs.watch also fires when a file is just read, so opening a
+        // panel would reload everything
         // check the mtime moved since launch and since we last saw it
         const devStartedAt = Date.now();
         const SETTLE_MS = 1800;
@@ -370,8 +368,8 @@ class Northstar {
                 this.windowManager.createWindow();
             }
         });
-        // a second launch gets forwarded here by the single-instance lock, so these flags reach the
-        // running app
+        // a second launch gets forwarded here by the single-instance lock, so these
+        // flags reach the running app
         if (process.platform === 'win32') {
             try {
                 const pre = process.defaultApp ? `"${app.getAppPath()}" ` : '';

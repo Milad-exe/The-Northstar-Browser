@@ -69,8 +69,7 @@ class DownloadManager {
             this._promptNext = false;
             let savePath;
             if (promptForPath) {
-                // we don't know the real path until the user picks one, it's updated on the first
-                // event
+                // we don't know the real path until the user picks one, it's updated on the first event
                 // opens in the last folder used this session
                 item.setSaveDialogOptions({ title: 'Save As', defaultPath: path.join(this.lastSaveDir || dir, filename) });
                 savePath = path.join(dir, filename); // placeholder until then

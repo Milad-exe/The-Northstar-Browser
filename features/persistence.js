@@ -173,8 +173,8 @@ class Persistence {
                 if (r.obj)
                     return { ...DEFAULTS, ...r.obj };
                 if (r.corrupt) {
-                    // cut short by a crash, so nothing to protect. use the backup or defaults and
-                    // keep saving
+                    // cut short by a crash, so nothing to protect. use the backup
+                    // or defaults and keep saving
                     const backup = this._readBackup(this.settingsPath);
                     log.warn('persistence', backup ? 'settings file was damaged — restored the backup copy' : 'settings file was damaged and had no backup — starting from defaults', r.corrupt);
                     this._setAside(this.settingsPath);
@@ -191,8 +191,7 @@ class Persistence {
         catch (e) {
             // don't write defaults over it
             this._loadFailed = true;
-            // expected before app ready, _reloadIfFailed fixes it later. only log if it still fails
-            // after
+            // expected before app ready, _reloadIfFailed fixes it later. only log if it still fails after
             let ready = false;
             try { ready = app.isReady(); } catch (e2) { /* app not ready */ }
             if (ready)

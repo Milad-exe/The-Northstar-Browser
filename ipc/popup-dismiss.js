@@ -1,11 +1,6 @@
 'use strict';
-/**
- * Wiring only: click-outside dismissal lives in features/popup-dismiss.js.
- *
- * ipc/index.js auto-loads this file, and its register() starts the watcher
- * with the WindowManager. The re-exports keep older `require('../ipc/popup-dismiss')`
- * callers working; new code requires features/popup-dismiss directly.
- */
+// ipc/index.js loads this and register() starts the watcher
+// the re-exports are for older require('../ipc/popup-dismiss') callers
 const popupDismiss = require('../features/popup-dismiss');
 
 function register(_ipcMain, { windowManager }) {

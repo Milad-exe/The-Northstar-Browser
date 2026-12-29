@@ -356,8 +356,7 @@ const menuItem = (id, at = {}) => {
 };
 
 // rows for tab search (Ctrl+Shift+A): [id, extra search words]
-// only commands for the window or its active tab, they run after you're back on the tab you came
-// from
+// only commands for the window or its active tab, they run after you're back on the tab you came from
 const PALETTE = Object.freeze([
     ['newPrivateTab', 'incognito'],
     ['newWindow', ''],

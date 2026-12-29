@@ -250,10 +250,9 @@ module.exports = {
     _listenForNewWindows({ page, tab, tabIndex }) {
         const mayOpen = (url) => URL.canParse(url) && !isBlockedProtocol(url);
         // links open as a tab, real popups stay popups
-        // sign-in and payment popups need window.opener to send back the result and close
-        // themselves
-        // a popup has no address bar, so put the origin in its title. otherwise it could pretend to
-        // be any site
+        // sign-in and payment popups need window.opener to send back the result and close themselves
+        // a popup has no address bar, so put the origin in its title. otherwise it
+        // could pretend to be any site
         page.on('did-create-window', (win, details) => {
             try {
                 const originOf = (u) => {
@@ -519,8 +518,7 @@ module.exports = {
         });
     },
     _listenForFailedLoads({ page, tab, tabIndex, nav }) {
-        // stopped, blocked or turned into a download, so show the url of the page that's still
-        // there
+        // stopped, blocked or turned into a download, so show the url of the page that's still there
         // did-fail-load comes first, its error page is loading by now and sets its own
         page.on('did-stop-loading', () => {
             setTimeout(() => {
@@ -604,8 +602,8 @@ module.exports = {
         // the page is usable now, ads and trackers can keep it "loading" for 20 s
         // so stop the spinner a moment after this
         page.on('dom-ready', () => {
-            // sites can set -webkit-app-region: drag, then their header moves the window and can't
-            // be clicked
+            // sites can set -webkit-app-region: drag, then their header moves the
+            // window and can't be clicked
             // a user stylesheet always wins. again for every page
             try { tab.webContents.insertCSS(NO_PAGE_DRAG, { cssOrigin: 'user' }); }
             catch (e) { log.debug('listeners', 'no-drag css', e); }

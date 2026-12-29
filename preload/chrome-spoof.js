@@ -1,14 +1,14 @@
 "use strict";
 // runs in every frame before the page's scripts, and patches the main world to match our user agent
-// Cloudflare treats a browser that only reports "Chromium" as headless, so userAgentData lists
-// "Northstar" too
-// window.chrome has to exist, an empty plugins list looks automated, and `process` can't leak into
-// the page
+// Cloudflare treats a browser that only reports "Chromium" as headless, so
+// userAgentData lists "Northstar" too
+// window.chrome has to exist, an empty plugins list looks automated, and
+// `process` can't leak into the page
 // leave navigator.webdriver alone, it's already false and redefining it is detectable
 (function () {
     'use strict';
-    // web pages only, in extension pages this breaks the real chrome.* bindings ("Failed to create
-    // API on Chrome object")
+    // web pages only, in extension pages this breaks the real chrome.* bindings ("Failed to
+    // create API on Chrome object")
     if (location.protocol !== 'http:' && location.protocol !== 'https:')
         return;
     // the store gets native webstore bindings, replacing window.chrome breaks those too

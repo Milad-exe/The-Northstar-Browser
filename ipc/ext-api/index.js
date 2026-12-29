@@ -1,20 +1,8 @@
 'use strict';
-/**
- * The chrome.* APIs this browser adds for extensions: the gap between what
- * electron-chrome-extensions implements and what extensions ask for (see
- * preload/ext-polyfill.js). One file each for the larger ones; those that only
- * pass a call on to features/ are here.
- *
- * These serve TWO kinds of caller and the difference matters:
- *   - extension service workers, whose IPC router is their own (a worker's
- *     messages never reach the global ipcMain), so handlers are attached per
- *     worker as it starts;
- *   - extension PAGES (popups, options, MV2 backgrounds), which are ordinary
- *     renderers on the global ipcMain. A content blocker's popup toggling
- *     per-site rules goes through this path.
- *
- * One set of handlers covers both: each API gets the same small context.
- */
+// chrome.* APIs that electron-chrome-extensions doesn't have, see
+// preload/ext-polyfill.js for the other half
+// service workers have their own IPC router so handlers get attached to each worker as it starts,
+// extension pages use the global ipcMain
 const log = require('../../features/log');
 const dnr = require('../../features/dnr');
 const extEvents = require('../../features/ext-events');
@@ -27,10 +15,7 @@ const sidePanel = require('../../features/side-panel');
 
 const APIS = [require('./windows'), require('./tab-capture'), require('./history'), require('./bookmarks'), require('./devtools')];
 
-// One line per missing API, so the next gap is named in the log rather than
-// surfacing as a mystery failure inside the extension. Where a working
-// alternative exists, name it — the developer reading this log is the person
-// who can act on it.
+// logged when an extension asks for one of these, with an alternative if there is one
 const GAP_HINTS = {
     'chrome.identity.getAuthToken': 'use chrome.identity.launchWebAuthFlow, which is implemented',
     'chrome.tabCapture.capture': 'use chrome.tabCapture.getMediaStreamId with getUserMedia',
@@ -46,7 +31,7 @@ function logMissingApi({ id, api } = {}) {
         + (hint ? ` — ${hint}` : ''));
 }
 
-/** Once per extension and event: whose listener failed (preload/ext-polyfill.js). Not the message, which can quote a page. */
+// one log line per extension and event, w/o the message since it can quote a page
 const seenErrors = new Set();
 function logListenerError(id, { channel, name } = {}) {
     const event = String(channel).replace(/[^\w.:-]/g, '').slice(0, 60);
@@ -56,7 +41,6 @@ function logListenerError(id, { channel, name } = {}) {
     log.warn('extensions', `${id}: its listener for ${event} threw ${String(name).replace(/\W/g, '').slice(0, 40)}`);
 }
 
-/** Install every API onto one transport ({ handle, extIdOf, spaceIdOf, sessionOf, windowManager }). */
 function install({ handle, extIdOf, spaceIdOf, sessionOf, windowManager }) {
     const requireId = (e) => {
         const id = extIdOf(e);
@@ -64,32 +48,24 @@ function install({ handle, extIdOf, spaceIdOf, sessionOf, windowManager }) {
             throw new Error('cannot identify the calling extension');
         return id;
     };
-    // The calling extension, after checking its manifest declares `perm`.
-    // Every API this layer adds is gated here — the library enforces
-    // permissions only for the APIs it implements itself.
+    // returns the extension id, or throws if the manifest doesn't declare `perm`
+    // the library only checks permissions for its own APIs
     const requirePermission = (e, perm) => {
         const id = requireId(e);
         extPerms.requirePermission(id, perm, sessionOf(e));
         return id;
     };
-    // For a caller with no window of its own (a service worker).
+    // service workers don't have a window
     const focusedWindow = () => windowManager.getMostRecentlyFocusedWindow?.() || windowManager.getPrimaryWindow?.() || null;
     for (const api of APIS)
         api({ handle, needId: requireId, needPerm: requirePermission, focusedWindow, spaceIdOf, windowManager });
 
-    // ── chrome.contextMenus.update ───────────────────────────────────────────
     handle('ext:contextMenus.update', (_e, { id, changes } = {}) => {
         const library = extLibrary.of(sessionOf(_e));
         library?.updateMenuItem(requirePermission(_e, 'contextMenus'), id, changes);
         return true;
     });
 
-    // ── chrome.declarativeNetRequest ─────────────────────────────────────────
-    // The engine exposes DNR inside Electron but never enforces it (see the note
-    // in preload/ext-polyfill.js), so the polyfill overrides the native surface
-    // and every call lands here instead.
-    // getMatchedRules / testMatchOutcome reveal which URLs the user loaded, so
-    // they are behind the separate feedback permission.
     const DNR = 'declarativeNetRequest';
     const DNR_FEEDBACK = 'declarativeNetRequestFeedback';
     handle('ext:dnr.updateRules', (_e, { kind, removeRuleIds, addRules } = {}) => dnr.updateRules(requirePermission(_e, DNR), { removeRuleIds, addRules }, kind === 'session' ? 'session' : 'dynamic'));
@@ -104,8 +80,6 @@ function install({ handle, extIdOf, spaceIdOf, sessionOf, windowManager }) {
         return dnr.isRegexSupported(regex, isCaseSensitive);
     });
 
-    // ── chrome.identity and chrome.proxy ─────────────────────────────────────
-    // Per session, so an extension in one space cannot reroute the others.
     const spaceSession = (e) => {
         try { return spaces.sessionFor(spaceIdOf(e)); }
         catch (err) {
@@ -119,28 +93,21 @@ function install({ handle, extIdOf, spaceIdOf, sessionOf, windowManager }) {
     handle('ext:proxy.get', (_e) => extProxy.get(requirePermission(_e, 'proxy'), spaceSession(_e)));
     handle('ext:proxy.clear', (_e) => extProxy.clear(requirePermission(_e, 'proxy'), spaceSession(_e)));
 
-    // ── chrome.sidePanel ─────────────────────────────────────────────────────
     handle('ext:sidePanel.setOptions', (_e, o = {}) => sidePanel.setOptions(requirePermission(_e, 'sidePanel'), o));
     handle('ext:sidePanel.getOptions', (_e, o = {}) => sidePanel.getOptions(requirePermission(_e, 'sidePanel'), o));
     handle('ext:sidePanel.setPanelBehavior', (_e, o = {}) => sidePanel.setPanelBehavior(requirePermission(_e, 'sidePanel'), o));
     handle('ext:sidePanel.open', (_e, o = {}) => sidePanel.open(requirePermission(_e, 'sidePanel'), o, windowManager));
 }
 
-/**
- * Per-service-worker wiring. Called as each extension worker starts, because a
- * worker's IPC router is separate from the global ipcMain.
- */
+// a worker's messages never reach the global ipcMain
 function attachGapHandlers(sw, windowManager) {
     const router = sw.ipc;
-    // A service-worker IPC event carries no .sender, so the calling extension is
-    // identified by its scope (chrome-extension://<id>/).
+    // worker IPC events have no .sender, so take the id from its scope
     const extIdOf = () => {
         try { return new URL(sw.scope).hostname; }
         catch { return null; }
     };
-    // Which space this worker belongs to — its session is the space's session,
-    // and history/bookmarks are per-space stores. Resolved once, up front, so
-    // the event fan-out can route by space.
+    // looked up once, history and bookmarks are stored per space
     let cachedSpaceId = '1';
     try {
         for (const p of spaces.list() || []) {
@@ -154,8 +121,7 @@ function attachGapHandlers(sw, windowManager) {
     catch (e) { log.debug('extensions', 'worker space', e); }
     const spaceIdOf = () => cachedSpaceId;
     extEvents.addWorker(sw, cachedSpaceId);
-    // Establish the bookmark baseline now, so this worker's first real edit
-    // does not arrive as a create event for every existing bookmark.
+    // otherwise the first edit sends a create event for every existing bookmark
     extEvents.primeBookmarks(cachedSpaceId);
     install({
         handle: (channel, fn) => router.handle(channel, fn),
@@ -164,17 +130,12 @@ function attachGapHandlers(sw, windowManager) {
         sessionOf: () => sw.session,
         windowManager,
     });
-    // One line per missing API, so the next gap is named in the log.
     router.on('ext:unsupported', (_e, payload = {}) => logMissingApi(payload));
     router.on('ext:listener-error', (_e, payload = {}) => logListenerError(extIdOf(), payload));
 }
 
-/**
- * Global wiring for extension PAGES (popup, options, MV2 background). Registered
- * once; the sending FRAME's origin identifies the extension. Not the
- * webContents' URL: that is the top document, so a web page framed inside an
- * extension page would have spoken with the extension's identity.
- */
+// checks the frame's origin and not the webContents url, otherwise a web page framed in an
+// extension page would pass as the extension
 function registerFrameGapHandlers(ipcMain, windowManager) {
     const extIdOf = (e) => {
         try {
@@ -185,7 +146,6 @@ function registerFrameGapHandlers(ipcMain, windowManager) {
     };
     install({
         handle: (channel, fn) => ipcMain.handle(channel, (e, ...args) => {
-            // Only extension pages may reach the gap layer.
             if (!extIdOf(e))
                 throw new Error('not an extension context');
             return fn(e, ...args);

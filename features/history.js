@@ -45,8 +45,7 @@ function setRetention({ maxEntries, maxDays } = {}) {
 class History {
     file;
     initialized;
-    // goes up on every change, so callers know when to throw away what they worked out from the
-    // list
+    // goes up on every change, so callers know when to throw away what they worked out from the list
     version = 0;
     _entries = null;
     // { entries, byKey }, newest entry per url+profile so we don't have to scan
@@ -243,8 +242,7 @@ class History {
         if (isSearchResultUrl(url))
             return;
         const profileKey = profile || null;
-        // the title isn't known yet when a navigation commits, getTitle() returns the url w/o the
-        // scheme
+        // the title isn't known yet when a navigation commits, getTitle() returns the url w/o the scheme
         // store nothing, updateTitle() fills it in later
         const history = await this.load();
         // the same page in two profiles is two entries
@@ -281,8 +279,8 @@ class History {
         this._prune(history);
         this._scheduleWrite();
     }
-    // from another browser: { url, title, lastVisit (epoch ms) }. keeps the visit times, returns
-    // how many were added
+    // from another browser: { url, title, lastVisit (epoch ms) }. keeps the visit times,
+    // returns how many were added
     async importEntries(entries, profile = null) {
         const profileKey = profile || null;
         const history = await this.load();

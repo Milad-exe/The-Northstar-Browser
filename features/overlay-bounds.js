@@ -60,8 +60,8 @@ function panelBounds(win, { anchor = null, width, height, align = 'right' }) {
     if (align === 'left' && anchor)
         x = Math.round(anchor.left ?? anchor.x ?? 0);
     else if (fromToolbar)
-        // all toolbar panels end at the card's right edge, otherwise they jump 32px depending on
-        // the button
+        // all toolbar panels end at the card's right edge, otherwise they jump
+        // 32px depending on the button
         x = maxX;
     else
         x = Math.round((anchor.right ?? b.width) - width);

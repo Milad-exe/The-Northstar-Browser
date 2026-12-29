@@ -2,8 +2,8 @@
 // offers your tabs back after a crash
 // keeps an encrypted copy of the tabs and a "running" marker while we run, a normal quit
 // deletes both. finding the marker at launch means it crashed
-// packaged app only, killing a dev run would look like a crash. NORTHSTAR_RECOVERY=1 turns it on
-// for tests
+// packaged app only, killing a dev run would look like a crash.
+// NORTHSTAR_RECOVERY=1 turns it on for tests
 const fs = require('fs');
 const path = require('path');
 const log = require('./log');

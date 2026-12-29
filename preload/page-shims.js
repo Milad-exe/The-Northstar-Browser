@@ -1,7 +1,7 @@
 'use strict';
 // sandboxed, so electron is the only thing it can require
-// swaps alert/confirm/prompt and Notification for our own (features/page-dialogs.js,
-// features/page-notify.js)
+// swaps alert/confirm/prompt and Notification for our own
+// (features/page-dialogs.js, features/page-notify.js)
 // Electron has no prompt() at all, and the sync IPC blocks the page just like the real ones
 // goes through executeInMainWorld so the page's CSP can't block it
 const { contextBridge, ipcRenderer } = require('electron');

@@ -1,7 +1,7 @@
 const { app } = require('electron');
 const path = require('path');
-// the app's files sit next to package.json in dev and in the packaged asar, so getAppPath() works
-// for both
+// the app's files sit next to package.json in dev and in the packaged asar, so
+// getAppPath() works for both
 function resolveAppFile(rel) {
     return path.join(app.getAppPath(), rel);
 }

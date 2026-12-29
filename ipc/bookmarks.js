@@ -1,9 +1,5 @@
-/**
- * IPC handlers — bookmark CRUD, bar context menus, and the bookmark-prompt overlay.
- *
- * All mutating operations broadcast 'bookmarks-changed' to every open WebContents
- * so every view (bookmark bar, bookmarks page, history) stays in sync.
- */
+// every change sends 'bookmarks-changed' to all webContents, so the bar and the
+// bookmarks page stay in sync
 const log = require('../features/log');
 const commands = require('../features/commands');
 const overlayMenu = require('../features/overlay-menu');
@@ -26,7 +22,7 @@ const prompt = definePanel({
 
 function register(ipcMain, { windowManager, webContents }) {
     const broadcast = () => broadcastBookmarksChanged(webContents);
-    // Bookmarks store of the SENDER's window's profile.
+    // bookmarks belong to the space of the window that asked
     const bookmarksFor = (e) => windowManager.bookmarksFor(windowManager.spaceIdOf(e.sender));
     const getSenderTabIndex = (windowRecord, senderWebContents) => {
         if (!windowRecord?.tabs?.records)
@@ -35,20 +31,14 @@ function register(ipcMain, { windowManager, webContents }) {
             if (tab?.webContents === senderWebContents)
                 return index;
         }
-        // From the window's own chrome (the bookmarks bar, the address bar):
-        // the tab you're on is the one it relates to, so it opens next to it.
+        // opened from the bar or address bar, so it belongs next to the tab you're on
         const active = windowRecord.tabs.activeTabIndex;
         return windowRecord.tabs.records.has(active) ? active : null;
     };
-    // ── Read ─────────────────────────────────────────────────────────────────
     ipcMain.handle('bookmarks-get', async (_e) => {
         return bookmarksFor(_e).getAll();
     });
-    // Importing from other browsers is handled by the import wizard — see
-    // ipc/import-wizard.js (it writes bookmarks/history/engines straight into the
-    // active profile's stores and broadcasts the same change events).
-    // The star acts on the ACTIVE tab's page, so its profile (if any) tags the
-    // favourite — a page starred in a profile is that profile's favourite.
+    // a starred page keeps the container it was open in
     const activeProfileTag = (senderWc) => {
         const windowRecord = windowManager.getWindowByWebContents(senderWc);
         return windowRecord?.tabs ? (windowRecord.tabs.tab(windowRecord.tabs.activeTabIndex)?.container || null) : null;
@@ -56,7 +46,6 @@ function register(ipcMain, { windowManager, webContents }) {
     ipcMain.handle('bookmarks-has', async (_e, url) => {
         return bookmarksFor(_e).has(url, activeProfileTag(_e.sender));
     });
-    // ── Write ─────────────────────────────────────────────────────────────────
     ipcMain.handle('bookmarks-add-all-tabs', async (_e) => {
         const windowRecord = windowManager.getWindowByWebContents(_e.sender);
         try { return await windowRecord?.tabs?.bookmarkAllTabs(); }
@@ -87,7 +76,6 @@ function register(ipcMain, { windowManager, webContents }) {
         broadcast();
         return ok;
     });
-    // ── Folders & structure ───────────────────────────────────────────────────
     ipcMain.handle('bookmarks-add-folder', async (_e, title) => {
         const id = await bookmarksFor(_e).addFolder(title);
         broadcast();
@@ -121,7 +109,6 @@ function register(ipcMain, { windowManager, webContents }) {
             broadcast();
         return ok;
     });
-    // ── Tab helpers ───────────────────────────────────────────────────────────
     ipcMain.handle('open-url-in-new-tab', (_e, url, switchToTab = false, asHere = false) => {
         const windowRecord = windowManager.getWindowByWebContents(_e.sender);
         if (!windowRecord)
@@ -133,8 +120,7 @@ function register(ipcMain, { windowManager, webContents }) {
         windowRecord.tabs.loadUrl(idx, sanitizeUrl(url));
         return true;
     });
-    // Shift+Enter on an address-bar suggestion: open it in a NEW window, as a
-    // native browser does. From a private window or tab the new one is private too.
+    // stays private when opened from a private window or tab
     ipcMain.handle('open-url-in-new-window', (_e, url) => {
         const windowRecord = windowManager.getWindowByWebContents(_e.sender);
         const safe = sanitizeUrl(url);
@@ -148,23 +134,19 @@ function register(ipcMain, { windowManager, webContents }) {
         if (windowRecord?.tabs)
             commands.run('bookmarksPage', { tabs: windowRecord.tabs });
     });
-    // ── Bookmark-prompt overlay ───────────────────────────────────────────────
     const showPrompt = (how) => (_e, anchor, url, title, hasObj, id, mode) => prompt[how](windowManager.getWindowByWebContents(_e.sender), {
         anchor, show: (wc) => wc.send('init-prompt', { url, title, hasObj, id, mode }),
     });
     ipcMain.handle('bookmark-prompt-open', showPrompt('open'));
-    ipcMain.handle('bookmark-prompt-toggle', showPrompt('toggle')); // the star button
-    // The keyboard goes back to the page, not the chrome: left in the chrome,
-    // the address field kept it after a save, so Page Down and the like went
-    // nowhere (the native build's refocus_page).
+    ipcMain.handle('bookmark-prompt-toggle', showPrompt('toggle'));
+    // back to the page, otherwise the address bar keeps the focus and Page Down does nothing
     ipcMain.handle('bookmark-prompt-close', (_e) => prompt.close(windowManager.getWindowByWebContents(_e.sender), { to: 'page' }));
-    // ── Bar context menu ──────────────────────────────────────────────────────
     ipcMain.on('show-bookmark-bar-context-menu', (_e, item) => {
         const windowRecord = windowManager.getWindowByWebContents(_e.sender);
         if (windowRecord)
             showBookmarkBarContextMenu(windowRecord, item, windowManager, webContents);
     });
-    // Simple single-bookmark context menu (used from the bookmarks page)
+    // used by the bookmarks page
     ipcMain.on('show-bookmark-context-menu', (_e, url) => {
         const windowRecord = windowManager.getWindowByWebContents(_e.sender);
         if (!windowRecord)
@@ -180,13 +162,11 @@ function register(ipcMain, { windowManager, webContents }) {
             { type: 'separator' },
             { label: 'Delete', click: async () => { await bookmarksFor(_e).remove(url); broadcast(); } },
         ];
-        // The app's own menu, like every other right-click; native only if it
-        // cannot be shown.
+        // only falls back to the native menu if ours can't be shown
         if (!overlayMenu.popup(windowRecord, template, 0, 0))
             Menu.buildFromTemplate(template).popup({ window: windowRecord.window });
     });
 }
-// ── showBookmarkBarContextMenu ────────────────────────────────────────────────
 function showBookmarkBarContextMenu(windowRecord, item, windowManager, webContents) {
     const { type, id, url, title } = item || {};
     const broadcast = () => broadcastBookmarksChanged(webContents);
@@ -198,7 +178,6 @@ function showBookmarkBarContextMenu(windowRecord, item, windowManager, webConten
         { type: 'separator' },
         commands.menuItem('bookmarksPage', { tabs: windowRecord.tabs }),
     ];
-    // A Northstar window — normal or private — showing these addresses.
     const openInWindow = (urls, makePrivate) => {
         const list = (urls || []).filter(Boolean);
         if (!list.length)
@@ -252,7 +231,7 @@ function showBookmarkBarContextMenu(windowRecord, item, windowManager, webConten
         ];
     }
     else {
-        // bar background
+        // right-click on the empty part of the bar
         template = [
             { label: 'Add bookmark…', click: () => windowRecord.window.webContents.send('bookmark-add-from-bar') },
             { label: 'Add folder…', click: () => windowRecord.window.webContents.send('bookmark-new-folder-prompt') },

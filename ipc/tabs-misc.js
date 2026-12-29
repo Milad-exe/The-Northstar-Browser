@@ -1,17 +1,10 @@
-/**
- * IPC handlers — connection warming, tab search, persistence mode and
- * favicons for the tab strip.
- *
- * Split out of the former ipc/tabs.js; channel names are unchanged.
- */
 const log = require('../features/log');
 const { net } = require('electron');
 const faviconStore = require('../features/favicon-store');
 const { senderLookup } = require('./sender');
-// Favicon fetch cache: page/favicon URL → data-URL (or '' for a known failure).
-// Bounded; cleared wholesale when full. Lives for the process lifetime.
+// '' = known failure, the whole cache gets cleared when it's full
 const _faviconCache = new Map();
-// Fetch one URL over Electron's net stack; resolve a data: URL or '' on failure.
+// resolves to a data: url, or '' on failure
 function fetchFaviconOnce(url) {
     return new Promise((resolve) => {
         let settled = false;
@@ -62,9 +55,7 @@ function fetchFaviconOnce(url) {
         }
     });
 }
-// Candidate favicon URLs to try in order. Only the site itself — never a
-// third-party aggregator (Google's s2 service would leak every domain to
-// Google). Try the given icon, then the site's root /favicon.ico as a fallback.
+// only ask the site itself, a favicon service would see every domain you visit
 function faviconCandidates(url) {
     try {
         const u = new URL(url);
@@ -74,11 +65,8 @@ function faviconCandidates(url) {
     catch (e) { log.debug('tabs', 'faviconCandidates', e); }
     return [url];
 }
-// Fetch a favicon in the MAIN process and return it as a data: URL. The chrome
-// renderer is a file:// page; on some setups (notably Windows) loading a remote
-// favicon <img> straight from that origin fails, so the tab strip renders no
-// icons. Fetching here — same network stack, no file:// origin — is reliable
-// everywhere, cached, and the returned data URL can't itself fail to load.
+// on Windows a remote favicon often won't load from a file:// page, so fetch it
+// here and return a data: url
 async function fetchFaviconDataUrl(url) {
     if (!url || !/^https?:\/\//i.test(url))
         return '';
@@ -98,12 +86,7 @@ async function fetchFaviconDataUrl(url) {
 }
 function register(ipcMain, { windowManager }) {
     const { windowOf } = senderLookup(windowManager);
-    // ── Hover preconnect ──────────────────────────────────────────────────────
-    // The web preload reports link hovers; warm DNS + TCP + TLS to that origin
-    // so the click starts on a hot connection (~100–300 ms saved per cross-site
-    // navigation). Uses the sender's own session, so private tabs warm the
-    // private session and leave no trace in the default one.
-    const preconnectCounts = new Map(); // webContents.id → count (per page lifetime budget)
+    const preconnectCounts = new Map(); // webContents.id -> count, resets with every page load
     ipcMain.on('link-preconnect', (e, origin) => {
         try {
             if (typeof origin !== 'string' || !/^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(origin))
@@ -118,12 +101,7 @@ function register(ipcMain, { windowManager }) {
         }
         catch (e) { log.debug('tabs', 'n', e); }
     });
-    // ── Omnibox preconnect ─────────────────────────────────────────────────────
-    // The chrome reports the highlighted URL suggestion's origin; warm it on the
-    // ACTIVE tab's session (where the navigation will land) so Enter starts hot.
-    // Skips private tabs so browsing intent for a private tab never touches the
-    // network before the user commits. Origin-only — no path or query string.
-    const omniboxPreconnectCounts = new Map(); // chrome wc.id → count
+    const omniboxPreconnectCounts = new Map();
     ipcMain.on('omnibox-preconnect', (e, origin) => {
         try {
             if (typeof origin !== 'string' || !/^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(origin))
@@ -132,12 +110,11 @@ function register(ipcMain, { windowManager }) {
             if (!windowRecord?.tabs)
                 return;
             const idx = windowRecord.tabs.activeTabIndex;
-            // Never pre-warm from a private tab, or a whole private window.
             if (windowRecord.tabs.isPrivateWindow || windowRecord.tabs.tab(idx)?.private)
                 return;
             const n = (omniboxPreconnectCounts.get(e.sender.id) || 0) + 1;
             if (n > 120)
-                return; // per chrome-window lifetime budget
+                return; // limit per window
             if (n === 1)
                 e.sender.once('destroyed', () => omniboxPreconnectCounts.delete(e.sender.id));
             omniboxPreconnectCounts.set(e.sender.id, n);
@@ -147,9 +124,6 @@ function register(ipcMain, { windowManager }) {
         }
         catch (err) { log.debug('tabs', 'omnibox-preconnect', err); }
     });
-    // ── Open-tab list for tab search (the NTP field, Ctrl+Shift+A) ───────────
-    // Returns this window's tabs in the ACTIVE space, in the order the sidebar
-    // draws them — never another space's tabs.
     ipcMain.handle('tabs:list-open', (e) => {
         const windowRecord = windowOf(e);
         const tabs = windowRecord?.tabs;
@@ -164,7 +138,7 @@ function register(ipcMain, { windowManager }) {
         for (const i of idxs) {
             const url = String(tabs.tab(i)?.url || '');
             if (!url || url === 'newtab' || url === 'home')
-                continue; // a blank tab / the new-tab page isn't a search target
+                continue; // a blank tab isn't worth finding
             const tab = tabs.tab(i)?.view;
             let title = '';
             try {
@@ -176,12 +150,10 @@ function register(ipcMain, { windowManager }) {
         }
         return out;
     });
-    // The strip's chevron: the same search Ctrl+Shift+A opens.
     ipcMain.handle('tabs:search-open', (e) => {
         windowOf(e)?.tabs?.openTabSearch();
     });
-    // A Ctrl+Shift+A tab-search page is done: jump to `index` (null = back to
-    // where the search began) and close the search page that sent this.
+    // index = null goes back to where the search started
     ipcMain.handle('tabs:search-done', (e, index) => {
         const windowRecord = windowOf(e);
         const tabs = windowRecord?.tabs;
@@ -193,9 +165,7 @@ function register(ipcMain, { windowManager }) {
         }
         return false;
     });
-    // The command bar in tab search: the commands it can offer (only those
-    // this window has a handler for), and running one — close the search page
-    // first so the command acts on the tab the search was opened from.
+    // closes the search page first, so the command runs on the tab you came from
     ipcMain.handle('tabs:list-commands', (e) => {
         const handlers = windowOf(e)?.shortcuts?.commandHandlers?.() || {};
         return require('../features/commands').paletteActions().filter(a => typeof handlers[a.id] === 'function');
@@ -220,7 +190,6 @@ function register(ipcMain, { windowManager }) {
         catch (err) { log.error('tabs', 'run-command ' + id, err); return false; }
         return true;
     });
-    // ── Persistence mode ─────────────────────────────────────────────────────
     ipcMain.handle('getPersistMode', () => {
         return windowManager.persistence.getPersistMode();
     });
@@ -235,12 +204,9 @@ function register(ipcMain, { windowManager }) {
         }
         return true;
     });
-    // Fallback favicon loader for the tab strip — used when the renderer's own
-    // <img src=faviconUrl> fails to load (see renderer setFaviconFallback).
+    // used when the renderer's own <img> fails to load
     ipcMain.handle('favicon-fetch', (_e, url) => fetchFaviconDataUrl(url));
-    // Cached favicon for a host (from sites you've visited) — NO network fetch.
-    // Used for omnibox suggestions / bookmarks so typing can't fire a favicon
-    // request to every suggested domain.
+    // cache only, otherwise typing would ping every suggested domain
     ipcMain.handle('favicon-cached', (_e, host) => faviconStore.getForHost(host));
 }
 

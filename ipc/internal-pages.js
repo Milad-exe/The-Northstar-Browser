@@ -1,11 +1,6 @@
 'use strict';
-/**
- * "Am I one of the app's own pages?" — asked synchronously by preload/preload.js
- * on file:// pages before it exposes the internal bridges (bookmarks, history,
- * settings, tabs…). Being file:// is not enough: an HTML file the user opens
- * from disk is file:// too. The answer is the same rule every privileged
- * handler enforces (features/ipc-guard.js), applied to the asking frame.
- */
+// preload.js asks this before it exposes the internal bridges, file:// alone isn't enough since
+// any local html file has it
 const { isTrustedInternalUrl } = require('../features/ipc-guard');
 
 function register(ipcMain) {

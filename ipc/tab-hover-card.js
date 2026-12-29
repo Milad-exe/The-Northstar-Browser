@@ -1,8 +1,4 @@
 'use strict';
-/**
- * Tab hover card IPC: the chrome asks for the card over a tab, or for it to
- * go. The card itself lives in features/tab-hover-card.js.
- */
 const hoverCard = require('../features/tab-hover-card');
 
 function register(ipcMain, { windowManager }) {
@@ -14,7 +10,7 @@ function register(ipcMain, { windowManager }) {
     ipcMain.on('hovercard:hide', (e) => {
         hoverCard.hide(windowManager.getWindowByWebContents(e.sender));
     });
-    // Keep the tab pictures a restored session will show (while windows exist).
+    // saved for the next session, has to happen while the windows still exist
     require('electron').app.on('before-quit', () => hoverCard.saveThumbs(windowManager));
 }
 

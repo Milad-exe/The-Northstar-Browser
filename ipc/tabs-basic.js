@@ -1,13 +1,3 @@
-/**
- * IPC handlers — basic tab operations.
- *
- * Covers: create (normal, private, lazy, at a drop position, the new-tab page),
- * close, switch, load, open in a container, pin, mute, reorder, the drawn order,
- * duplicate, reopen closed, a pinned tab's home and icon/label, unload, new
- * windows and the private-window query.
- *
- * Split out of the former ipc/tabs.js; channel names are unchanged.
- */
 const log = require('../features/log');
 const { sanitizeUrl } = require('../features/url-security');
 const { isAppFileUrl } = require('../app-paths');
@@ -15,8 +5,7 @@ const focusReturn = require('../features/focus-return');
 const { senderLookup } = require('./sender');
 function register(ipcMain, { windowManager }) {
     const { windowOf, forWindow } = senderLookup(windowManager);
-    // Reading position from a page's preload (throttled there). Stored per tab
-    // so buildSerializableState() can put it in the session file.
+    // saved with the session, the page throttles it
     ipcMain.on('page:scroll', (e, y) => {
         const windowRecord = windowOf(e);
         if (!windowRecord?.tabs || !Number.isFinite(y))
@@ -28,24 +17,22 @@ function register(ipcMain, { windowManager }) {
             }
         }
     });
-    // ── Basic tab operations ──────────────────────────────────────────────────
     ipcMain.handle('addTab', (_e) => {
         const windowRecord = windowOf(_e);
-        // Returns the new tab's index so callers can load into it (Duplicate Tab).
+        // the caller loads something into it, e.g. Duplicate Tab
         return windowRecord ? windowRecord.tabs.createTab() : null;
     });
-    // Private tab: fully isolated in-memory session, wiped when the tab closes.
+    // gets its own in-memory session
     ipcMain.handle('addPrivateTab', forWindow((windowRecord) => {
-        windowRecord.tabs.openNewTabPage(true); // on the private new-tab page, like Ctrl+T
+        windowRecord.tabs.openNewTabPage(true); // same page as Ctrl+T
     }));
-    // A drop on the tab strip: a new tab exactly where the drop line was.
     ipcMain.handle('tab:openAt', (_e, url, afterIndex, folder, activate) => {
         const windowRecord = windowOf(_e);
         if (!windowRecord?.tabs || typeof url !== 'string') return null;
         const after = Number.isInteger(afterIndex) ? afterIndex : null;
         return windowRecord.tabs.openUrlAt(sanitizeUrl(url), after, folder ? String(folder) : null, activate !== false);
     });
-    // Open a URL in a new background tab without loading it until the user switches to it
+    // loads once you switch to it
     ipcMain.handle('addTabLazy', forWindow((windowRecord, url) => {
         const safe = sanitizeUrl(url);
         let title = safe;
@@ -56,29 +43,26 @@ function register(ipcMain, { windowManager }) {
         windowRecord.tabs.createLazyTab(safe, title, false, false, true, true);
     }));
     ipcMain.handle('removeTab', forWindow((windowRecord, index) => {
-        // The close button: the page may ask "Leave site?" first.
+        // the page may ask "Leave site?" first
         windowRecord.tabs.askToClose(index, () => windowRecord.tabs.removeTab(index));
     }));
     ipcMain.handle('switchTab', forWindow((windowRecord, index) => {
         windowRecord.tabs.showTab(index);
     }));
-    // User-initiated open (omnibox / bookmark / history).
     ipcMain.handle('loadUrl', (e, index, url) => {
         const windowRecord = windowManager.getWindowByWebContents(e.sender);
         if (!windowRecord)
             return;
-        // A data: address TYPED into the browser's own bar or new-tab page
-        // opens, as in other browsers; from anywhere else it stays blocked.
+        // data: urls are fine when typed into our own address bar or new-tab page,
+        // blocked from anywhere else
         const typed = e.sender === windowRecord.window.webContents || isAppFileUrl(e.sender.getURL());
         windowRecord.tabs.loadUrl(index, sanitizeUrl(url, { allowData: typed }));
-        // Entered in the address field: the keyboard goes to the page, as in
-        // other browsers (Space and Page Down scroll it at once).
+        // so Space and Page Down work right away
         if (windowRecord.tabs.activeTabIndex === index)
             focusReturn.refocusPage(windowRecord);
     });
-    // Reopen a container-tagged history/bookmark/suggestion in its container (a
-    // new tab on that container's session, so you land back in the right
-    // account). If the container is gone, fall back to a fresh one for the site.
+    // so you're back in the right account
+    // if the container is gone, make a new one for the site
     ipcMain.handle('tab:openInContainer', forWindow((windowRecord, containerId, url) => {
         const containers = require('../features/containers');
         const safe = sanitizeUrl(url);
@@ -110,7 +94,7 @@ function register(ipcMain, { windowManager }) {
         const windowRecord = windowOf(_e);
         return windowRecord?.tabs?.isPrivateWindow ?? false;
     });
-    // Synchronous variant used during renderer startup (keeps init single-tick)
+    // sync so the renderer can set up in one go
     ipcMain.on('is-private-window-sync', (_e) => {
         const windowRecord = windowOf(_e);
         _e.returnValue = windowRecord?.tabs?.isPrivateWindow ?? false;
@@ -127,11 +111,10 @@ function register(ipcMain, { windowManager }) {
         }
         return false;
     });
-    // Speaker icon on a tab → toggle that tab's audio.
-    // "Reload every…" (features/tabs/auto-reload.js): seconds, 0 = off.
+    // seconds, 0 = off
     ipcMain.handle('tab:auto-reload-get', (_e, index) => windowOf(_e)?.tabs?.autoReload?.get(index) || 0);
     ipcMain.handle('tab:auto-reload-set', (_e, index, secs) => windowOf(_e)?.tabs?.autoReload?.set(index, secs) || 0);
-    // "Always mute this site" (features/site-mute.js). Not from private.
+    // not available in private tabs
     ipcMain.handle('tab:site-muted-get', (_e, index) => {
         const url = windowOf(_e)?.tabs?.tab(Number(index))?.url;
         return require('../features/site-mute').isMutedSite(url);
@@ -145,7 +128,6 @@ function register(ipcMain, { windowManager }) {
         siteMute.bind(windowManager);
         return siteMute.set(t.tab(Number(index))?.url, !!on);
     });
-    // "Open in ▸ App window" (features/site-apps.js).
     ipcMain.handle('tab:install-app', (_e, index) => {
         const windowRecord = windowOf(_e);
         if (!windowRecord?.tabs)
@@ -153,7 +135,6 @@ function register(ipcMain, { windowManager }) {
         try { return require('../features/site-apps').installFromTab(windowRecord, Number(index))?.id || null; }
         catch (err) { log.error('tabs', 'install app', err); return null; }
     });
-    // The address bar's Dev chip on local pages (features/dev-mode.js).
     ipcMain.handle('tab:dev-action', (_e, index, action) => {
         const tabs = windowOf(_e)?.tabs;
         const wc = tabs?.tab(Number(index))?.view?.webContents;
@@ -182,9 +163,8 @@ function register(ipcMain, { windowManager }) {
         }
         return false;
     });
-    // The order the chrome DRAWS this space's tabs in — what Ctrl+1–9 and
-    // Ctrl+Tab follow (Shortcuts._orderedTabIndexes). Kept apart from tabOrder:
-    // reorderTabs above only accepts a full every-space order.
+    // the order the tabs are drawn in, for Ctrl+1-9 and Ctrl+Tab
+    // separate from tabOrder, reorderTabs only takes the full list for every space
     ipcMain.on('tabs:visual-order', (_e, order) => {
         const windowRecord = windowOf(_e);
         if (windowRecord?.tabs && Array.isArray(order))
@@ -194,8 +174,6 @@ function register(ipcMain, { windowManager }) {
         const windowRecord = windowOf(_e);
         return windowRecord?.tabs ? windowRecord.tabs.duplicateTab(Number(index)) : null;
     });
-    // Open the new-tab page (P2 pivot: the Palette's replacement). "+" and the
-    // "New tab" menu items call this.
     ipcMain.handle('tabs:new-page', (e) => {
         const windowRecord = windowOf(e);
         return windowRecord?.tabs ? windowRecord.tabs.openInternalPage('home') : null;

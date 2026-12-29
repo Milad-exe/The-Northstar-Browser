@@ -1,13 +1,6 @@
-/**
- * IPC handlers — folders (tab groups): create, rename, delete, collapse,
- * icon, assign a tab, reorder, move to another space, reparent, list.
- *
- * Split out of the former ipc/tabs.js; channel names are unchanged.
- */
 const { senderLookup } = require('./sender');
 function register(ipcMain, { windowManager }) {
     const { windowOf, forWindow } = senderLookup(windowManager);
-    // ── Folders (tab groups) ───────────────────────────────────────────────────
     ipcMain.handle('folders:create', (_e, name, parent) => {
         const windowRecord = windowOf(_e);
         return windowRecord?.tabs ? windowRecord.tabs.createFolder(name, windowRecord.tabs.spaceId, parent) : null;

@@ -14,8 +14,8 @@ let signInOpen = false; // a sign-in tab is already open
 let monitorTimer = null;
 
 // split out so it can be tested w/o a network
-// 3xx = redirected to the portal's login, 200 + right body = online, 200 + anything else = the
-// portal's own page
+// 3xx = redirected to the portal's login, 200 + right body = online, 200 + anything
+// else = the portal's own page
 function classify(status, body, location) {
     if (status >= 300 && status < 400) {
         const loc = Array.isArray(location) ? location[0] : location;

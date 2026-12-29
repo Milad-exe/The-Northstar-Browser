@@ -32,8 +32,7 @@ contextBridge.exposeInMainWorld('overlayDownloads', {
     close: () => ipcRenderer.invoke('downloads-panel-close'),
     onData: (callback) => ipcRenderer.on('downloads-data', (_e, items) => callback(items)),
 });
-// the chrome can't see the pointer over this view, and the auto-close timer has to pause while it's
-// here
+// the chrome can't see the pointer over this view, and the auto-close timer has to pause while it's here
 const reportHover = (hovered) => { try { ipcRenderer.send('downloads-panel-hover-report', hovered); } catch { } };
 window.addEventListener('mouseover', () => reportHover(true), { passive: true });
 window.addEventListener('mouseout', (e) => { if (!e.relatedTarget) reportHover(false); }, { passive: true });

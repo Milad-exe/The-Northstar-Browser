@@ -1,9 +1,5 @@
 'use strict';
-/**
- * IPC for locked spaces (features/space-lock.js): whether this computer can
- * verify you, and turning a space's lock on or off (verified first). Chrome
- * only — a web page can't reach either.
- */
+// chrome only, web pages can't reach this
 const log = require('../features/log');
 const spaceLock = require('../features/space-lock');
 const { isTrustedInternalSender } = require('../features/ipc-guard');

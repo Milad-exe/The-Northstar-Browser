@@ -359,24 +359,22 @@ class WindowManager {
             icon: path.join(__dirname, process.platform === 'win32' ? '../logo-win.png' : '../logo.png'),
             frame: process.platform === 'linux' ? true : false,
             titleBarStyle: process.platform === 'linux' ? 'default' : (process.platform === 'win32' ? 'hidden' : 'hiddenInset'),
-            // real caption buttons, so hovering maximize shows Snap Layouts. painted by
-            // paintCaption
+            // real caption buttons, so hovering maximize shows Snap Layouts. painted by paintCaption
             ...(process.platform === 'win32' ? { titleBarOverlay: require('./theme-runtime').captionOverlay(null, this.persistence?.get('tabBarSide')) } : {}),
-            // Linux only. on Windows there's no frame to draw it in, and Chromium would still eat
-            // the Alt key
+            // Linux only. on Windows there's no frame to draw it in, and Chromium
+            // would still eat the Alt key
             ...(process.platform === 'linux' ? { autoHideMenuBar: true } : {}),
             trafficLightPosition: trafficLights(this.persistence?.get('tabBarSide')),
             // macOS uses the first click just to activate the window, this passes it on
             acceptFirstMouse: true,
-            // transparent on macOS for the blur, elsewhere the theme's colour. paintWindowGround
-            // updates it
+            // transparent on macOS for the blur, elsewhere the theme's colour.
+            // paintWindowGround updates it
             ...(process.platform === 'darwin'
                 ? { vibrancy: 'under-window', visualEffectState: 'active', backgroundColor: '#00000000' }
                 : { backgroundColor: require('./theme-runtime').groundOf(null) || '#0e0e10' }),
             webPreferences: {
                 preload: path.join(__dirname, "../preload/preload.js"),
-                // the preload requires a module from disk, a sandboxed one can't. tabs stay
-                // sandboxed
+                // the preload requires a module from disk, a sandboxed one can't. tabs stay sandboxed
                 sandbox: false,
                 contextIsolation: true,
             }
@@ -679,8 +677,7 @@ class WindowManager {
             windowRecord.spaceId = activeSpace;
             tabs.history = this.historyFor(activeSpace);
         }
-        // the chrome asked for the folders before they were restored, so send them once it's
-        // listening
+        // the chrome asked for the folders before they were restored, so send them once it's listening
         try {
             const wc = windowRecord.window.webContents;
             if (wc.isLoading())

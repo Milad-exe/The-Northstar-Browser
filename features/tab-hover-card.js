@@ -140,8 +140,8 @@ async function ensureView(windowRecord) {
         preload: 'tab-hover-card-preload.js',
         page: 'renderer/TabHoverCard/index.html',
         hidden: true,
-        // don't set backgroundThrottling: false, it keeps the whole window rendering at full rate
-        // even when it's minimised
+        // don't set backgroundThrottling: false, it keeps the whole window rendering at full
+        // rate even when it's minimised
         webPreferences: { sandbox: true },
         logTag: 'tab-hover-card',
     });
