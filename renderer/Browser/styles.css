@@ -700,7 +700,7 @@ html[data-tabbar] .essential-tile .ess-fallback.globe {
   -webkit-mask: url('../assets/globe-mask.svg') center / contain no-repeat;
           mask: url('../assets/globe-mask.svg') center / contain no-repeat;
 }
-/* the speaker replaces the icon, see paintEssentialSound in renderer.js */
+/* the speaker replaces the icon, see paintEssentialSound in lib/tab-indicators.js */
 .essential-tile.has-sound > img,
 .essential-tile.has-sound > .ess-fallback { display: none; }
 .essential-tile .ess-sound {
@@ -1073,7 +1073,7 @@ html[data-tabbar="top"] .tab-button.pinned .tab-close { top: 1px; right: 1px; wi
 #utility-bar { --omni-side: calc(var(--control-h) * 3 + var(--sp-2) * 2 + var(--sp-4)); }
 .trailing-icons { min-width: calc(var(--omni-side) - var(--sp-5)); justify-content: flex-end; }
 /* an empty flex child still gets a gap
-   :empty can't see into the shadow root, so renderer.js sets the class */
+   :empty can't see into the shadow root, so extension-buttons.js sets the class */
 .trailing-icons #ext-actions.is-empty { display: none; }
 
 .nav-btn,
@@ -1589,13 +1589,13 @@ html[data-tabbar="side"] .tab-button.multi-selected { box-shadow: inset 0 0 0 1.
 #notice-icon { display: none; width: var(--icon); height: var(--icon); color: var(--accent); flex-shrink: 0; }
 #notice-bar.has-icon #notice-icon { display: block; }
 
-/* a tab in this collapsed folder plays sound or records, see syncFolderSound in renderer.js */
+/* a tab in this collapsed folder plays sound or records, see syncFolderSound in lib/tab-indicators.js */
 .folder-sound { display: flex; align-items: center; flex-shrink: 0; color: var(--text-2); }
 .folder-sound svg { width: var(--icon-sm); height: var(--icon-sm); }
 .folder-sound.rec { color: var(--danger); }
 .folder-header:not(.collapsed) .folder-sound { display: none; }
 
-/* where a dropped link or file will go, see dropSpot in renderer.js */
+/* where a dropped link or file will go, see dropSpot in lib/strip-drop.js */
 .tab-drop-line {
   position: absolute; left: 0; top: 0; z-index: 30;
   border-radius: var(--r-pill); background: var(--accent);

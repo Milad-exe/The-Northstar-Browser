@@ -62,7 +62,8 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
 
     test('no menu writes a command\'s keys down again', () => {
         const files = ['features/recently-closed.js', 'features/app-menu.js', 'features/tab-context-menu.js', 'features/window-context-menu.js',
-            'ipc/bookmarks.js', 'renderer/renderer.js', 'renderer/Menu/menu.js'];
+            'ipc/bookmarks.js', 'renderer/renderer.js', 'renderer/lib/strip-menu.js',
+            'renderer/lib/space-menu.js', 'renderer/lib/folders.js', 'renderer/lib/dev-chip.js', 'renderer/Menu/menu.js'];
         for (const f of files)
             assert.ok(!/['"](CmdOrCtrl|Ctrl|Cmd)\+(Shift\+|Alt\+)?\S+['"]/.test(fs.readFileSync(path.join(root, f), 'utf8')), f);
     });

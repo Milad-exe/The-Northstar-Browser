@@ -111,7 +111,7 @@ class WindowContextMenu {
             this.contextTemplate.push({ label: i18n.t('closed.title'), submenu: list });
     }
     addTabBarItems(params) {
-        // tabs have their own menu in renderer.js
+        // tabs have their own menu in renderer/lib/tab-menu.js
         if (params.isTabButton)
             return;
         if (params.targetElementId !== 'tab-bar' && params.targetAreaIsTabBar !== true)

@@ -117,7 +117,7 @@
   <div id="tab-bar">
     <!-- no title, the label would show up far from the cursor -->
     <div id="sidebar-resizer" class="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="Drag to resize" data-i18n-label="chrome.resizeSidebar"></div>
-    <!-- filled in by renderer.js, depends on the platform -->
+    <!-- filled in by lib/window-controls.js, depends on the platform -->
     <div id="window-controls" class="window-controls"></div>
     <div id="essentials" class="essentials" aria-label="Essentials" data-i18n-label="chrome.essentials"></div>
     <button id="space-header" class="space-header" aria-haspopup="menu" aria-expanded="false">
@@ -223,7 +223,6 @@
     </div>
   </div>
 
-  <script src="../../node_modules/dompurify/dist/purify.min.js"></script>
   <!-- has to load before renderer.js -->
   <script src="../lib/i18n.js"></script>
   <script src="../lib/keys.js"></script>
@@ -232,7 +231,7 @@
   <script src="../lib/display-url.js"></script>
   <script src="../lib/hover-label.js"></script>
   <script src="../lib/permission-icons.js"></script>
-<script src="../lib/space-glyphs.js"></script>
+  <script src="../lib/space-glyphs.js"></script>
   <script src="../lib/bookmark-bar.js"></script>
   <script src="../lib/address-suggestions.js"></script>
   <script src="../lib/address-bar.js"></script>
@@ -244,6 +243,28 @@
   <script src="../lib/spaces.js"></script>
   <script src="../lib/space-dialog.js"></script>
   <script src="../lib/tab-menu.js"></script>
+  <script src="../lib/text-prompt.js"></script>
+  <script src="../lib/inline-rename.js"></script>
+  <script src="../lib/ctx-menu.js"></script>
+  <script src="../lib/notices.js"></script>
+  <script src="../lib/toolbar.js"></script>
+  <script src="../lib/extension-buttons.js"></script>
+  <script src="../lib/window-controls.js"></script>
+  <script src="../lib/permission-chip.js"></script>
+  <script src="../lib/dev-chip.js"></script>
+  <script src="../lib/sidebar.js"></script>
+  <script src="../lib/tab-strip.js"></script>
+  <script src="../lib/tab-indicators.js"></script>
+  <script src="../lib/tab-favicons.js"></script>
+  <script src="../lib/tab-hover.js"></script>
+  <script src="../lib/tab-selection.js"></script>
+  <script src="../lib/tab-drag.js"></script>
+  <script src="../lib/tab-buttons.js"></script>
+  <script src="../lib/folders.js"></script>
+  <script src="../lib/strip-drop.js"></script>
+  <script src="../lib/strip-menu.js"></script>
+  <script src="../lib/login-profiles.js"></script>
+  <script src="../lib/space-menu.js"></script>
   <script src="../renderer.js"></script>
 </body>
 </html>
