@@ -118,7 +118,7 @@ const isPinned = (tabs, i) => !!tabs?.tab(i)?.pinned;
 const COMMANDS = Object.freeze({
     newTab: { label: 'New tab', key: 'chrome.newTab', glyph: 'plus' },
     newPrivateTab: { label: 'New private tab', key: 'menu.newPrivateTab' },
-    openIsolatedInstance: { label: 'New isolated window' },
+    openIsolatedInstance: { label: 'New isolated tab' },
     newWindow: { label: 'New window', key: 'menu.newWindow' },
     newPrivateWindow: { label: 'New private window', key: 'menu.newPrivateWindow' },
     closeTab: { label: 'Close tab', short: 'Close', glyph: 'close', enabled: hasTab },
