@@ -26,23 +26,23 @@ const panel = definePanel({
     page: 'renderer/Downloads/index.html',
     width: W_MD,
     height: heightFor(0),
-    onClose: (wd) => wd.window.webContents.send('downloads-panel-closed'),
+    onClose: (windowRecord) => windowRecord.window.webContents.send('downloads-panel-closed'),
 });
 // Private means silent: a window lists private downloads only if it has
 // something private open (a private window, or a private tab).
-const seesPrivate = (wd) => !!(wd && wd.tabs && (wd.tabs.isPrivateWindow || [...wd.tabs.records?.values() || []].some(r => r.private)));
-const listFor = (wd) => downloadManager.getAll({ includePrivate: seesPrivate(wd) });
-function register(ipcMain, { wm }) {
+const seesPrivate = (windowRecord) => !!(windowRecord && windowRecord.tabs && (windowRecord.tabs.isPrivateWindow || [...windowRecord.tabs.records?.values() || []].some(r => r.private)));
+const listFor = (windowRecord) => downloadManager.getAll({ includePrivate: seesPrivate(windowRecord) });
+function register(ipcMain, { windowManager }) {
     // Push every item change to all windows: chrome button + open panels.
     downloadManager.onChanged((record) => {
-        for (const wd of wm.getAllWindows()) {
-            if (record.private && !seesPrivate(wd))
+        for (const windowRecord of windowManager.getAllWindows()) {
+            if (record.private && !seesPrivate(windowRecord))
                 continue; // a normal window never hears about a private download
             try {
-                wd.window.webContents.send('downloads-changed', record);
+                windowRecord.window.webContents.send('downloads-changed', record);
             }
             catch (e) { log.debug('downloads', 'register', e); }
-            panel.send(wd, 'downloads-data', listFor(wd));
+            panel.send(windowRecord, 'downloads-data', listFor(windowRecord));
         }
     });
     // P1-4: the chrome asks once whether a screen reader is active, so the
@@ -55,16 +55,16 @@ function register(ipcMain, { wm }) {
     // The panel view reports its own hover; forward it to that window's chrome so
     // the auto-close countdown pauses while the pointer is over the panel.
     ipcMain.on('downloads-panel-hover-report', (e, hovered) => {
-        const wd = wm.getWindowByWebContents(e.sender);
-        try { wd?.window.webContents.send('downloads-panel-hover', !!hovered); }
+        const windowRecord = windowManager.getWindowByWebContents(e.sender);
+        try { windowRecord?.window.webContents.send('downloads-panel-hover', !!hovered); }
         catch (err) { log.debug('downloads', 'panel-hover', err); }
     });
-    ipcMain.handle('downloads-get', (e) => listFor(wm.getWindowByWebContents(e.sender)));
+    ipcMain.handle('downloads-get', (e) => listFor(windowManager.getWindowByWebContents(e.sender)));
     // A finished file dragged out of the panel: the OS drag carries the file
     // itself, so a folder copies it and an app opens it (Chrome's behaviour).
     ipcMain.on('downloads-drag-out', (e, id) => {
         try {
-            const rec = listFor(wm.getWindowByWebContents(e.sender)).find(r => r.id === id);
+            const rec = listFor(windowManager.getWindowByWebContents(e.sender)).find(r => r.id === id);
             if (!rec || rec.state !== 'completed' || rec.dangerous || !require('fs').existsSync(rec.savePath))
                 return;
             const { nativeImage } = require('electron');
@@ -77,7 +77,7 @@ function register(ipcMain, { wm }) {
     // When the last private window closes, its downloads are forgotten.
     const forgetIfNoPrivate = () => setImmediate(() => {
         try {
-            if (!wm.getAllWindows().some(seesPrivate))
+            if (!windowManager.getAllWindows().some(seesPrivate))
                 downloadManager.forgetPrivate();
         }
         catch (e) { log.debug('downloads', 'forget private', e); }
@@ -120,15 +120,15 @@ function register(ipcMain, { wm }) {
     // `auto`: a download started and opened it, so it leaves the keyboard where
     // you are typing. `stay`: open it, or keep it open (Ctrl+J).
     ipcMain.handle('downloads-panel-toggle', (_e, anchor, { auto = false, stay = false } = {}) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        const items = listFor(wd);
-        return (stay ? panel.open : panel.toggle)(wd, {
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        const items = listFor(windowRecord);
+        return (stay ? panel.open : panel.toggle)(windowRecord, {
             anchor, height: heightFor(items.length), keys: !auto,
             show: (wc) => wc.send('downloads-data', items),
         });
     });
     // Called from the chrome renderer OR from inside the panel itself.
-    ipcMain.handle('downloads-panel-close', (_e) => panel.close(wm.getWindowByWebContents(_e.sender)));
+    ipcMain.handle('downloads-panel-close', (_e) => panel.close(windowManager.getWindowByWebContents(_e.sender)));
 }
 
 module.exports = { register };

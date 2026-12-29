@@ -133,7 +133,7 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
         h._flush = async () => { };
         return h;
     }
-    function fakeWm(history, bookmarks = BOOKMARKS) {
+    function fakeWindowManager(history, bookmarks = BOOKMARKS) {
         return {
             historyFor: () => history,
             bookmarksFor: () => ({ getAll: async () => bookmarks }),
@@ -142,16 +142,16 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
         };
     }
     /** Register an ipc/* module against a fake ipcMain; returns channel → handler. */
-    function handlersOf(mod, wm) {
+    function handlersOf(mod, windowManager) {
         const h = {};
-        mod.register({ handle: (ch, fn) => { h[ch] = fn; }, on: (ch, fn) => { h[ch] = fn; } }, { wm });
+        mod.register({ handle: (ch, fn) => { h[ch] = fn; }, on: (ch, fn) => { h[ch] = fn; } }, { windowManager });
         return h;
     }
     const TRUSTED = { sender: { getURL: () => pathToFileURL(path.join(root, 'renderer/Browser/index.html')).href } };
 
     // ── Outputs ──────────────────────────────────────────────────────────────
-    async function omniboxRank(wm) {
-        const ipc = handlersOf(omnibox, wm);
+    async function omniboxRank(windowManager) {
+        const ipc = handlersOf(omnibox, windowManager);
         const out = {};
         for (const q of QUERIES)
             out[q] = await ipc['omnibox-rank'](TRUSTED, q, TABS, 12);
@@ -161,15 +161,15 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
         out['no tabs'] = await ipc['omnibox-rank'](TRUSTED, 'serde', null, 12);
         return out;
     }
-    async function rankScores(wm) {
-        const cands = await omnibox.candidatesFor(wm, '1');
+    async function rankScores(windowManager) {
+        const cands = await omnibox.candidatesFor(windowManager, '1');
         const out = {};
         for (const q of QUERIES)
             out[q] = suggest.rank(q, cands, 50).map(r => [r.c.url, r.c.source, r.c.visits, r.c.typed, r.c.ageDays, r.score, r.hostMatch]);
         return out;
     }
-    async function historySearch(wm) {
-        const ipc = handlersOf(historyIpc, wm);
+    async function historySearch(windowManager) {
+        const ipc = handlersOf(historyIpc, windowManager);
         const out = {};
         for (const q of [...QUERIES, 'GITHUB', 'example.com', '/'])
             out[q] = await ipc['history-search']({ sender: {} }, q, 50);
@@ -196,13 +196,13 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
 
     // ── A1: golden outputs ───────────────────────────────────────────────────
     serial('search golden: omnibox-rank rows', () => atTime(NOW, async () => {
-        check('omniboxRank', await omniboxRank(fakeWm(memoryHistory(makeHistory()))));
+        check('omniboxRank', await omniboxRank(fakeWindowManager(memoryHistory(makeHistory()))));
     }));
     serial('search golden: suggest.rank scores', () => atTime(NOW, async () => {
-        check('rankScores', await rankScores(fakeWm(memoryHistory(makeHistory()))));
+        check('rankScores', await rankScores(fakeWindowManager(memoryHistory(makeHistory()))));
     }));
     serial('search golden: omnibox-sites', () => atTime(NOW, async () => {
-        const ipc = handlersOf(omnibox, fakeWm(memoryHistory(makeHistory())));
+        const ipc = handlersOf(omnibox, fakeWindowManager(memoryHistory(makeHistory())));
         check('omniboxSites', await ipc['omnibox-sites'](TRUSTED));
     }));
     serial('search golden: new-tab most visited', () => atTime(NOW, async () => {
@@ -211,7 +211,7 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
     }));
     serial('search golden: history-search ordering', () => atTime(NOW, async () => {
         // A null row makes the whole search come back empty, so it is left out here.
-        check('historySearch', await historySearch(fakeWm(memoryHistory(makeHistory().filter(Boolean)))));
+        check('historySearch', await historySearch(fakeWindowManager(memoryHistory(makeHistory().filter(Boolean)))));
     }));
     serial('search golden: addToHistory dedup, visits and typed counts', async () => {
         const h = memoryHistory(makeHistory().filter(Boolean).slice(0, 300));

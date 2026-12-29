@@ -52,15 +52,15 @@ const SITES = [
 
 function m_tabsHandle(el) {
     const t = global.__northstarTest;
-    if (!t || !t.wm) return { error: 'no hook' };
-    const wd = t.wm.getPrimaryWindow();
-    if (!wd || !wd.tabs) return { error: 'no window' };
+    if (!t || !t.windowManager) return { error: 'no hook' };
+    const windowRecord = t.windowManager.getPrimaryWindow();
+    if (!windowRecord || !windowRecord.tabs) return { error: 'no window' };
     return { ok: true };
 }
 
 function m_navMeasure(el, { url, timeoutMs, fresh }) {
     const t = global.__northstarTest;
-    const tabs = t.wm.getPrimaryWindow().tabs;
+    const tabs = t.windowManager.getPrimaryWindow().tabs;
     let idx;
     if (fresh) idx = tabs.createTab(undefined, true, false);
     else idx = tabs.activeTabIndex;
@@ -89,7 +89,7 @@ function m_navMeasure(el, { url, timeoutMs, fresh }) {
 function m_state(el) {
     const { BrowserWindow } = el;
     const t = global.__northstarTest;
-    const tabs = t.wm.getPrimaryWindow().tabs;
+    const tabs = t.windowManager.getPrimaryWindow().tabs;
     return {
         windows: BrowserWindow.getAllWindows().length,
         tabCount: tabs.getTotalTabs(),
@@ -99,14 +99,14 @@ function m_state(el) {
 }
 
 function m_activeUrl(el) {
-    const tabs = global.__northstarTest.wm.getPrimaryWindow().tabs;
+    const tabs = global.__northstarTest.windowManager.getPrimaryWindow().tabs;
     try { return tabs.tab(tabs.activeTabIndex).view.webContents.getURL(); } catch { return ''; }
 }
 
 // Arm a one-shot watcher for the next navigation START on the active tab, so a
 // search URL is captured even if the target page later times out.
 function m_armNavWatch(el) {
-    const tabs = global.__northstarTest.wm.getPrimaryWindow().tabs;
+    const tabs = global.__northstarTest.windowManager.getPrimaryWindow().tabs;
     const wc = tabs.tab(tabs.activeTabIndex).view.webContents;
     global.__navWatch = '';
     const onNav = (_e, url, _inPlace, isMainFrame) => {
@@ -119,7 +119,7 @@ function m_getNavWatch(el) { return global.__navWatch || ''; }
 
 // Run arbitrary JS in the active tab's page, return result.
 async function m_evalInActive(el, { code, gesture }) {
-    const tabs = global.__northstarTest.wm.getPrimaryWindow().tabs;
+    const tabs = global.__northstarTest.windowManager.getPrimaryWindow().tabs;
     const wc = tabs.tab(tabs.activeTabIndex).view.webContents;
     return await wc.executeJavaScript(code, !!gesture);
 }
@@ -232,7 +232,7 @@ async function omniboxNavigate(page, text) {
         // The check above stops when the search starts; it is kept once its page is there.
         let kept = [];
         for (let i = 0; i < 40 && !kept.length; i++) {
-            kept = await app.evaluate(() => global.__northstarTest.wm.historyFor('1').pastSearches('hello', 3));
+            kept = await app.evaluate(() => global.__northstarTest.windowManager.historyFor('1').pastSearches('hello', 3));
             await sleep(100);
         }
         must(kept.includes('hello wonderful world'), 'the search was not remembered: ' + JSON.stringify(kept));
@@ -243,37 +243,37 @@ async function omniboxNavigate(page, text) {
             await page.type('#searchBar', 'hello w', { delay: 8 });
             await sleep(700);
             const rows = await app.evaluate(() => {
-                const wd = global.__northstarTest.wm.getPrimaryWindow();
-                return wd.suggestions.webContents.executeJavaScript('[...document.querySelectorAll("#list .item .primary")].map(e => e.textContent)');
+                const windowRecord = global.__northstarTest.windowManager.getPrimaryWindow();
+                return windowRecord.suggestions.webContents.executeJavaScript('[...document.querySelectorAll("#list .item .primary")].map(e => e.textContent)');
             });
             await page.keyboard.press('Escape');
             return rows;
         };
         const offered = await rowsHere();
         must(offered.includes('hello wonderful world'), 'not offered: ' + JSON.stringify(offered));
-        const [home, secret] = await app.evaluate(() => { const t = global.__northstarTest.wm.getPrimaryWindow().tabs; const from = t.activeTabIndex; return [from, t.createTab(undefined, true, true)]; });
+        const [home, secret] = await app.evaluate(() => { const t = global.__northstarTest.windowManager.getPrimaryWindow().tabs; const from = t.activeTabIndex; return [from, t.createTab(undefined, true, true)]; });
         await sleep(600);
         const inPrivate = await rowsHere();
-        await app.evaluate((_e, [from, tab]) => { const t = global.__northstarTest.wm.getPrimaryWindow().tabs; t.showTab(from); t.removeTab(tab); }, [home, secret]);
+        await app.evaluate((_e, [from, tab]) => { const t = global.__northstarTest.windowManager.getPrimaryWindow().tabs; t.showTab(from); t.removeTab(tab); }, [home, secret]);
         await sleep(300);
         must(!inPrivate.includes('hello wonderful world'), 'offered in a private tab');
         return `${offered.length} rows`;
     });
 
     await check('typed text stays with its tab', async () => {
-        const home = await app.evaluate(() => { const t = global.__northstarTest.wm.getPrimaryWindow().tabs; const from = t.activeTabIndex; const other = t.createTab(undefined, false, false); return { from, other }; });
+        const home = await app.evaluate(() => { const t = global.__northstarTest.windowManager.getPrimaryWindow().tabs; const from = t.activeTabIndex; const other = t.createTab(undefined, false, false); return { from, other }; });
         await page.click('#searchBar');
         await page.fill('#searchBar', '');
         await page.type('#searchBar', 'half typed', { delay: 8 });
         const typed = await page.inputValue('#searchBar');
-        await app.evaluate((_el, i) => { global.__northstarTest.wm.getPrimaryWindow().tabs.showTab(i); }, home.other);
+        await app.evaluate((_el, i) => { global.__northstarTest.windowManager.getPrimaryWindow().tabs.showTab(i); }, home.other);
         await new Promise(r => setTimeout(r, 600));
         const after = await page.inputValue('#searchBar');
-        await app.evaluate((_el, { from, other }) => { const t = global.__northstarTest.wm.getPrimaryWindow().tabs; t.showTab(from); t.removeTab(other); }, home);
+        await app.evaluate((_el, { from, other }) => { const t = global.__northstarTest.windowManager.getPrimaryWindow().tabs; t.showTab(from); t.removeTab(other); }, home);
         return typed === 'half typed' && after !== typed ? `now "${after}"` : false;
     });
     await check('Alt+Enter in a private tab opens a private tab', async () => {
-        const from = await app.evaluate(() => { const t = global.__northstarTest.wm.getPrimaryWindow().tabs; const from = t.activeTabIndex; const i = t.createTab(undefined, true, true); return { from, i }; });
+        const from = await app.evaluate(() => { const t = global.__northstarTest.windowManager.getPrimaryWindow().tabs; const from = t.activeTabIndex; const i = t.createTab(undefined, true, true); return { from, i }; });
         await new Promise(r => setTimeout(r, 600));
         await page.click('#searchBar');
         await page.fill('#searchBar', '');
@@ -281,7 +281,7 @@ async function omniboxNavigate(page, text) {
         await page.keyboard.press('Alt+Enter');
         await new Promise(r => setTimeout(r, 800));
         return app.evaluate((_el, { from, i }) => {
-            const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+            const t = global.__northstarTest.windowManager.getPrimaryWindow().tabs;
             const opened = t.activeTabIndex, isPrivate = opened !== i && !!t.tab(opened)?.private;
             if (opened !== i) t.removeTab(opened);
             t.removeTab(i);
@@ -294,11 +294,11 @@ async function omniboxNavigate(page, text) {
     section('Tab lifecycle');
     const before = await app.evaluate(m_state);
     await check('createTab increments count', async () => {
-        const r = await app.evaluate((el) => { const tabs = global.__northstarTest.wm.getPrimaryWindow().tabs; const n0 = tabs.getTotalTabs(); const i = tabs.createTab(undefined, true, false); return { n0, n1: tabs.getTotalTabs(), i }; });
+        const r = await app.evaluate((el) => { const tabs = global.__northstarTest.windowManager.getPrimaryWindow().tabs; const n0 = tabs.getTotalTabs(); const i = tabs.createTab(undefined, true, false); return { n0, n1: tabs.getTotalTabs(), i }; });
         return r.n1 === r.n0 + 1;
     });
     await check('removeTab decrements count', async () => {
-        const r = await app.evaluate((el) => { const tabs = global.__northstarTest.wm.getPrimaryWindow().tabs; const n0 = tabs.getTotalTabs(); const idx = tabs.activeTabIndex; tabs.removeTab(idx); return { n0, n1: tabs.getTotalTabs() }; });
+        const r = await app.evaluate((el) => { const tabs = global.__northstarTest.windowManager.getPrimaryWindow().tabs; const n0 = tabs.getTotalTabs(); const idx = tabs.activeTabIndex; tabs.removeTab(idx); return { n0, n1: tabs.getTotalTabs() }; });
         return r.n1 === r.n0 - 1;
     });
 
@@ -307,11 +307,11 @@ async function omniboxNavigate(page, text) {
     {
         const chrome = await getChromePage(app);
         // Set, not assumed: this profile outlives a run (the default is pinned in persistence.test.js).
-        await app.evaluate(() => global.__northstarTest.wm.setTabBarSide('top'));
+        await app.evaluate(() => global.__northstarTest.windowManager.setTabBarSide('top'));
         await sleep(800);
         await check('the page sits exactly on its card', async () => {
             const side = await chrome.evaluate(() => document.documentElement.dataset.tabbar);
-            const page = await app.evaluate(() => global.__northstarTest.wm.getPrimaryWindow().tabs.getTabBounds());
+            const page = await app.evaluate(() => global.__northstarTest.windowManager.getPrimaryWindow().tabs.getTabBounds());
             const card = await chrome.evaluate(() => {
                 const r = document.getElementById('content-area').getBoundingClientRect();
                 return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
@@ -322,21 +322,21 @@ async function omniboxNavigate(page, text) {
         });
         await check('the app menu opens below the toolbar, not over it', async () => {
             // On a tab of its own: a site's permission prompt takes focus, which closes the menu.
-            const own = await app.evaluate(() => global.__northstarTest.wm.getPrimaryWindow().tabs.createTab(undefined, true, false));
+            const own = await app.evaluate(() => global.__northstarTest.windowManager.getPrimaryWindow().tabs.createTab(undefined, true, false));
             await sleep(800);
             const bar = await chrome.evaluate(() => Math.round(document.getElementById('utility-bar').getBoundingClientRect().bottom));
             await chrome.click('#menu-btn');
             await sleep(700);
-            const top = await app.evaluate(() => global.__northstarTest.wm.getPrimaryWindow().menu?.getBounds().y ?? -1);
+            const top = await app.evaluate(() => global.__northstarTest.windowManager.getPrimaryWindow().menu?.getBounds().y ?? -1);
             await chrome.click('#menu-btn');
-            await app.evaluate((_el, i) => global.__northstarTest.wm.getPrimaryWindow().tabs.removeTab(i), own);
+            await app.evaluate((_el, i) => global.__northstarTest.windowManager.getPrimaryWindow().tabs.removeTab(i), own);
             await sleep(400);
             if (top < bar) throw new Error(`menu at ${top}, toolbar ends at ${bar}`);
             return `menu ${top}, toolbar ends ${bar}`;
         });
     }
     // Everything from here to Essentials is about the sidebar.
-    await app.evaluate(() => global.__northstarTest.wm.setTabBarSide('side'));
+    await app.evaluate(() => global.__northstarTest.windowManager.setTabBarSide('side'));
     await sleep(800);
 
     section('Sidebar order');
@@ -346,7 +346,7 @@ async function omniboxNavigate(page, text) {
             .filter(b => b.offsetParent !== null).map(b => +b.dataset.index));
         await check('a new tab goes to the bottom, and both layouts share one order', async () => {
             const made = await app.evaluate(() => {
-                const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+                const t = global.__northstarTest.windowManager.getPrimaryWindow().tabs;
                 const a = t.createTab(undefined, true, false), b = t.createTab(undefined, false, false);
                 return { a, b, child: t.createTab(a, false, false) };
             });
@@ -354,14 +354,14 @@ async function omniboxNavigate(page, text) {
             const side = await drawn();
             const want = [made.a, made.child, made.b];
             if (side.slice(-3).join() !== want.join()) throw new Error(`drew ${side}, wanted it to end ${want}`);
-            await app.evaluate(() => global.__northstarTest.wm.setTabBarSide('top'));
+            await app.evaluate(() => global.__northstarTest.windowManager.setTabBarSide('top'));
             await sleep(500);
             const top = await drawn();
-            await app.evaluate(() => global.__northstarTest.wm.setTabBarSide('side'));
+            await app.evaluate(() => global.__northstarTest.windowManager.setTabBarSide('side'));
             await sleep(500);
             const again = await drawn();
             await app.evaluate((_e, ids) => {
-                const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+                const t = global.__northstarTest.windowManager.getPrimaryWindow().tabs;
                 for (const i of ids) t.removeTab(i);
             }, want);
             await sleep(500);
@@ -419,13 +419,13 @@ async function omniboxNavigate(page, text) {
         });
         await check('a new folder on the bookmarks bar is named by typing', async () => {
             const got = await app.evaluate(async () => {
-                const { wm } = global.__northstarTest, wd = wm.getPrimaryWindow(), chromeWc = wd.window.webContents;
+                const { windowManager } = global.__northstarTest, windowRecord = windowManager.getPrimaryWindow(), chromeWc = windowRecord.window.webContents;
                 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
-                const store = wm.bookmarksFor(wd.spaceId || '1');
-                const shown = wd.tabs.persistence.get('bookmarkBarVisible');
+                const store = windowManager.bookmarksFor(windowRecord.spaceId || '1');
+                const shown = windowRecord.tabs.persistence.get('bookmarkBarVisible');
                 if (!shown) chromeWc.send('toggle-bookmark-bar');
                 await pause(300);
-                wd.tabs.tab(wd.tabs.activeTabIndex)?.view.webContents.focus(); // where a menu leaves it
+                windowRecord.tabs.tab(windowRecord.tabs.activeTabIndex)?.view.webContents.focus(); // where a menu leaves it
                 chromeWc.send('bookmark-new-folder-prompt');
                 await pause(700);
                 const keyboard = chromeWc.isFocused();
@@ -445,7 +445,7 @@ async function omniboxNavigate(page, text) {
             return got.name;
         });
         await check('the main menu shows your own keys, and a row runs its command', async () => {
-            const own = (keys) => app.evaluate((_e, k) => global.__northstarTest.wm.getPrimaryWindow().window.webContents
+            const own = (keys) => app.evaluate((_e, k) => global.__northstarTest.windowManager.getPrimaryWindow().window.webContents
                 .executeJavaScript(`window.northstarSettings.set('customShortcuts', ${JSON.stringify(k)})`), keys);
             const open = async () => {
                 await chrome.click('#menu-btn');
@@ -462,7 +462,7 @@ async function omniboxNavigate(page, text) {
                 menu = null;
             }
             const tabs = await app.evaluate(() => {
-                const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+                const t = global.__northstarTest.windowManager.getPrimaryWindow().tabs;
                 const found = [...t.records.keys()].filter(i => t.tab(i).view.pageType === 'history');
                 for (const i of found) t.removeTab(i);
                 return found.length;
@@ -535,13 +535,13 @@ async function omniboxNavigate(page, text) {
         const chrome = await getChromePage(app);
         const widths = async () => ({
             css: await chrome.evaluate(() => Math.round(document.getElementById('tab-bar').getBoundingClientRect().width)),
-            card: (await app.evaluate(() => global.__northstarTest.wm.getPrimaryWindow().tabs.getTabBounds())).x,
+            card: (await app.evaluate(() => global.__northstarTest.windowManager.getPrimaryWindow().tabs.getTabBounds())).x,
         });
         // Mid-drag, main follows the OS cursor (ipc/tabs-sidebar.js polls it), so
         // the drag has to move one too: left to the real mouse, the result
         // depends on where it happens to be parked.
         const moveCursor = (x) => app.evaluate(({ screen }, x) => {
-            const win = global.__northstarTest.wm.getPrimaryWindow().window;
+            const win = global.__northstarTest.windowManager.getPrimaryWindow().window;
             global.__realCursorPoint ??= screen.getCursorScreenPoint;
             screen.getCursorScreenPoint = () => {
                 const b = win.getContentBounds();
@@ -599,8 +599,8 @@ async function omniboxNavigate(page, text) {
     {
         const chrome = await getChromePage(app);
         const gutters = async () => {
-            const card = await app.evaluate(() => global.__northstarTest.wm.getPrimaryWindow().tabs.getTabBounds());
-            const win = await app.evaluate(() => global.__northstarTest.wm.getPrimaryWindow().window.getContentBounds());
+            const card = await app.evaluate(() => global.__northstarTest.windowManager.getPrimaryWindow().tabs.getTabBounds());
+            const win = await app.evaluate(() => global.__northstarTest.windowManager.getPrimaryWindow().window.getContentBounds());
             const css = await chrome.evaluate(() => {
                 const r = document.getElementById('content-area').getBoundingClientRect();
                 return { l: Math.round(r.left), r: Math.round(r.right) };
@@ -612,7 +612,7 @@ async function omniboxNavigate(page, text) {
             };
         };
         await check('the toolbar is the top of the card, and New tab the foot of the rail', async () => {
-            const page = await app.evaluate(() => global.__northstarTest.wm.getPrimaryWindow().tabs.getTabBounds());
+            const page = await app.evaluate(() => global.__northstarTest.windowManager.getPrimaryWindow().tabs.getTabBounds());
             const css = await chrome.evaluate(() => {
                 const box = (id) => document.getElementById(id).getBoundingClientRect();
                 const bar = box('utility-bar'), row = box('new-tab-btn'), list = box('tabs-container');
@@ -655,8 +655,8 @@ async function omniboxNavigate(page, text) {
     section('Bookmark bar overflow');
     {
         const chrome = await getChromePage(app);
-        const wasOn = await app.evaluate(() => !!global.__northstarTest.wm.getPrimaryWindow().tabs.persistence.get('bookmarkBarVisible'));
-        const toggleBar = () => app.evaluate(() => global.__northstarTest.wm.getPrimaryWindow().window.webContents.send('toggle-bookmark-bar'));
+        const wasOn = await app.evaluate(() => !!global.__northstarTest.windowManager.getPrimaryWindow().tabs.persistence.get('bookmarkBarVisible'));
+        const toggleBar = () => app.evaluate(() => global.__northstarTest.windowManager.getPrimaryWindow().window.webContents.send('toggle-bookmark-bar'));
         const added = await chrome.evaluate(async () => {
             const ids = [];
             for (let i = 0; i < 30; i++) ids.push(await window.browserBookmarks.addFolder('Overflow ' + i));
@@ -664,8 +664,8 @@ async function omniboxNavigate(page, text) {
         });
         if (!wasOn) await toggleBar();
         const state = () => app.evaluate(() => {
-            const wd = global.__northstarTest.wm.getPrimaryWindow(), kids = wd.window.contentView.children;
-            return { open: !!wd.folderDropdown, top: !!wd.folderDropdown && kids[kids.length - 1] === wd.folderDropdown };
+            const windowRecord = global.__northstarTest.windowManager.getPrimaryWindow(), kids = windowRecord.window.contentView.children;
+            return { open: !!windowRecord.folderDropdown, top: !!windowRecord.folderDropdown && kids[kids.length - 1] === windowRecord.folderDropdown };
         });
         await check('the overflow list opens above the page, with every hidden entry', async () => {
             await chrome.waitForSelector('.bookmark-bar-more', { timeout: 5000 });
@@ -696,7 +696,7 @@ async function omniboxNavigate(page, text) {
     {
         const chrome = await getChromePage(app);
         const st = () => app.evaluate(() => {
-            const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+            const t = global.__northstarTest.windowManager.getPrimaryWindow().tabs;
             return {
                 tabs: t.records.size,
                 active: t.activeTabIndex,
@@ -718,14 +718,14 @@ async function omniboxNavigate(page, text) {
         });
 
         await app.evaluate((el) => {
-            const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+            const t = global.__northstarTest.windowManager.getPrimaryWindow().tabs;
             t.loadUrl(t.activeTabIndex, 'https://www.wikipedia.org');
         });
         await sleep(3000);
         // From another tab: clicking the Essential you are already in is the
         // "take me back" gesture, which sends it home instead.
         await app.evaluate(() => {
-            const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+            const t = global.__northstarTest.windowManager.getPrimaryWindow().tabs;
             t.showTab(t.tabOrder.find(i => i !== t.activeTabIndex && t.records.has(i)));
         });
         await sleep(500);
@@ -762,7 +762,7 @@ async function omniboxNavigate(page, text) {
                 await chrome.hover(sel);
                 await sleep(1500);
                 const r = await app.evaluate(() => {
-                    const w = global.__northstarTest.wm.getPrimaryWindow();
+                    const w = global.__northstarTest.windowManager.getPrimaryWindow();
                     return { open: !!w.hoverCardOpen, ...w.hoverCard?.getBounds() };
                 });
                 // With the bookmark bar out, the name fits in the chrome itself.
@@ -789,7 +789,7 @@ async function omniboxNavigate(page, text) {
         });
 
         await app.evaluate(() => {
-            const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+            const t = global.__northstarTest.windowManager.getPrimaryWindow().tabs;
             t.removeTab(t.activeTabIndex);
         });
         await sleep(900);
@@ -797,7 +797,7 @@ async function omniboxNavigate(page, text) {
         await check('the empty slot beside a lone tile adds the tab you are in, never a private one', async () => {
             const click = async (priv) => {
                 await app.evaluate((el, priv) => {
-                    const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+                    const t = global.__northstarTest.windowManager.getPrimaryWindow().tabs;
                     t.loadUrl(t.createTab(undefined, true, priv), 'https://example.org/');
                 }, priv);
                 await sleep(2500);
@@ -805,7 +805,7 @@ async function omniboxNavigate(page, text) {
                 await sleep(900);
                 const urls = await chrome.evaluate(async () => (await window.essentials.list()).map(e => e.url));
                 const slots = await chrome.evaluate(() => document.querySelectorAll('.ess-slot').length);
-                await app.evaluate(() => { const t = global.__northstarTest.wm.getPrimaryWindow().tabs; t.removeTab(t.activeTabIndex); });
+                await app.evaluate(() => { const t = global.__northstarTest.windowManager.getPrimaryWindow().tabs; t.removeTab(t.activeTabIndex); });
                 await sleep(400);
                 return { urls, slots };
             };
@@ -821,7 +821,7 @@ async function omniboxNavigate(page, text) {
         section('Home screen');
         await check('the Tabs toggle makes the field search open tabs, and nothing else', async () => {
             const [idx, home] = await app.evaluate(() => {
-                const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+                const t = global.__northstarTest.windowManager.getPrimaryWindow().tabs;
                 return [t.createLazyTab('https://toggle.example/', 'Toggle target', false), t.openNewTabPage(false)];
             });
             let page = null;
@@ -853,7 +853,7 @@ async function omniboxNavigate(page, text) {
             await page.keyboard.press('Enter');
             await sleep(700);
             const active = await app.evaluate((_el, ids) => {
-                const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+                const t = global.__northstarTest.windowManager.getPrimaryWindow().tabs;
                 const a = t.activeTabIndex;
                 ids.forEach(i => t.removeTab(i));
                 return a;
@@ -868,14 +868,14 @@ async function omniboxNavigate(page, text) {
         await check('a torn-off tab keeps its name, pin and history; a private one gets a private window', async () => {
             const got = await app.evaluate(async ({ ipcMain }) => {
                 const nap = (ms) => new Promise(r => setTimeout(r, ms));
-                const { wm } = global.__northstarTest;
-                const main = wm.getPrimaryWindow(), t = main.tabs;
+                const { windowManager } = global.__northstarTest;
+                const main = windowManager.getPrimaryWindow(), t = main.tabs;
                 const tear = async (i) => {
-                    const had = new Set(wm.getAllWindows().map(w => w.id));
+                    const had = new Set(windowManager.getAllWindows().map(w => w.id));
                     const wc = main.window.webContents;
                     await ipcMain._invokeHandlers.get('detach-to-new-window')({ sender: wc, senderFrame: wc.mainFrame }, i, 300, 300);
                     let w = null;
-                    for (let n = 0; n < 40 && !(w && w.tabs.records.size); n++) { await nap(200); w = wm.getAllWindows().find(x => !had.has(x.id)); }
+                    for (let n = 0; n < 40 && !(w && w.tabs.records.size); n++) { await nap(200); w = windowManager.getAllWindows().find(x => !had.has(x.id)); }
                     await nap(400);
                     return w;
                 };
@@ -904,8 +904,8 @@ async function omniboxNavigate(page, text) {
         await check('a page keeps running when its tab goes to another window and back', async () => {
             const got = await app.evaluate(async () => {
                 const nap = (ms) => new Promise(r => setTimeout(r, ms));
-                const { wm, tabMove: move } = global.__northstarTest;
-                const main = wm.getPrimaryWindow(), t = main.tabs;
+                const { windowManager, tabMove: move } = global.__northstarTest;
+                const main = windowManager.getPrimaryWindow(), t = main.tabs;
                 const i = t.createTab(null, true);
                 t.loadUrl(i, 'data:text/html,<title>live</title><input id=f><body style="height:4000px"><script>window.n=0;setInterval(()=>n++,20)</script>');
                 await nap(700);
@@ -914,7 +914,7 @@ async function omniboxNavigate(page, text) {
                 await run('f.value="half written"; scrollTo(0, 500); window.mark = 1');
                 let loads = 0;
                 page.on('did-start-navigation', () => loads++);
-                const w = move.tearOff(wm, main, i, { x: 100, y: 100, width: 900, height: 600 });
+                const w = move.tearOff(windowManager, main, i, { x: 100, y: 100, width: 900, height: 600 });
                 for (let n = 0; n < 40 && !w.tabs.records.size; n++) await nap(100);
                 await nap(300);
                 const there = await run('[f.value, scrollY, window.mark]');
@@ -923,7 +923,7 @@ async function omniboxNavigate(page, text) {
                 await nap(300);
                 const k = w.tabs.activeTabIndex;
                 const row = await w.window.webContents.executeJavaScript(`document.querySelector('.tab-button[data-index="${k}"] .tab-title').textContent`);
-                move.moveTab(wm, w, k, main);
+                move.moveTab(windowManager, w, k, main);
                 await nap(600);
                 const out = { there, row, back: await run('[f.value, scrollY, window.mark]'), running: await run('n') > n1, loads,
                     here: t.tab(t.activeTabIndex).view.webContents === page, emptyWindowClosed: w.window.isDestroyed() };
@@ -939,7 +939,7 @@ async function omniboxNavigate(page, text) {
         await check('an unloaded tab keeps its address and place, and loads again when shown', async () => {
             const got = await app.evaluate(async () => {
                 const nap = (ms) => new Promise(r => setTimeout(r, ms));
-                const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+                const t = global.__northstarTest.windowManager.getPrimaryWindow().tabs;
                 const srv = process.getBuiltinModule('http').createServer((_q, s) => s.end('<title>kept</title><body style="height:5000px">'));
                 await new Promise(r => srv.listen(0, '127.0.0.1', r));
                 const url = `http://127.0.0.1:${srv.address().port}/`;
@@ -967,7 +967,7 @@ async function omniboxNavigate(page, text) {
         await check('shortcuts work in a page expanded from a glance', async () => {
             const got = await app.evaluate(async () => {
                 const nap = (ms) => new Promise(r => setTimeout(r, ms));
-                const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+                const t = global.__northstarTest.windowManager.getPrimaryWindow().tabs;
                 const srv = process.getBuiltinModule('http').createServer((_q, s) => s.end('<title>peek</title>'));
                 await new Promise(r => srv.listen(0, '127.0.0.1', r));
                 const url = `http://127.0.0.1:${srv.address().port}/`;
@@ -1001,7 +1001,7 @@ async function omniboxNavigate(page, text) {
             const urls = ['https://tidy.example/a', 'https://other.example/', 'https://tidy.example/a'];
             const drawn = () => chrome.evaluate(() => [...document.querySelectorAll('#tabs-container .tab-button:not(.ws-hidden):not(.is-essential) .tab-title')].map(e => e.textContent).filter(t => t.startsWith('tidy ')));
             await app.evaluate((_el, us) => {
-                const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+                const t = global.__northstarTest.windowManager.getPrimaryWindow().tabs;
                 us.forEach((u, n) => t.createLazyTab(u, 'tidy ' + n, false));
             }, urls);
             await sleep(500);
@@ -1016,7 +1016,7 @@ async function omniboxNavigate(page, text) {
             await sleep(600);
             const undone = await drawn();
             const main = await app.evaluate((_el, us) => {
-                const t = global.__northstarTest.wm.getPrimaryWindow().tabs;
+                const t = global.__northstarTest.windowManager.getPrimaryWindow().tabs;
                 const mine = t.tabOrder.filter(i => us.includes(t.tab(i)?.url));
                 const got = mine.map(i => t.tab(i)?.url);
                 mine.forEach(i => t.removeTab(i));
@@ -1028,7 +1028,7 @@ async function omniboxNavigate(page, text) {
         });
     }
 
-    await app.evaluate(() => global.__northstarTest.wm.setTabBarSide('top'));
+    await app.evaluate(() => global.__northstarTest.windowManager.setTabBarSide('top'));
     await sleep(600);
 
     // ── Page context menu ─────────────────────────────────────────────────────
@@ -1037,13 +1037,13 @@ async function omniboxNavigate(page, text) {
     section('Page context menu');
     {
         const template = (params) => app.evaluate((_el, p) => {
-            const wd = global.__northstarTest.wm.getPrimaryWindow();
-            let idx = wd.tabs.activeTabIndex;
-            for (const [i] of wd.tabs.records) {
-                if (/^https?:/i.test(String(wd.tabs.tab(i)?.url || ''))) { idx = i; break; }
+            const windowRecord = global.__northstarTest.windowManager.getPrimaryWindow();
+            let idx = windowRecord.tabs.activeTabIndex;
+            for (const [i] of windowRecord.tabs.records) {
+                if (/^https?:/i.test(String(windowRecord.tabs.tab(i)?.url || ''))) { idx = i; break; }
             }
             const Ctor = global.__northstarTest.tabContextMenu;
-            const menu = new Ctor(wd.tabs.tab(idx).view, p, wd.tabs);
+            const menu = new Ctor(windowRecord.tabs.tab(idx).view, p, windowRecord.tabs);
             global.__ctxTemplate = menu.getTemplate();
             return global.__ctxTemplate.map(r => r.label || (r.type === 'separator' ? '—' : '?'));
         }, params);
@@ -1069,8 +1069,8 @@ async function omniboxNavigate(page, text) {
 
         await check('from a private tab a link opens privately, and behind keeps the keyboard', async () => {
             const got = await app.evaluate(async () => {
-                const { wm, tabContextMenu } = global.__northstarTest;
-                const t = wm.getPrimaryWindow().tabs, before = t.activeTabIndex;
+                const { windowManager, tabContextMenu } = global.__northstarTest;
+                const t = windowManager.getPrimaryWindow().tabs, before = t.activeTabIndex;
                 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
                 const here = t.createTab(null, true, true);
                 t.loadUrl(here, 'https://example.org/');
@@ -1093,7 +1093,7 @@ async function omniboxNavigate(page, text) {
 
         await check('each half of a split opens its menu under the pointer', async () => {
             const got = await app.evaluate(async () => {
-                const wd = global.__northstarTest.wm.getPrimaryWindow(), t = wd.tabs, before = t.activeTabIndex;
+                const windowRecord = global.__northstarTest.windowManager.getPrimaryWindow(), t = windowRecord.tabs, before = t.activeTabIndex;
                 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
                 const pair = [t.createTab(null, true), t.createTab(null, true)];
                 t.splitWithActive(pair[0]);
@@ -1103,8 +1103,8 @@ async function omniboxNavigate(page, text) {
                     const { view } = t.tab(i), at = view.getBounds();
                     view.webContents.emit('context-menu', {}, { x: 50, y: 60, editFlags: {} });
                     await pause(500);
-                    off.push([wd.ctxMenuPending?.x - at.x, wd.ctxMenuPending?.y - at.y].join());
-                    wd.ctxMenu?.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+                    off.push([windowRecord.ctxMenuPending?.x - at.x, windowRecord.ctxMenuPending?.y - at.y].join());
+                    windowRecord.ctxMenu?.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
                     await pause(300);
                 }
                 t._clearSplit();
@@ -1117,10 +1117,10 @@ async function omniboxNavigate(page, text) {
         });
 
         await check('"Search …" names the configured engine, not always Google', async () => {
-            await app.evaluate(() => global.__northstarTest.wm.getPrimaryWindow().tabs.persistence.set('searchEngine', 'duckduckgo'));
+            await app.evaluate(() => global.__northstarTest.windowManager.getPrimaryWindow().tabs.persistence.set('searchEngine', 'duckduckgo'));
             const rows = await template({ ...BASE, selectionText: 'electron' });
             const hit = rows.find(r => r.startsWith('Search '));
-            await app.evaluate(() => global.__northstarTest.wm.getPrimaryWindow().tabs.persistence.set('searchEngine', 'google'));
+            await app.evaluate(() => global.__northstarTest.windowManager.getPrimaryWindow().tabs.persistence.set('searchEngine', 'google'));
             must(/DuckDuckGo/.test(hit || ''), `said: ${hit}`);
             return hit;
         });
@@ -1139,15 +1139,15 @@ async function omniboxNavigate(page, text) {
             await template({ ...BASE, linkURL: 'https://example.com/split', linkText: 'S' });
             await invoke('Open link beside this page');
             await sleep(2500);
-            return await app.evaluate(() => !!global.__northstarTest.wm.getPrimaryWindow().tabs.splitPair);
+            return await app.evaluate(() => !!global.__northstarTest.windowManager.getPrimaryWindow().tabs.splitPair);
         });
 
         await check('"Bookmark link" stores it', async () => {
             const URL = 'https://example.net/bookmark-me';
             const store = (op) => app.evaluate((_el, [op, url]) => {
-                const wd = global.__northstarTest.wm.getPrimaryWindow();
-                const space = String(wd.tabs.spaceId || '1');
-                return global.__northstarTest.wm.bookmarksFor(space)[op](url, space);
+                const windowRecord = global.__northstarTest.windowManager.getPrimaryWindow();
+                const space = String(windowRecord.tabs.spaceId || '1');
+                return global.__northstarTest.windowManager.bookmarksFor(space)[op](url, space);
             }, [op, URL]);
             // This profile outlives a run, and a link already stored is not added twice.
             await store('remove');
@@ -1249,7 +1249,7 @@ async function omniboxNavigate(page, text) {
     section('Private session isolation');
     await check('private tab uses a separate session partition', async () => {
         const r = await app.evaluate((el) => {
-            const tabs = global.__northstarTest.wm.getPrimaryWindow().tabs;
+            const tabs = global.__northstarTest.windowManager.getPrimaryWindow().tabs;
             const i = tabs.createLazyTab('https://example.com', 'x', false, true, false, true);
             const tab = tabs.tab(i)?.view;
             const def = el.session.defaultSession;

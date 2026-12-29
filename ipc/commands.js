@@ -6,18 +6,18 @@
  */
 const commands = require('../features/commands');
 
-function register(ipcMain, { wm }) {
+function register(ipcMain, { windowManager }) {
     /** The window whose chrome or main menu is asking; null for anything else. */
     const windowOf = (e) => {
-        const wd = wm.getWindowByWebContents(e.sender);
-        return wd && (e.sender === wd.window.webContents || e.sender === wd.menu?.webContents) ? wd : null;
+        const windowRecord = windowManager.getWindowByWebContents(e.sender);
+        return windowRecord && (e.sender === windowRecord.window.webContents || e.sender === windowRecord.menu?.webContents) ? windowRecord : null;
     };
     const tabOf = (tab) => (Number.isInteger(tab) ? tab : null);
     const rows = (e, ids, tab, surface) => {
-        const wd = windowOf(e);
-        if (!wd?.tabs || !Array.isArray(ids))
+        const windowRecord = windowOf(e);
+        if (!windowRecord?.tabs || !Array.isArray(ids))
             return {};
-        return Object.fromEntries(ids.map((id) => [id, commands.describe(String(id), { tabs: wd.tabs, tab: tabOf(tab), surface })]));
+        return Object.fromEntries(ids.map((id) => [id, commands.describe(String(id), { tabs: windowRecord.tabs, tab: tabOf(tab), surface })]));
     };
     // { id: { label, accelerator, enabled, checked, glyph } }, for tab `tab` or the active one.
     ipcMain.handle('commands:describe', rows);

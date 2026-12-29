@@ -99,23 +99,23 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
         delete require.cache[id];
         try {
             const WindowManager = require(id);
-            const wm = new WindowManager();
-            wm.cachedPersistence = {
+            const windowManager = new WindowManager();
+            windowManager.cachedPersistence = {
                 get: (key) => settings[key], set: (key) => did.push(`set ${key}`),
                 hasState: () => saved.length > 0, loadAllWindowStates: () => structuredClone(saved),
                 saveWindowState: (i) => did.push(`save window ${i}`), forgetWindowState: (i) => did.push(`forget window ${i}`),
                 flushStateSync: () => did.push('flush'), freeze: () => did.push('freeze'),
             };
-            wm.historyFor = (space) => `history ${space}`;
-            wm._addSavedTabs = (tabs, rows) => rows.map((row) => { const i = tabs.add(row.url); Object.assign(tabs.tab(i), { workspace: row.workspace || '1' }); return i; });
+            windowManager.historyFor = (space) => `history ${space}`;
+            windowManager._addSavedTabs = (tabs, rows) => rows.map((row) => { const i = tabs.add(row.url); Object.assign(tabs.tab(i), { workspace: row.workspace || '1' }); return i; });
             /** Open a window; `loaded` lets its chrome finish loading. */
             const open = (args = [], loaded = true) => {
                 did.length = 0;
-                const wd = wm.createWindow(...args);
-                if (loaded) { did.length = 0; wd.window.webContents.emit('did-finish-load'); }
-                return wd;
+                const windowRecord = windowManager.createWindow(...args);
+                if (loaded) { did.length = 0; windowRecord.window.webContents.emit('did-finish-load'); }
+                return windowRecord;
             };
-            return body({ wm, did, timers, open, BrowserWindow });
+            return body({ windowManager, did, timers, open, BrowserWindow });
         }
         finally { undo.reverse().forEach((fn) => fn()); }
     }
@@ -146,13 +146,13 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
     });
 
     test('an address the chrome opens gets a window on that address', () => {
-        withManager(({ wm, open }) => {
+        withManager(({ windowManager, open }) => {
             const asked = [];
             const ask = (options, url) => {
                 const { window } = open([800, 600, options]);
-                wm.createWindow = (w, h, o) => asked.push(o);
+                windowManager.createWindow = (w, h, o) => asked.push(o);
                 assert.deepStrictEqual(window.webContents.open({ url }), { action: 'deny' });
-                delete wm.createWindow;
+                delete windowManager.createWindow;
             };
             ask({}, 'https://a.example/');
             ask({ private: true }, 'https://a.example/');
@@ -221,12 +221,12 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
             { profile: '1', activeWorkspace: '2', activeIndex: 2, folders: [{ id: 'f4' }], tabs: [{ url: 'https://a.example/' }, { url: 'newtab' }, { url: 'https://b.example/', workspace: '2' }, { url: 'https://c.example/', workspace: '2' }] },
             { profile: '1', tabs: [{ url: 'https://d.example/' }] },
         ];
-        withManager(({ wm, open, did }) => {
-            const wd = open();
+        withManager(({ windowManager, open, did }) => {
+            const windowRecord = open();
             assert.deepStrictEqual(did, ['folders 1 next 5', 'show tab 2', 'timer 400', ...READY]);
-            assert.deepStrictEqual([...wd.tabs.records.values()].map((r) => r.url), ['https://a.example/', 'https://b.example/', 'https://c.example/']);
-            assert.deepStrictEqual([wd.spaceId, wd.tabs.spaceId, wd.tabs.history], ['2', '2', 'history 2']);
-            assert.strictEqual(wm.restored, true);
+            assert.deepStrictEqual([...windowRecord.tabs.records.values()].map((r) => r.url), ['https://a.example/', 'https://b.example/', 'https://c.example/']);
+            assert.deepStrictEqual([windowRecord.spaceId, windowRecord.tabs.spaceId, windowRecord.tabs.history], ['2', '2', 'history 2']);
+            assert.strictEqual(windowManager.restored, true);
             open();
             assert.deepStrictEqual(did, ['open home', ...READY]);
         }, { saved });
@@ -237,7 +237,7 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
 
     test('closing the last window saves the session, closing one of several forgets it', () => {
         const save = (d) => !/^(set|focus|timer|show$)/.test(d);
-        withManager(({ wm, open, did }) => {
+        withManager(({ windowManager, open, did }) => {
             const [a, b] = [open(), open()];
             a.tabs.add('https://a.example/');
             b.tabs.add('https://b.example/');
@@ -248,18 +248,18 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
             b.window.emit('closed');
             assert.deepStrictEqual(did.filter(save), ['shortcuts off', 'tabs closed']);
             assert.ok(did.includes('focus window'), 'the window left comes forward');
-            assert.deepStrictEqual([...wm.windows.keys()], [0]);
+            assert.deepStrictEqual([...windowManager.windows.keys()], [0]);
             did.length = 0;
             a.window.emit('close');
             assert.deepStrictEqual(did.filter(save), ['save window 0', 'flush', 'freeze']);
         });
-        withManager(({ wm, open, did }) => {
+        withManager(({ windowManager, open, did }) => {
             const a = open();
             did.length = 0;
             a.window.emit('close');
             assert.deepStrictEqual(did.filter(save), [], 'nothing open, nothing to save');
             a.tabs.add('https://a.example/');
-            wm._quitting = true;
+            windowManager._quitting = true;
             a.window.emit('close');
             assert.deepStrictEqual(did.filter(save), [], 'quitting has saved it already');
         });

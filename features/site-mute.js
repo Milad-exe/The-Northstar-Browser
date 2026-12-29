@@ -8,7 +8,7 @@
 const log = require('./log');
 
 let persistence = null;
-let wmRef = null;
+let windowManager = null;
 
 function hostKey(url) {
     try {
@@ -62,10 +62,10 @@ function set(url, on) {
         return false;
     const rest = list().filter((x) => x !== h);
     persistence.set('mutedSites', on ? [...rest, h].slice(-500) : rest);
-    for (const wd of wmRef?.getAllWindows?.() || []) {
-        if (!wd.tabs)
+    for (const windowRecord of windowManager?.getAllWindows?.() || []) {
+        if (!windowRecord.tabs)
             continue;
-        for (const { view: tab } of wd.tabs.records.values()) {
+        for (const { view: tab } of windowRecord.tabs.records.values()) {
             try {
                 const wc = tab.webContents;
                 if (wc && !wc.isDestroyed() && hostKey(wc.getURL()) === h) {
@@ -73,7 +73,7 @@ function set(url, on) {
                     // on mutes now.
                     if (!on && wc.isAudioMuted() && !wc.__nsSiteMuted)
                         wc.__nsSiteMuted = true;
-                    apply(wd.tabs, wc);
+                    apply(windowRecord.tabs, wc);
                 }
             }
             catch (e) { log.debug('site-mute', 'apply open tab', e); }
@@ -82,10 +82,10 @@ function set(url, on) {
     return true;
 }
 
-function bind(wm) {
-    wmRef = wm;
-    persistence = wm?.persistence || null;
+function bind(manager) {
+    windowManager = manager;
+    persistence = manager?.persistence || null;
 }
-function _reset(p) { persistence = p || null; wmRef = null; }
+function _reset(p) { persistence = p || null; windowManager = null; }
 
 module.exports = { hostKey, isMutedSite, apply, set, bind, list, _reset };

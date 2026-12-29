@@ -28,7 +28,7 @@ const TIMEOUT_MS = 8000;
 const FIRST_CHECK_MS = 15 * 1000;        // after launch, once the window is up
 const CHECK_EVERY_MS = 4 * 60 * 60 * 1000;
 
-let wm = null;
+let manager = null;
 let updater = null;
 let timer = null;
 /* status: idle | checking | current | downloading | ready | available | error
@@ -65,7 +65,7 @@ function setState(next) {
     }
 }
 function autoEnabled() {
-    try { return wm?.persistence?.get('autoUpdate') !== false; }
+    try { return manager?.persistence?.get('autoUpdate') !== false; }
     catch (e) { return true; }
 }
 
@@ -227,7 +227,7 @@ function install() {
     log.info('updates', `relaunching to install ${state.latest}`);
     // Every tab comes back after the relaunch, whatever the startup setting —
     // an update should not cost you your session. Cleared once restored (main.js).
-    try { wm?.persistence?.set('restoreAfterUpdate', true); }
+    try { manager?.persistence?.set('restoreAfterUpdate', true); }
     catch (e) { log.warn('updates', 'could not keep the session for the relaunch', e); }
     // Let the session be saved by the normal quit path first.
     setImmediate(() => {
@@ -239,7 +239,7 @@ function install() {
 
 /** Called once at startup: background checks while "Update automatically" is on. */
 function start(windowManager) {
-    wm = windowManager;
+    manager = windowManager;
     if (timer) return;
     const tick = () => { if (autoEnabled()) check().catch((e) => log.debug('updates', 'tick', e)); };
     setTimeout(tick, FIRST_CHECK_MS);

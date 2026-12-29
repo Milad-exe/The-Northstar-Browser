@@ -7,8 +7,8 @@
 const log = require('../../features/log');
 const devtoolsExt = require('../../features/devtools-ext');
 
-module.exports = ({ handle, needId, focusedWindow, wm }) => {
-    const activeWindow = () => focusedWindow() || wm.getAllWindows?.()[0] || null;
+module.exports = ({ handle, needId, focusedWindow, windowManager }) => {
+    const activeWindow = () => focusedWindow() || windowManager.getAllWindows?.()[0] || null;
     const needDevtoolsPage = (e) => {
         if (!devtoolsExt.isHostSender(e?.sender))
             throw new Error('chrome.devtools is only available to a devtools_page');

@@ -93,7 +93,7 @@ const extApi = (session) => session.extensions || session;
 const loadedIn = (session) => extApi(session).getAllExtensions?.() || [];
 class Extensions {
     session; // Electron session extensions are loaded into
-    wm; // WindowManager — to resolve windows for popups
+    windowManager; // WindowManager — to resolve windows for popups
     popups; // live browser-action PopupViews (closed on tab switch/clicks)
     listeners; // subscribers to extension-list changes
     disabled;
@@ -101,7 +101,7 @@ class Extensions {
     unpackedFile;
     constructor() {
         this.session = null;
-        this.wm = null;
+        this.windowManager = null;
         // One library per SESSION: every space and profile needs its own or its
         // tabs are invisible to chrome.* there.
         this.hosts = new Map(); // Electron session → its library (ext-library.js)
@@ -156,7 +156,7 @@ class Extensions {
             openTab: (details, from) => this._createTab(details, from),
             selectTab: (wc) => this._selectTab(wc),
             closeTab: (wc) => this._removeTab(wc),
-            openWindow: ({ urls, private: isPrivate }) => this.wm.createWindow(1000, 700, {
+            openWindow: ({ urls, private: isPrivate }) => this.windowManager.createWindow(1000, 700, {
                 urls, private: isPrivate, space: this._spaceOf(session),
             }).window,
             closeWindow: (win) => { try { win.close(); }
@@ -229,11 +229,11 @@ class Extensions {
      *  there and the library it belongs to. No page over Settings or a private
      *  tab; nothing at all in a private window. */
     _buttonTarget(chromePage) {
-        const wd = this.wm.getAllWindows().find(w => w.window.webContents === chromePage);
-        if (!wd?.tabs || wd.tabs.isPrivateWindow)
+        const windowRecord = this.windowManager.getAllWindows().find(w => w.window.webContents === chromePage);
+        if (!windowRecord?.tabs || windowRecord.tabs.isPrivateWindow)
             return null;
-        const page = this._pageForExtensions(wd.tabs.tab(wd.tabs.activeTabIndex));
-        return { window: wd.window, page, library: (page && this.hosts.get(page.session)) || this.hosts.get(this.session) };
+        const page = this._pageForExtensions(windowRecord.tabs.tab(windowRecord.tabs.activeTabIndex));
+        return { window: windowRecord.window, page, library: (page && this.hosts.get(page.session)) || this.hosts.get(this.session) };
     }
     /** The page of a tab extensions may know about, else null: never a private
      *  tab, never one of the browser's own pages (Settings, History). */
@@ -300,7 +300,7 @@ class Extensions {
                    into ipc — and was the single edge every circular dependency
                    in this tree routed through. ipc/extensions hands it down at
                    register() time instead. */
-                try { this._gapHandlers && this._gapHandlers(sw, this.wm); }
+                try { this._gapHandlers && this._gapHandlers(sw, this.windowManager); }
                 catch (e) { log.error('extensions', 'extension gap handlers', e); }
             });
         }
@@ -404,10 +404,10 @@ class Extensions {
         catch (e) { log.debug('extensions', '_emit', e); }
     } }
     /** Call once in app.whenReady, after the session is configured. */
-    async setup(session, wm) {
+    async setup(session, windowManager) {
         loadLibs();
         this.session = session;
-        this.wm = wm;
+        this.windowManager = windowManager;
         this.unpackedFile = path.join(app.getPath('userData'), 'extensions-unpacked.json');
         this.disabledFile = path.join(app.getPath('userData'), 'extensions-disabled.json');
         try {
@@ -465,20 +465,20 @@ class Extensions {
         this.ready.add(session);
         this._settle();
         // Tabs from before the library was there.
-        for (const wd of wm.getAllWindows())
-            this._introduce(wd);
+        for (const windowRecord of windowManager.getAllWindows())
+            this._introduce(windowRecord);
         this._emit();
     }
     // ── Tab wiring (called from Tabs) ──────────────────────────────────────────
-    _introduce(wd) {
-        if (!wd.tabs)
+    _introduce(windowRecord) {
+        if (!windowRecord.tabs)
             return;
-        for (const [, tab] of wd.tabs.records) {
+        for (const [, tab] of windowRecord.tabs.records) {
             const page = this._pageForExtensions(tab);
             if (page)
-                this.addTab(page, wd.window);
+                this.addTab(page, windowRecord.window);
         }
-        this.tabShown(wd.tabs);
+        this.tabShown(windowRecord.tabs);
     }
     addTab(webContents, browserWindow) {
         try {
@@ -526,28 +526,28 @@ class Extensions {
     /** The window an extension means when it names none. Never a private one:
      *  extensions do not run there and must not put a page in it. */
     _activeWindow() {
-        const normal = this.wm.getAllWindows().filter(wd => wd.tabs && !wd.tabs.isPrivateWindow);
-        const recent = [this.wm.getMostRecentlyFocusedWindow(), this.wm.getPrimaryWindow()];
-        return recent.find(wd => normal.includes(wd)) || normal[0] || null;
+        const normal = this.windowManager.getAllWindows().filter(windowRecord => windowRecord.tabs && !windowRecord.tabs.isPrivateWindow);
+        const recent = [this.windowManager.getMostRecentlyFocusedWindow(), this.windowManager.getPrimaryWindow()];
+        return recent.find(windowRecord => normal.includes(windowRecord)) || normal[0] || null;
     }
     _findTab(wc) {
-        for (const wd of this.wm.getAllWindows()) {
-            for (const [idx, { view: tab }] of wd.tabs.records) {
+        for (const windowRecord of this.windowManager.getAllWindows()) {
+            for (const [idx, { view: tab }] of windowRecord.tabs.records) {
                 if (tab?.webContents === wc)
-                    return { wd, idx };
+                    return { windowRecord, idx };
             }
         }
         return null;
     }
     async _createTab(details, session) {
-        const wd = this.wm.getAllWindows().find(w => w.window.id === details.windowId && !w.tabs?.isPrivateWindow)
+        const windowRecord = this.windowManager.getAllWindows().find(w => w.window.id === details.windowId && !w.tabs?.isPrivateWindow)
             || this._activeWindow();
-        if (!wd)
+        if (!windowRecord)
             throw new Error('No current window');
-        const idx = wd.tabs.createTab(null, details.active !== false, false, this._containerFor(wd.tabs, session));
+        const idx = windowRecord.tabs.createTab(null, details.active !== false, false, this._containerFor(windowRecord.tabs, session));
         if (details.url)
-            wd.tabs.loadUrl(idx, details.url);
-        return [wd.tabs.tab(idx)?.view.webContents, wd.window];
+            windowRecord.tabs.loadUrl(idx, details.url);
+        return [windowRecord.tabs.tab(idx)?.view.webContents, windowRecord.window];
     }
     /** The Space whose own session this is, or null (a Profile's). */
     _spaceOf(session) {
@@ -567,13 +567,13 @@ class Extensions {
     }
     _selectTab(wc) {
         const hit = this._findTab(wc);
-        if (hit && hit.wd.tabs.activeTabIndex !== hit.idx)
-            hit.wd.tabs.showTab(hit.idx);
+        if (hit && hit.windowRecord.tabs.activeTabIndex !== hit.idx)
+            hit.windowRecord.tabs.showTab(hit.idx);
     }
     _removeTab(wc) {
         const hit = this._findTab(wc);
         if (hit)
-            hit.wd.tabs.removeTab(hit.idx);
+            hit.windowRecord.tabs.removeTab(hit.idx);
     }
     // ── Management API (Settings) ──────────────────────────────────────────────
     // Icon served by the crx:// handler (works for loaded extensions).
@@ -648,12 +648,12 @@ class Extensions {
         const url = ext ? this._optionsUrl(ext) : null;
         if (!url)
             return false;
-        const wd = this._activeWindow();
-        if (wd?.tabs) {
+        const windowRecord = this._activeWindow();
+        if (windowRecord?.tabs) {
             // Open AND focus — a background tab looks like nothing happened.
-            const idx = wd.tabs.createLazyTab(url, ext.name, false, false, true, true);
+            const idx = windowRecord.tabs.createLazyTab(url, ext.name, false, false, true, true);
             try {
-                wd.tabs.showTab(idx);
+                windowRecord.tabs.showTab(idx);
             }
             catch (e) { log.debug('extensions', 'ext', e); }
         }

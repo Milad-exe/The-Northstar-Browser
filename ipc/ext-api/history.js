@@ -6,10 +6,10 @@
  */
 const extEvents = require('../../features/ext-events');
 
-module.exports = ({ handle, needPerm, spaceIdOf, wm }) => {
+module.exports = ({ handle, needPerm, spaceIdOf, windowManager }) => {
     const historyStore = (e) => {
         needPerm(e, 'history');
-        return wm.historyFor(spaceIdOf(e));
+        return windowManager.historyFor(spaceIdOf(e));
     };
     const toHistoryItem = (e) => ({
         id: e.url,

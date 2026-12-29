@@ -36,10 +36,10 @@ async function clearSiteData(jar) {
     });
     await jar.clearAuthCache();
 }
-function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
-    focusMode.setShortformEnabled(wm, !!wm.persistence.get('blockShortform'));
+function register(ipcMain, { windowManager, webContents, nativeTheme, app, focusMode }) {
+    focusMode.setShortformEnabled(windowManager, !!windowManager.persistence.get('blockShortform'));
     // Seed every privacy layer from persisted settings (defaults are maximal).
-    PRIVACY_KEYS.forEach(k => privacy.setConfig(k, wm.persistence.get(k)));
+    PRIVACY_KEYS.forEach(k => privacy.setConfig(k, windowManager.persistence.get(k)));
     // Configuration-mutating handlers answer only the app's own internal pages.
     const trusted = (e, channel) => {
         if (isTrustedInternalSender(e.sender))
@@ -60,7 +60,7 @@ function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
         return s;
     };
     ipcMain.handle('settings-get', () => {
-        const s = withEngines(wm.persistence.getAll());
+        const s = withEngines(windowManager.persistence.getAll());
         s._version = app.getVersion();
         return s;
     });
@@ -69,7 +69,7 @@ function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
     // platform, rather than writing the keys down a second time.
     let commandHints = null;
     // Your own keys apply before any window binds its shortcuts.
-    try { commands.setOverrides(wm.persistence.get('customShortcuts')); }
+    try { commands.setOverrides(windowManager.persistence.get('customShortcuts')); }
     catch (e) { log.warn('settings', 'custom shortcuts', e); }
     // Settings › Shortcuts: what each command does, its keys and built-in keys.
     ipcMain.handle('shortcuts-sheet', () => commands.shortcutSheet());
@@ -85,7 +85,7 @@ function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
     onSetting('customShortcuts', (value) => {
         const kept = commands.setOverrides(value);
         commandHints = null;
-        for (const w of wm.getAllWindows()) {
+        for (const w of windowManager.getAllWindows()) {
             try { w.shortcuts?.reloadShortcuts(); }
             catch (e) { log.warn('settings', 'rebind shortcuts', e); }
             try { w.window.webContents.send('command-hints-changed', chromeCommandHints()); }
@@ -95,7 +95,7 @@ function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
         catch (e) { log.debug('settings', 'app menu refresh', e); }
         // Store only what was valid.
         if (JSON.stringify(kept) !== JSON.stringify(value))
-            wm.persistence.set('customShortcuts', kept);
+            windowManager.persistence.set('customShortcuts', kept);
     });
     const chromeCommandHints = () => {
         commandHints ??= Object.fromEntries(commands.commandIds().map((id) => [id, commands.accelerator(id)]));
@@ -103,7 +103,7 @@ function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
     };
     // Synchronous read used by preload scripts at startup
     ipcMain.on('settings-get-sync', (_e) => {
-        const s = withEngines(wm.persistence.getAll());
+        const s = withEngines(windowManager.persistence.getAll());
         s.commandHints = chromeCommandHints();
         _e.returnValue = s;
     });
@@ -132,7 +132,7 @@ function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
         if (!trusted(_e, 'zoom:clear')) return false;
         zoom.clear(origin || null);
         // Apply immediately to anything currently showing that origin.
-        wm.getAllWindows().forEach(w => {
+        windowManager.getAllWindows().forEach(w => {
             w.tabs?.records?.forEach(({ view: tab }, idx) => {
                 const url = w.tabs.tab(idx)?.url || '';
                 if (!origin || zoom.originOf(url) === origin)
@@ -168,7 +168,7 @@ function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
             catch (e) { log.debug('settings', 'broadcastEngines', e); }
         });
     }
-    registerLiveSettings({ wm, webContents, focusMode });
+    registerLiveSettings({ windowManager, webContents, focusMode });
     // Trust check → persist → the setting's live effects (features/settings-bus.js).
     ipcMain.handle('settings-set', (_e, key, value) => {
         // Mutating persisted settings (search engine, privacy toggles, …) is a
@@ -178,14 +178,14 @@ function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
             log.warn('settings', 'blocked settings-set from untrusted sender');
             return false;
         }
-        wm.persistence.set(key, value);
+        windowManager.persistence.set(key, value);
         settingsBus.emit(key, value, { sender: _e.sender });
         return true;
     });
     // Graphics acceleration: what this run started with, so Settings can say
     // a relaunch is pending; and the relaunch itself.
-    if (!wm.persistence._loadFailed)
-        gpuPref.sync(wm.persistence.get('hardwareAcceleration') !== false);
+    if (!windowManager.persistence._loadFailed)
+        gpuPref.sync(windowManager.persistence.get('hardwareAcceleration') !== false);
     ipcMain.handle('gpu:launched-with', () => gpuPref.launchedWith());
     ipcMain.handle('app:relaunch', (e) => {
         if (!isTrustedInternalSender(e.sender)) {
@@ -194,7 +194,7 @@ function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
         }
         // Every tab comes back, whatever the startup setting — the same
         // one-shot flag an update relaunch uses (cleared once restored).
-        try { wm.persistence.set('restoreAfterUpdate', true); }
+        try { windowManager.persistence.set('restoreAfterUpdate', true); }
         catch (err) { log.warn('settings', 'could not keep the session for the relaunch', err); }
         setImmediate(() => {
             app.relaunch();
@@ -208,8 +208,8 @@ function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
     ipcMain.handle('settings-clear-history', async (_e) => {
         if (!trusted(_e, 'settings-clear-history'))
             return false;
-        const spaceId = wm.spaceIdOf(_e.sender);
-        const cleared = await wm.historyFor(spaceId).clearHistory();
+        const spaceId = windowManager.spaceIdOf(_e.sender);
+        const cleared = await windowManager.historyFor(spaceId).clearHistory();
         if (cleared)
             lifecycle.emit('history-removed', { allHistory: true, urls: [], spaceId });
         return cleared;
@@ -232,7 +232,7 @@ function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
         try {
             let ok = true;
             if (types.history) {
-                ok = await wm.clearHistoryEverywhere(since);
+                ok = await windowManager.clearHistoryEverywhere(since);
                 require('../features/session-recovery').forget();
             }
             if (types.downloads) {
@@ -251,8 +251,8 @@ function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
     });
     // section is optional ('passwords', 'extensions', …) — omitted opens the root.
     ipcMain.handle('open-settings-tab', (_e, section) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        wd?.shortcuts?.openPage('settings', typeof section === 'string' && section ? section : null);
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        windowRecord?.shortcuts?.openPage('settings', typeof section === 'string' && section ? section : null);
     });
     // The look's own channels (appearance-get / appearance-accent) are in
     // ipc/appearance.js.
@@ -269,68 +269,68 @@ function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
     });
     // ── Focus mode ─────────────────────────────────────────────────────────────
     ipcMain.handle('focus-mode-toggle', (_e) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (!windowRecord)
             return false;
-        focusMode.toggle(wd);
-        return focusMode.isActive(wd);
+        focusMode.toggle(windowRecord);
+        return focusMode.isActive(windowRecord);
     });
     ipcMain.handle('focus-mode-get', (_e) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        return wd ? focusMode.isActive(wd) : false;
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        return windowRecord ? focusMode.isActive(windowRecord) : false;
     });
     // ── Overlay (collapse / restore tab views) ────────────────────────────────
     ipcMain.on('overlay-open', (_e) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (wd?.tabs)
-            wd.tabs.collapseAllTabs();
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (windowRecord?.tabs)
+            windowRecord.tabs.collapseAllTabs();
     });
     ipcMain.on('overlay-close', (_e) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (wd?.tabs)
-            wd.tabs.restoreAllTabs();
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (windowRecord?.tabs)
+            windowRecord.tabs.restoreAllTabs();
     });
     // ── Bookmark bar chrome ───────────────────────────────────────────────────
     // Forward bookmark-bar toggle from any view (e.g. menu) to the chrome renderer
     ipcMain.on('toggle-bookmark-bar', (_e) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (wd)
-            wd.window.webContents.send('toggle-bookmark-bar');
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (windowRecord)
+            windowRecord.window.webContents.send('toggle-bookmark-bar');
     });
     // Chrome renderer reports its height after the bookmark bar shows/hides
     ipcMain.on('chrome-height-changed', (_e, height) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (wd?.tabs) {
-            wd.tabs.bookmarkBarHeight = height;
-            wd.tabs.resizeAllTabs();
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (windowRecord?.tabs) {
+            windowRecord.tabs.bookmarkBarHeight = height;
+            windowRecord.tabs.resizeAllTabs();
         }
     });
     // ── Window controls (minimize / maximize / close) ─────────────────────────
     ipcMain.handle('window-minimize', (_e) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (wd)
-            wd.window.minimize();
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (windowRecord)
+            windowRecord.window.minimize();
     });
     ipcMain.handle('window-maximize', (_e) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (!windowRecord)
             return;
-        if (wd.window.isMaximized())
-            wd.window.unmaximize();
+        if (windowRecord.window.isMaximized())
+            windowRecord.window.unmaximize();
         else
-            wd.window.maximize();
+            windowRecord.window.maximize();
     });
     ipcMain.handle('window-close', (_e) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (!windowRecord)
             return;
-        if (wd.tabs)
-            wd.tabs.allowClose = true;
-        wd.window.close();
+        if (windowRecord.tabs)
+            windowRecord.tabs.allowClose = true;
+        windowRecord.window.close();
     });
     ipcMain.handle('window-is-maximized', (_e) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        return wd ? wd.window.isMaximized() : false;
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        return windowRecord ? windowRecord.window.isMaximized() : false;
     });
 }
 
@@ -346,8 +346,8 @@ function register(ipcMain, { wm, webContents, nativeTheme, app, focusMode }) {
  * second handler is added for a key: it then runs after these. An owner may
  * move its registration next to its own code; keep it in this order if so.
  */
-function registerLiveSettings({ wm, webContents, focusMode }) {
-    const sendToChromes = (channel, payload) => wm.getAllWindows().forEach(w => {
+function registerLiveSettings({ windowManager, webContents, focusMode }) {
+    const sendToChromes = (channel, payload) => windowManager.getAllWindows().forEach(w => {
         try { w.window.webContents.send(channel, payload); }
         catch (e) { log.debug('settings', 'settings-set', e); }
     });
@@ -358,26 +358,26 @@ function registerLiveSettings({ wm, webContents, focusMode }) {
     // the Settings toggle, the ⌘⇧S shortcut and the context menu. (Persistence
     // is already set; setTabBarSide re-sets the same value harmlessly and does
     // the reflow.)
-    onSetting('tabBarSide', (value) => wm.setTabBarSide(value));
+    onSetting('tabBarSide', (value) => windowManager.setTabBarSide(value));
     // Chrome windows re-apply toolbar visibility live.
     onSetting('utilityBar', (value) => sendToChromes('utility-bar-changed', value));
     // Both take effect on the next keystroke, not the next launch.
     onSetting('searchEngine', (value) => sendToChromes('search-engine-changed', value));
     onSetting('searchSuggestions', (value) => sendToChromes('search-suggestions-changed', !!value));
     onSetting('persistAllTabs', (_value, { sender }) => {
-        const wd = wm.getWindowByWebContents(sender);
-        if (!wd?.tabs)
+        const windowRecord = windowManager.getWindowByWebContents(sender);
+        if (!windowRecord?.tabs)
             return;
-        try { wd.tabs.saveStateDebounced(); }
+        try { windowRecord.tabs.saveStateDebounced(); }
         catch (e) { log.debug('settings', 'settings-set', e); }
     });
     // Takes effect on the next launch (features/gpu-pref.js).
     onSetting('hardwareAcceleration', (value) => gpuPref.save(value !== false));
-    onSetting('blockShortform', (value) => focusMode.setShortformEnabled(wm, !!value));
+    onSetting('blockShortform', (value) => focusMode.setShortformEnabled(windowManager, !!value));
     // Retention changes take effect on the next read, not the next restart.
     onSetting(['historyDays', 'historyMaxEntries'], () => History.setRetention({
-        maxDays: wm.persistence.get('historyDays'),
-        maxEntries: wm.persistence.get('historyMaxEntries'),
+        maxDays: windowManager.persistence.get('historyDays'),
+        maxEntries: windowManager.persistence.get('historyMaxEntries'),
     }));
     onSetting(PRIVACY_KEYS, (value, { key }) => {
         privacy.setConfig(key, value);

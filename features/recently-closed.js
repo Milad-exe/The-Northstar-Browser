@@ -66,14 +66,14 @@ function addWindow(state) {
 /** The tabs of a closed window that may be named right now. */
 const nameable = (w) => w.tabs.filter(t => shown(t.workspace));
 
-/** Newest-first entries for `wd`: its closed tabs and every closed window. */
-function entries(wd) {
+/** Newest-first entries for `windowRecord`: its closed tabs and every closed window. */
+function entries(windowRecord) {
     // A private window keeps nothing to bring back, and must not surface the
     // normal windows' history either.
-    if (wd?.tabs?.isPrivateWindow)
+    if (windowRecord?.tabs?.isPrivateWindow)
         return [];
     const out = [];
-    for (const t of (wd?.tabs?.closedTabHistory || []))
+    for (const t of (windowRecord?.tabs?.closedTabHistory || []))
         if (t && isWeb(t.url) && shown(t.workspace))
             out.push({ kind: 'tab', item: t, at: t.closedAt || 0 });
     for (const w of closedWindows)
@@ -83,16 +83,16 @@ function entries(wd) {
     return out.map((e, i) => ({ ...e, i })).sort((a, b) => (b.at - a.at) || (b.i - a.i)).slice(0, MAX_ROWS);
 }
 
-function reopenTab(wd, entry) {
-    const stack = wd?.tabs?.closedTabHistory;
+function reopenTab(windowRecord, entry) {
+    const stack = windowRecord?.tabs?.closedTabHistory;
     if (!stack)
         return;
     // Tabs.reopenClosedTab takes it off the stack and restores its history,
     // place and folder — not just its address.
-    wd.tabs.reopenClosedTab(entry);
+    windowRecord.tabs.reopenClosedTab(entry);
 }
 
-function reopenWindow(wm, entry) {
+function reopenWindow(windowManager, entry) {
     const at = closedWindows.indexOf(entry);
     if (at >= 0)
         closedWindows.splice(at, 1);
@@ -102,7 +102,7 @@ function reopenWindow(wm, entry) {
     const home = (space) => (meta(space || '1') ? String(space || '1') : '1');
     state.profile = state.activeWorkspace = home(state.profile);
     state.tabs = state.tabs.map(t => ({ ...t, workspace: home(t.workspace) }));
-    try { wm.createWindow(1000, 700, { space: state.profile, restoreState: state }); }
+    try { windowManager.createWindow(1000, 700, { space: state.profile, restoreState: state }); }
     catch (e) { log.warn('recently-closed', 'could not reopen the window', e); }
 }
 
@@ -110,9 +110,9 @@ function reopenWindow(wm, entry) {
  * The menu template: "Reopen closed tab", then the list. Each row reopens that
  * one entry; a window row reopens the whole window.
  */
-function template(wd, wm) {
-    const rows = entries(wd);
-    const out = [commands.menuItem('reopenClosedTab', { tabs: wd?.tabs })];
+function template(windowRecord, windowManager) {
+    const rows = entries(windowRecord);
+    const out = [commands.menuItem('reopenClosedTab', { tabs: windowRecord?.tabs })];
     if (!rows.length) {
         out.push({ type: 'separator' }, { label: T('closed.empty', 'Nothing closed yet'), enabled: false });
         return out;
@@ -120,14 +120,14 @@ function template(wd, wm) {
     out.push({ type: 'separator' });
     for (const e of rows) {
         if (e.kind === 'tab') {
-            out.push({ label: clip(e.item.title || e.item.url), iconUrl: iconFor(e.item.url), click: () => reopenTab(wd, e.item) });
+            out.push({ label: clip(e.item.title || e.item.url), iconUrl: iconFor(e.item.url), click: () => reopenTab(windowRecord, e.item) });
         }
         else {
             const named = nameable(e.item), n = named.length;
             const label = n === 1
                 ? T('closed.window1', 'Window: {title}', { title: clip(named[0].title, 44) })
                 : T('closed.windowN', 'Window: {title} and {more} more', { title: clip(named[0].title, 36), more: n - 1 });
-            out.push({ label, iconUrl: iconFor(named[0].url), click: () => reopenWindow(wm, e.item) });
+            out.push({ label, iconUrl: iconFor(named[0].url), click: () => reopenWindow(windowManager, e.item) });
         }
     }
     return out;

@@ -9,8 +9,8 @@
  */
 const log = require('../features/log');
 const { senderLookup } = require('./sender');
-function register(ipcMain, { wm, screen }) {
-    const { windowOf, forWindow } = senderLookup(wm);
+function register(ipcMain, { windowManager, screen }) {
+    const { windowOf, forWindow } = senderLookup(windowManager);
     // ── Sidebar resize ────────────────────────────────────────────────────────
     // The page is a native view layered over the chrome. While the cursor is over
     // the sidebar the renderer drives the drag (pointermove → sidebar:resize); the
@@ -32,17 +32,17 @@ function register(ipcMain, { wm, screen }) {
     // cannot drift apart — they did, and the sidebar kept shrinking on screen
     // after the page had stopped moving.
     const { clampSidebarWidth } = require('../renderer/lib/util');
-    const winWidthOf = (wd) => {
-        try { return wd?.window?.getContentBounds?.().width || 0; }
+    const winWidthOf = (windowRecord) => {
+        try { return windowRecord?.window?.getContentBounds?.().width || 0; }
         catch (e) { log.debug('tabs', 'winWidthOf', e); return 0; }
     };
-    const clampW = (w, wd) => clampSidebarWidth(w, winWidthOf(wd));
-    function applyWidthLive(wd, width) {
-        const t = wd.tabs;
+    const clampW = (w, windowRecord) => clampSidebarWidth(w, winWidthOf(windowRecord));
+    function applyWidthLive(windowRecord, width) {
+        const t = windowRecord.tabs;
         if (width === t.sidebarWidth) return;
         t.sidebarWidth = width;
         try { t.resizeAllTabs(); } catch (e) { log.debug('tabs', 'applyWidthLive', e); }
-        try { wd.window.webContents.send('sidebar-width-changed', width); } catch (e) { log.debug('tabs', 'applyWidthLive', e); }
+        try { windowRecord.window.webContents.send('sidebar-width-changed', width); } catch (e) { log.debug('tabs', 'applyWidthLive', e); }
     }
     // A width change forces Chromium to relayout the whole document synchronously
     // on the CPU — a wontfix limitation (electron #3615) that no throttle escapes,
@@ -50,16 +50,16 @@ function register(ipcMain, { wm, screen }) {
     // page for the duration of the drag (applyWidthBlank): the sidebar still resizes
     // live over a blank card, and the one costly relayout happens once, on release,
     // when the view is shown again. Light (internal) pages keep the live resize.
-    function applyWidthBlank(wd, width) {
-        const t = wd.tabs;
+    function applyWidthBlank(windowRecord, width) {
+        const t = windowRecord.tabs;
         if (width === t.sidebarWidth) return;
         t.sidebarWidth = width;
         // No page setBounds — the view is hidden. Only the chrome sidebar tracks
         // the cursor live; endResize resizes + reveals the page.
-        try { wd.window.webContents.send('sidebar-width-changed', width); } catch (e) { log.debug('tabs', 'applyWidthBlank', e); }
+        try { windowRecord.window.webContents.send('sidebar-width-changed', width); } catch (e) { log.debug('tabs', 'applyWidthBlank', e); }
     }
-    function endResize(wd, width) {
-        const t = wd?.tabs;
+    function endResize(windowRecord, width) {
+        const t = windowRecord?.tabs;
         if (!t || !t._sidebarResizing) return;
         t._sidebarResizing = false;
         if (t._sidebarPoll) { clearInterval(t._sidebarPoll); t._sidebarPoll = null; }
@@ -74,10 +74,10 @@ function register(ipcMain, { wm, screen }) {
         // `width` a caller passes: the renderer's commit sends its own `pending`,
         // which is stale because its pointermove never fired over the page view —
         // using it would snap the sidebar back to where the drag started.
-        const final = clampW(t.sidebarWidth, wd);
-        try { wm.persistence.set('sidebarWidth', final); } catch (e) { log.debug('tabs', 'endResize', e); }
+        const final = clampW(t.sidebarWidth, windowRecord);
+        try { windowManager.persistence.set('sidebarWidth', final); } catch (e) { log.debug('tabs', 'endResize', e); }
         // Width is a global setting — apply to every window so they stay in sync.
-        for (const w of wm.windows.values()) {
+        for (const w of windowManager.windows.values()) {
             try {
                 w.tabs.sidebarWidth = final;
                 w.tabs.resizeAllTabs();
@@ -98,8 +98,8 @@ function register(ipcMain, { wm, screen }) {
         }
     }
     ipcMain.handle('sidebar:resize-start', (_e) => {
-        const wd = windowOf(_e);
-        const t = wd?.tabs;
+        const windowRecord = windowOf(_e);
+        const t = windowRecord?.tabs;
         if (!t) return;
         t._sidebarResizing = true;
         // Hide the active page for the drag and snap on release, rather than
@@ -140,17 +140,17 @@ function register(ipcMain, { wm, screen }) {
             try {
                 const pt = screen.getCursorScreenPoint();
                 if (lastX === null || pt.x !== lastX) { lastX = pt.x; lastMoveAt = Date.now(); movedOnce = true; }
-                else if (movedOnce && Date.now() - lastMoveAt > IDLE_MS) { endResize(wd, t.sidebarWidth); return; }
-                const cb = wd.window.getContentBounds();
-                const w = clampW(pt.x - cb.x, wd);
-                t._sidebarBlankTab ? applyWidthBlank(wd, w) : applyWidthLive(wd, w);
+                else if (movedOnce && Date.now() - lastMoveAt > IDLE_MS) { endResize(windowRecord, t.sidebarWidth); return; }
+                const cb = windowRecord.window.getContentBounds();
+                const w = clampW(pt.x - cb.x, windowRecord);
+                t._sidebarBlankTab ? applyWidthBlank(windowRecord, w) : applyWidthLive(windowRecord, w);
             }
             catch (e) { log.debug('tabs', 'resize poll', e); }
         };
         t._sidebarPoll = setInterval(tick, 16);
         // Hard safety net: only reached if the drag never moved at all (a
         // press-and-hold with no motion), since any motion arms the idle-end.
-        t._sidebarPollSafety = setTimeout(() => { if (t._sidebarResizing) endResize(wd, t.sidebarWidth); }, 8000);
+        t._sidebarPollSafety = setTimeout(() => { if (t._sidebarResizing) endResize(windowRecord, t.sidebarWidth); }, 8000);
         // Fast-path ends: the page view's mouseUp AND the chrome window's own
         // input-event (the drag began on the chrome, so with mouse capture the
         // release may come back to it) — whichever reaches us first wins; the
@@ -163,10 +163,10 @@ function register(ipcMain, { wm, screen }) {
         // page-view mouseUp, and the 480ms idle backstop).
         const endOnUp = (_ev, input) => {
             if (!t._sidebarResizing) return;
-            if (input.type === 'mouseUp') endResize(wd, t.sidebarWidth);
+            if (input.type === 'mouseUp') endResize(windowRecord, t.sidebarWidth);
         };
         const wc = t.tab(t.activeTabIndex)?.view?.webContents;
-        const chromeWc = wd.window.webContents;
+        const chromeWc = windowRecord.window.webContents;
         t._sidebarInput = { wc: wc || null, chromeWc, onInput: endOnUp };
         try { if (wc) wc.on('input-event', endOnUp); } catch (e) { log.debug('tabs', 'onInput', e); }
         try { chromeWc.on('input-event', endOnUp); } catch (e) { log.debug('tabs', 'onInput chrome', e); }
@@ -177,11 +177,11 @@ function register(ipcMain, { wm, screen }) {
         // must honour the SAME blank-vs-live decision as the poll, or a heavy page
         // resizes live here — laggy, and the view stays shown — before the poll
         // ever runs (the exact "Wikipedia still laggy / shows the view" bug).
-        const wd = windowOf(_e);
-        const t = wd?.tabs;
+        const windowRecord = windowOf(_e);
+        const t = windowRecord?.tabs;
         if (!t?._sidebarResizing) return;
-        const width = clampW(w, wd);
-        t._sidebarBlankTab ? applyWidthBlank(wd, width) : applyWidthLive(wd, width);
+        const width = clampW(w, windowRecord);
+        t._sidebarBlankTab ? applyWidthBlank(windowRecord, width) : applyWidthLive(windowRecord, width);
     });
     ipcMain.handle('sidebar:resize-commit', (_e, w) => {
         endResize(windowOf(_e), w);
@@ -210,8 +210,8 @@ function register(ipcMain, { wm, screen }) {
     // stay open. While one is up, watch the active tab's input stream and tell
     // the chrome to close on any press there.
     ipcMain.on('chrome-menu-open', (_e) => {
-        const wd = windowOf(_e);
-        const t = wd?.tabs;
+        const windowRecord = windowOf(_e);
+        const t = windowRecord?.tabs;
         if (!t || t._menuWatch) return;
         const wc = t.tab(t.activeTabIndex)?.view?.webContents;
         // No active tab (an emptied space) means no page view to steal the
@@ -220,7 +220,7 @@ function register(ipcMain, { wm, screen }) {
         if (!wc) return;
         const onInput = (_ev, input) => {
             if (input.type === 'mouseDown' || input.type === 'rawKeyDown')
-                try { wd.window.webContents.send('close-chrome-menus'); } catch (e) { log.debug('tabs', 'onInput', e); }
+                try { windowRecord.window.webContents.send('close-chrome-menus'); } catch (e) { log.debug('tabs', 'onInput', e); }
         };
         t._menuWatch = { wc, onInput };
         try { wc.on('input-event', onInput); } catch (e) { log.debug('tabs', 'onInput', e); }
@@ -231,12 +231,12 @@ function register(ipcMain, { wm, screen }) {
         try { t._menuWatch.wc.removeListener('input-event', t._menuWatch.onInput); } catch (e) { log.debug('tabs', 'chrome-menu-close', e); }
         t._menuWatch = null;
     });
-    ipcMain.handle('sidebar:toggleCompact', forWindow((wd) => { wd.tabs?.toggleCompact(); }));
+    ipcMain.handle('sidebar:toggleCompact', forWindow((windowRecord) => { windowRecord.tabs?.toggleCompact(); }));
     // Compact mode's edge peek (features/tabs/sidebar-peek.js). Only the
     // window's own chrome asks for it.
     const peekTabs = (e) => {
-        const wd = windowOf(e);
-        return wd && e.sender === wd.window.webContents ? wd.tabs : null;
+        const windowRecord = windowOf(e);
+        return windowRecord && e.sender === windowRecord.window.webContents ? windowRecord.tabs : null;
     };
     ipcMain.handle('sidebar:peek', (e, motion) => {
         try { return !!peekTabs(e)?.startSidebarPeek(motion || {}); }

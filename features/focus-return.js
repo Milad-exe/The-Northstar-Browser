@@ -9,10 +9,10 @@
  * address field focused after a bookmark was saved, so Space and Page Down
  * went nowhere either.
  *
- *   - refocusPage(wd): the active page gets the keyboard (the chrome when the
+ *   - refocusPage(windowRecord): the active page gets the keyboard (the chrome when the
  *     space has no tab). For a panel that finished its job on the page — a
  *     saved bookmark, an address entered, a page dialog answered.
- *   - handBack(wd, view): `view` was hidden. If it still had the keyboard, it
+ *   - handBack(windowRecord, view): `view` was hidden. If it still had the keyboard, it
  *     goes back to whichever surface had it before — the chrome (a menu
  *     opened from the address field), another panel still showing, or the
  *     page. Not when something has taken it since (a click on the page that
@@ -89,23 +89,23 @@ function isShown(view) {
     catch { return false; }
 }
 
-function activePageWc(wd) {
-    if (wd?.appView)
-        return wcOf(wd.appView); // a site app's window: its one page
-    const t = wd?.tabs;
+function activePageWc(windowRecord) {
+    if (windowRecord?.appView)
+        return wcOf(windowRecord.appView); // a site app's window: its one page
+    const t = windowRecord?.tabs;
     return wcOf(t?.tab(t.activeTabIndex)?.view);
 }
 
 /** The keyboard goes to the active page, or the chrome when there is none. */
-function refocusPage(wd) {
-    if (!wd?.window || wd.window.isDestroyed())
+function refocusPage(windowRecord) {
+    if (!windowRecord?.window || windowRecord.window.isDestroyed())
         return;
     try {
-        const page = activePageWc(wd);
+        const page = activePageWc(windowRecord);
         if (page)
             page.focus();
         else
-            wd.window.webContents.focus();
+            windowRecord.window.webContents.focus();
     }
     catch (e) { log.debug('focus-return', 'refocus page', e); }
 }
@@ -118,22 +118,22 @@ function idOf(view) {
 
 /** `view` (or the webContents id it had) was just hidden or destroyed: hand
  *  the keyboard back if it still had it. */
-function handBack(wd, view) {
-    if (!wd?.window || wd.window.isDestroyed())
+function handBack(windowRecord, view) {
+    if (!windowRecord?.window || windowRecord.window.isDestroyed())
         return;
     const hiddenId = typeof view === 'number' ? view : idOf(view);
     if (hiddenId == null)
         return;
     try {
-        const chrome = wd.window.webContents;
+        const chrome = windowRecord.window.webContents;
         const candidates = [{ kind: 'chrome', id: chrome.id, wc: chrome }];
-        for (const v of overlayViewsOf(wd)) {
+        for (const v of overlayViewsOf(windowRecord)) {
             const wc = wcOf(v);
             if (wc && wc.id !== hiddenId && isShown(v))
                 candidates.push({ kind: 'panel', id: wc.id, wc });
         }
-        const page = activePageWc(wd);
-        for (const { view: t } of wd.tabs?.records?.values() || []) {
+        const page = activePageWc(windowRecord);
+        for (const { view: t } of windowRecord.tabs?.records?.values() || []) {
             const wc = wcOf(t);
             if (wc)
                 candidates.push({ kind: 'page', id: wc.id, wc: page || wc });
@@ -142,7 +142,7 @@ function handBack(wd, view) {
         if (!to)
             return;
         if (to.kind === 'page')
-            refocusPage(wd);
+            refocusPage(windowRecord);
         else
             to.wc.focus();
     }

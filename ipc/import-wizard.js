@@ -15,12 +15,12 @@ const log = require('../features/log');
 const importer = require('../features/import');
 const engines = require('../features/search-engines');
 
-let _wm = null;
+let windowManager = null;
 let _webContents = null;
 
 // The profile the sender's window is in (Settings is a tab in a window).
 function spaceIdOf(e) {
-    try { return _wm.spaceIdOf(e.sender); } catch (err) { return '1'; }
+    try { return windowManager.spaceIdOf(e.sender); } catch (err) { return '1'; }
 }
 function broadcast(channel, ...args) {
     try {
@@ -29,16 +29,16 @@ function broadcast(channel, ...args) {
     catch (e) { log.debug('import-wizard', 'broadcast', e); }
 }
 
-/** Open Settings > Import & export in `wd` (first run, or a menu entry). */
-function open(wd, { background = false } = {}) {
-    try { wd?.tabs?.openInternalPage('settings', 'import', false, { background }); }
+/** Open Settings > Import & export in `windowRecord` (first run, or a menu entry). */
+function open(windowRecord, { background = false } = {}) {
+    try { windowRecord?.tabs?.openInternalPage('settings', 'import', false, { background }); }
     catch (e) { log.warn('import-wizard', 'could not open the import page', e); }
 }
 
 /** Is the window as it opened — its one tab blank or the new-tab page? */
-function untouched(wd) {
+function untouched(windowRecord) {
     try {
-        const t = wd?.tabs;
+        const t = windowRecord?.tabs;
         if (!t || t.records.size !== 1)
             return false;
         const url = t.tab([...t.records.keys()][0])?.url || '';
@@ -54,12 +54,12 @@ function untouched(wd) {
  *  (one blank tab) — the detection takes a moment, and a tab jumping in front
  *  took the keyboard from someone already typing an address (the native
  *  build's looks.rs import_prompt). Otherwise it waits behind. */
-function openFirstRun(wd) {
-    open(wd, { background: !untouched(wd) });
+function openFirstRun(windowRecord) {
+    open(windowRecord, { background: !untouched(windowRecord) });
 }
 
 function register(ipcMain, deps) {
-    _wm = deps.wm;
+    windowManager = deps.windowManager;
     _webContents = deps.webContents;
 
     // The detected browsers, without any on-disk paths.
@@ -79,12 +79,12 @@ function register(ipcMain, deps) {
             const result = { ok: true, browser: src.browser };
             if (want.includes('bookmarks')) {
                 const tree = importer.getBookmarks(src);
-                result.bookmarks = await _wm.bookmarksFor(spaceId).importTree(`Imported from ${src.browser}`, tree);
+                result.bookmarks = await windowManager.bookmarksFor(spaceId).importTree(`Imported from ${src.browser}`, tree);
                 broadcast('bookmarks-changed');
             }
             if (want.includes('history')) {
                 const entries = importer.getHistory(src, 10000);
-                result.history = await _wm.historyFor(spaceId).importEntries(entries, null);
+                result.history = await windowManager.historyFor(spaceId).importEntries(entries, null);
             }
             if (want.includes('engines')) {
                 let n = 0;

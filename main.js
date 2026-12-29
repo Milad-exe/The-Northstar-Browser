@@ -190,7 +190,7 @@ class Northstar {
         // can never expose internals even if the env var is set.
         if (process.env.NORTHSTAR_TEST === '1' && !app.isPackaged) {
             global.__northstarTest = {
-                wm: this.windowManager, focusMode, privacy, adBlocker,
+                windowManager: this.windowManager, focusMode, privacy, adBlocker,
                 containers: require('./features/containers'),
                 spaces: require('./features/spaces'),
                 encryption: require('./features/encryption'),
@@ -212,7 +212,7 @@ class Northstar {
     }
     registerIpc() {
         const deps = {
-            wm: this.windowManager,
+            windowManager: this.windowManager,
             webContents,
             BrowserWindow,
             screen,
@@ -224,7 +224,7 @@ class Northstar {
         // (see ipc/index.js) — a new one needs no edit here.
         ipcRegistrar.registerAll(ipcMain, deps);
         // permissionUI lives in features/, not ipc/, so it is registered by hand.
-        permissionUI.register(ipcMain, deps); // doorhanger controller: init(wm) + IPC
+        permissionUI.register(ipcMain, deps); // doorhanger controller: init(windowManager) + IPC
         startupTrace.mark('ipc');
     }
     /* Startup, in the order it has to happen. Before 'ready': link intake.
@@ -280,7 +280,7 @@ class Northstar {
         require('./features/encryption').upgradeProtection();
         // The look (Halo): migrates an old theme on first run, and resolves
         // each surface through its window's space before the global look.
-        themeRuntime.bind({ wm: this.windowManager, spaces: require('./features/spaces') });
+        themeRuntime.bind({ windowManager: this.windowManager, spaces: require('./features/spaces') });
         const savedTheme = this.windowManager.persistence.get('theme');
         // Native widgets (scrollbars, pickers) start in the mode shown.
         nativeTheme.themeSource = themeRuntime.globalMode() === 'light' ? 'light' : 'dark';
@@ -444,9 +444,9 @@ class Northstar {
                     return;
                 const importer = require('./features/import');
                 if (importer.detectSources().length) {
-                    const wd = this.windowManager.getPrimaryWindow();
-                    if (wd?.window && !wd.window.isDestroyed())
-                        require('./ipc/import-wizard').openFirstRun(wd);
+                    const windowRecord = this.windowManager.getPrimaryWindow();
+                    if (windowRecord?.window && !windowRecord.window.isDestroyed())
+                        require('./ipc/import-wizard').openFirstRun(windowRecord);
                 }
                 p.set('importPrompted', true);
             }
@@ -460,9 +460,9 @@ class Northstar {
             try {
                 const captivePortal = require('./features/captive-portal');
                 captivePortal.check((loginUrl) => {
-                    const wd = this.windowManager.getPrimaryWindow && this.windowManager.getPrimaryWindow();
-                    if (wd && wd.tabs)
-                        wd.tabs.openCaptivePortalSignIn(loginUrl);
+                    const windowRecord = this.windowManager.getPrimaryWindow && this.windowManager.getPrimaryWindow();
+                    if (windowRecord && windowRecord.tabs)
+                        windowRecord.tabs.openCaptivePortalSignIn(loginUrl);
                 });
             }
             catch (e) { log.debug('main', 'captive portal check', e); }
@@ -473,8 +473,8 @@ class Northstar {
             try {
                 const containers = require('./features/containers');
                 const active = new Set();
-                for (const wd of this.windowManager.windows.values())
-                    for (const { container } of wd.tabs?.records?.values() || [])
+                for (const windowRecord of this.windowManager.windows.values())
+                    for (const { container } of windowRecord.tabs?.records?.values() || [])
                         if (container)
                             active.add(container);
                 containers.gc(active);

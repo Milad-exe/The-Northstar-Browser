@@ -16,14 +16,14 @@ const W = 640;
 const H = 440;
 
 let win = null;
-let wmRef = null;
+let windowManager = null;
 
-/** Which tab a webContents belongs to, across every window: { wd, index, tab }. */
+/** Which tab a webContents belongs to, across every window: { windowRecord, index, tab }. */
 function tabOf(wc) {
-    for (const wd of wmRef?.getAllWindows?.() || []) {
-        for (const [index, { view: tab }] of wd.tabs?.records || []) {
+    for (const windowRecord of windowManager?.getAllWindows?.() || []) {
+        for (const [index, { view: tab }] of windowRecord.tabs?.records || []) {
             if (tab?.webContents === wc)
-                return { wd, index, tab };
+                return { windowRecord, index, tab };
         }
     }
     return null;
@@ -88,9 +88,9 @@ function snapshot() {
         const pid = safe(() => wc.getOSProcessId(), 0);
         const t = tabOf(wc);
         if (t) {
-            const url = t.wd.tabs.tab(t.index)?.url || safe(() => wc.getURL(), '');
+            const url = t.windowRecord.tabs.tab(t.index)?.url || safe(() => wc.getURL(), '');
             const title = safe(() => wc.getTitle(), '') || t.tab.lazyTitle || url;
-            const isPrivate = !!(t.wd.tabs.tab(t.index)?.private || t.wd.tabs.isPrivateWindow);
+            const isPrivate = !!(t.windowRecord.tabs.tab(t.index)?.private || t.windowRecord.tabs.isPrivateWindow);
             // A private tab's address stays out of the list.
             const shown = isPrivate ? { title: 'Private tab', url: '' } : { title, url };
             if (t.tab.slept || t.tab.lazyLoaded === false || !pid)
@@ -163,6 +163,6 @@ function open() {
 const isTaskManager = (wc) => !!(win && !win.isDestroyed() && wc === win.webContents);
 
 /** Point it at the window manager (ipc/task-manager.js, at startup). */
-function bind(wm) { wmRef = wm; }
+function bind(manager) { windowManager = manager; }
 
 module.exports = { open, bind, snapshot, endProcess, isTaskManager, buildRows };

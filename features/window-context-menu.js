@@ -57,7 +57,7 @@ class WindowContextMenu {
             },
         }];
     }
-    getWindowData() {
+    getWindowRecord() {
         return this.windowManager.getWindowByWebContents(this.window.webContents);
     }
     addSelectionItems(params) {
@@ -66,12 +66,12 @@ class WindowContextMenu {
         // Skip in editable fields — Cut/Copy/Paste from addEditableItems covers it
         if (params.isEditable)
             return;
-        const windowData = this.getWindowData();
+        const windowRecord = this.getWindowRecord();
         // The engine the address bar uses (as the page menu does) — this said
         // Google and went to Google whatever the default was.
         const engines = require('./search-engines');
         let engine = null;
-        try { engine = engines.byId(windowData?.tabs?.persistence?.get('searchEngine') || 'google'); }
+        try { engine = engines.byId(windowRecord?.tabs?.persistence?.get('searchEngine') || 'google'); }
         catch (e) { log.debug('window-context-menu', 'engine', e); }
         engine = engine || engines.byId('google');
         const text = params.selectionText;
@@ -80,10 +80,10 @@ class WindowContextMenu {
         }, {
             label: `Search ${engine.name} for “${text.slice(0, 40)}${text.length > 40 ? '…' : ''}”`,
             click: () => {
-                if (!windowData)
+                if (!windowRecord)
                     return;
-                const newIndex = windowData.tabs.createTab(windowData.tabs.activeTabIndex, true);
-                windowData.tabs.loadUrl(newIndex, engines.buildUrl(engine, text));
+                const newIndex = windowRecord.tabs.createTab(windowRecord.tabs.activeTabIndex, true);
+                windowRecord.tabs.loadUrl(newIndex, engines.buildUrl(engine, text));
             },
         });
     }
@@ -100,18 +100,18 @@ class WindowContextMenu {
         if (omnibox) {
             this.contextTemplate.push({ type: 'separator' }, {
                 label: 'Manage search engines',
-                click: () => { try { this.getWindowData()?.tabs?.shortcuts?.openPage('settings', 'general'); } catch (e) { log.debug('window-context-menu', 'search engines', e); } },
+                click: () => { try { this.getWindowRecord()?.tabs?.shortcuts?.openPage('settings', 'general'); } catch (e) { log.debug('window-context-menu', 'search engines', e); } },
             });
         }
     }
     /* "Reopen closed tab" and a "Recently closed" submenu with every closed tab
        and window (features/recently-closed.js). Shown only when there is
        something to bring back. */
-    addRecentlyClosed(windowData) {
+    addRecentlyClosed(windowRecord) {
         const rc = require('./recently-closed');
-        const tpl = rc.template(windowData, this.windowManager || windowData.tabs?.windowManager);
+        const tpl = rc.template(windowRecord, this.windowManager || windowRecord.tabs?.windowManager);
         const [reopen, , ...list] = tpl;
-        if (!reopen.enabled && !rc.entries(windowData).length)
+        if (!reopen.enabled && !rc.entries(windowRecord).length)
             return;
         this.contextTemplate.push(reopen);
         if (list.length && list[0].enabled !== false)
@@ -123,12 +123,12 @@ class WindowContextMenu {
             return;
         if (params.targetElementId !== 'tab-bar' && params.targetAreaIsTabBar !== true)
             return;
-        const windowData = this.getWindowData();
-        if (!windowData)
+        const windowRecord = this.getWindowRecord();
+        if (!windowRecord)
             return;
         this.sep();
-        this.contextTemplate.push(commands.menuItem('newTab', { tabs: windowData.tabs }));
-        this.addRecentlyClosed(windowData);
+        this.contextTemplate.push(commands.menuItem('newTab', { tabs: windowRecord.tabs }));
+        this.addRecentlyClosed(windowRecord);
     }
 }
 

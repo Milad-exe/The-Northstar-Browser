@@ -24,8 +24,8 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
         const kept = require.cache[id];
         delete require.cache[id];
         try {
-            const wd = { siteInfoInfo: { site: 'a.example', origin: 'https://a.example', private: false }, siteInfoSession: work };
-            const handlers = handlersOf('ipc/site-info', { wm: { getWindowByWebContents: () => wd } });
+            const windowRecord = { siteInfoInfo: { site: 'a.example', origin: 'https://a.example', private: false }, siteInfoSession: work };
+            const handlers = handlersOf('ipc/site-info', { windowManager: { getWindowByWebContents: () => windowRecord } });
             assert.strictEqual((await handlers['site-info-current']({})).cookieCount, 2);
             assert.strictEqual(await handlers['site-clear-data']({}), true);
             assert.deepStrictEqual([first.cleared, work.cleared], [[], [{ origin: 'https://a.example' }]]);
@@ -39,8 +39,8 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
 
     test('a bookmark divider goes to the bookmarks of the window that asked', async () => {
         const asked = [];
-        const wm = { spaceIdOf: (sender) => sender.space, bookmarksFor: (space) => ({ addDivider: async () => { asked.push(space); return 'd1'; } }) };
-        const handlers = handlersOf('ipc/bookmarks', { wm, webContents: { getAllWebContents: () => [] } });
+        const windowManager = { spaceIdOf: (sender) => sender.space, bookmarksFor: (space) => ({ addDivider: async () => { asked.push(space); return 'd1'; } }) };
+        const handlers = handlersOf('ipc/bookmarks', { windowManager, webContents: { getAllWebContents: () => [] } });
         assert.strictEqual(await handlers['bookmarks-add-divider']({ sender: { space: '4' } }), 'd1');
         assert.deepStrictEqual(asked, ['4']);
     });

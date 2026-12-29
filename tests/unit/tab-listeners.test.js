@@ -44,7 +44,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
             ...listeners, activeTabIndex: 3,
             mainWindow: { isDestroyed: () => false, webContents: { isDestroyed: () => false, send() { }, executeJavaScript: async () => { } } },
             pageTint: { attach() { order.push('pageTint'); } },
-            getWindowData: () => ({}), _essentialPeek: () => false,
+            getWindowRecord: () => ({}), _essentialPeek: () => false,
             createTab: (from, front, priv, container = null) => { opened.push({ tab: true, from, front, private: !!priv, container }); return 9; },
             loadUrl: (index, url) => { opened.push({ index, url }); },
             windowManager: { createWindow: (w, h, options) => { opened.push({ window: options }); } },

@@ -52,7 +52,7 @@ module.exports = ({ test, assert, root, path }) => {
             ...Object.fromEntries(['add', 'addFolder', 'addFolderInto', 'moveIntoFolder', 'moveOutOfFolder', 'updateById', 'removeById']
                 .map((name) => [name, async (...args) => { calls.push([name, ...args]); return 'new-id'; }])),
         };
-        const wm = {
+        const windowManager = {
             windows: new Map(windows.map((w, i) => [i, w])),
             getAllWindows: () => windows,
             getMostRecentlyFocusedWindow: () => windows[0] || null,
@@ -66,7 +66,7 @@ module.exports = ({ test, assert, root, path }) => {
             require(resolve('ipc/extensions')).register({
                 handle: (channel, fn) => { if (handlers.has(channel)) twice.push(channel); handlers.set(channel, fn); },
                 on() { },
-            }, { wm });
+            }, { windowManager });
         }
         finally {
             for (const [id, had] of fresh) { if (had) require.cache[id] = had; else delete require.cache[id]; }

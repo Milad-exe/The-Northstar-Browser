@@ -24,7 +24,7 @@ const prompt = definePanel({
     // press on the page.
     unasked: true,
     stays: true,
-    onClose: (wd) => { wd.pendingPassword = null; },
+    onClose: (windowRecord) => { windowRecord.pendingPassword = null; },
 });
 
 function senderOrigin(sender) {
@@ -38,11 +38,11 @@ function senderOrigin(sender) {
         return null;
     }
 }
-function register(ipcMain, { wm }) {
+function register(ipcMain, { windowManager }) {
     store.onChanged(() => {
-        for (const wd of wm.getAllWindows()) {
+        for (const windowRecord of windowManager.getAllWindows()) {
             try {
-                wd.window.webContents.send('passwords-changed');
+                windowRecord.window.webContents.send('passwords-changed');
             }
             catch (e) { log.debug('passwords', 'register', e); }
         }
@@ -66,29 +66,29 @@ function register(ipcMain, { wm }) {
         const state = store.status(origin, username, password);
         if (state === 'exists' || state === 'never')
             return false;
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (!windowRecord)
             return false;
-        wd.pendingPassword = { origin, username, password };
-        prompt.open(wd, { show: (wc) => wc.send('password-prompt-data', { origin, username, mode: state }) });
+        windowRecord.pendingPassword = { origin, username, password };
+        prompt.open(windowRecord, { show: (wc) => wc.send('password-prompt-data', { origin, username, mode: state }) });
         return true;
     });
     ipcMain.handle('passwords-save-confirmed', (_e) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (wd?.pendingPassword)
-            store.upsert(wd.pendingPassword);
-        prompt.close(wd);
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (windowRecord?.pendingPassword)
+            store.upsert(windowRecord.pendingPassword);
+        prompt.close(windowRecord);
         return true;
     });
     ipcMain.handle('passwords-never', (_e) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (wd?.pendingPassword)
-            store.addNever(wd.pendingPassword.origin);
-        prompt.close(wd);
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (windowRecord?.pendingPassword)
+            store.addNever(windowRecord.pendingPassword.origin);
+        prompt.close(windowRecord);
         return true;
     });
     ipcMain.handle('passwords-prompt-close', (_e) => {
-        prompt.close(wm.getWindowByWebContents(_e.sender));
+        prompt.close(windowManager.getWindowByWebContents(_e.sender));
         return true;
     });
     // ── Management (settings page) ────────────────────────────────────────────

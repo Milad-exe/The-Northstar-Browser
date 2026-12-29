@@ -8,10 +8,10 @@ const log = require('../features/log');
 const lifecycle = require('../features/lifecycle');
 const { isPlaceholderTitle, isSearchResultUrl } = require('../features/history');
 const { addressParts } = require('../features/suggest');
-function register(ipcMain, { wm }) {
+function register(ipcMain, { windowManager }) {
     ipcMain.handle('history-get', async (_e) => {
         try {
-            return await wm.historyFor(wm.spaceIdOf(_e.sender)).loadHistory();
+            return await windowManager.historyFor(windowManager.spaceIdOf(_e.sender)).loadHistory();
         }
         catch (err) {
             log.warn('history', 'history-get', err);
@@ -22,7 +22,7 @@ function register(ipcMain, { wm }) {
     // a few rows instead of a copy of the whole history.
     ipcMain.handle('history-top-sites', async (_e, n, exclude) => {
         try {
-            return await wm.historyFor(wm.spaceIdOf(_e.sender)).topSites(n, Array.isArray(exclude) ? exclude : null);
+            return await windowManager.historyFor(windowManager.spaceIdOf(_e.sender)).topSites(n, Array.isArray(exclude) ? exclude : null);
         }
         catch (err) {
             log.warn('history', 'history-top-sites', err);
@@ -31,7 +31,7 @@ function register(ipcMain, { wm }) {
     });
     ipcMain.handle('history-search', async (_e, query, limit = 50) => {
         try {
-            const items = await wm.historyFor(wm.spaceIdOf(_e.sender)).loadHistory();
+            const items = await windowManager.historyFor(windowManager.spaceIdOf(_e.sender)).loadHistory();
             if (!query?.trim())
                 return [];
             const q = query.trim().toLowerCase();
@@ -62,8 +62,8 @@ function register(ipcMain, { wm }) {
     });
     ipcMain.handle('remove-history-entry', async (_e, url, timestamp) => {
         try {
-            const spaceId = wm.spaceIdOf(_e.sender);
-            const removed = await wm.historyFor(spaceId).removeFromHistory(url, timestamp);
+            const spaceId = windowManager.spaceIdOf(_e.sender);
+            const removed = await windowManager.historyFor(spaceId).removeFromHistory(url, timestamp);
             if (removed)
                 lifecycle.emit('history-removed', { allHistory: false, urls: [url], spaceId });
             return removed;
@@ -74,9 +74,9 @@ function register(ipcMain, { wm }) {
         }
     });
     ipcMain.handle('open-history-tab', (_e) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (wd?.tabs)
-            require('../features/commands').run('history', { tabs: wd.tabs });
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (windowRecord?.tabs)
+            require('../features/commands').run('history', { tabs: windowRecord.tabs });
     });
 }
 // ── Helpers ──────────────────────────────────────────────────────────────────

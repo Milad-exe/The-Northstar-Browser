@@ -100,12 +100,12 @@ const list = () => {
 // ── Window-side helpers (given a window's data; used by IPC and shortcuts) ──
 
 /** The web tabs of a window's active space, in the order the sidebar draws them. */
-function spaceTabs(wd) {
-    const t = wd?.tabs;
+function spaceTabs(windowRecord) {
+    const t = windowRecord?.tabs;
     if (!t)
         return [];
     let idxs = null;
-    try { idxs = wd.shortcuts?._orderedTabIndexes?.(); }
+    try { idxs = windowRecord.shortcuts?._orderedTabIndexes?.(); }
     catch { idxs = null; }
     if (!Array.isArray(idxs))
         idxs = t.tabsInSpace ? t.tabsInSpace(t.spaceId) : [...t.records.keys()];
@@ -127,21 +127,21 @@ function spaceTabs(wd) {
 
 /** "Save tabs as session": the active space's tabs, named for the space and
  *  the time. Null in a private window, or when there's nothing to save. */
-function saveSpace(wd, now = Date.now()) {
-    if (!wd?.tabs || wd.tabs.isPrivateWindow)
+function saveSpace(windowRecord, now = Date.now()) {
+    if (!windowRecord?.tabs || windowRecord.tabs.isPrivateWindow)
         return null;
     let space = '';
-    try { space = require('./spaces').meta(wd.tabs.spaceId)?.name || ''; }
+    try { space = require('./spaces').meta(windowRecord.tabs.spaceId)?.name || ''; }
     catch { space = ''; }
     const when = new Date(now).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-    return saveSession(space ? `${space} · ${when}` : when, spaceTabs(wd), now);
+    return saveSession(space ? `${space} · ${when}` : when, spaceTabs(windowRecord), now);
 }
 
 /** Open a shelf entry in the window: an archived tab comes off the shelf and
  *  opens; a saved session opens all its tabs and stays saved. The first tab
  *  is shown; the rest load when you visit them. */
-function openEntry(wd, id) {
-    const t = wd?.tabs;
+function openEntry(windowRecord, id) {
+    const t = windowRecord?.tabs;
     const entry = find(id);
     if (!t || !entry)
         return false;

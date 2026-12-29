@@ -29,8 +29,8 @@ const panel = definePanel({
     aboutPage: true,
 });
 
-function register(ipcMain, { wm }) {
-    ipcMain.handle('page-actions-toggle', (_e, anchor, state) => panel.toggle(wm.getWindowByWebContents(_e.sender), {
+function register(ipcMain, { windowManager }) {
+    ipcMain.handle('page-actions-toggle', (_e, anchor, state) => panel.toggle(windowManager.getWindowByWebContents(_e.sender), {
         anchor, show: (wc) => wc.send('page-actions-state', state || {}),
     }));
 
@@ -43,24 +43,24 @@ function register(ipcMain, { wm }) {
        a permission prompt that never came. Electron's clipboard has no such
        requirement. */
     ipcMain.handle('page-actions-run', (_e, action) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (!windowRecord)
             return false;
         const name = String(action || '');
         try {
             if (name === 'copy-link') {
-                const url = wd.tabs?.tab(wd.tabs.activeTabIndex)?.url;
+                const url = windowRecord.tabs?.tab(windowRecord.tabs.activeTabIndex)?.url;
                 if (/^https?:/i.test(url || ''))
                     clipboard.writeText(url);
             }
             else
-                wd.window.webContents.send('page-action', name);
+                windowRecord.window.webContents.send('page-action', name);
         }
         catch (e) { log.debug('page-actions', 'run', e); }
         return true;
     });
 
-    ipcMain.handle('page-actions-close', (_e) => panel.close(wm.getWindowByWebContents(_e.sender)));
+    ipcMain.handle('page-actions-close', (_e) => panel.close(windowManager.getWindowByWebContents(_e.sender)));
 }
 
 module.exports = { register };

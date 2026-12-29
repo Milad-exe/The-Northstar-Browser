@@ -116,12 +116,12 @@ class TabContextMenu {
     /** Open a link in a NEW Northstar window (optionally a private one). */
     openInWindow(url, makePrivate) {
         const safe = sanitizeUrl(url);
-        const wm = this.tabManager.windowManager;
-        if (!wm) {
+        const windowManager = this.tabManager.windowManager;
+        if (!windowManager) {
             log.warn('tab-context-menu', 'no window manager; cannot open a window');
             return;
         }
-        wm.createWindow(1000, 700, { url: safe, private: !!makePrivate });
+        windowManager.createWindow(1000, 700, { url: safe, private: !!makePrivate });
     }
     /** The default search engine, or Google if the setting has not loaded. */
     defaultEngine() {
@@ -339,8 +339,8 @@ class TabContextMenu {
                 try {
                     // Bookmarks are per-space, so it has to be THIS window's
                     // store — the same one the star and the bar write to.
-                    const wm = this.tabManager.windowManager;
-                    const store = wm?.bookmarksFor(this.tabManager.spaceId || '1');
+                    const windowManager = this.tabManager.windowManager;
+                    const store = windowManager?.bookmarksFor(this.tabManager.spaceId || '1');
                     if (!store)
                         return;
                     const url = sanitizeUrl(params.linkURL);

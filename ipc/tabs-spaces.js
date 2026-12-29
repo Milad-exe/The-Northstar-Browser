@@ -12,20 +12,20 @@ const { isTrustedInternalSender } = require('../features/ipc-guard');
 const overlayMenu = require('../features/overlay-menu');
 const { Menu } = require('electron');
 const { senderLookup } = require('./sender');
-function register(ipcMain, { wm }) {
-    const { windowOf, forWindow } = senderLookup(wm);
+function register(ipcMain, { windowManager }) {
+    const { windowOf, forWindow } = senderLookup(windowManager);
     // ── Profiles (browsing selves; windows belong to one) ─────────
     const spaces = require('../features/spaces');
     const broadcastSpaces = () => {
         try {
-            for (const w of wm.windows.values())
+            for (const w of windowManager.windows.values())
                 w.window?.webContents?.send('profiles:changed');
         }
         catch (e) { log.debug('tabs', 'broadcastSpaces', e); }
     };
     ipcMain.handle('profiles:current', (_e) => {
-        const wd = windowOf(_e);
-        return spaces.meta(wd?.spaceId || '1');
+        const windowRecord = windowOf(_e);
+        return spaces.meta(windowRecord?.spaceId || '1');
     });
     ipcMain.handle('profiles:list', () => spaces.list());
     ipcMain.handle('profiles:rename', (_e, id, name) => {
@@ -67,15 +67,15 @@ function register(ipcMain, { wm }) {
         return p;
     });
     // Switch this window to a workspace IN PLACE.
-    ipcMain.handle('workspaces:switch', forWindow((wd, id) => {
-        wm.switchSpace(wd, id);
+    ipcMain.handle('workspaces:switch', forWindow((windowRecord, id) => {
+        windowManager.switchSpace(windowRecord, id);
     }));
     ipcMain.handle('workspaces:create', (_e) => {
         const p = spaces.create();
         broadcastSpaces();
-        const wd = windowOf(_e);
-        if (wd)
-            wm.switchSpace(wd, p.id);
+        const windowRecord = windowOf(_e);
+        if (windowRecord)
+            windowManager.switchSpace(windowRecord, p.id);
         return p;
     });
     // Delete a space: close its tabs, move off it if it is active, then drop the
@@ -87,28 +87,28 @@ function register(ipcMain, { wm }) {
         return ok;
     });
     ipcMain.handle('workspaces:delete', (_e, id) => {
-        const wd = windowOf(_e);
+        const windowRecord = windowOf(_e);
         const key = String(id);
-        if (!wd?.tabs || key === '1' || spaces.list().length <= 1)
+        if (!windowRecord?.tabs || key === '1' || spaces.list().length <= 1)
             return false;
-        if (String(wd.tabs.spaceId) === key) {
+        if (String(windowRecord.tabs.spaceId) === key) {
             const other = spaces.list().find(p => p.id !== key);
             if (!other)
                 return false;
-            wm.switchSpace(wd, other.id);
+            windowManager.switchSpace(windowRecord, other.id);
         }
-        for (const idx of wd.tabs.tabsInSpace(key))
-            try { wd.tabs.removeTab(idx); }
+        for (const idx of windowRecord.tabs.tabsInSpace(key))
+            try { windowRecord.tabs.removeTab(idx); }
             catch (e) { log.debug('tabs', 'workspaces:delete', e); }
         // Folders belonging to the space go with it.
         try {
-            wd.tabs.folders = wd.tabs.folders.filter(f => String(f.workspace) !== key);
-            wd.tabs.broadcastFolders();
+            windowRecord.tabs.folders = windowRecord.tabs.folders.filter(f => String(f.workspace) !== key);
+            windowRecord.tabs.broadcastFolders();
         }
         catch (e) { log.debug('tabs', 'workspaces:delete', e); }
         const ok = spaces.remove(key);
         if (ok) {
-            wm.deleteSpaceHistory(key);
+            windowManager.deleteSpaceHistory(key);
             broadcastSpaces();
         }
         return ok;
@@ -116,16 +116,16 @@ function register(ipcMain, { wm }) {
     // Switcher menu: pick a workspace (switches in place), open one in a NEW
     // window, add a workspace, or rename the current one.
     ipcMain.on('profiles:menu', (_e, x, y, targetId) => {
-        const wd = windowOf(_e);
-        if (!wd)
+        const windowRecord = windowOf(_e);
+        if (!windowRecord)
             return;
-        const current = wd.spaceId || '1';
+        const current = windowRecord.spaceId || '1';
         const renameTarget = targetId || current;
         const template = [{ label: 'Spaces', enabled: false }, { type: 'separator' }];
         for (const p of spaces.list()) {
             template.push({
                 label: p.name, type: 'checkbox', checked: p.id === current,
-                click: () => { if (p.id !== current) wm.switchSpace(wd, p.id); },
+                click: () => { if (p.id !== current) windowManager.switchSpace(windowRecord, p.id); },
             });
         }
         template.push({ type: 'separator' }, {
@@ -133,20 +133,20 @@ function register(ipcMain, { wm }) {
             click: () => {
                 const p = spaces.create();
                 broadcastSpaces();
-                wm.switchSpace(wd, p.id);
-                try { wd.window.webContents.send('rename-profile', p.id); } catch (e) { log.debug('tabs', 'profiles:menu', e); } // prompt to name it
+                windowManager.switchSpace(windowRecord, p.id);
+                try { windowRecord.window.webContents.send('rename-profile', p.id); } catch (e) { log.debug('tabs', 'profiles:menu', e); } // prompt to name it
             },
         }, {
             label: 'Open in new window',
-            submenu: spaces.list().map(p => ({ label: p.name, click: () => wm.createWindow(1000, 700, { space: p.id }) })),
+            submenu: spaces.list().map(p => ({ label: p.name, click: () => windowManager.createWindow(1000, 700, { space: p.id }) })),
         }, {
             label: 'Rename space…',
-            click: () => { try { wd.window.webContents.send('rename-profile', renameTarget); } catch (e) { log.debug('tabs', 'profiles:menu', e); } },
+            click: () => { try { windowRecord.window.webContents.send('rename-profile', renameTarget); } catch (e) { log.debug('tabs', 'profiles:menu', e); } },
         });
         try {
-            if (overlayMenu.popup(wd, template, x, y))
+            if (overlayMenu.popup(windowRecord, template, x, y))
                 return;
-            Menu.buildFromTemplate(template).popup({ window: wd.window, x: Math.round(x), y: Math.round(y) });
+            Menu.buildFromTemplate(template).popup({ window: windowRecord.window, x: Math.round(x), y: Math.round(y) });
         }
         catch (e) { log.debug('tabs', 'profiles:menu', e); }
     });
@@ -155,7 +155,7 @@ function register(ipcMain, { wm }) {
     // `container` ('default' = the shared Default profile). The allSpaces
     // themselves are called "spaces" in features/spaces.js — historical.
     function rebindSpace(spaceId) {
-        for (const w of wm.windows.values()) {
+        for (const w of windowManager.windows.values()) {
             try { w.tabs?.rebindSpaceSession?.(String(spaceId)); }
             catch (e) { log.warn('tabs', 'could not move a space’s tabs to its new profile', e); }
         }

@@ -11,10 +11,10 @@ const extEvents = require('../../features/ext-events');
 const { broadcastBookmarksChanged } = require('../utils');
 const { ROOT_ID, BAR_ID, flatten } = extEvents;
 
-module.exports = ({ handle, needPerm, spaceIdOf, wm }) => {
+module.exports = ({ handle, needPerm, spaceIdOf, windowManager }) => {
     const bmStore = (e) => {
         needPerm(e, 'bookmarks');
-        return wm.bookmarksFor(spaceIdOf(e));
+        return windowManager.bookmarksFor(spaceIdOf(e));
     };
     // Keep the bookmark bar / bookmarks page in sync when an extension writes.
     const broadcastBookmarks = () => {

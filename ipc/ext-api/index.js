@@ -56,8 +56,8 @@ function logListenerError(id, { channel, name } = {}) {
     log.warn('extensions', `${id}: its listener for ${event} threw ${String(name).replace(/\W/g, '').slice(0, 40)}`);
 }
 
-/** Install every API onto one transport ({ handle, extIdOf, spaceIdOf, sessionOf, wm }). */
-function install({ handle, extIdOf, spaceIdOf, sessionOf, wm }) {
+/** Install every API onto one transport ({ handle, extIdOf, spaceIdOf, sessionOf, windowManager }). */
+function install({ handle, extIdOf, spaceIdOf, sessionOf, windowManager }) {
     const needId = (e) => {
         const id = extIdOf(e);
         if (!id)
@@ -73,9 +73,9 @@ function install({ handle, extIdOf, spaceIdOf, sessionOf, wm }) {
         return id;
     };
     // For a caller with no window of its own (a service worker).
-    const focusedWindow = () => wm.getMostRecentlyFocusedWindow?.() || wm.getPrimaryWindow?.() || null;
+    const focusedWindow = () => windowManager.getMostRecentlyFocusedWindow?.() || windowManager.getPrimaryWindow?.() || null;
     for (const api of APIS)
-        api({ handle, needId, needPerm, focusedWindow, spaceIdOf, wm });
+        api({ handle, needId, needPerm, focusedWindow, spaceIdOf, windowManager });
 
     // ── chrome.contextMenus.update ───────────────────────────────────────────
     handle('ext:contextMenus.update', (_e, { id, changes } = {}) => {
@@ -123,14 +123,14 @@ function install({ handle, extIdOf, spaceIdOf, sessionOf, wm }) {
     handle('ext:sidePanel.setOptions', (_e, o = {}) => sidePanel.setOptions(needPerm(_e, 'sidePanel'), o));
     handle('ext:sidePanel.getOptions', (_e, o = {}) => sidePanel.getOptions(needPerm(_e, 'sidePanel'), o));
     handle('ext:sidePanel.setPanelBehavior', (_e, o = {}) => sidePanel.setPanelBehavior(needPerm(_e, 'sidePanel'), o));
-    handle('ext:sidePanel.open', (_e, o = {}) => sidePanel.open(needPerm(_e, 'sidePanel'), o, wm));
+    handle('ext:sidePanel.open', (_e, o = {}) => sidePanel.open(needPerm(_e, 'sidePanel'), o, windowManager));
 }
 
 /**
  * Per-service-worker wiring. Called as each extension worker starts, because a
  * worker's IPC router is separate from the global ipcMain.
  */
-function attachGapHandlers(sw, wm) {
+function attachGapHandlers(sw, windowManager) {
     const router = sw.ipc;
     // A service-worker IPC event carries no .sender, so the calling extension is
     // identified by its scope (chrome-extension://<id>/).
@@ -162,7 +162,7 @@ function attachGapHandlers(sw, wm) {
         extIdOf,
         spaceIdOf,
         sessionOf: () => sw.session,
-        wm,
+        windowManager,
     });
     // One line per missing API, so the next gap is named in the log.
     router.on('ext:unsupported', (_e, payload = {}) => logGap(payload));
@@ -175,7 +175,7 @@ function attachGapHandlers(sw, wm) {
  * webContents' URL: that is the top document, so a web page framed inside an
  * extension page would have spoken with the extension's identity.
  */
-function registerFrameGapHandlers(ipcMain, wm) {
+function registerFrameGapHandlers(ipcMain, windowManager) {
     const extIdOf = (e) => {
         try {
             const u = new URL(e.senderFrame?.origin || '');
@@ -191,9 +191,9 @@ function registerFrameGapHandlers(ipcMain, wm) {
             return fn(e, ...args);
         }),
         extIdOf,
-        spaceIdOf: (e) => wm.spaceIdOf(e.sender),
+        spaceIdOf: (e) => windowManager.spaceIdOf(e.sender),
         sessionOf: (e) => e.sender?.session || null,
-        wm,
+        windowManager,
     });
     ipcMain.on('ext:unsupported', (_e, payload = {}) => logGap(payload));
 }

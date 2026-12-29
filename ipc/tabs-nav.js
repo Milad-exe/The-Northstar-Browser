@@ -36,16 +36,16 @@ function navEntryLabel(url) {
         return url.length > 60 ? url.slice(0, 57) + '…' : url;
     }
 }
-function register(ipcMain, { wm }) {
-    const { windowOf, forWindow } = senderLookup(wm);
-    ipcMain.handle('goBack', forWindow((wd, index) => {
-        wd.tabs.goBack(index);
+function register(ipcMain, { windowManager }) {
+    const { windowOf, forWindow } = senderLookup(windowManager);
+    ipcMain.handle('goBack', forWindow((windowRecord, index) => {
+        windowRecord.tabs.goBack(index);
     }));
-    ipcMain.handle('goForward', forWindow((wd, index) => {
-        wd.tabs.goForward(index);
+    ipcMain.handle('goForward', forWindow((windowRecord, index) => {
+        windowRecord.tabs.goForward(index);
     }));
-    ipcMain.handle('reload', forWindow((wd, index) => {
-        wd.tabs.reload(index);
+    ipcMain.handle('reload', forWindow((windowRecord, index) => {
+        windowRecord.tabs.reload(index);
     }));
     // Mouse thumb buttons forwarded from a page (see preload.js) — the page view
     // eats WM_APPCOMMAND, so this is how back/forward reach the tab over a page.
@@ -62,11 +62,11 @@ function register(ipcMain, { wm }) {
     // address bar, the toolbar's keyboard entry point, as in other browsers.
     ipcMain.on('page:tab-out', (_e, reverse) => {
         try {
-            const wd = windowOf(_e);
-            const active = wd?.tabs?.tab(wd.tabs.activeTabIndex)?.view;
-            if (!wd || active?.webContents !== _e.sender || wd.window.isDestroyed())
+            const windowRecord = windowOf(_e);
+            const active = windowRecord?.tabs?.tab(windowRecord.tabs.activeTabIndex)?.view;
+            if (!windowRecord || active?.webContents !== _e.sender || windowRecord.window.isDestroyed())
                 return;
-            const chrome = wd.window.webContents;
+            const chrome = windowRecord.window.webContents;
             chrome.executeJavaScript('(() => { const el = document.getElementById("searchBar"); if (el) { el.focus(); el.select(); } })()')
                 .catch((e) => log.debug('tabs', 'tab-out bar', e))
                 .finally(() => {
@@ -78,8 +78,8 @@ function register(ipcMain, { wm }) {
         catch (e) { log.debug('tabs', 'page:tab-out', e); }
     });
     ipcMain.handle('stopTab', (_e, index) => {
-        const wd = windowOf(_e);
-        const tab = wd?.tabs?.tab(index)?.view;
+        const windowRecord = windowOf(_e);
+        const tab = windowRecord?.tabs?.tab(index)?.view;
         if (tab) {
             try {
                 tab.webContents.stop();
@@ -89,17 +89,17 @@ function register(ipcMain, { wm }) {
     });
     // Middle-click / Ctrl+click on Back or Forward: that page, in a new tab.
     ipcMain.handle('tab:openHistoryInNewTab', (_e, index, which) => {
-        const wd = windowOf(_e);
-        if (!wd?.tabs) return null;
-        return wd.tabs.openHistoryInNewTab(Number(index), which === 'back' || which === 'forward' ? which : Number(which));
+        const windowRecord = windowOf(_e);
+        if (!windowRecord?.tabs) return null;
+        return windowRecord.tabs.openHistoryInNewTab(Number(index), which === 'back' || which === 'forward' ? which : Number(which));
     });
     // Long-press / right-click on back-forward buttons: show the tab's full
     // navigation stack (newest first, current entry checked) as a native menu.
     ipcMain.handle('show-nav-history-menu', (_e, index, x, y) => {
-        const wd = windowOf(_e);
-        if (!wd?.tabs)
+        const windowRecord = windowOf(_e);
+        if (!windowRecord?.tabs)
             return false;
-        const h = wd.tabs.navigationHistory.getHistory(index);
+        const h = windowRecord.tabs.navigationHistory.getHistory(index);
         if (!h || !Array.isArray(h.entries) || h.entries.length < 2)
             return false;
         // The blank-tab root is not a place you can go back to (canGoBack
@@ -120,16 +120,16 @@ function register(ipcMain, { wm }) {
             checked: entry.index === h.currentIndex,
             enabled: entry.index !== h.currentIndex,
             click: () => { try {
-                wd.tabs.goToHistoryIndex(index, entry.index);
+                windowRecord.tabs.goToHistoryIndex(index, entry.index);
             }
             catch (e) { log.debug('tabs', 'show-nav-history-menu', e); } },
         }));
         // The app's menu (icons, theme, the same rows as everywhere else);
         // native only if the overlay cannot be shown.
-        if (overlayMenu.popup(wd, template, x, y))
+        if (overlayMenu.popup(windowRecord, template, x, y))
             return true;
         Menu.buildFromTemplate(template).popup({
-            window: wd.window,
+            window: windowRecord.window,
             x: Math.round(x),
             y: Math.round(y),
         });
@@ -137,58 +137,58 @@ function register(ipcMain, { wm }) {
     });
     // ── Reader mode + Picture-in-Picture ─────────────────────────────────────
     ipcMain.handle('reader-toggle', (_e, index) => {
-        const wd = windowOf(_e);
-        if (!wd?.tabs)
+        const windowRecord = windowOf(_e);
+        if (!windowRecord?.tabs)
             return false;
-        const idx = (typeof index === 'number') ? index : wd.tabs.activeTabIndex;
-        wd.tabs.toggleReader(idx);
+        const idx = (typeof index === 'number') ? index : windowRecord.tabs.activeTabIndex;
+        windowRecord.tabs.toggleReader(idx);
         return true;
     });
     // Served to the reader page: find which tab this webContents is, return its article.
     ipcMain.handle('reader-get-article', (_e) => {
-        const wd = windowOf(_e);
-        if (!wd?.tabs)
+        const windowRecord = windowOf(_e);
+        if (!windowRecord?.tabs)
             return null;
-        for (const [idx, { view: tab }] of wd.tabs.records) {
+        for (const [idx, { view: tab }] of windowRecord.tabs.records) {
             if (tab?.webContents === _e.sender)
-                return wd.tabs.getReaderArticle(idx);
+                return windowRecord.tabs.getReaderArticle(idx);
         }
         return null;
     });
     // Called from the reader page's own "close" button. Guarded so it only ever
     // exits an active reader view (a normal page calling this is a no-op).
     ipcMain.handle('reader-exit', (_e) => {
-        const wd = windowOf(_e);
-        if (!wd?.tabs)
+        const windowRecord = windowOf(_e);
+        if (!windowRecord?.tabs)
             return false;
-        for (const [idx, { view: tab }] of wd.tabs.records) {
-            if (tab?.webContents === _e.sender && wd.tabs.tab(idx)?.reading) {
-                wd.tabs.toggleReader(idx);
+        for (const [idx, { view: tab }] of windowRecord.tabs.records) {
+            if (tab?.webContents === _e.sender && windowRecord.tabs.tab(idx)?.reading) {
+                windowRecord.tabs.toggleReader(idx);
                 return true;
             }
         }
         return false;
     });
     ipcMain.handle('toggle-pip', (_e, index) => {
-        const wd = windowOf(_e);
-        if (!wd?.tabs)
+        const windowRecord = windowOf(_e);
+        if (!windowRecord?.tabs)
             return false;
-        const idx = (typeof index === 'number') ? index : wd.tabs.activeTabIndex;
-        wd.tabs.togglePictureInPicture(idx);
+        const idx = (typeof index === 'number') ? index : windowRecord.tabs.activeTabIndex;
+        windowRecord.tabs.togglePictureInPicture(idx);
         return true;
     });
     // ── Menu actions (find / print / zoom on the active tab) ──────────────────
-    const activeTabOf = (wd) => wd?.tabs ? (wd.tabs.tab(wd.tabs.activeTabIndex)?.view || null) : null;
+    const activeTabOf = (windowRecord) => windowRecord?.tabs ? (windowRecord.tabs.tab(windowRecord.tabs.activeTabIndex)?.view || null) : null;
     ipcMain.handle('menu-zoom', (_e, dir) => {
-        const wd = windowOf(_e);
-        const tab = activeTabOf(wd);
+        const windowRecord = windowOf(_e);
+        const tab = activeTabOf(windowRecord);
         if (!tab)
             return 100;
         const wc = tab.webContents;
         try {
             const id = { in: 'zoomIn', out: 'zoomOut', reset: 'zoomReset' }[dir]; // 'get' only asks
             if (id)
-                commands.run(id, { tabs: wd.tabs });
+                commands.run(id, { tabs: windowRecord.tabs });
             return Math.round(wc.getZoomFactor() * 100);
         }
         catch (e) {
@@ -198,18 +198,18 @@ function register(ipcMain, { wm }) {
     });
     // ── Navigation helpers (used by history / bookmarks pages) ───────────────
     ipcMain.handle('navigate-active-tab', (_e, url) => {
-        const wd = windowOf(_e);
-        if (!wd)
+        const windowRecord = windowOf(_e);
+        if (!windowRecord)
             return false;
-        wd.tabs.loadUrl(wd.tabs.activeTabIndex, sanitizeUrl(url));
-        focusReturn.refocusPage(wd);
+        windowRecord.tabs.loadUrl(windowRecord.tabs.activeTabIndex, sanitizeUrl(url));
+        focusReturn.refocusPage(windowRecord);
         return true;
     });
     ipcMain.handle('active-tab-go-back', (_e) => {
-        const wd = windowOf(_e);
-        if (!wd)
+        const windowRecord = windowOf(_e);
+        if (!windowRecord)
             return false;
-        wd.tabs.goBack(wd.tabs.activeTabIndex);
+        windowRecord.tabs.goBack(windowRecord.tabs.activeTabIndex);
         return true;
     });
 }

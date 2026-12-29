@@ -17,13 +17,13 @@ const { signalEnter, playOutThenHide } = require('./overlay-anim');
 const WIDTH = 360;
 const HEIGHT = 140;
 
-function boundsFor(wd) {
+function boundsFor(windowRecord) {
     // Centre over the active page card's top edge. The page view's own bounds
     // are exactly the card region (after the sidebar), so measure from it and
     // fall back to the window content box if it isn't available.
-    let area = wd.window.getContentBounds();
+    let area = windowRecord.window.getContentBounds();
     try {
-        const pv = wd.tabs?.tab(wd.tabs.activeTabIndex)?.view;
+        const pv = windowRecord.tabs?.tab(windowRecord.tabs.activeTabIndex)?.view;
         const r = pv?.getBounds?.();
         if (r && r.width)
             area = r;
@@ -35,24 +35,24 @@ function boundsFor(wd) {
     return { x, y, width: w, height: HEIGHT };
 }
 
-async function ensureView(wd) {
-    if (wd.hangPrompt) {
-        if (wd.hangPromptReady)
-            await wd.hangPromptReady;
-        return wd.hangPrompt;
+async function ensureView(windowRecord) {
+    if (windowRecord.hangPrompt) {
+        if (windowRecord.hangPromptReady)
+            await windowRecord.hangPromptReady;
+        return windowRecord.hangPrompt;
     }
-    const view = createOverlayView(wd.window, {
+    const view = createOverlayView(windowRecord.window, {
         preload: 'hang-prompt-preload.js',
         page: 'renderer/HangPrompt/index.html',
         hidden: true,
         logTag: 'hang-prompt',
     });
-    wd.hangPrompt = view;
+    windowRecord.hangPrompt = view;
     // Buttons post back on this view's own IPC channel (scoped to this view).
-    view.webContents.ipc.on('hang:wait', () => hide(wd));
+    view.webContents.ipc.on('hang:wait', () => hide(windowRecord));
     view.webContents.ipc.on('hang:stop', () => {
-        const ctx = wd.hangPromptCtx;
-        hide(wd);
+        const ctx = windowRecord.hangPromptCtx;
+        hide(windowRecord);
         if (!ctx) return;
         const tab = ctx.tabs?.tab(ctx.tabIndex)?.view;
         if (tab && tab.webContents && !tab.webContents.isDestroyed()) {
@@ -61,26 +61,26 @@ async function ensureView(wd) {
             catch (e) { log.error('tabs', 'could not stop the hung page', e); }
         }
     });
-    wd.hangPromptReady = new Promise(res => view.webContents.once('did-finish-load', () => res()));
-    await wd.hangPromptReady;
+    windowRecord.hangPromptReady = new Promise(res => view.webContents.once('did-finish-load', () => res()));
+    await windowRecord.hangPromptReady;
     return view;
 }
 
-async function show(wd, tabs, tabIndex, host) {
-    if (!wd) return;
-    wd.hangPromptCtx = { tabs, tabIndex };
+async function show(windowRecord, tabs, tabIndex, host) {
+    if (!windowRecord) return;
+    windowRecord.hangPromptCtx = { tabs, tabIndex };
     try {
-        const view = await ensureView(wd);
-        view.setBounds(boundsFor(wd));
+        const view = await ensureView(windowRecord);
+        view.setBounds(boundsFor(windowRecord));
         // Raise above the active tab's view (CLAUDE.md invariant 4).
         try {
-            wd.window.contentView.removeChildView(view);
-            wd.window.contentView.addChildView(view);
+            windowRecord.window.contentView.removeChildView(view);
+            windowRecord.window.contentView.addChildView(view);
         }
         catch (e) { log.debug('hang-prompt', 'raise', e); }
         view.webContents.send('hang:data', { host });
         view.setVisible(true);
-        wd.hangPromptOpen = true;
+        windowRecord.hangPromptOpen = true;
         signalEnter(view); // P1-6 fade-in
         try { view.webContents.focus(); }
         catch (e) { log.debug('hang-prompt', 'focus', e); }
@@ -88,17 +88,17 @@ async function show(wd, tabs, tabIndex, host) {
     catch (e) { log.error('tabs', 'hang prompt show', e); }
 }
 
-function hide(wd) {
-    if (!wd?.hangPrompt || !wd.hangPromptOpen)
+function hide(windowRecord) {
+    if (!windowRecord?.hangPrompt || !windowRecord.hangPromptOpen)
         return;
-    wd.hangPromptOpen = false;
-    const ctx = wd.hangPromptCtx;
+    windowRecord.hangPromptOpen = false;
+    const ctx = windowRecord.hangPromptCtx;
     if (ctx) {
         const tab = ctx.tabs?.tab(ctx.tabIndex)?.view;
         if (tab) tab._hangPrompt = false;
     }
-    const view = wd.hangPrompt;
-    playOutThenHide(view, () => require('./focus-return').handBack(wd, view));
+    const view = windowRecord.hangPrompt;
+    playOutThenHide(view, () => require('./focus-return').handBack(windowRecord, view));
 }
 
 module.exports = { show, hide };

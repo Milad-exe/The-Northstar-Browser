@@ -28,18 +28,18 @@ const { Menu, app, webContents } = require('electron');
 const log = require('./log');
 const commands = require('./commands');
 
-let wmRef = null;
+let windowManager = null;
 const mac = process.platform === 'darwin';
 
-function focusedWd() {
-    if (!wmRef)
+function focusedRecord() {
+    if (!windowManager)
         return null;
-    try { return (wmRef.getMostRecentlyFocusedWindow?.() || wmRef.getPrimaryWindow?.()) || null; }
+    try { return (windowManager.getMostRecentlyFocusedWindow?.() || windowManager.getPrimaryWindow?.()) || null; }
     catch { return null; }
 }
 const activeTabWc = () => {
-    const wd = focusedWd();
-    const t = wd?.tabs;
+    const windowRecord = focusedRecord();
+    const t = windowRecord?.tabs;
     const tab = t && t.tab(t.activeTabIndex)?.view;
     return (tab && tab.webContents && !tab.webContents.isDestroyed()) ? tab.webContents : null;
 };
@@ -47,16 +47,16 @@ const activeTabWc = () => {
  *  Not simply the focused webContents — clicking an item in the in-chrome menu
  *  bar's dropdown (an overlay) gives THE MENU focus, so Copy copied nothing. */
 const focusedWc = () => {
-    const wd = focusedWd();
+    const windowRecord = focusedRecord();
     let f = null;
     try { f = webContents.getFocusedWebContents(); } catch { f = null; }
     const live = (wc) => wc && !wc.isDestroyed?.();
-    const isContent = (wc) => wd && (wc === wd.window?.webContents
-        || [...(wd.tabs?.records?.values() || [])].some(r => r.view?.webContents === wc));
-    if (live(f) && (!wd || isContent(f)))
+    const isContent = (wc) => windowRecord && (wc === windowRecord.window?.webContents
+        || [...(windowRecord.tabs?.records?.values() || [])].some(r => r.view?.webContents === wc));
+    if (live(f) && (!windowRecord || isContent(f)))
         return f;
-    if (live(wd?.lastEditTarget))
-        return wd.lastEditTarget;
+    if (live(windowRecord?.lastEditTarget))
+        return windowRecord.lastEditTarget;
     return activeTabWc();
 };
 
@@ -65,14 +65,14 @@ const focusedWc = () => {
  *  once and would go on showing that moment's answer, so it shows none. No
  *  icons either way: a menu bar's rows carry an access key instead. */
 const commandRow = (id, live) => ({
-    ...commands.menuItem(id, { tabs: live ? focusedWd()?.tabs : null }),
+    ...commands.menuItem(id, { tabs: live ? focusedRecord()?.tabs : null }),
     glyph: undefined,
     click: () => {
-        const wd = focusedWd();
-        if (wd)
-            commands.run(id, { tabs: wd.tabs });
+        const windowRecord = focusedRecord();
+        if (windowRecord)
+            commands.run(id, { tabs: windowRecord.tabs });
         else if (id === 'newWindow' || id === 'newPrivateWindow') // macOS, every window closed
-            wmRef?.createWindow(...(id === 'newPrivateWindow' ? [800, 600, { private: true }] : []));
+            windowManager?.createWindow(...(id === 'newPrivateWindow' ? [800, 600, { private: true }] : []));
     },
 });
 /** An editing row, run on what you were editing (focusedWc). */
@@ -84,21 +84,21 @@ function spacesSubmenu() {
     let currentId = null;
     try {
         list = require('./spaces').list() || [];
-        currentId = focusedWd()?.spaceId ?? null;
+        currentId = focusedRecord()?.spaceId ?? null;
     }
     catch (e) { log.debug('app-menu', 'profiles', e); }
     const items = list.map(p => ({
         label: String(p.name || ('Space ' + p.id)),
         type: 'radio',
         checked: String(p.id) === String(currentId),
-        click: () => { const wd = focusedWd(); if (wd) { try { wmRef.switchSpace(wd, p.id); } catch (e) { log.debug('app-menu', 'switch', e); } } },
+        click: () => { const windowRecord = focusedRecord(); if (windowRecord) { try { windowManager.switchSpace(windowRecord, p.id); } catch (e) { log.debug('app-menu', 'switch', e); } } },
     }));
     items.push({ type: 'separator' });
     items.push({
         label: 'New space',
         click: () => {
-            const wd = focusedWd();
-            try { const p = require('./spaces').create(); if (wd && p) wmRef.switchSpace(wd, p.id); refresh(); }
+            const windowRecord = focusedRecord();
+            try { const p = require('./spaces').create(); if (windowRecord && p) windowManager.switchSpace(windowRecord, p.id); refresh(); }
             catch (e) { log.debug('app-menu', 'new space', e); }
         },
     });
@@ -211,8 +211,8 @@ function barMenus() {
  *  frameless — the OS cannot draw a menu bar there, and a set-but-invisible menu
  *  only lets Alt steal focus to nothing, so no native menu is installed; the Alt
  *  menu is the in-chrome bar (features/menu-bar.js), which reuses barMenus(). */
-function install(wm) {
-    wmRef = wm || wmRef;
+function install(manager) {
+    windowManager = manager || windowManager;
     if (process.platform === 'win32') {
         try { Menu.setApplicationMenu(null); }
         catch (e) { log.debug('app-menu', 'install win', e); }
@@ -225,8 +225,8 @@ function install(wm) {
 /** Rebuild — the Spaces list and its checkmark are a snapshot at build time,
  *  so call this after spaces change or the focused window switches space. */
 function refresh() {
-    if (wmRef)
-        install(wmRef);
+    if (windowManager)
+        install(windowManager);
 }
 
 module.exports = { install, refresh, build: template, barMenus };

@@ -159,18 +159,18 @@ class Shortcuts {
     // shortcut opens wins.
     _dismissMenusForShortcut() {
         try {
-            const wd = this.getWindowData();
-            if (wd?.ctxMenuOpen)
-                require('./overlay-menu').hide(wd);
+            const windowRecord = this.getWindowRecord();
+            if (windowRecord?.ctxMenuOpen)
+                require('./overlay-menu').hide(windowRecord);
             // Same for the app menu and a bookmark folder: Ctrl+L
             // moved focus to the address bar but left the menu open,
             // because a focus change made from main doesn't blur it.
-            if (wd?.menu || wd?.folderDropdown)
-                require('../ipc/menu').dismissMenus(wd);
+            if (windowRecord?.menu || windowRecord?.folderDropdown)
+                require('../ipc/menu').dismissMenus(windowRecord);
             // The Alt bar too: left up after Ctrl+T it took the next letters
             // as access keys ("h" opened History) instead of letting you type.
-            if (wd?.menuBarOpen && !wd.window.isDestroyed())
-                wd.window.webContents.send('menubar-key', { action: 'hide' });
+            if (windowRecord?.menuBarOpen && !windowRecord.window.isDestroyed())
+                windowRecord.window.webContents.send('menubar-key', { action: 'hide' });
         }
         catch (e) { log.debug('shortcuts', 'handleInput overlay', e); }
     }
@@ -200,25 +200,25 @@ class Shortcuts {
             this._altHeld = false;
             this._altTapValid = false;
             if (wasTap) {
-                try { require('./menu-bar').toggle(this.getWindowData()); }
+                try { require('./menu-bar').toggle(this.getWindowRecord()); }
                 catch (e) { log.debug('shortcuts', 'alt tap', e); }
             }
         }
     }
     // Forward a keystroke to the open in-chrome menu bar. Returns true if it was
     // consumed (the caller then preventDefaults it). Only active on Windows and
-    // only while the bar reports itself open (ipc/menu.js → wd.menuBarOpen).
+    // only while the bar reports itself open (ipc/menu.js → windowRecord.menuBarOpen).
     _routeMenuBarKey(input) {
         if (process.platform !== 'win32')
             return false;
-        const wd = this.getWindowData();
+        const windowRecord = this.getWindowRecord();
         // Only while the bar is open AND no dropdown is showing. Once a dropdown is
         // up the overlay itself holds focus and owns the keyboard (its own access
         // keys drive the submenu chain), so main must not also grab the keys.
-        if (!wd || !wd.menuBarOpen || wd.ctxMenuOpen || input.control || input.meta || input.alt)
+        if (!windowRecord || !windowRecord.menuBarOpen || windowRecord.ctxMenuOpen || input.control || input.meta || input.alt)
             return false;
         const send = (msg) => {
-            try { if (!wd.window.isDestroyed()) wd.window.webContents.send('menubar-key', msg); }
+            try { if (!windowRecord.window.isDestroyed()) windowRecord.window.webContents.send('menubar-key', msg); }
             catch (e) { log.debug('shortcuts', 'menubar-key', e); }
         };
         const k = input.key;
@@ -256,7 +256,7 @@ class Shortcuts {
     activeTab() {
         return this.tabManager.tab(this.tabManager.activeTabIndex)?.view ?? null;
     }
-    getWindowData() {
+    getWindowRecord() {
         return this.windowManager
             ? this.windowManager.getWindowByWebContents(this.mainWindow.webContents)
             : null;
@@ -473,7 +473,7 @@ class Shortcuts {
     }
     stopOrLeaveFullScreen() {
         // A page dialog is up: Escape is its answer (features/page-dialogs.js).
-        if (this.getWindowData?.()?.pageDialogShown != null)
+        if (this.getWindowRecord?.()?.pageDialogShown != null)
             return false;
         /* Escape always leaves a page's own full screen (a video's), even
            when the page keeps the key to itself — YouTube does. Chromium's
@@ -679,9 +679,9 @@ class Shortcuts {
                 this.windowManager.setTabBarSide(next);
             },
             toggleFocusMode: () => {
-                const wd = this.getWindowData();
-                if (wd)
-                    focusMode.toggle(wd);
+                const windowRecord = this.getWindowRecord();
+                if (windowRecord)
+                    focusMode.toggle(windowRecord);
             },
             // Reader view — Cmd/Ctrl+Alt+R (a common convention), and
             // Alt+Shift+R, the key Chrome gives its reading mode.
@@ -698,7 +698,7 @@ class Shortcuts {
             // F10 focuses the menu: on Windows that is the in-chrome menu bar (the
             // same one an Alt tap opens). Elsewhere the native menu bar owns F10.
             menuBar: () => {
-                try { require('./menu-bar').toggle(this.getWindowData()); }
+                try { require('./menu-bar').toggle(this.getWindowRecord()); }
                 catch (e) { log.debug('shortcuts', 'F10 menu bar', e); }
             },
             // Alt+F / Alt+E open the app menu, as they open Chrome's. (A bare Alt
@@ -758,13 +758,13 @@ class Shortcuts {
             // The active space's tabs, saved to reopen later (features/tab-shelf.js).
             // No key of its own: the command bar offers it.
             saveSession: () => {
-                try { require('./tab-shelf').saveSpace(this.getWindowData()); }
+                try { require('./tab-shelf').saveSpace(this.getWindowRecord()); }
                 catch (e) { log.error('shortcuts', 'save session', e); }
             },
             // The active tab's site in its own window (features/site-apps.js).
             installApp: () => {
-                const wd = this.getWindowData();
-                try { require('./site-apps').installFromTab(wd, wd?.tabs?.activeTabIndex); }
+                const windowRecord = this.getWindowRecord();
+                try { require('./site-apps').installFromTab(windowRecord, windowRecord?.tabs?.activeTabIndex); }
                 catch (e) { log.error('shortcuts', 'install app', e); }
             },
             // Shift+Esc — processes, memory and CPU (features/task-manager.js).
@@ -777,9 +777,9 @@ class Shortcuts {
     // ── Application commands (macOS only — see features/commands.js) ──────────
     applicationCommandHandlers() {
         const allowEveryWindowToClose = () => {
-            this.windowManager.getAllWindows().forEach(wd => {
-                if (wd.tabs)
-                    wd.tabs.allowClose = true;
+            this.windowManager.getAllWindows().forEach(windowRecord => {
+                if (windowRecord.tabs)
+                    windowRecord.tabs.allowClose = true;
             });
         };
         return {

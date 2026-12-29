@@ -40,7 +40,7 @@ class WindowManager {
         // Kept OUT of `windows` so session restore, Ctrl+N focus and every
         // tab walk never see them; only the webContents lookup does.
         this.satellites = new Set();
-        // webContents → windowData, filled by getWindowByWebContents on a hit.
+        // webContents → windowRecord, filled by getWindowByWebContents on a hit.
         this._windowByWebContents = new WeakMap();
         this.cachedHistory = null;
         this.cachedBookmarks = null;
@@ -77,9 +77,9 @@ class WindowManager {
                 // A guest inside a tab (the built-in PDF viewer) is no surface
                 // of its own: its keys are the tab's, so Alt+Left still goes
                 // back from inside a PDF.
-                const wd = this.getWindowByWebContents(wc)
+                const windowRecord = this.getWindowByWebContents(wc)
                     || (wc.hostWebContents && this.getWindowByWebContents(wc.hostWebContents));
-                wd?.shortcuts?.handleInput(event, input);
+                windowRecord?.shortcuts?.handleInput(event, input);
             }
             catch (e) { log.debug('window-manager', 'route input', e); }
         });
@@ -88,11 +88,11 @@ class WindowManager {
         // you click one, the menu itself holds focus (features/app-menu.js).
         wc.on('focus', () => {
             try {
-                const wd = this.getWindowByWebContents(wc);
-                if (!wd)
+                const windowRecord = this.getWindowByWebContents(wc);
+                if (!windowRecord)
                     return;
-                if (this._isTabOf(wd, wc) || wc === wd.window?.webContents)
-                    wd.lastEditTarget = wc;
+                if (this._isTabOf(windowRecord, wc) || wc === windowRecord.window?.webContents)
+                    windowRecord.lastEditTarget = wc;
             }
             catch (e) { log.debug('window-manager', 'edit target', e); }
         });
@@ -182,15 +182,15 @@ class WindowManager {
     }
     // Profile of the window owning `sender` (chrome, overlay, or tab wc).
     spaceIdOf(sender) {
-        const wd = this.getWindowByWebContents(sender);
-        return wd?.spaceId || '1';
+        const windowRecord = this.getWindowByWebContents(sender);
+        return windowRecord?.spaceId || '1';
     }
     // Switch a window to another workspace IN PLACE: repoint its
     // profile + history store, reveal that workspace's tabs, and tell the chrome
     // to filter the strip + refresh essentials/bookmarks/profile chip.
-    switchSpace(wd, id) {
+    switchSpace(windowRecord, id) {
         id = String(id);
-        if (!wd?.tabs || (wd.spaceId || '1') === id)
+        if (!windowRecord?.tabs || (windowRecord.spaceId || '1') === id)
             return;
         // A locked space opens only after Windows Hello / Touch ID says so
         // (features/space-lock.js); a failed or cancelled check stays put.
@@ -200,16 +200,16 @@ class WindowManager {
             try { name = require('./spaces').meta(id)?.name || ''; }
             catch (e) { log.debug('window-manager', 'locked space name', e); }
             spaceLock.unlock(id, name).then((ok) => {
-                if (ok && !wd.window?.isDestroyed?.())
-                    this.switchSpace(wd, id);
+                if (ok && !windowRecord.window?.isDestroyed?.())
+                    this.switchSpace(windowRecord, id);
             }).catch((e) => log.warn('window-manager', 'unlock space', e));
             return;
         }
-        wd.spaceId = id;
-        wd.tabs.spaceId = id;
-        wd.tabs.history = this.historyFor(id);
+        windowRecord.spaceId = id;
+        windowRecord.tabs.spaceId = id;
+        windowRecord.tabs.history = this.historyFor(id);
         try {
-            wd.tabs.applySpace();
+            windowRecord.tabs.applySpace();
         }
         catch (e) { log.debug('window-manager', 'switchSpace', e); }
         /* A space carries its own theme, and this switch repoints the window's
@@ -218,22 +218,22 @@ class WindowManager {
            which is why a space's colours used to arrive only on the next
            unrelated theme change. */
         // Essential tiles show whether THIS space has a tab for them.
-        try { wd.tabs.sendEssentialTabs(); }
+        try { windowRecord.tabs.sendEssentialTabs(); }
         catch (e) { log.debug('window-manager', 'switchSpace essentials', e); }
         try { require('./theme-runtime').repaintAll(this); }
         catch (e) { log.debug('window-manager', 'switchSpace theme', e); }
         try {
-            wd.window.webContents.send('workspace-switched', id);
+            windowRecord.window.webContents.send('workspace-switched', id);
             // These views are per-workspace — re-emit their change events so the
             // bookmark bar + Essentials reload for the new workspace.
-            wd.window.webContents.send('bookmarks-changed');
-            wd.window.webContents.send('essentials-changed');
+            windowRecord.window.webContents.send('bookmarks-changed');
+            windowRecord.window.webContents.send('essentials-changed');
         }
         catch (e) { log.debug('window-manager', 'switchSpace', e); }
         // Folders are per-workspace too. Without this the strip keeps the old
         // workspace's folders — and on the startup restore, which switches into
         // the saved workspace, they never appear at all.
-        try { wd.tabs.broadcastFolders(); }
+        try { windowRecord.tabs.broadcastFolders(); }
         catch (e) { log.debug('window-manager', 'switchSpace', e); }
     }
     // Sidebar ⇄ top-strip, in one place so the Settings toggle, the ⌘⇧S shortcut
@@ -283,8 +283,8 @@ class WindowManager {
             const isMinimized = typeof window.isMinimized === 'function' ? window.isMinimized() : false;
             const isMaximized = forceNormal ? false
                 : (typeof window.isMaximized === 'function' ? window.isMaximized() : false);
-            const windowData = this.getWindowByWebContents?.(window.webContents);
-            const isHtmlFullScreen = !!windowData?.tabs?.isHtmlFullScreen;
+            const windowRecord = this.getWindowByWebContents?.(window.webContents);
+            const isHtmlFullScreen = !!windowRecord?.tabs?.isHtmlFullScreen;
             const isFullScreen = forceNormal ? false
                 : (!isHtmlFullScreen && (typeof window.isFullScreen === 'function' ? window.isFullScreen() : false));
             const bounds = window.getBounds();
@@ -323,14 +323,14 @@ class WindowManager {
             ? this.persistence.get('windowState')
             : null;
         const window = this._buildWindow(width, height, this._boundsForNewWindow(savedState));
-        const windowData = { id: windowId, window, tabs: null, shortcuts: null, spaceId: null, menu: null };
+        const windowRecord = { id: windowId, window, tabs: null, shortcuts: null, spaceId: null, menu: null };
         this._listenForWindowInput(window);
         this._listenForWindowState(window);
         this._showWhenPainted(window, savedState, options);
         this._saveBoundsWhenMoved(window);
         // Before Tabs, which listens for 'close' as well.
-        this._saveWhenClosing(windowData);
-        this._listenForWindowFocus(windowData);
+        this._saveWhenClosing(windowRecord);
+        this._listenForWindowFocus(windowRecord);
         // Each window belongs to one profile: its tabs browse on that profile's
         // session and record into that profile's history/bookmarks.
         // A window never opens INTO a locked space (restore, a new window):
@@ -341,16 +341,16 @@ class WindowManager {
         const shortcuts = new Shortcuts(window, tabs, this);
         tabs.setShortcuts(shortcuts);
         tabs.setWindowManager(this);
-        Object.assign(windowData, { tabs, shortcuts, spaceId });
+        Object.assign(windowRecord, { tabs, shortcuts, spaceId });
         this._showContextMenus(window);
-        this.windows.set(windowId, windowData);
-        this._openFirstPages(windowData, options, requestedSpace);
-        this._forgetWhenClosed(windowData);
+        this.windows.set(windowId, windowRecord);
+        this._openFirstPages(windowRecord, options, requestedSpace);
+        this._forgetWhenClosed(windowRecord);
         window.webContents.setWindowOpenHandler(({ url }) => {
             this.createWindow(1000, 700, isSafeExternal(url) ? { url, private: !!options?.private } : {});
             return { action: 'deny' };
         });
-        return windowData;
+        return windowRecord;
     }
     /** Where a new window goes: as saved, or beside the last one. Null: nothing to go by. */
     _boundsForNewWindow(savedState) {
@@ -367,9 +367,9 @@ class WindowManager {
         if (!restoredBounds && this.windows.size > 0) {
             try {
                 const focused = BrowserWindow.getFocusedWindow();
-                const fromWd = (focused && this.getWindowByWebContents(focused.webContents))
+                const sourceRecord = (focused && this.getWindowByWebContents(focused.webContents))
                     || this.windows.get(this.lastFocusedWindowId);
-                const src = fromWd?.window;
+                const src = sourceRecord?.window;
                 if (src && !src.isDestroyed()) {
                     const nb = src.getNormalBounds();
                     const wa = screen.getDisplayMatching(nb).workArea;
@@ -449,8 +449,8 @@ class WindowManager {
         // browser silently did nothing here: the macOS swipe gesture, and the
         // back/forward buttons on a mouse (Windows/Linux).
         const navigate = (back) => {
-            const wd = this.getWindowByWebContents(window.webContents);
-            const tabs = wd?.tabs;
+            const windowRecord = this.getWindowByWebContents(window.webContents);
+            const tabs = windowRecord?.tabs;
             if (!tabs)
                 return;
             try { back ? tabs.goBack(tabs.activeTabIndex) : tabs.goForward(tabs.activeTabIndex); }
@@ -499,12 +499,12 @@ class WindowManager {
         if (process.platform === 'win32') {
             try {
                 window.hookWindowMessage(0x00A1 /* WM_NCLBUTTONDOWN */, () => {
-                    const wd = this.getWindowByWebContents(window.webContents);
-                    if (!wd) return;
+                    const windowRecord = this.getWindowByWebContents(window.webContents);
+                    if (!windowRecord) return;
                     // Every popup (menu, downloads, extensions, …) — features/popup-dismiss.js.
-                    try { require('./popup-dismiss').dismissAll(wd); }
+                    try { require('./popup-dismiss').dismissAll(windowRecord); }
                     catch (e) { log.debug('window-manager', 'caption click: popups', e); }
-                    try { require('./overlay-menu').hide(wd); }
+                    try { require('./overlay-menu').hide(windowRecord); }
                     catch (e) { log.debug('window-manager', 'caption click: overlay menu', e); }
                 });
             }
@@ -600,10 +600,10 @@ class WindowManager {
     // closes. On Windows/Linux 'before-quit' fires after this window has
     // already been removed from the map, so savePrimaryState() finds no
     // primary window — this is the last reliable moment to save.
-    _saveWhenClosing(windowData) {
-        const { id: windowId, window } = windowData;
+    _saveWhenClosing(windowRecord) {
+        const { id: windowId, window } = windowRecord;
         window.on('close', () => {
-            const { tabs } = windowData;
+            const { tabs } = windowRecord;
             this._persistWindowBounds(window);
             // Quitting already took the whole-session snapshot (savePrimaryState)
             // and froze it, so there is nothing to do here.
@@ -636,10 +636,10 @@ class WindowManager {
         });
     }
     // Track focus order: most recently focused is considered primary for persistence
-    _listenForWindowFocus(windowData) {
-        const { id: windowId, window } = windowData;
+    _listenForWindowFocus(windowRecord) {
+        const { id: windowId, window } = windowRecord;
         window.on('focus', () => {
-            const { tabs } = windowData;
+            const { tabs } = windowRecord;
             this.lastFocusedWindowId = windowId;
             // Native widgets + the page's default colour scheme follow the focused
             // window's space theme mode.
@@ -700,8 +700,8 @@ class WindowManager {
         });
     }
     /** What the window starts on, once its chrome can show it. */
-    _openFirstPages(windowData, options, requestedSpace) {
-        const { window, tabs, shortcuts, spaceId } = windowData;
+    _openFirstPages(windowRecord, options, requestedSpace) {
+        const { window, tabs, shortcuts, spaceId } = windowRecord;
         window.webContents.once('did-finish-load', () => {
             // Notify renderer if this is a private window
             if (options?.private) {
@@ -721,7 +721,7 @@ class WindowManager {
             if (state && Array.isArray(state.tabs))
                 state.tabs = state.tabs.filter(t => t && t.url && t.url !== 'newtab');
             if (state && state.tabs && state.tabs.length > 0 && String(state.profile || '1') === requestedSpace) {
-                try { this._restoreSession(windowData, state, spaceId); }
+                try { this._restoreSession(windowRecord, state, spaceId); }
                 catch (e) {
                     // A failed restore used to be silent, so a session that came
                     // back empty looked like the state file was simply missing.
@@ -775,8 +775,8 @@ class WindowManager {
         });
     }
     /** Rebuild a saved window's folders and tabs. `spaceId`: the space the window was opened in. */
-    _restoreSession(windowData, state, spaceId) {
-        const { tabs } = windowData;
+    _restoreSession(windowRecord, state, spaceId) {
+        const { tabs } = windowRecord;
         // Rebuild every workspace's tabs (each tagged with its own
         // workspace + container); only the active workspace's show.
         // Folders first: a tab only joins one that exists.
@@ -797,7 +797,7 @@ class WindowManager {
             }
         };
         try {
-            const wc = windowData.window.webContents;
+            const wc = windowRecord.window.webContents;
             if (wc.isLoading())
                 wc.once('did-finish-load', () => { try { resendCustomised(); } catch (e) { log.debug('window-manager', 'resendCustomised', e); } });
         }
@@ -807,7 +807,7 @@ class WindowManager {
             activeSpace = spaceId; // last session ended in a locked space
         if (activeSpace !== spaceId) {
             tabs.spaceId = activeSpace;
-            windowData.spaceId = activeSpace;
+            windowRecord.spaceId = activeSpace;
             tabs.history = this.historyFor(activeSpace);
         }
         // Restore assigns folders straight onto the Tabs instance, so
@@ -815,7 +815,7 @@ class WindowManager {
         // against the pre-restore workspace and comes back empty, and
         // restored folders never appear. Push them once it can listen.
         try {
-            const wc = windowData.window.webContents;
+            const wc = windowRecord.window.webContents;
             if (wc.isLoading())
                 wc.once('did-finish-load', () => { try { tabs.broadcastFolders(); } catch (e) { log.debug('window-manager', 'restored folders', e); } });
             else
@@ -830,8 +830,8 @@ class WindowManager {
         if (typeof focusIdx === 'number')
             tabs.showTab(focusIdx);
     }
-    _forgetWhenClosed(windowData) {
-        const { id: windowId, window, tabs, shortcuts } = windowData;
+    _forgetWhenClosed(windowRecord) {
+        const { id: windowId, window, tabs, shortcuts } = windowRecord;
         window.on('closed', () => {
             if (shortcuts) {
                 shortcuts.unregisterAllShortcuts();
@@ -841,7 +841,7 @@ class WindowManager {
             // Electron takes the pages down in its own order.
             if (!this._quitting && (this.windows.size || process.platform === 'darwin')) {
                 tabs.windowClosed();
-                for (const view of overlayViewsOf(windowData)) {
+                for (const view of overlayViewsOf(windowRecord)) {
                     try { view.webContents?.close(); }
                     catch (e) { log.debug('window-manager', 'closing a panel', e); }
                 }
@@ -883,8 +883,8 @@ class WindowManager {
     /* Show a window created with `deferShow` — the first-launch splash builds
        the browser behind its animation and reveals it when the animation ends.
        Idempotent: a window already visible is left alone. */
-    reveal(wd) {
-        const w = wd?.window;
+    reveal(windowRecord) {
+        const w = windowRecord?.window;
         if (!w || w.isDestroyed() || w.isVisible())
             return false;
         try { w.show(); w.focus(); return true; }
@@ -904,51 +904,51 @@ class WindowManager {
             if (cached && (this.windows.get(cached.id) === cached || this.satellites.has(cached)) && this._owns(cached, webContents))
                 return cached;
         }
-        for (const windowData of [...this.windows.values(), ...this.satellites]) {
-            if (this._owns(windowData, webContents)) {
+        for (const windowRecord of [...this.windows.values(), ...this.satellites]) {
+            if (this._owns(windowRecord, webContents)) {
                 if (isKey)
-                    this._windowByWebContents.set(webContents, windowData);
-                return windowData;
+                    this._windowByWebContents.set(webContents, windowRecord);
+                return windowRecord;
             }
         }
         return null;
     }
     /** Register a satellite window record ({ satellite: true, window, appView,
      *  spaceId }); it is dropped when its window closes. */
-    addSatellite(wd) {
-        if (!wd?.window)
+    addSatellite(windowRecord) {
+        if (!windowRecord?.window)
             return;
-        this.satellites.add(wd);
-        wd.window.once('closed', () => this.satellites.delete(wd));
+        this.satellites.add(windowRecord);
+        windowRecord.window.once('closed', () => this.satellites.delete(windowRecord));
     }
-    /** Does `webContents` belong to `windowData`? The checks, in scan order. */
-    _owns(windowData, webContents) {
-        if (windowData.window.webContents === webContents)
+    /** Does `webContents` belong to `windowRecord`? The checks, in scan order. */
+    _owns(windowRecord, webContents) {
+        if (windowRecord.window.webContents === webContents)
             return true;
         // A satellite's one page (an installed site app).
-        if (windowData.appView && windowData.appView.webContents === webContents)
+        if (windowRecord.appView && windowRecord.appView.webContents === webContents)
             return true;
         // Any overlay view (menu, panel, prompt, split/glance furniture)
         // resolves to its window through the ONE shared set — see
         // features/overlay-registry.js. Previously every view was named
         // here AND in Tabs.raiseFloatingViews, and the two drifted.
-        if (isOverlayOf(windowData, webContents))
+        if (isOverlayOf(windowRecord, webContents))
             return true;
         // A popup opened by a page in this window (window.open) has no
         // chrome of its own; resolve it to its opener.
-        if (windowData.popups && [...windowData.popups].some(w => !w.isDestroyed?.() && w.webContents === webContents))
+        if (windowRecord.popups && [...windowRecord.popups].some(w => !w.isDestroyed?.() && w.webContents === webContents))
             return true;
         // And the tabs themselves — a tab's own WebContentsView resolves to
         // its window. (This is the branch the overlay-registry refactor must
         // not drop: without it a page cannot resolve its window for
         // permissions, context menus, downloads.)
-        return this._isTabOf(windowData, webContents);
+        return this._isTabOf(windowRecord, webContents);
     }
-    /** Is `webContents` one of `windowData`'s tab views? */
-    _isTabOf(windowData, webContents) {
-        if (!windowData.tabs)
+    /** Is `webContents` one of `windowRecord`'s tab views? */
+    _isTabOf(windowRecord, webContents) {
+        if (!windowRecord.tabs)
             return false;
-        for (const [, { view: tab }] of windowData.tabs.records) {
+        for (const [, { view: tab }] of windowRecord.tabs.records) {
             if (tab && tab.webContents === webContents)
                 return true;
         }
@@ -988,10 +988,10 @@ class WindowManager {
         return saved.map(row => tabRecord.open(tabs, row, { as: 'restore' }));
     }
     /** The windows an unexpected close lost (features/session-recovery.js): the
-     *  first into `wd`, which is already up, the rest as windows of their own. */
-    reopenLostWindows(wd, windows) {
+     *  first into `windowRecord`, which is already up, the rest as windows of their own. */
+    reopenLostWindows(windowRecord, windows) {
         const [state, ...rest] = windows;
-        const tabs = wd.tabs;
+        const tabs = windowRecord.tabs;
         // An untouched new-tab page gives way, as it does for a restored session.
         const here = tabs.tabsInSpace(tabs.spaceId);
         const blank = here.length === 1 && tabs.tab(here[0])?.url === 'home' ? here[0] : null;
@@ -1069,12 +1069,12 @@ class WindowManager {
         }
     }
     closeAllWindows() {
-        for (const [id, windowData] of this.windows) {
-            if (windowData.shortcuts) {
-                windowData.shortcuts.unregisterAllShortcuts();
+        for (const [id, windowRecord] of this.windows) {
+            if (windowRecord.shortcuts) {
+                windowRecord.shortcuts.unregisterAllShortcuts();
             }
-            if (!windowData.window.isDestroyed()) {
-                windowData.window.close();
+            if (!windowRecord.window.isDestroyed()) {
+                windowRecord.window.close();
             }
         }
         this.windows.clear();

@@ -162,15 +162,15 @@ function lostWindows() {
     return lost;
 }
 
-/** The offer for `wd`'s chrome: how many tabs, or 0. One window asks. */
-function offer(wd) {
-    if (!wd?.tabs || wd.tabs.isPrivateWindow)
+/** The offer for `windowRecord`'s chrome: how many tabs, or 0. One window asks. */
+function offer(windowRecord) {
+    if (!windowRecord?.tabs || windowRecord.tabs.isPrivateWindow)
         return 0;
-    if (offeredTo && offeredTo !== wd && !offeredTo.window?.isDestroyed?.())
+    if (offeredTo && offeredTo !== windowRecord && !offeredTo.window?.isDestroyed?.())
         return 0;
     const count = lostWindows().reduce((n, w) => n + w.tabs.length, 0);
     if (count)
-        offeredTo = wd;
+        offeredTo = windowRecord;
     return count;
 }
 
@@ -186,11 +186,11 @@ function forget() {
         lostFiles().forEach(remove);
 }
 
-/** "Reopen tabs" in `wd`. */
-function accept(wm, wd) {
+/** "Reopen tabs" in `windowRecord`. */
+function accept(windowManager, windowRecord) {
     const w = take();
     if (w.length)
-        wm.reopenLostWindows(wd, w);
+        windowManager.reopenLostWindows(windowRecord, w);
     return w.length;
 }
 /** "Not now": still under Recently closed until the browser closes. */

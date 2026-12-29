@@ -18,7 +18,7 @@
  *    (CLAUDE.md invariant 11) and never allowed to stop the next subscriber
  *    or the tab operation that emitted.
  *  - Payloads carry the Tabs instance, not its window: subscribers resolve
- *    `tabs.getWindowData()` inside their own guard, as the direct calls did.
+ *    `tabs.getWindowRecord()` inside their own guard, as the direct calls did.
  *  - Modules that Tabs required eagerly are required eagerly here; modules it
  *    required lazily (inside a method) stay lazy, so load order is unchanged.
  *
@@ -63,43 +63,43 @@ function emit(event, payload) {
 const SUBSCRIBERS = [
     // Mini player: hide when arriving at the media tab; show when walking away
     // from a tab that is still playing.
-    ['tab-shown', ({ tabs, prevIndex, index }) => miniPlayer.onTabSwitch(tabs.getWindowData(), prevIndex, index),
+    ['tab-shown', ({ tabs, prevIndex, index }) => miniPlayer.onTabSwitch(tabs.getWindowRecord(), prevIndex, index),
         { level: 'debug', scope: 'tabs', message: 'prevActiveIndex' }],
     // Picture the tab you just left, for its hover card (as Chromium does on
     // tab-backgrounded). It survives that tab going to sleep. After the mini
     // player, as before.
     ['tab-shown', ({ tabs, prevIndex, index }) => {
         if (prevIndex !== index && prevIndex != null)
-            require('./tab-hover-card').captureOnBackground(tabs.getWindowData(), prevIndex);
+            require('./tab-hover-card').captureOnBackground(tabs.getWindowRecord(), prevIndex);
     }, { level: 'debug', scope: 'tabs', message: 'hover-card capture' }],
     // A private tab darkens the window's frame, and the caption buttons' ink with it.
-    ['tab-shown', ({ tabs }) => require('./theme-runtime').paintCaption(tabs.getWindowData()),
+    ['tab-shown', ({ tabs }) => require('./theme-runtime').paintCaption(tabs.getWindowRecord()),
         { level: 'debug', scope: 'tabs', message: 'caption ink' }],
-    ['tab-closed', ({ tabs, index }) => miniPlayer.onTabClosed(tabs.getWindowData(), index),
+    ['tab-closed', ({ tabs, index }) => miniPlayer.onTabClosed(tabs.getWindowRecord(), index),
         { level: 'debug', scope: 'tabs', message: 'removeTab' }],
     // A closed tab's periodic reload stops with it (its index may be reused).
     ['tab-closed', ({ tabs, index }) => tabs.autoReload?.clear(index),
         { level: 'debug', scope: 'tabs', message: 'auto-reload clear' }],
     // Focus mode belongs to a window; the page may have come out of it, or into it.
     ['tab-adopted', ({ tabs, webContents }) => {
-        const wd = tabs.getWindowData();
-        if (focusMode.isActive(wd))
-            focusMode.applyToTab(wd, webContents, webContents.getURL());
+        const windowRecord = tabs.getWindowRecord();
+        if (focusMode.isActive(windowRecord))
+            focusMode.applyToTab(windowRecord, webContents, webContents.getURL());
         else
             focusMode.removeGrayscale(webContents);
     }, { scope: 'tabs', message: 'focus mode on a moved tab' }],
     // A permission it is still waiting for is asked in its new window.
-    ['tab-adopted', ({ tabs, index, webContents }) => require('./permission-ui').follow(tabs.getWindowData(), index, webContents),
+    ['tab-adopted', ({ tabs, index, webContents }) => require('./permission-ui').follow(tabs.getWindowRecord(), index, webContents),
         { scope: 'tabs', message: 'permission requests of a moved tab' }],
     // Media playing in a background tab shows the mini player.
-    ['media-state', ({ tabs, index, playing }) => miniPlayer.onMediaState(tabs.getWindowData(), index, playing),
+    ['media-state', ({ tabs, index, playing }) => miniPlayer.onMediaState(tabs.getWindowRecord(), index, playing),
         { level: 'debug', scope: 'tabs', message: 'mini player media state' }],
     // Focus mode's page treatments (grayscale, short-form blocks) follow every
     // load and navigation. Before Tabs' own YouTube fix, as before.
     ['page-navigated', ({ tabs, webContents, url }) => {
-        const windowData = tabs.getWindowData();
-        if (windowData)
-            focusMode.applyToTab(windowData, webContents, url);
+        const windowRecord = tabs.getWindowRecord();
+        if (windowRecord)
+            focusMode.applyToTab(windowRecord, webContents, url);
     }, { scope: 'tabs', message: 'focus mode apply' }],
     // Your own CSS for the site (features/site-styles.js): follows the tab's
     // documents from here on (applied at each dom-ready).
@@ -116,26 +116,26 @@ const SUBSCRIBERS = [
     ['history-removed', ({ allHistory, urls, spaceId }) => require('./ext-events').historyRemoved({ allHistory, urls }, spaceId),
         { scope: 'extensions', message: 'history removed' }],
     // Match the page-dialog card to the active tab (features/page-dialogs.js).
-    ['page-card-changed', ({ tabs }) => require('./page-dialogs').refresh(tabs.getWindowData()),
+    ['page-card-changed', ({ tabs }) => require('./page-dialogs').refresh(tabs.getWindowRecord()),
         { scope: 'tabs', message: 'page dialog refresh' }],
     // Re-clamp the side panel's reserved width BEFORE the page is measured, or
     // a resize lays the page out against the previous width.
     ['layout-start', ({ tabs }) => {
-        const wd = tabs.getWindowData();
-        if (wd?.sidePanelOpen)
-            require('./side-panel').syncWidth(wd);
+        const windowRecord = tabs.getWindowRecord();
+        if (windowRecord?.sidePanelOpen)
+            require('./side-panel').syncWidth(windowRecord);
     }, { level: 'debug', scope: 'tabs', message: 'resizeAllTabs' }],
     // The mini player stays on the page card. It no longer polls its bounds,
     // so every page layout must reach it (sidebar, compact, peek, focus mode,
     // side panel); a window resize is covered by its own listener.
-    ['page-placed', ({ tabs }) => miniPlayer.relayout(tabs.getWindowData()),
+    ['page-placed', ({ tabs }) => miniPlayer.relayout(tabs.getWindowRecord()),
         { level: 'debug', scope: 'tabs', message: 'mini player relayout' }],
     // The extension side panel shares the page row, so it re-lays out once the
     // page has been placed.
     ['layout-end', ({ tabs }) => {
-        const wd = tabs.getWindowData();
-        if (wd?.sidePanelOpen)
-            require('./side-panel').layout(wd);
+        const windowRecord = tabs.getWindowRecord();
+        if (windowRecord?.sidePanelOpen)
+            require('./side-panel').layout(windowRecord);
     }, { level: 'debug', scope: 'tabs', message: 'resizeAllTabs' }],
 ];
 for (const [event, run, onError] of SUBSCRIBERS)

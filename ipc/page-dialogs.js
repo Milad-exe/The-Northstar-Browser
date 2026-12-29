@@ -26,10 +26,10 @@ function attachSession(sess) {
     catch (e) { log.warn('page-dialogs', 'registering the page shims', e); }
 }
 
-function register(ipcMain, { app, wm }) {
+function register(ipcMain, { app, windowManager }) {
     focusReturn.bind(app);
-    pageDialogs.bind({ ipcMain, app, wm });
-    pageNotify.bind({ ipcMain, wm });
+    pageDialogs.bind({ ipcMain, app, windowManager });
+    pageNotify.bind({ ipcMain, windowManager });
     app.on('session-created', attachSession);
     // The default session may already exist by the time this runs.
     app.whenReady().then(() => {

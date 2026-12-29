@@ -290,8 +290,8 @@ module.exports = {
         // reopened one. An entry no longer listed is already open again.
         if (!last || !stack.includes(last) || !last.url || last.url === 'newtab')
             return null;
-        const wd = this.getWindowData();
-        const visit = wd ? enterSpace(this.windowManager, wd, last.workspace, () => this.reopenClosedTab(last)) : {};
+        const windowRecord = this.getWindowRecord();
+        const visit = windowRecord ? enterSpace(this.windowManager, windowRecord, last.workspace, () => this.reopenClosedTab(last)) : {};
         if (!visit)
             return null; // asking to unlock; comes back here if it opens
         stack.splice(stack.lastIndexOf(last), 1);
@@ -319,8 +319,8 @@ module.exports = {
         }
         if (!items.length)
             return null;
-        const wm = this.windowManager;
-        const store = wm?.bookmarksFor(this.spaceId || '1');
+        const windowManager = this.windowManager;
+        const store = windowManager?.bookmarksFor(this.spaceId || '1');
         if (!store)
             return null;
         const name = 'Tabs ' + new Date().toLocaleDateString();

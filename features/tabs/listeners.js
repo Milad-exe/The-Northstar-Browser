@@ -42,7 +42,7 @@ module.exports = {
         const keepKeyboard = () => setImmediate(() => { // not while it is moving
             if (tab.webContents && !tab.webContents.isDestroyed()
                 && tabIndex !== this.activeTabIndex && !tab.getVisible())
-                focusReturn.handBack(this.getWindowData(), tab);
+                focusReturn.handBack(this.getWindowRecord(), tab);
         });
         page.on('focus', keepKeyboard);
         keepKeyboard(); // it took it while being made, before this listened
@@ -95,7 +95,7 @@ module.exports = {
             try {
                 if (this.activeTabIndex !== tabIndex)
                     return;
-                const sc = this.getWindowData?.()?.shortcuts;
+                const sc = this.getWindowRecord?.()?.shortcuts;
                 if (direction === 'in') sc?.zoomIn();
                 else if (direction === 'out') sc?.zoomOut();
             }
@@ -564,13 +564,13 @@ module.exports = {
             // A tab-scoped overlay (P2-3), not a native message box: it matches
             // the chrome, is anchored to this page's card, and auto-dismisses
             // when the page recovers (responsive, below).
-            hangPrompt.show(this.getWindowData(), this, tabIndex, host);
+            hangPrompt.show(this.getWindowRecord(), this, tabIndex, host);
         };
         const recovered = () => {
             if (!tab._hangPrompt)
                 return;
             tab._hangPrompt = false;
-            try { hangPrompt.hide(this.getWindowData()); }
+            try { hangPrompt.hide(this.getWindowRecord()); }
             catch (e) { log.debug('tabs', 'hang prompt hide', e); }
         };
         page.on('unresponsive', offerToStop);

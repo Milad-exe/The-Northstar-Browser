@@ -8,8 +8,8 @@
  */
 const popupDismiss = require('../features/popup-dismiss');
 
-function register(_ipcMain, { wm }) {
-    popupDismiss.start(wm);
+function register(_ipcMain, { windowManager }) {
+    popupDismiss.start(windowManager);
 }
 
 module.exports = {

@@ -3,9 +3,9 @@
  * Moving a tab between windows, and taking a window to a space.
  *
  *   canMove(from, to)                     may tabs pass between these windows?
- *   moveTab(wm, from, index, to, where)   into another window; false = refused
- *   tearOff(wm, from, index, bounds)      into a new window; null = refused
- *   enterSpace(wm, wd, space, retry)      show `space` in `wd`
+ *   moveTab(windowManager, from, index, to, where)   into another window; false = refused
+ *   tearOff(windowManager, from, index, bounds)      into a new window; null = refused
+ *   enterSpace(windowManager, windowRecord, space, retry)      show `space` in `windowRecord`
  *
  * The rules (CONTEXT.md): a moved tab is the same tab and was never closed; it
  * keeps its space and logins, so a window showing another space goes to the
@@ -19,7 +19,7 @@ const log = require('./log');
 const tabRecord = require('./tabs/tab-record');
 const spaceLock = require('./space-lock');
 
-const privateWindow = (wd) => !!wd?.tabs?.isPrivateWindow;
+const privateWindow = (windowRecord) => !!windowRecord?.tabs?.isPrivateWindow;
 
 /** Private and normal windows never exchange tabs. */
 function canMove(from, to) {
@@ -27,34 +27,34 @@ function canMove(from, to) {
 }
 
 /**
- * Show `space` in window `wd` before a tab of that space opens there.
+ * Show `space` in window `windowRecord` before a tab of that space opens there.
  *
  * Returns null when the space is locked: it is asking, and `retry` runs if it
  * opens. Otherwise { switched, done }; call done() once the tab is open — going
  * to a space with no tabs opens a new-tab page, which then has no purpose.
  * A space that has been deleted leaves the window where it is.
  */
-function enterSpace(wm, wd, space, retry = null) {
+function enterSpace(windowManager, windowRecord, space, retry = null) {
     const id = String(space || '1');
-    if (String(wd.spaceId || '1') === id)
+    if (String(windowRecord.spaceId || '1') === id)
         return { switched: false, done() {} };
     const meta = require('./spaces').meta(id);
     if (!meta)
         return { switched: false, done() {} };
     if (!spaceLock.isOpen(id)) {
         spaceLock.unlock(id, meta.name || '')
-            .then((ok) => { if (ok && retry && !wd.window.isDestroyed()) retry(); })
+            .then((ok) => { if (ok && retry && !windowRecord.window.isDestroyed()) retry(); })
             .catch((e) => log.warn('tab-move', 'unlock space', e));
         return null;
     }
-    const before = new Set(wd.tabs.records.keys());
-    wm.switchSpace(wd, id);
-    const blank = [...wd.tabs.records.keys()].find(i => !before.has(i) && wd.tabs.tab(i)?.url === 'home');
+    const before = new Set(windowRecord.tabs.records.keys());
+    windowManager.switchSpace(windowRecord, id);
+    const blank = [...windowRecord.tabs.records.keys()].find(i => !before.has(i) && windowRecord.tabs.tab(i)?.url === 'home');
     return {
         switched: true,
         done() {
-            if (blank !== undefined && wd.tabs.records.has(blank))
-                wd.tabs.removeTab(blank, { closed: false });
+            if (blank !== undefined && windowRecord.tabs.records.has(blank))
+                windowRecord.tabs.removeTab(blank, { closed: false });
         },
     };
 }
@@ -81,11 +81,11 @@ function handOver(from, index, tabs, after = null) {
  * Neither applies when `to` had to change space — they were about tabs that
  * are no longer on screen.
  */
-function moveTab(wm, from, index, to, { after = null, zone = null } = {}) {
+function moveTab(windowManager, from, index, to, { after = null, zone = null } = {}) {
     if (!canMove(from, to) || !settled(from, index))
         return false;
     const beside = to.tabs.activeTabIndex;
-    const visit = enterSpace(wm, to, from.tabs.tab(index)?.workspace);
+    const visit = enterSpace(windowManager, to, from.tabs.tab(index)?.workspace);
     if (!visit)
         return false;
     handOver(from, index, to.tabs, visit.switched ? null : after);
@@ -107,11 +107,11 @@ function moveTab(wm, from, index, to, { after = null, zone = null } = {}) {
  * The tab stays where it is until the new window can show it, so it is never
  * without a window and nothing is lost if none opens.
  */
-function tearOff(wm, from, index, bounds) {
+function tearOff(windowManager, from, index, bounds) {
     if (!settled(from, index))
         return null;
     const record = from.tabs.tab(index);
-    const wd = wm.createWindow(bounds.width, bounds.height, {
+    const windowRecord = windowManager.createWindow(bounds.width, bounds.height, {
         private: record.private,
         space: record.workspace,
         // Called when the window is ready; false if the tab has gone meanwhile.
@@ -123,10 +123,10 @@ function tearOff(wm, from, index, bounds) {
             return tabs.records.size > 0;
         },
     });
-    wd.window.setBounds(bounds);
-    try { wd.window.focus(); }
+    windowRecord.window.setBounds(bounds);
+    try { windowRecord.window.focus(); }
     catch (e) { log.debug('tab-move', 'focus new window', e); }
-    return wd;
+    return windowRecord;
 }
 
 module.exports = { canMove, moveTab, tearOff, enterSpace };

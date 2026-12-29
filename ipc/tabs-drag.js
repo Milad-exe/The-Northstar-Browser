@@ -11,8 +11,8 @@
 const log = require('../features/log');
 const { canMove, moveTab, tearOff } = require('../features/tab-move');
 const { senderLookup } = require('./sender');
-function register(ipcMain, { wm, BrowserWindow, screen }) {
-    const { windowOf } = senderLookup(wm);
+function register(ipcMain, { windowManager, BrowserWindow, screen }) {
+    const { windowOf } = senderLookup(windowManager);
     // Chromium reports screenX/screenY as (0,0) on `dragend` when the drop lands
     // outside the window — which is exactly the tear-off case. Read the real OS
     // cursor position in the main process instead; fall back to the passed coords.
@@ -41,12 +41,12 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
         const width = Math.min(nb.width, wa.width), height = Math.min(nb.height, wa.height);
         const x = Math.max(wa.x, Math.min(Math.round(p.x - 140), wa.x + wa.width - width));
         const y = Math.max(wa.y, Math.min(Math.round(p.y - 20), wa.y + wa.height - height));
-        return tearOff(wm, src, tabIndex, { x, y, width, height });
+        return tearOff(windowManager, src, tabIndex, { x, y, width, height });
     };
     // ── Tab drag / drop across windows ───────────────────────────────────────
     ipcMain.handle('get-this-window-id', (_e) => {
-        const wd = windowOf(_e);
-        return wd ? wd.id : null;
+        const windowRecord = windowOf(_e);
+        return windowRecord ? windowRecord.id : null;
     });
     // ── Tab drag (nothing moves until RELEASE) ────────────────
     // While a tab is dragged outside its strip, the main process only tracks
@@ -57,7 +57,7 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
     let dragTrack = null; // { timer, raisedId, hoverTarget }
     let lastRaisedId = null; // kept for get-window-at-point tie-breaking
     const windowAtCursor = (p, excludeId) => {
-        const matches = wm.getAllWindows().filter(w => {
+        const matches = windowManager.getAllWindows().filter(w => {
             if (w.id === excludeId || w.window.isDestroyed() || w.window.isMinimized())
                 return false;
             const b = w.window.getBounds();
@@ -71,10 +71,10 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
     // thirds rule the drop sheet paints with (EDGE in renderer/SplitDrop/drop.js).
     // null = the middle, i.e. no split.
     const DROP_EDGE = 0.32;
-    const cardPointIn = (wd, p) => {
+    const cardPointIn = (windowRecord, p) => {
         try {
-            const cb = wd.window.getContentBounds();
-            const card = wd.tabs.getTabBounds();
+            const cb = windowRecord.window.getContentBounds();
+            const card = windowRecord.tabs.getTabBounds();
             const x = p.x - cb.x - card.x, y = p.y - cb.y - card.y;
             if (x < 0 || y < 0 || x > card.width || y > card.height)
                 return null;
@@ -94,10 +94,10 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
                 best = k;
         return d[best] <= DROP_EDGE ? best : null;
     };
-    const setMergeHover = (wd, on) => {
+    const setMergeHover = (windowRecord, on) => {
         try {
-            if (wd && !wd.window.isDestroyed())
-                wd.window.webContents.send('tab-merge-hover', !!on);
+            if (windowRecord && !windowRecord.window.isDestroyed())
+                windowRecord.window.webContents.send('tab-merge-hover', !!on);
         }
         catch (e) { log.debug('tabs', 'setMergeHover', e); }
     };
@@ -124,7 +124,7 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
         catch (e) { log.debug('tabs', 'tab-drag-track', e); }
         if (dragTrack)
             return;
-        const srcWd = wd0;
+        const sourceRecord = wd0;
         dragTrack = { raisedId: null, hoverTarget: null, timer: setInterval(() => {
                 try {
                     const p = screen.getCursorScreenPoint();
@@ -136,14 +136,14 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
                         over.window.moveTop();
                         // Source window stays on top so its dragged-tab ghost is visible.
                         try {
-                            if (srcWd && !srcWd.window.isDestroyed())
-                                srcWd.window.moveTop();
+                            if (sourceRecord && !sourceRecord.window.isDestroyed())
+                                sourceRecord.window.moveTop();
                         }
                         catch (e) { log.debug('tabs', 'tab-drag-track', e); }
                     }
                     // Highlight the strip we'd drop into (other windows only,
                     // and only one that would take the tab).
-                    const takes = canMove(srcWd, over);
+                    const takes = canMove(sourceRecord, over);
                     const overStrip = takes && p.y <= over.window.getBounds().y + MERGE_STRIP_H;
                     const hoverTarget = overStrip ? over : null;
                     if (hoverTarget !== dragTrack.hoverTarget) {
@@ -198,7 +198,7 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
                 }
                 catch (e) { log.debug('tabs', 'hovered', e); }
                 setMergeHover(target, false);
-                return moveTab(wm, src, tabIndex, target, { after: Number.isInteger(insertAfter) ? insertAfter : null }) ? 'moved' : 'none';
+                return moveTab(windowManager, src, tabIndex, target, { after: Number.isInteger(insertAfter) ? insertAfter : null }) ? 'moved' : 'none';
             }
             // ── Drop on THIS window's own page card → split ──────────────────
             // Normally the drop sheet over the card reports that release itself;
@@ -223,7 +223,7 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
                 if (f) {
                     target.tabs.hideSplitDrop();
                     setMergeHover(target, false);
-                    return moveTab(wm, src, tabIndex, target, { zone: edgeZone(f) }) ? 'moved' : 'none';
+                    return moveTab(windowManager, src, tabIndex, target, { zone: edgeZone(f) }) ? 'moved' : 'none';
                 }
             }
             // ── Drop anywhere else → detach into its own window ──────────────
@@ -246,7 +246,7 @@ function register(ipcMain, { wm, BrowserWindow, screen }) {
     });
     ipcMain.handle('get-window-at-point', (_e, screenX, screenY) => {
         const { x, y } = dropPoint(screenX, screenY);
-        const matches = wm.getAllWindows().filter(w => {
+        const matches = windowManager.getAllWindows().filter(w => {
             const b = w.window.getBounds();
             return x >= b.x && x <= b.x + b.width &&
                 y >= b.y && y <= b.y + b.height;

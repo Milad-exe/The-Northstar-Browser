@@ -36,57 +36,57 @@ const MAX_HEIGHT = 8 * ITEM_HEIGHT + LIST_CHROME;
    everything beats a shorter one that fits most things. */
 const PANEL_HEIGHT = MAX_HEIGHT;
 /** Create (once) and load the overlay view for a window. Resolves when loaded. */
-async function ensureView(wd) {
-    if (wd.suggestions) {
-        if (wd.suggestionsReady)
-            await wd.suggestionsReady;
-        return wd.suggestions;
+async function ensureView(windowRecord) {
+    if (windowRecord.suggestions) {
+        if (windowRecord.suggestionsReady)
+            await windowRecord.suggestionsReady;
+        return windowRecord.suggestions;
     }
     /* No radius on the VIEW: the card inside draws its own, and rounding both at
        the same radius is what clipped the shadow at the corner. The view is a
        transparent rectangle the card floats in. */
-    const view = createOverlayView(wd.window, {
+    const view = createOverlayView(windowRecord.window, {
         preload: 'suggestions-preload.js',
         page: 'renderer/Suggestions/index.html',
         radius: 0,
         hidden: true,
         logTag: 'suggestions',
     });
-    wd.suggestions = view;
+    windowRecord.suggestions = view;
     // Notify chrome renderer so it can restore focus to the address bar
     try {
-        wd.window.webContents.send('suggestions-created');
+        windowRecord.window.webContents.send('suggestions-created');
     }
     catch (e) { log.debug('suggestions', 'tell the chrome', e); }
-    wd.suggestionsReady = new Promise(res => view.webContents.once('did-finish-load', () => res()));
-    await wd.suggestionsReady;
+    windowRecord.suggestionsReady = new Promise(res => view.webContents.once('did-finish-load', () => res()));
+    await windowRecord.suggestionsReady;
     // loadFile steals Electron-level focus; restore it to keep typing in the URL bar
     try {
-        wd.window.webContents.focus();
+        windowRecord.window.webContents.focus();
     }
     catch (e) { log.debug('suggestions', 'focus the address bar', e); }
     return view;
 }
-function hideView(wd) {
-    if (!wd.suggestions)
+function hideView(windowRecord) {
+    if (!windowRecord.suggestions)
         return false;
     try {
-        wd.suggestions.setVisible(false);
+        windowRecord.suggestions.setVisible(false);
         return true;
     }
     catch {
         return false;
     }
 }
-function register(ipcMain, { wm }) {
+function register(ipcMain, { windowManager }) {
     // Pre-create the overlay while the window is idle so the first typing
     // session never pays the loadFile focus-steal.
     ipcMain.handle('suggestions-warm', async (_e) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (!windowRecord)
             return false;
         try {
-            await ensureView(wd);
+            await ensureView(windowRecord);
             return true;
         }
         catch (err) {
@@ -95,16 +95,16 @@ function register(ipcMain, { wm }) {
         }
     });
     ipcMain.handle('suggestions-open', async (_e, payload) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (!windowRecord)
             return false;
         const { bounds, items = [], activeIndex = -1, query = '', engine = '' } = payload || {};
-        const turn = wd.suggestionsTurn = (wd.suggestionsTurn || 0) + 1;
+        const turn = windowRecord.suggestionsTurn = (windowRecord.suggestionsTurn || 0) + 1;
         try {
-            const view = await ensureView(wd);
+            const view = await ensureView(windowRecord);
             // The first time, making the view takes a moment: you may have gone
             // somewhere (closed) or typed on (a newer open) meanwhile.
-            if (wd.suggestionsTurn !== turn)
+            if (windowRecord.suggestionsTurn !== turn)
                 return false;
             view.setBounds(itemBounds(bounds, items.length));
             // Raise above the active tab's WebContentsView — the overlay is
@@ -113,10 +113,10 @@ function register(ipcMain, { wm }) {
             // Only when it isn't already the top view: this runs on every
             // keystroke, and a restack costs the main process ~5 ms.
             try {
-                const kids = wd.window.contentView.children;
+                const kids = windowRecord.window.contentView.children;
                 if (kids[kids.length - 1] !== view) {
-                    wd.window.contentView.removeChildView(view);
-                    wd.window.contentView.addChildView(view);
+                    windowRecord.window.contentView.removeChildView(view);
+                    windowRecord.window.contentView.addChildView(view);
                 }
             }
             catch (e) { log.debug('suggestions', 'suggestions-open', e); }
@@ -130,15 +130,15 @@ function register(ipcMain, { wm }) {
         }
     });
     ipcMain.handle('suggestions-update', async (_e, payload) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd || !wd.suggestions)
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (!windowRecord || !windowRecord.suggestions)
             return false;
         const { bounds, items = [], activeIndex = -1, query = '', engine = '' } = payload || {};
         try {
             if (bounds && typeof bounds.left === 'number') {
-                wd.suggestions.setBounds(itemBounds(bounds, items.length));
+                windowRecord.suggestions.setBounds(itemBounds(bounds, items.length));
             }
-            wd.suggestions.webContents.send('suggestions-data', { items, activeIndex, query, engine });
+            windowRecord.suggestions.webContents.send('suggestions-data', { items, activeIndex, query, engine });
             return true;
         }
         catch (err) {
@@ -147,19 +147,19 @@ function register(ipcMain, { wm }) {
         }
     });
     ipcMain.handle('suggestions-close', (_e) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (!windowRecord)
             return false;
-        wd.suggestionsTurn = (wd.suggestionsTurn || 0) + 1;
-        return hideView(wd);
+        windowRecord.suggestionsTurn = (windowRecord.suggestionsTurn || 0) + 1;
+        return hideView(windowRecord);
     });
     ipcMain.handle('suggestions-select', (_e, item) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (!windowRecord)
             return false;
         try {
-            wd.window.webContents.send('suggestion-selected', item);
-            hideView(wd);
+            windowRecord.window.webContents.send('suggestion-selected', item);
+            hideView(windowRecord);
             return true;
         }
         catch (err) {
@@ -170,7 +170,7 @@ function register(ipcMain, { wm }) {
     // Pointer-down from the overlay: notify the owning chrome renderer so it
     // can suppress the hide-on-blur briefly while the click is processed.
     ipcMain.handle('suggestions-pointer-down', (_e) => {
-        for (const w of wm.getAllWindows()) {
+        for (const w of windowManager.getAllWindows()) {
             if (w.suggestions?.webContents === _e.sender) {
                 try {
                     w.window.webContents.send('suggestions-pointer-down');
@@ -184,7 +184,7 @@ function register(ipcMain, { wm }) {
     // Pointer moved onto a row: tell the chrome so its keyboard selection follows
     // the mouse (Enter after hovering then goes where the pointer is).
     ipcMain.handle('suggestions-hover', (_e, index) => {
-        for (const w of wm.getAllWindows()) {
+        for (const w of windowManager.getAllWindows()) {
             if (w.suggestions?.webContents === _e.sender) {
                 try { w.window.webContents.send('suggestion-hover', index); }
                 catch (e) { log.debug('suggestions', 'suggestions-hover', e); }

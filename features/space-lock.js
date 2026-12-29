@@ -32,7 +32,7 @@ let pending = null;         // the verification in flight (one prompt at a time)
 let watching = false;
 let verifierOverride = null; // tests: stand in for the OS prompt
 let spacesRef = null;
-let wmRef = null;
+let windowManager = null;
 
 const spaces = () => spacesRef || (spacesRef = require('./spaces'));
 
@@ -182,10 +182,10 @@ function relockAll(why) {
         return;
     unlocked.clear();
     log.info('space-lock', `spaces locked again (${why})`);
-    for (const wd of wmRef?.getAllWindows?.() || []) {
-        const id = String(wd.spaceId || DEFAULT_SPACE);
+    for (const windowRecord of windowManager?.getAllWindows?.() || []) {
+        const id = String(windowRecord.spaceId || DEFAULT_SPACE);
         if (!isOpen(id)) {
-            try { wmRef.switchSpace(wd, DEFAULT_SPACE); }
+            try { windowManager.switchSpace(windowRecord, DEFAULT_SPACE); }
             catch (e) { log.warn('space-lock', 'leave locked space', e); }
         }
     }
@@ -234,7 +234,7 @@ async function setLocked(id, on) {
     return true;
 }
 
-function bind(wm) { wmRef = wm; }
+function bind(manager) { windowManager = manager; }
 
 /** Tests only: answer verification without the OS prompt (null = real). */
 function _setVerifier(fn) { verifierOverride = typeof fn === 'function' ? fn : null; }

@@ -20,10 +20,10 @@ const { hasPermission } = require('./ext-permissions');
 
 // sw → profile id. A worker only hears about its own space's data.
 const workers = new Map();
-// Held here so the mutation sites (which have no wm in scope) can just say
+// Held here so the mutation sites (which have no windowManager in scope) can just say
 // "bookmarks changed" without threading a reference through.
-let _wm = null;
-function setWindowManager(wm) { _wm = wm; }
+let windowManager = null;
+function setWindowManager(manager) { windowManager = manager; }
 
 function addWorker(sw, spaceId) {
     workers.set(sw, String(spaceId || '1'));
@@ -44,7 +44,7 @@ function activeSpaceIds() {
             catch { continue; }
             if (!url.startsWith('chrome-extension://'))
                 continue;
-            out.add(_wm ? String(_wm.spaceIdOf(wc)) : '1');
+            out.add(windowManager ? String(windowManager.spaceIdOf(wc)) : '1');
         }
     }
     catch (e) { log.debug('ext-events', 'activeSpaceIds', e); }
@@ -86,7 +86,7 @@ function broadcast(channel, data, spaceId, perm) {
             catch { continue; }
             if (!url.startsWith('chrome-extension://'))
                 continue;
-            if (spaceId != null && _wm && String(_wm.spaceIdOf(wc)) !== String(spaceId))
+            if (spaceId != null && windowManager && String(windowManager.spaceIdOf(wc)) !== String(spaceId))
                 continue;
             if (perm && !allowed(new URL(url).hostname, wc.session))
                 continue;
@@ -179,11 +179,11 @@ function snapshotOf(bar) {
  * whatever changed since last time. Called after every mutation in the app.
  */
 async function bookmarksChanged() {
-    if (!_wm)
+    if (!windowManager)
         return;
     for (const spaceId of activeSpaceIds()) {
         let bar;
-        try { bar = await barNode(_wm.bookmarksFor(spaceId)); }
+        try { bar = await barNode(windowManager.bookmarksFor(spaceId)); }
         catch { continue; }
         const next = snapshotOf(bar);
         const prev = snapshots.get(spaceId);
@@ -214,9 +214,9 @@ async function bookmarksChanged() {
 
 /** Seed the baseline so the first real edit does not look like a mass create. */
 async function primeBookmarks(spaceId) {
-    if (!_wm || snapshots.has(String(spaceId)))
+    if (!windowManager || snapshots.has(String(spaceId)))
         return;
-    try { snapshots.set(String(spaceId), snapshotOf(await barNode(_wm.bookmarksFor(spaceId)))); }
+    try { snapshots.set(String(spaceId), snapshotOf(await barNode(windowManager.bookmarksFor(spaceId)))); }
     catch (e) { log.debug('ext-events', 'primeBookmarks', e); }
 }
 

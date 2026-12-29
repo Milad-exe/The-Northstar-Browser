@@ -38,7 +38,7 @@ function icon() {
     return cached || null;
 }
 
-function setEverywhere(img, wm) {
+function setEverywhere(img, windowManager) {
     if (!img)
         return;
     try {
@@ -46,8 +46,8 @@ function setEverywhere(img, wm) {
             app.dock?.setIcon(img);
             return;
         }
-        wm?.getAllWindows?.().forEach(wd => {
-            try { wd.window.setIcon(img); }
+        windowManager?.getAllWindows?.().forEach(windowRecord => {
+            try { windowRecord.window.setIcon(img); }
             catch (e) { log.debug('app-icon', 'setIcon', e); }
         });
     }
@@ -62,13 +62,13 @@ function setEverywhere(img, wm) {
  * signature means the theme plumbing did not have to learn that the icon
  * stopped caring.
  */
-function apply(_theme, wm) {
+function apply(_theme, windowManager) {
     const img = icon();
     if (!img) {
         log.warn('app-icon', `${ICON_FILE} missing or unreadable`);
         return false;
     }
-    setEverywhere(img, wm);
+    setEverywhere(img, windowManager);
     return true;
 }
 

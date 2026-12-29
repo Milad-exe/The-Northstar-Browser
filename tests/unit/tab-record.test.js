@@ -157,19 +157,19 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
         catch (e) { put(); throw e; }
         return r?.then ? r.finally(put) : put();
     };
-    const wdOf = (t) => ({ tabs: t, spaceId: t.spaceId, window: { focus() {}, moveTop() {}, isDestroyed: () => false } });
-    const wm = {
-        switchSpace(wd, id) {
-            wd.spaceId = wd.tabs.spaceId = id;
-            if (!wd.tabs.tabOrder.some(i => wd.tabs.tab(i).workspace === id)) wd.tabs._add('normal', { url: 'home' });
+    const recordOf = (t) => ({ tabs: t, spaceId: t.spaceId, window: { focus() {}, moveTop() {}, isDestroyed: () => false } });
+    const windowManager = {
+        switchSpace(windowRecord, id) {
+            windowRecord.spaceId = windowRecord.tabs.spaceId = id;
+            if (!windowRecord.tabs.tabOrder.some(i => windowRecord.tabs.tab(i).workspace === id)) windowRecord.tabs._add('normal', { url: 'home' });
         },
     };
 
     test('moving a tab: private and normal windows never exchange tabs', () => withSpaces(() => {
         const normal = window(), secret = window({ isPrivateWindow: true });
         const a = normal._add('normal', { url: 'https://a.example/' }), b = secret._add('normal', { url: 'https://b.example/', priv: true });
-        assert.strictEqual(move.moveTab(wm, wdOf(normal), a, wdOf(secret)), false);
-        assert.strictEqual(move.moveTab(wm, wdOf(secret), b, wdOf(normal)), false);
+        assert.strictEqual(move.moveTab(windowManager, recordOf(normal), a, recordOf(secret)), false);
+        assert.strictEqual(move.moveTab(windowManager, recordOf(secret), b, recordOf(normal)), false);
         assert.deepStrictEqual([normal.tabOrder, secret.tabOrder], [[a], [b]], 'both stay where they were');
     }));
 
@@ -177,7 +177,7 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
         const from = window(), to = window();
         const i = from._add('normal', { url: 'https://a.example/', priv: true });
         const { view } = from.tab(i);
-        assert.strictEqual(move.moveTab(wm, wdOf(from), i, wdOf(to)), true);
+        assert.strictEqual(move.moveTab(windowManager, recordOf(from), i, recordOf(to)), true);
         const n = to.activeTabIndex;
         assert.deepStrictEqual([to.tab(n).private, to.tab(n).view === view, !!view.privateSession], [true, true, true]);
         assert.deepStrictEqual([from.closed, from.wiped], [[], undefined], 'moved, so never closed');
@@ -188,7 +188,7 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
         const i = from._add('normal', { url: 'https://a.example/' });
         const one = to._add('normal', { url: 'https://1.example/' }), two = to._add('normal', { url: 'https://2.example/' });
         to.activeTabIndex = two;
-        move.moveTab(wm, wdOf(from), i, wdOf(to), { after: one, zone: 'left' });
+        move.moveTab(windowManager, recordOf(from), i, recordOf(to), { after: one, zone: 'left' });
         assert.deepStrictEqual(to.tabOrder.map(x => to.tab(x).url), ['https://1.example/', 'https://a.example/', 'https://2.example/']);
         assert.deepStrictEqual([to.split, from.closed, from.tabOrder], [[two, 'left'], [], []]);
     }));
@@ -198,9 +198,9 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
         const i = from._add('normal', { url: 'https://a.example/' });
         const one = to._add('normal', { url: 'https://1.example/' });
         to.activeTabIndex = one;
-        const wd = wdOf(to);
-        move.moveTab(wm, wdOf(from), i, wd, { after: one, zone: 'left' });
-        assert.strictEqual(wd.spaceId, '2');
+        const windowRecord = recordOf(to);
+        move.moveTab(windowManager, recordOf(from), i, windowRecord, { after: one, zone: 'left' });
+        assert.strictEqual(windowRecord.spaceId, '2');
         assert.deepStrictEqual(to.tabOrder.map(x => [to.tab(x).url, to.tab(x).workspace]), [['https://1.example/', '1'], ['https://a.example/', '2']]);
         assert.strictEqual(to.split, null, 'the page it was dropped beside is no longer showing');
     }));
@@ -210,10 +210,10 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
         const i = from._add('normal', { url: 'https://a.example/', priv: true });
         const { view } = from.tab(i);
         const b = { x: 1, y: 2, width: 800, height: 600 };
-        assert.throws(() => move.tearOff({ createWindow() { throw new Error('no window'); } }, wdOf(from), i, b));
+        assert.throws(() => move.tearOff({ createWindow() { throw new Error('no window'); } }, recordOf(from), i, b));
         let opts = null;
-        const wm = { createWindow: (_w, _h, o) => { opts = o; return { window: { setBounds() {}, focus() {} } }; } };
-        assert.ok(move.tearOff(wm, wdOf(from), i, b));
+        const windowManager = { createWindow: (_w, _h, o) => { opts = o; return { window: { setBounds() {}, focus() {} } }; } };
+        assert.ok(move.tearOff(windowManager, recordOf(from), i, b));
         assert.deepStrictEqual([opts.private, opts.space, from.tab(i).view], [true, '2', view]);
         const to = window({ spaceId: '2', isPrivateWindow: true });
         assert.strictEqual(opts.takeTab(to), true);
@@ -227,7 +227,7 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
         const i = from._add('normal', { url: 'https://a.example/' });
         from.activeTabIndex = i;
         const { view } = from.tab(i);
-        const refused = () => move.moveTab({}, wdOf(from), i, wdOf(to)) === false && move.tearOff({}, wdOf(from), i, {}) === null;
+        const refused = () => move.moveTab({}, recordOf(from), i, recordOf(to)) === false && move.tearOff({}, recordOf(from), i, {}) === null;
         for (const flag of ['_unloading', '_askingClose']) {
             view[flag] = true;
             assert.ok(refused(), flag);
@@ -293,14 +293,14 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
         const rc = require(path.join(root, 'features/recently-closed'));
         const before = rc._closedWindows.splice(0);
         try {
-            const wd = { tabs: { closedTabHistory: [{ url: 'https://secret.example/', title: 'Secret', workspace: '3', closedAt: 1 }] } };
+            const windowRecord = { tabs: { closedTabHistory: [{ url: 'https://secret.example/', title: 'Secret', workspace: '3', closedAt: 1 }] } };
             const row = (title, workspace) => ({ url: 'https://x.example/', title, workspace });
             rc.addWindow({ profile: '3', tabs: [row('Hidden', '3')] });
             rc.addWindow({ profile: '1', tabs: [row('Hidden too', '3'), row('Open', '1')] });
-            const labels = () => rc.template(wd, null).map(x => x.label || '').join('|');
+            const labels = () => rc.template(windowRecord, null).map(x => x.label || '').join('|');
             assert.ok(!/Secret|Hidden/.test(labels()), labels());
             assert.ok(/Open/.test(labels()));
-            assert.strictEqual(rc.template(wd, null)[0].enabled, true, 'the shortcut still works, and asks');
+            assert.strictEqual(rc.template(windowRecord, null)[0].enabled, true, 'the shortcut still works, and asks');
             lock._unlocked.add('3');
             assert.ok(/Secret/.test(labels()) && /Hidden/.test(labels()));
         }
@@ -309,17 +309,17 @@ module.exports = ({ test, assert, root, path, fs, tabsWith }) => {
 
     // Last: it settles later, holding the stand-in profiles until then.
     test('going to a locked space asks first; a refusal changes nothing', () => withSpaces(async () => {
-        const wd = wdOf(window());
+        const windowRecord = recordOf(window());
         let retried = 0;
         lock._setVerifier(async () => false);
-        assert.strictEqual(move.enterSpace(wm, wd, '3', () => retried++), null);
+        assert.strictEqual(move.enterSpace(windowManager, windowRecord, '3', () => retried++), null);
         await new Promise(r => setTimeout(r, 20));
-        assert.deepStrictEqual([retried, wd.spaceId], [0, '1']);
+        assert.deepStrictEqual([retried, windowRecord.spaceId], [0, '1']);
         lock._setVerifier(async () => true);
-        assert.strictEqual(move.enterSpace(wm, wd, '3', () => retried++), null);
+        assert.strictEqual(move.enterSpace(windowManager, windowRecord, '3', () => retried++), null);
         await new Promise(r => setTimeout(r, 20));
         assert.strictEqual(retried, 1);
-        assert.strictEqual(move.enterSpace(wm, wd, '3').switched, true);
-        assert.strictEqual(move.enterSpace(wm, wd, 'gone').switched, false, 'a deleted space leaves you where you are');
+        assert.strictEqual(move.enterSpace(windowManager, windowRecord, '3').switched, true);
+        assert.strictEqual(move.enterSpace(windowManager, windowRecord, 'gone').switched, false, 'a deleted space leaves you where you are');
     }));
 };

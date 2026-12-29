@@ -7,8 +7,8 @@
  *
  * Two native views make up the panel, because a WebContentsView cannot be
  * nested inside another one's DOM:
- *   wd.sidePanelHeader  our own title + close strip (renderer/SidePanel)
- *   wd.sidePanel        the extension's page, in that space's session
+ *   windowRecord.sidePanelHeader  our own title + close strip (renderer/SidePanel)
+ *   windowRecord.sidePanel        the extension's page, in that space's session
  *
  * Both must stay listed in raiseFloatingViews() and getWindowByWebContents().
  */
@@ -102,22 +102,22 @@ function pathFor(extensionId, tabId) {
  * How wide the panel may actually be. On a narrow window the full width would
  * squeeze the page card to nothing, so never take more than 40% of the content.
  */
-function widthFor(wd) {
+function widthFor(windowRecord) {
     try {
-        const content = wd.window.getContentBounds();
+        const content = windowRecord.window.getContentBounds();
         return Math.max(220, Math.min(PANEL_WIDTH, Math.floor(content.width * 0.4)));
     }
     catch { return PANEL_WIDTH; }
 }
 
-function _activeWindow(wm) {
-    return wm.getMostRecentlyFocusedWindow?.() || wm.getPrimaryWindow?.() || wm.getAllWindows?.()[0] || null;
+function _activeWindow(windowManager) {
+    return windowManager.getMostRecentlyFocusedWindow?.() || windowManager.getPrimaryWindow?.() || windowManager.getAllWindows?.()[0] || null;
 }
 
 /** Build (or reuse) the two views and dock them. */
-async function open(extensionId, o = {}, wm) {
-    const wd = _activeWindow(wm);
-    if (!wd?.window)
+async function open(extensionId, o = {}, windowManager) {
+    const windowRecord = _activeWindow(windowManager);
+    if (!windowRecord?.window)
         throw new Error('no window');
     const rel = pathFor(extensionId, o.tabId);
     if (!rel)
@@ -129,33 +129,33 @@ async function open(extensionId, o = {}, wm) {
     let session = null;
     try {
         const spaces = require('./spaces');
-        session = spaces.sessionFor(wd.spaceId || '1');
+        session = spaces.sessionFor(windowRecord.spaceId || '1');
     }
     catch (e) { log.debug('side-panel', 'open', e); }
 
-    if (!wd.sidePanelHeader) {
-        const header = createOverlayView(wd.window, {
+    if (!windowRecord.sidePanelHeader) {
+        const header = createOverlayView(windowRecord.window, {
             preload: 'side-panel-preload.js',
             page: 'renderer/SidePanel/index.html',
             logTag: 'side-panel',
         });
-        wd.sidePanelHeader = header;
+        windowRecord.sidePanelHeader = header;
         // Keep the load promise: the title is sent below, and a send that lands
         // before the page is ready is silently dropped.
-        wd.sidePanelHeaderReady = new Promise((res) => {
+        windowRecord.sidePanelHeaderReady = new Promise((res) => {
             header.webContents.once('did-finish-load', () => res());
         });
     }
     // Rebuild the content view when the session changes — a view's session is
     // fixed at construction, and the user may have switched spaces.
-    if (wd.sidePanel && wd.sidePanelSession !== session) {
-        try { wd.window.contentView.removeChildView(wd.sidePanel); }
+    if (windowRecord.sidePanel && windowRecord.sidePanelSession !== session) {
+        try { windowRecord.window.contentView.removeChildView(windowRecord.sidePanel); }
         catch (e) { log.debug('side-panel', 'remove the old panel', e); }
-        try { wd.sidePanel.webContents.close(); }
+        try { windowRecord.sidePanel.webContents.close(); }
         catch (e) { log.debug('side-panel', 'close the old panel', e); }
-        wd.sidePanel = null;
+        windowRecord.sidePanel = null;
     }
-    if (!wd.sidePanel) {
+    if (!windowRecord.sidePanel) {
         const view = new WebContentsView({
             webPreferences: {
                 ...(session ? { session } : {}),
@@ -165,23 +165,23 @@ async function open(extensionId, o = {}, wm) {
         });
         try { view.setBorderRadius(10); }
         catch (e) { log.debug('side-panel', 'panel corners', e); }
-        wd.sidePanel = view;
-        wd.sidePanelSession = session;
-        wd.window.contentView.addChildView(view);
+        windowRecord.sidePanel = view;
+        windowRecord.sidePanelSession = session;
+        windowRecord.window.contentView.addChildView(view);
     }
-    if (wd.sidePanelUrl !== url) {
-        wd.sidePanelUrl = url;
-        try { await wd.sidePanel.webContents.loadURL(url); }
+    if (windowRecord.sidePanelUrl !== url) {
+        windowRecord.sidePanelUrl = url;
+        try { await windowRecord.sidePanel.webContents.loadURL(url); }
         catch (e) { throw new Error(`side panel failed to load: ${e.message}`); }
     }
-    wd.sidePanelExtId = extensionId;
-    wd.sidePanelOpen = true;
-    if (wd.tabs)
-        wd.tabs.sidePanelWidth = widthFor(wd);
-    layout(wd);
-    try { wd.sidePanel.setVisible(true); }
+    windowRecord.sidePanelExtId = extensionId;
+    windowRecord.sidePanelOpen = true;
+    if (windowRecord.tabs)
+        windowRecord.tabs.sidePanelWidth = widthFor(windowRecord);
+    layout(windowRecord);
+    try { windowRecord.sidePanel.setVisible(true); }
     catch (e) { log.debug('side-panel', 'show the panel', e); }
-    try { wd.sidePanelHeader.setVisible(true); }
+    try { windowRecord.sidePanelHeader.setVisible(true); }
     catch (e) { log.debug('side-panel', 'show the header', e); }
     // Title for the header strip.
     let name = extensionId;
@@ -191,43 +191,43 @@ async function open(extensionId, o = {}, wm) {
     }
     catch (e) { log.debug('side-panel', 'extension name', e); }
     try {
-        await wd.sidePanelHeaderReady;
-        wd.sidePanelHeader.webContents.send('side-panel-info', { name });
+        await windowRecord.sidePanelHeaderReady;
+        windowRecord.sidePanelHeader.webContents.send('side-panel-info', { name });
     }
     catch (e) { log.debug('side-panel', 'send the title', e); }
-    try { wd.tabs?.resizeAllTabs(); }
+    try { windowRecord.tabs?.resizeAllTabs(); }
     catch (e) { log.debug('side-panel', 'make room for the panel', e); }
     return true;
 }
 
-function close(wd) {
-    if (!wd?.sidePanelOpen)
+function close(windowRecord) {
+    if (!windowRecord?.sidePanelOpen)
         return false;
-    wd.sidePanelOpen = false;
-    try { wd.sidePanel?.setVisible(false); }
+    windowRecord.sidePanelOpen = false;
+    try { windowRecord.sidePanel?.setVisible(false); }
     catch (e) { log.debug('side-panel', 'close', e); }
-    try { wd.sidePanelHeader?.setVisible(false); }
+    try { windowRecord.sidePanelHeader?.setVisible(false); }
     catch (e) { log.debug('side-panel', 'close', e); }
-    if (wd.tabs)
-        wd.tabs.sidePanelWidth = 0;
-    try { wd.tabs?.resizeAllTabs(); }
+    if (windowRecord.tabs)
+        windowRecord.tabs.sidePanelWidth = 0;
+    try { windowRecord.tabs?.resizeAllTabs(); }
     catch (e) { log.debug('side-panel', 'close', e); }
     return true;
 }
 
 /** Position both views in the column the page layout has reserved. */
-function layout(wd) {
-    if (!wd?.sidePanelOpen || !wd.window || !wd.tabs)
+function layout(windowRecord) {
+    if (!windowRecord?.sidePanelOpen || !windowRecord.window || !windowRecord.tabs)
         return;
     // getTabBounds() has already reserved PANEL_WIDTH on the right, so the
     // column starts exactly where the page ends. GAP keeps the two cards apart.
     const GAP = 6;
-    const page = wd.tabs.getTabBounds();
+    const page = windowRecord.tabs.getTabBounds();
     const x = page.x + page.width + GAP;
-    const width = Math.max(0, wd.tabs.sidePanelWidth - GAP);
+    const width = Math.max(0, windowRecord.tabs.sidePanelWidth - GAP);
     try {
-        wd.sidePanelHeader?.setBounds({ x, y: page.y, width, height: HEADER_H });
-        wd.sidePanel?.setBounds({
+        windowRecord.sidePanelHeader?.setBounds({ x, y: page.y, width, height: HEADER_H });
+        windowRecord.sidePanel?.setBounds({
             x, y: page.y + HEADER_H + HEADER_GAP,
             width,
             height: Math.max(0, page.height - HEADER_H - HEADER_GAP),
@@ -241,9 +241,9 @@ function layout(wd) {
  * this at the top of resizeAllTabs(), so a window resize never lays the page
  * out against a stale panel width.
  */
-function syncWidth(wd) {
-    if (wd?.tabs && wd.sidePanelOpen)
-        wd.tabs.sidePanelWidth = widthFor(wd);
+function syncWidth(windowRecord) {
+    if (windowRecord?.tabs && windowRecord.sidePanelOpen)
+        windowRecord.tabs.sidePanelWidth = widthFor(windowRecord);
 }
 
 module.exports = {

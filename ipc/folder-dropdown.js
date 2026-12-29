@@ -38,67 +38,67 @@ const panel = definePanel({
     align: 'left',
     // A row's right-click menu works on the list under it (New folder here,
     // Rename): choosing from it is not leaving the list.
-    also: wd => wd.ctxMenuPending ? [wd.ctxMenu, ...(wd.ctxSubs || [])] : [],
-    onClose: (wd) => { wd.folderDropdownId = null; },
+    also: windowRecord => windowRecord.ctxMenuPending ? [windowRecord.ctxMenu, ...(windowRecord.ctxSubs || [])] : [],
+    onClose: (windowRecord) => { windowRecord.folderDropdownId = null; },
 });
 
-function register(ipcMain, { wm, screen, webContents }) {
+function register(ipcMain, { windowManager, screen, webContents }) {
     // ── Open / close ──────────────────────────────────────────────────────────
     // The same folder again closes it; another folder takes its place.
     // `dragging`: a bookmark held over the folder sprang it open.
     ipcMain.handle('folder-dropdown-open', (_e, anchor, folder, { dragging = false } = {}) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (!windowRecord)
             return false;
-        const again = wd.folderDropdownId === folder.id;
-        if (panel.close(wd) && again)
+        const again = windowRecord.folderDropdownId === folder.id;
+        if (panel.close(windowRecord) && again)
             return false;
-        wd.folderDropdownId = folder.id;
+        windowRecord.folderDropdownId = folder.id;
         const children = folder.children || [];
-        return panel.open(wd, {
+        return panel.open(windowRecord, {
             anchor, height: guessHeight(children), keys: !dragging,
             show: (wc) => wc.send('folder-dropdown-init', { children, folderId: folder.id, title: folder.title || 'Folder' }),
         });
     });
-    ipcMain.on('folder-dropdown-close', (_e) => panel.close(wm.getWindowByWebContents(_e.sender)));
+    ipcMain.on('folder-dropdown-close', (_e) => panel.close(windowManager.getWindowByWebContents(_e.sender)));
     // Called from dragstart — Electron's drag system can silently demote the
     // view's z-order when another WebContentsView has focus.
     ipcMain.on('folder-dropdown-raise', (_e) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (wd?.folderDropdown)
-            panel.raise(wd);
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (windowRecord?.folderDropdown)
+            panel.raise(windowRecord);
     });
     // ── Resize / navigate ─────────────────────────────────────────────────────
     ipcMain.on('folder-dropdown-update-bounds', (_e, width, height) => {
-        panel.resize(wm.getWindowByWebContents(_e.sender), { width, height: Math.min(height, MAX_H), stay: true });
+        panel.resize(windowManager.getWindowByWebContents(_e.sender), { width, height: Math.min(height, MAX_H), stay: true });
     });
     ipcMain.on('folder-dropdown-navigate', (_e, url) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (!windowRecord)
             return;
         // A bookmark opened here: the keyboard goes to the page it loads in.
-        panel.close(wd, { to: 'page' });
-        wd.tabs?.loadUrl(wd.tabs.activeTabIndex, sanitizeUrl(url));
+        panel.close(windowRecord, { to: 'page' });
+        windowRecord.tabs?.loadUrl(windowRecord.tabs.activeTabIndex, sanitizeUrl(url));
     });
     ipcMain.on('folder-dropdown-new-tab', (_e, url) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (!windowRecord)
             return;
-        panel.close(wd);
-        if (wd.tabs) {
-            const idx = wd.tabs.createTab(wd.tabs.activeTabIndex, false);
-            wd.tabs.loadUrl(idx, sanitizeUrl(url));
+        panel.close(windowRecord);
+        if (windowRecord.tabs) {
+            const idx = windowRecord.tabs.createTab(windowRecord.tabs.activeTabIndex, false);
+            windowRecord.tabs.loadUrl(idx, sanitizeUrl(url));
         }
     });
     // ── Context menu ──────────────────────────────────────────────────────────
     ipcMain.on('folder-dropdown-ctx-menu', (_e, item) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (wd)
-            showFolderDropdownContextMenu(wd, item, wm, webContents);
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (windowRecord)
+            showFolderDropdownContextMenu(windowRecord, item, windowManager, webContents);
     });
     // ── Extern drag (from dropdown → bookmark bar) ────────────────────────────
     let pollInterval = null;
-    let pollWindowData = null;
+    let polledRecord = null;
     let pollBackstop = null;
     // The dropdown the drag left from: off screen but alive until the drag
     // ends, because its page is the one that reports the end.
@@ -112,38 +112,38 @@ function register(ipcMain, { wm, screen, webContents }) {
         pollBackstop = null;
         if (dragSource) {
             const had = focusReturn.idOf(dragSource);
-            destroyOverlayView(pollWindowData?.window, dragSource, 'folder-dropdown drag source');
-            focusReturn.handBack(pollWindowData, had);
+            destroyOverlayView(polledRecord?.window, dragSource, 'folder-dropdown drag source');
+            focusReturn.handBack(polledRecord, had);
             dragSource = null;
         }
-        pollWindowData = null;
+        polledRecord = null;
     }
     ipcMain.on('folder-dropdown-drag-start', (_e, id, folderId) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (!windowRecord)
             return;
         stopPoll();
-        dragSource = panel.close(wd, { keepPage: true }) || null;
-        wd.window.webContents.send('extern-bookmark-drag-start', id, folderId);
+        dragSource = panel.close(windowRecord, { keepPage: true }) || null;
+        windowRecord.window.webContents.send('extern-bookmark-drag-start', id, folderId);
         // Poll cursor position and forward to the bar renderer so it can
         // highlight drop targets (HTML5 drag doesn't cross view boundaries).
-        pollWindowData = wd;
+        polledRecord = windowRecord;
         pollBackstop = setTimeout(() => {
             log.debug('folder-dropdown', 'extern drag never reported its end; stopping');
-            const w = pollWindowData;
+            const w = polledRecord;
             stopPoll();
             try { w?.window.webContents.send('extern-bookmark-drag-end'); }
             catch (e) { log.debug('folder-dropdown', 'backstop drag-end', e); }
         }, EXTERN_DRAG_MAX_MS);
         pollInterval = setInterval(() => {
-            if (!pollWindowData) {
+            if (!polledRecord) {
                 stopPoll();
                 return;
             }
             const cursor = screen.getCursorScreenPoint();
-            const winBounds = pollWindowData.window.getBounds();
+            const winBounds = polledRecord.window.getBounds();
             try {
-                pollWindowData.window.webContents.send('extern-bookmark-drag-position', cursor.x - winBounds.x, cursor.y - winBounds.y);
+                polledRecord.window.webContents.send('extern-bookmark-drag-position', cursor.x - winBounds.x, cursor.y - winBounds.y);
             }
             catch (e) { log.debug('folder-dropdown', 'folder-dropdown-drag-start', e); }
         }, EXTERN_DRAG_POLL_MS);
@@ -151,65 +151,65 @@ function register(ipcMain, { wm, screen, webContents }) {
     ipcMain.on('folder-dropdown-drag-end', (_e) => {
         // The sender is the off-screen drag source, which no longer resolves
         // to its window — the poll remembers which window it was.
-        const wd = wm.getWindowByWebContents(_e.sender) || pollWindowData;
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender) || polledRecord;
         stopPoll();
-        if (wd)
-            wd.window.webContents.send('extern-bookmark-drag-end');
+        if (windowRecord)
+            windowRecord.window.webContents.send('extern-bookmark-drag-end');
     });
     ipcMain.on('extern-bookmark-drop', (_e) => {
         stopPoll();
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (wd)
-            wd.window.webContents.send('extern-bookmark-drag-end');
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (windowRecord)
+            windowRecord.window.webContents.send('extern-bookmark-drag-end');
     });
 }
 // ── showFolderDropdownContextMenu ─────────────────────────────────────────────
-function showFolderDropdownContextMenu(wd, item, wm, webContents) {
+function showFolderDropdownContextMenu(windowRecord, item, windowManager, webContents) {
     const { type, id, url, title } = item || {};
     if (id === BAR_ROOT)
         return; // the gaps of the overflow list; the bar has its own menu
     const parentFolderId = item?.parentFolderId === BAR_ROOT ? null : item?.parentFolderId;
     const broadcast = () => broadcastBookmarksChanged(webContents);
-    const closeAndFocus = () => panel.close(wd);
+    const closeAndFocus = () => panel.close(windowRecord);
     // Refresh the open dropdown panel for a specific folder without closing it.
     // Optionally triggers inline rename for a newly-created item.
     async function refreshPanel(folderId, renameId = null) {
-        if (!wd.folderDropdown)
+        if (!windowRecord.folderDropdown)
             return;
         broadcast();
         try {
-            const all = await wm.bookmarksFor(wd.spaceId || "1").getAll();
+            const all = await windowManager.bookmarksFor(windowRecord.spaceId || "1").getAll();
             const folder = findFolderDeep(all, folderId);
             if (!folder)
                 return;
-            panel.send(wd, 'folder-dropdown-refresh-panel', { folderId, children: folder.children || [], renameId });
+            panel.send(windowRecord, 'folder-dropdown-refresh-panel', { folderId, children: folder.children || [], renameId });
         }
         catch (e) { log.debug('folder-dropdown', 'refreshPanel', e); }
     }
-    const startInlineRename = (itemId, itemTitle) => panel.send(wd, 'folder-dropdown-start-rename', { id: itemId, title: itemTitle });
+    const startInlineRename = (itemId, itemTitle) => panel.send(windowRecord, 'folder-dropdown-start-rename', { id: itemId, title: itemTitle });
     // "New folder / divider here" items scoped to the parent folder being viewed
     const addHereItems = parentFolderId ? [
         { type: 'separator' },
         { label: 'New folder here', click: async () => {
-                const newId = await wm.bookmarksFor(wd.spaceId || "1").addFolderInto('New Folder', parentFolderId);
+                const newId = await windowManager.bookmarksFor(windowRecord.spaceId || "1").addFolderInto('New Folder', parentFolderId);
                 if (newId)
                     await refreshPanel(parentFolderId, newId);
             } },
         { label: 'New divider here', click: async () => {
-                await wm.bookmarksFor(wd.spaceId || "1").addDividerInto(parentFolderId);
+                await windowManager.bookmarksFor(windowRecord.spaceId || "1").addDividerInto(parentFolderId);
                 await refreshPanel(parentFolderId);
             } },
     ] : [];
     let template = [];
     if (type === 'bookmark') {
         template = [
-            { label: 'Open', click: () => { closeAndFocus(); wd.tabs.loadUrl(wd.tabs.activeTabIndex, url); } },
-            { label: 'Open in new tab', click: () => { closeAndFocus(); const i = wd.tabs.createTab(wd.tabs.activeTabIndex, true); wd.tabs.loadUrl(i, url); } },
-            { label: 'Open in background tab', click: () => { const i = wd.tabs.createTab(wd.tabs.activeTabIndex, false); wd.tabs.loadUrl(i, url); } },
+            { label: 'Open', click: () => { closeAndFocus(); windowRecord.tabs.loadUrl(windowRecord.tabs.activeTabIndex, url); } },
+            { label: 'Open in new tab', click: () => { closeAndFocus(); const i = windowRecord.tabs.createTab(windowRecord.tabs.activeTabIndex, true); windowRecord.tabs.loadUrl(i, url); } },
+            { label: 'Open in background tab', click: () => { const i = windowRecord.tabs.createTab(windowRecord.tabs.activeTabIndex, false); windowRecord.tabs.loadUrl(i, url); } },
             { type: 'separator' },
-            { label: 'Edit…', click: () => { closeAndFocus(); wd.window.webContents.send('bookmark-edit-prompt', { id, url, title }); } },
+            { label: 'Edit…', click: () => { closeAndFocus(); windowRecord.window.webContents.send('bookmark-edit-prompt', { id, url, title }); } },
             { label: 'Delete', click: async () => {
-                    await wm.bookmarksFor(wd.spaceId || "1").removeById(id);
+                    await windowManager.bookmarksFor(windowRecord.spaceId || "1").removeById(id);
                     if (parentFolderId)
                         await refreshPanel(parentFolderId);
                     else {
@@ -223,19 +223,19 @@ function showFolderDropdownContextMenu(wd, item, wm, webContents) {
     else if (type === 'folder') {
         template = [
             { label: 'Open all in new tabs', click: async () => {
-                    const all = await wm.bookmarksFor(wd.spaceId || "1").getAll();
+                    const all = await windowManager.bookmarksFor(windowRecord.spaceId || "1").getAll();
                     const folder = findFolderDeep(all, id);
                     if (folder?.children) {
                         folder.children.filter(c => c.type === 'bookmark').forEach(c => {
-                            const i = wd.tabs.createTab(wd.tabs.activeTabIndex, false);
-                            wd.tabs.loadUrl(i, c.url);
+                            const i = windowRecord.tabs.createTab(windowRecord.tabs.activeTabIndex, false);
+                            windowRecord.tabs.loadUrl(i, c.url);
                         });
                     }
                 } },
             { type: 'separator' },
             { label: 'Rename…', click: () => startInlineRename(id, title) },
             { label: 'Delete', click: async () => {
-                    await wm.bookmarksFor(wd.spaceId || "1").removeById(id);
+                    await windowManager.bookmarksFor(windowRecord.spaceId || "1").removeById(id);
                     if (parentFolderId)
                         await refreshPanel(parentFolderId);
                     else {
@@ -249,18 +249,18 @@ function showFolderDropdownContextMenu(wd, item, wm, webContents) {
     else if (type === 'folder-bg') {
         template = [
             { label: 'New folder here', click: async () => {
-                    const newId = await wm.bookmarksFor(wd.spaceId || "1").addFolderInto('New Folder', id);
+                    const newId = await windowManager.bookmarksFor(windowRecord.spaceId || "1").addFolderInto('New Folder', id);
                     if (newId)
                         await refreshPanel(id, newId);
                 } },
             { label: 'New divider here', click: async () => {
-                    await wm.bookmarksFor(wd.spaceId || "1").addDividerInto(id);
+                    await windowManager.bookmarksFor(windowRecord.spaceId || "1").addDividerInto(id);
                     await refreshPanel(id);
                 } },
             { type: 'separator' },
             { label: 'Rename…', click: () => startInlineRename(id, title) },
             { label: 'Delete', click: async () => {
-                    await wm.bookmarksFor(wd.spaceId || "1").removeById(id);
+                    await windowManager.bookmarksFor(windowRecord.spaceId || "1").removeById(id);
                     broadcast();
                     closeAndFocus();
                 } },
@@ -269,7 +269,7 @@ function showFolderDropdownContextMenu(wd, item, wm, webContents) {
     else if (type === 'divider') {
         template = [
             { label: 'Delete divider', click: async () => {
-                    await wm.bookmarksFor(wd.spaceId || "1").removeById(id);
+                    await windowManager.bookmarksFor(windowRecord.spaceId || "1").removeById(id);
                     if (parentFolderId)
                         await refreshPanel(parentFolderId);
                     else
@@ -279,8 +279,8 @@ function showFolderDropdownContextMenu(wd, item, wm, webContents) {
         ];
     }
     if (template.length)
-        if (!overlayMenu.popup(wd, template, 0, 0))
-            Menu.buildFromTemplate(template).popup({ window: wd.window });
+        if (!overlayMenu.popup(windowRecord, template, 0, 0))
+            Menu.buildFromTemplate(template).popup({ window: windowRecord.window });
 }
 // ── Helpers ──────────────────────────────────────────────────────────────────
 /** The list's height, near enough for its first frame. */

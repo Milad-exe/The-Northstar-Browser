@@ -144,7 +144,7 @@ module.exports = {
             setTimeout(() => {
                 // Its own right-click menu has the keyboard and gives it back, or
                 // already has (a tab it opened behind had it for a moment).
-                if (this.getWindowData()?.ctxMenuOpen
+                if (this.getWindowRecord()?.ctxMenuOpen
                     || (!view.webContents.isDestroyed() && view.webContents.isFocused()))
                     return;
                 try {

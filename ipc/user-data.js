@@ -21,8 +21,8 @@ const { broadcastBookmarksChanged } = require('./utils');
 const { sanitizeUrl, isSafeExternal } = require('../features/url-security');
 const { isTrustedInternalSender } = require('../features/ipc-guard');
 
-function register(ipcMain, { wm, webContents, app }) {
-    const windowOf = (e) => wm.getWindowByWebContents(e.sender)?.window || null;
+function register(ipcMain, { windowManager, webContents, app }) {
+    const windowOf = (e) => windowManager.getWindowByWebContents(e.sender)?.window || null;
     // Credential import/export and cert-exception clearing answer only the app's
     // own internal pages — never web content or a local file:// page.
     const trusted = (e, channel) => {
@@ -31,8 +31,8 @@ function register(ipcMain, { wm, webContents, app }) {
         log.warn('user-data', `blocked ${channel} from untrusted sender`);
         return false;
     };
-    const bmFor = (e) => wm.bookmarksFor(wm.spaceIdOf(e.sender));
-    const historyFor = (e) => wm.historyFor(wm.spaceIdOf(e.sender));
+    const bmFor = (e) => windowManager.bookmarksFor(windowManager.spaceIdOf(e.sender));
+    const historyFor = (e) => windowManager.historyFor(windowManager.spaceIdOf(e.sender));
 
     // ── Bookmarks ────────────────────────────────────────────────────────────
     ipcMain.handle('data:import-bookmarks', async (e) => {
@@ -208,7 +208,7 @@ function register(ipcMain, { wm, webContents, app }) {
     // ── Updates / diagnostics / default browser ──────────────────────────────
     // Updates (features/updates.js): background checks from launch, a check on
     // demand, the live state for the chrome and About, and Relaunch.
-    updates.start(wm);
+    updates.start(windowManager);
     ipcMain.handle('app:check-update', () => updates.check());
     ipcMain.handle('app:update-state', () => updates.state());
     ipcMain.handle('app:install-update', (e) => {
@@ -238,20 +238,20 @@ function register(ipcMain, { wm, webContents, app }) {
         const key = String(id || '').slice(0, 40);
         if (!key)
             return;
-        const seen = wm.persistence.get('dismissedNotices') || [];
+        const seen = windowManager.persistence.get('dismissedNotices') || [];
         if (!seen.includes(key))
-            wm.persistence.set('dismissedNotices', [...seen, key]);
+            windowManager.persistence.set('dismissedNotices', [...seen, key]);
     });
     /* Offer to become the default browser ONCE, in the app, where the answer can
        be remembered. This used to be the OS asking on every single launch
        (setAsDefaultProtocolClient at startup), which no answer could stop. */
     /** The window whose own chrome is asking (a page never is). */
     const chromeOf = (e) => {
-        const wd = wm.getWindowByWebContents(e.sender);
-        return wd?.window?.webContents === e.sender ? wd : null;
+        const windowRecord = windowManager.getWindowByWebContents(e.sender);
+        return windowRecord?.window?.webContents === e.sender ? windowRecord : null;
     };
     ipcMain.handle('notices:pending', (_e) => {
-        const seen = wm.persistence.get('dismissedNotices') || [];
+        const seen = windowManager.persistence.get('dismissedNotices') || [];
         const out = [];
         const lost = sessionRecovery.offer(chromeOf(_e));
         if (lost)
@@ -266,11 +266,11 @@ function register(ipcMain, { wm, webContents, app }) {
     });
     // The answer to it, from the window that asked.
     ipcMain.on('session:lost-tabs', (_e, reopen) => {
-        const wd = chromeOf(_e);
-        if (!wd)
+        const windowRecord = chromeOf(_e);
+        if (!windowRecord)
             return;
         if (reopen)
-            sessionRecovery.accept(wm, wd);
+            sessionRecovery.accept(windowManager, windowRecord);
         else
             sessionRecovery.decline();
     });

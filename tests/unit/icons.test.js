@@ -110,7 +110,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
     test('recently closed lists tabs and windows newest first, and skips private', () => {
         const rc = require(path.join(root, 'features/recently-closed'));
         rc._closedWindows.length = 0;
-        const wd = { tabs: { closedTabHistory: [
+        const windowRecord = { tabs: { closedTabHistory: [
             { url: 'https://a.com/', title: 'A', closedAt: 100 },
             { url: 'https://b.com/', title: 'B', closedAt: 300 },
         ] } };
@@ -126,11 +126,11 @@ module.exports = ({ test, assert, root, path, fs }) => {
             rc.recordWindow(fakeTabs([{ url: 'https://p.com/', title: 'P' }], { privateWindow: true }));
             rc.recordWindow(fakeTabs([{ url: 'northstar://home', title: 'Home' }]));
         } finally { Date.now = realNow; }
-        const e = rc.entries(wd);
+        const e = rc.entries(windowRecord);
         assert.deepStrictEqual(e.map(x => x.kind === 'tab' ? x.item.title : 'window:' + x.item.tabs.map(t => t.title).join('+')),
             ['B', 'window:W1+W2', 'A'], 'newest first; internal pages and private windows are left out');
         assert.strictEqual(e[1].item.activeIndex, 1, 'the tab you were on, among those kept');
-        const tpl = rc.template(wd, null);
+        const tpl = rc.template(windowRecord, null);
         assert.strictEqual(tpl[0].accelerator, 'CmdOrCtrl+Shift+T');
         assert.ok(/W1 and 1 more/.test(tpl[3].label), tpl[3].label);
         rc._closedWindows.length = 0;

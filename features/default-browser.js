@@ -84,16 +84,16 @@ function handleUrl(raw) {
 }
 
 /**
- * @param wm WindowManager — used to find the window an incoming link goes to.
+ * @param windowManager — used to find the window an incoming link goes to.
  */
-function init(wm) {
+function init(windowManager) {
     opener = (url) => {
-        const wd = (wm.getMostRecentlyFocusedWindow && wm.getMostRecentlyFocusedWindow())
-            || (wm.getPrimaryWindow && wm.getPrimaryWindow());
-        if (!wd?.tabs) {
+        const windowRecord = (windowManager.getMostRecentlyFocusedWindow && windowManager.getMostRecentlyFocusedWindow())
+            || (windowManager.getPrimaryWindow && windowManager.getPrimaryWindow());
+        if (!windowRecord?.tabs) {
             // No window yet (cold start from a link): make one, then retry once
             // it exists.
-            const fresh = wm.createWindow();
+            const fresh = windowManager.createWindow();
             setTimeout(() => {
                 try {
                     const idx = fresh.tabs.createTab(null, true);
@@ -103,13 +103,13 @@ function init(wm) {
             }, 350);
             return;
         }
-        const idx = wd.tabs.createTab(null, true);
-        wd.tabs.loadUrl(idx, url);
+        const idx = windowRecord.tabs.createTab(null, true);
+        windowRecord.tabs.loadUrl(idx, url);
         try {
-            wd.window.show();
-            wd.window.focus();
+            windowRecord.window.show();
+            windowRecord.window.focus();
         }
-        catch (e) { log.debug('default-browser', 'wd', e); }
+        catch (e) { log.debug('default-browser', 'windowRecord', e); }
     };
     // macOS hands links to the running app here.
     app.on('open-url', (event, url) => {

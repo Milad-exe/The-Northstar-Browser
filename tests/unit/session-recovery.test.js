@@ -28,7 +28,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
     }
     const until = async (cond) => { for (let i = 0; i < 100 && !cond(); i++) await new Promise(r => setTimeout(r, 10)); };
     const tab = (url, extra = {}) => ({ url, title: url, pinned: false, ...extra });
-    const wd = (o = {}) => ({ tabs: { isPrivateWindow: false }, window: { isDestroyed: () => false }, ...o });
+    const windowRecord = (o = {}) => ({ tabs: { isPrivateWindow: false }, window: { isDestroyed: () => false }, ...o });
     const profile = () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-recovery-'));
         return { dir, files: () => fs.readdirSync(path.join(dir, 'northstar')).sort(), copy: path.join(dir, 'northstar', 'session-recovery.json') };
@@ -45,7 +45,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
             assert.deepStrictEqual(p.files(), []);
             const two = launch(p.dir);
             assert.strictEqual(two.crashed, false);
-            assert.strictEqual(two.sut.offer(wd()), 0);
+            assert.strictEqual(two.sut.offer(windowRecord()), 0);
         }
         finally { fs.rmSync(p.dir, { recursive: true, force: true }); }
     });
@@ -59,10 +59,10 @@ module.exports = ({ test, assert, root, path, fs }) => {
             const two = launch(p.dir); // no quit in between
             assert.strictEqual(two.crashed, true);
             await two.withEnc(async () => {
-                const first = wd();
-                assert.strictEqual(two.sut.offer(wd({ tabs: { isPrivateWindow: true } })), 0, 'never in a private window');
+                const first = windowRecord();
+                assert.strictEqual(two.sut.offer(windowRecord({ tabs: { isPrivateWindow: true } })), 0, 'never in a private window');
                 assert.strictEqual(two.sut.offer(first), 2, 'not the blank tab or the pinned one');
-                assert.strictEqual(two.sut.offer(wd()), 0, 'one window asks');
+                assert.strictEqual(two.sut.offer(windowRecord()), 0, 'one window asks');
                 let got = null;
                 two.sut.accept({ reopenLostWindows: (_wd, w) => { got = w; } }, first);
                 assert.deepStrictEqual(got[0].tabs.map(t => t.url), ['https://a.example', 'https://b.example']);
@@ -85,7 +85,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
             }
             const last = launch(p.dir);
             await last.withEnc(async () => {
-                assert.strictEqual(last.sut.offer(wd()), 2);
+                assert.strictEqual(last.sut.offer(windowRecord()), 2);
                 last.sut.decline();
             });
             const added = closed._closedWindows.splice(before);
@@ -108,7 +108,7 @@ module.exports = ({ test, assert, root, path, fs }) => {
                 assert.strictEqual(fs.readFileSync(p.copy, 'utf8'), was, 'teardown does not rewrite it');
                 const next = launch(p.dir); // the quit never finished
                 assert.strictEqual(next.crashed, false);
-                assert.strictEqual(next.sut.offer(wd()), 0);
+                assert.strictEqual(next.sut.offer(windowRecord()), 0);
             });
         }
         finally { fs.rmSync(p.dir, { recursive: true, force: true }); }

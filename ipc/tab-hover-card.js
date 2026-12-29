@@ -5,17 +5,17 @@
  */
 const hoverCard = require('../features/tab-hover-card');
 
-function register(ipcMain, { wm }) {
+function register(ipcMain, { windowManager }) {
     ipcMain.on('hovercard:show', (e, data) => {
-        const wd = wm.getWindowByWebContents(e.sender);
-        if (wd)
-            hoverCard.show(wd, data);
+        const windowRecord = windowManager.getWindowByWebContents(e.sender);
+        if (windowRecord)
+            hoverCard.show(windowRecord, data);
     });
     ipcMain.on('hovercard:hide', (e) => {
-        hoverCard.hide(wm.getWindowByWebContents(e.sender));
+        hoverCard.hide(windowManager.getWindowByWebContents(e.sender));
     });
     // Keep the tab pictures a restored session will show (while windows exist).
-    require('electron').app.on('before-quit', () => hoverCard.saveThumbs(wm));
+    require('electron').app.on('before-quit', () => hoverCard.saveThumbs(windowManager));
 }
 
 module.exports = { register };

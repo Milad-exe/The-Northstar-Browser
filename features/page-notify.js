@@ -22,7 +22,7 @@ const { Notification, nativeImage, app } = require('electron');
 const log = require('./log');
 
 const IMAGE_CAP = 1 << 20;
-let wm = null;
+let manager = null;
 /** key → { wc, page, toast } */
 const live = new Map();
 let nextKey = 1;
@@ -74,14 +74,14 @@ function tell(wc, page, what) {
 }
 
 function tabOf(wc) {
-    let wd = null;
-    try { wd = wm?.getWindowByWebContents(wc); }
+    let windowRecord = null;
+    try { windowRecord = manager?.getWindowByWebContents(wc); }
     catch (e) { log.debug('page-notify', 'window of', e); }
-    if (!wd?.tabs?.records)
+    if (!windowRecord?.tabs?.records)
         return null;
-    for (const [i, { view: v }] of wd.tabs.records) {
+    for (const [i, { view: v }] of windowRecord.tabs.records) {
         if (v?.webContents === wc)
-            return { wd, index: i };
+            return { windowRecord, index: i };
     }
     return null;
 }
@@ -92,13 +92,13 @@ function bringUp(wc) {
     if (!t)
         return;
     try {
-        const w = t.wd.window;
+        const w = t.windowRecord.window;
         if (w.isMinimized())
             w.restore();
         w.show();
         w.focus();
-        if (t.wd.tabs.activeTabIndex !== t.index)
-            t.wd.tabs.showTab(t.index);
+        if (t.windowRecord.tabs.activeTabIndex !== t.index)
+            t.windowRecord.tabs.showTab(t.index);
         wc.focus();
     }
     catch (e) { log.warn('page-notify', 'bringing up the tab', e); }
@@ -240,8 +240,8 @@ function close(e, page) {
 }
 
 let bound = false;
-function bind({ ipcMain, wm: windowManager }) {
-    wm = windowManager;
+function bind({ ipcMain, windowManager: windowManager }) {
+    manager = windowManager;
     if (bound)
         return;
     bound = true;

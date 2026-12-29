@@ -10,7 +10,7 @@ const { webContents } = require('electron');
 const log = require('../../features/log');
 const extPerms = require('../../features/ext-permissions');
 
-module.exports = ({ handle, needPerm, focusedWindow, wm }) => {
+module.exports = ({ handle, needPerm, focusedWindow, windowManager }) => {
     // electron-chrome-extensions uses the webContents id as the chrome tab id.
     const tabWcById = (id) => {
         if (id == null) return null;
@@ -20,36 +20,36 @@ module.exports = ({ handle, needPerm, focusedWindow, wm }) => {
     // The window a call acts on: an extension page's own window when it has
     // one, else the one the user last focused (a service worker has none).
     const callerWindow = (e) => {
-        let wd = null;
-        try { wd = e?.sender ? wm.getWindowByWebContents?.(e.sender) : null; }
+        let windowRecord = null;
+        try { windowRecord = e?.sender ? windowManager.getWindowByWebContents?.(e.sender) : null; }
         catch (err) { log.debug('extensions', 'callerWindow', err); }
-        return wd || focusedWindow();
+        return windowRecord || focusedWindow();
     };
-    const tabIndexOf = (wd, wc) => {
-        for (const [idx, { view: tab }] of wd?.tabs?.records || [])
+    const tabIndexOf = (windowRecord, wc) => {
+        for (const [idx, { view: tab }] of windowRecord?.tabs?.records || [])
             if (tab?.webContents === wc)
                 return idx;
         return null;
     };
-    const isPrivateTab = (wd, idx) => !!(wd?.tabs?.isPrivateWindow || wd?.private || wd?.tabs?.tab(idx)?.private);
+    const isPrivateTab = (windowRecord, idx) => !!(windowRecord?.tabs?.isPrivateWindow || windowRecord?.private || windowRecord?.tabs?.tab(idx)?.private);
     handle('ext:getMediaStreamId', (_e, { targetTabId, consumerTabId } = {}) => {
         const id = needPerm(_e, 'tabCapture');
         // This hands back an id the CONSUMER can pass to getUserMedia with
         // chromeMediaSource:'tab'. Electron's equivalent is target.getMediaSourceId
         // (requestWebContents), so both ends have to resolve to real contents.
-        const wd = callerWindow(_e);
+        const windowRecord = callerWindow(_e);
         let target = null;
         if (targetTabId != null) {
             const wc = tabWcById(targetTabId);
-            if (wc && tabIndexOf(wd, wc) != null)
+            if (wc && tabIndexOf(windowRecord, wc) != null)
                 target = wc;
         }
         else {
-            target = wd?.tabs?.tab(wd?.tabs?.activeTabIndex)?.view?.webContents || null;
+            target = windowRecord?.tabs?.tab(windowRecord?.tabs?.activeTabIndex)?.view?.webContents || null;
         }
         if (!target)
             throw new Error('tabCapture: no target tab');
-        if (isPrivateTab(wd, tabIndexOf(wd, target)))
+        if (isPrivateTab(windowRecord, tabIndexOf(windowRecord, target)))
             throw new Error('tabCapture: cannot capture a private tab');
         if (!extPerms.hasActionGrant(id, target.id))
             throw new Error('tabCapture: the extension has not been invoked on this tab');
@@ -61,8 +61,8 @@ module.exports = ({ handle, needPerm, focusedWindow, wm }) => {
         let consumer = null;
         if (consumerTabId != null) {
             const wc = tabWcById(consumerTabId);
-            const idx = wc ? tabIndexOf(wd, wc) : null;
-            if (idx != null && !isPrivateTab(wd, idx))
+            const idx = wc ? tabIndexOf(windowRecord, wc) : null;
+            if (idx != null && !isPrivateTab(windowRecord, idx))
                 consumer = wc;
         }
         consumer = consumer
@@ -70,7 +70,7 @@ module.exports = ({ handle, needPerm, focusedWindow, wm }) => {
                 try { return w.getURL().startsWith(origin); }
                 catch { return false; }
             })
-            || wd?.window?.webContents;
+            || windowRecord?.window?.webContents;
         if (!consumer)
             throw new Error('tabCapture: no consumer context');
         try { return target.getMediaSourceId(consumer); }

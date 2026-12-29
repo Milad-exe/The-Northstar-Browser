@@ -12,9 +12,9 @@
  * library uses (Electron's BrowserWindow.id), so the two agree once tabs do
  * exist — the polyfill only falls back when the library is empty.
  */
-module.exports = ({ handle, focusedWindow, wm }) => {
-    const windowDetails = (wd) => {
-        const win = wd?.window;
+module.exports = ({ handle, focusedWindow, windowManager }) => {
+    const windowDetails = (windowRecord) => {
+        const win = windowRecord?.window;
         if (!win || win.isDestroyed())
             return null;
         const [left, top] = win.getPosition();
@@ -27,7 +27,7 @@ module.exports = ({ handle, focusedWindow, wm }) => {
             id: win.id,
             focused: win.isFocused(),
             top, left, width, height,
-            incognito: !!wd.private,
+            incognito: !!windowRecord.private,
             type: 'normal',
             state,
             alwaysOnTop: win.isAlwaysOnTop(),
@@ -37,20 +37,20 @@ module.exports = ({ handle, focusedWindow, wm }) => {
     };
     // Private windows are not reported: extensions do not run in them, so they
     // have no business seeing them.
-    const isPrivateWindow = (wd) => !!(wd?.private || wd?.tabs?.isPrivateWindow);
+    const isPrivateWindow = (windowRecord) => !!(windowRecord?.private || windowRecord?.tabs?.isPrivateWindow);
     const allWindowDetails = () => {
         const out = [];
-        for (const wd of (wm.windows?.values?.() || [])) {
-            if (isPrivateWindow(wd))
+        for (const windowRecord of (windowManager.windows?.values?.() || [])) {
+            if (isPrivateWindow(windowRecord))
                 continue;
-            const d = windowDetails(wd);
+            const d = windowDetails(windowRecord);
             if (d) out.push(d);
         }
         return out;
     };
     handle('ext:windows.getAll', () => allWindowDetails());
     handle('ext:windows.getCurrent', () => {
-        const wd = focusedWindow();
-        return (!isPrivateWindow(wd) && windowDetails(wd)) || allWindowDetails()[0] || null;
+        const windowRecord = focusedWindow();
+        return (!isPrivateWindow(windowRecord) && windowDetails(windowRecord)) || allWindowDetails()[0] || null;
     });
 };

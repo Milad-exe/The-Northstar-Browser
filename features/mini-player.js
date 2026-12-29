@@ -92,12 +92,12 @@ const TRACK_JS = (dir) => `(() => {
 })()`;
 /* Over the page card, centred on it — the sidebar is not under it (the CEF
    build's mini.rs). Falls back to the window's content area. */
-function panelBounds(wd) {
+function panelBounds(windowRecord) {
     let page = null;
-    try { page = wd.tabs?.getTabBounds?.() || null; }
+    try { page = windowRecord.tabs?.getTabBounds?.() || null; }
     catch (e) { log.debug('mini-player', 'page bounds', e); }
     if (!page || !(page.width > 0) || !(page.height > 0)) {
-        const c = wd.window.getContentBounds();
+        const c = windowRecord.window.getContentBounds();
         page = { x: 0, y: 0, width: c.width, height: c.height };
     }
     const w = Math.max(0, Math.min(BAR_MAXW, page.width - 2 * MARGIN));
@@ -107,37 +107,37 @@ function panelBounds(wd) {
         width: w, height: BAR_H,
     };
 }
-function isEnabled(wd) {
+function isEnabled(windowRecord) {
     try {
-        return wd.tabs?.persistence?.get('miniPlayerEnabled') !== false;
+        return windowRecord.tabs?.persistence?.get('miniPlayerEnabled') !== false;
     }
     catch {
         return true;
     }
 }
-function liveTab(wd, index) {
-    const tab = index == null ? null : wd.tabs?.tab(index)?.view;
+function liveTab(windowRecord, index) {
+    const tab = index == null ? null : windowRecord.tabs?.tab(index)?.view;
     return tab && tab.webContents && !tab.webContents.isDestroyed() ? tab : null;
 }
-function show(wd, tabIndex) {
-    if (!wd || wd.window.isDestroyed() || !isEnabled(wd))
+function show(windowRecord, tabIndex) {
+    if (!windowRecord || windowRecord.window.isDestroyed() || !isEnabled(windowRecord))
         return;
-    if (wd.miniPlayerDismissedFor === tabIndex)
+    if (windowRecord.miniPlayerDismissedFor === tabIndex)
         return;
-    if (!liveTab(wd, tabIndex))
+    if (!liveTab(windowRecord, tabIndex))
         return; // never bind to a closed/dying tab
-    if (wd.miniPlayer) {
+    if (windowRecord.miniPlayer) {
         // Panel already up: another tab may NOT steal the binding while the
         // bound tab is still alive and playing — otherwise closing the bound
         // tab compares against the thief's index and the panel outlives it.
-        const cur = liveTab(wd, wd.miniPlayerTab);
-        if (cur && cur.hasPlayingMedia && wd.miniPlayerTab !== tabIndex)
+        const cur = liveTab(windowRecord, windowRecord.miniPlayerTab);
+        if (cur && cur.hasPlayingMedia && windowRecord.miniPlayerTab !== tabIndex)
             return;
-        wd.miniPlayerTab = tabIndex;
-        pushState(wd);
+        windowRecord.miniPlayerTab = tabIndex;
+        pushState(windowRecord);
         return;
     }
-    wd.miniPlayerTab = tabIndex;
+    windowRecord.miniPlayerTab = tabIndex;
     /* The panel is a pointer surface: it must never take keyboard focus from
        what you were doing. A fresh WebContentsView grabs focus as its page
        loads, and a click on one of its buttons focuses it too, so whatever
@@ -149,76 +149,76 @@ function show(wd, tabIndex) {
             // On first appearance, back to exactly what had focus; after a click
             // on the panel, to the page you are looking at (the tab that had
             // focus back then may be a background tab by now).
-            const active = wd.tabs?.tab(wd.tabs.activeTabIndex)?.view?.webContents;
+            const active = windowRecord.tabs?.tab(windowRecord.tabs.activeTabIndex)?.view?.webContents;
             const target = (toBefore && before && !before.isDestroyed() && before !== view.webContents) ? before : active;
             if (target && !target.isDestroyed() && view.webContents.isFocused())
                 target.focus();
         }
         catch (e) { log.debug('mini-player', 'give focus back', e); }
     };
-    const view = createOverlayView(wd.window, {
+    const view = createOverlayView(windowRecord.window, {
         preload: 'miniplayer-preload.js',
         page: 'renderer/MiniPlayer/index.html',
         radius: PANEL_RADIUS,
         logTag: 'mini-player',
     });
-    view.setBounds(panelBounds(wd));
-    wd.miniPlayer = view;
-    wd.miniPlayerSent = null;
+    view.setBounds(panelBounds(windowRecord));
+    windowRecord.miniPlayer = view;
+    windowRecord.miniPlayerSent = null;
     const onResize = () => { try {
-        view.setBounds(panelBounds(wd));
+        view.setBounds(panelBounds(windowRecord));
     }
     catch (e) { log.debug('mini-player', 'onResize', e); } };
-    wd.window.on('resize', onResize);
+    windowRecord.window.on('resize', onResize);
     // The page card also moves without a window resize (sidebar, compact,
     // focus mode); the tab manager calls relayout() when it does. The poll
     // only reads the playback state: the progress bar needs it each second.
-    const poll = setInterval(() => pushState(wd), 1000);
-    wd.miniPlayerCleanup = () => {
+    const poll = setInterval(() => pushState(windowRecord), 1000);
+    windowRecord.miniPlayerCleanup = () => {
         try {
-            wd.window.removeListener('resize', onResize);
+            windowRecord.window.removeListener('resize', onResize);
         }
         catch (e) { log.debug('mini-player', 'onResize', e); }
         clearInterval(poll);
     };
     view.webContents.once('did-finish-load', () => {
-        wd.miniPlayerSent = null; // anything sent before the page listened was lost
-        pushState(wd);
+        windowRecord.miniPlayerSent = null; // anything sent before the page listened was lost
+        pushState(windowRecord);
         giveBack(true);
     });
     view.webContents.on('focus', () => setImmediate(() => giveBack(false)));
 }
-function hide(wd) {
-    if (!wd || !wd.miniPlayer)
+function hide(windowRecord) {
+    if (!windowRecord || !windowRecord.miniPlayer)
         return;
     try {
-        wd.miniPlayerCleanup?.();
+        windowRecord.miniPlayerCleanup?.();
     }
     catch (e) { log.debug('mini-player', 'hide', e); }
-    wd.miniPlayerCleanup = null;
+    windowRecord.miniPlayerCleanup = null;
     try {
-        wd.window.contentView.removeChildView(wd.miniPlayer);
+        windowRecord.window.contentView.removeChildView(windowRecord.miniPlayer);
     }
     catch (e) { log.debug('mini-player', 'hide', e); }
     try {
-        wd.miniPlayer.webContents.close?.();
+        windowRecord.miniPlayer.webContents.close?.();
     }
     catch (e) { log.debug('mini-player', 'hide', e); }
-    wd.miniPlayer = null;
-    wd.miniPlayerTab = null;
-    wd.miniPlayerSent = null;
+    windowRecord.miniPlayer = null;
+    windowRecord.miniPlayerTab = null;
+    windowRecord.miniPlayerSent = null;
 }
 /**
  * Keep the panel on the page card. The tab manager calls this whenever it
  * lays the page views out again (sidebar, compact, focus mode, side panel);
  * a window resize is covered by the panel's own listener.
  */
-function relayout(wd) {
-    const view = wd?.miniPlayer;
+function relayout(windowRecord) {
+    const view = windowRecord?.miniPlayer;
     if (!view)
         return;
     try {
-        const want = panelBounds(wd), now = view.getBounds();
+        const want = panelBounds(windowRecord), now = view.getBounds();
         if (want.x !== now.x || want.y !== now.y || want.width !== now.width)
             view.setBounds(want);
     }
@@ -228,27 +228,27 @@ function relayout(wd) {
 // muted). Muted autoplay — ads, hero banners, preview thumbnails — fires
 // media-started-playing too and must not pop the panel. Audibility needs a
 // beat to settle after playback starts, hence the delayed check.
-function showIfAudible(wd, index) {
+function showIfAudible(windowRecord, index) {
     setTimeout(() => {
         try {
-            const tab = liveTab(wd, index);
+            const tab = liveTab(windowRecord, index);
             if (!tab || !tab.hasPlayingMedia)
                 return;
-            if (!wd.tabs || index === wd.tabs.activeTabIndex)
+            if (!windowRecord.tabs || index === windowRecord.tabs.activeTabIndex)
                 return;
             if (!tab.webContents.isCurrentlyAudible() && !tab.webContents.audioMuted)
                 return;
-            show(wd, index);
+            show(windowRecord, index);
         }
         catch (e) { log.debug('mini-player', 'showIfAudible', e); }
     }, 300);
 }
-async function pushState(wd) {
-    if (!wd || !wd.miniPlayer || wd.miniPlayerTab == null)
+async function pushState(windowRecord) {
+    if (!windowRecord || !windowRecord.miniPlayer || windowRecord.miniPlayerTab == null)
         return;
-    const tab = wd.tabs?.tab(wd.miniPlayerTab)?.view;
+    const tab = windowRecord.tabs?.tab(windowRecord.miniPlayerTab)?.view;
     if (!tab || !tab.webContents || tab.webContents.isDestroyed()) {
-        hide(wd);
+        hide(windowRecord);
         return;
     }
     let s = null;
@@ -267,7 +267,7 @@ async function pushState(wd) {
         let audible = false;
         try { audible = tab.webContents.isCurrentlyAudible(); } catch (e) { log.debug('mini-player', 'is it audible', e); }
         if (!tab.hasPlayingMedia && !audible) {
-            hide(wd);
+            hide(windowRecord);
             return;
         }
         let title = '';
@@ -279,56 +279,56 @@ async function pushState(wd) {
     }
     s.muted = !!tab.webContents.audioMuted;
     // The panel was hidden (or rebuilt) while the page script ran.
-    if (!wd.miniPlayer)
+    if (!windowRecord.miniPlayer)
         return;
     // Only a change is worth a message: a paused bar reads the same each poll.
     const key = JSON.stringify(s);
-    if (key === wd.miniPlayerSent)
+    if (key === windowRecord.miniPlayerSent)
         return;
     try {
-        wd.miniPlayer.webContents.send('mp-state', s);
-        wd.miniPlayerSent = key;
+        windowRecord.miniPlayer.webContents.send('mp-state', s);
+        windowRecord.miniPlayerSent = key;
     }
     catch (e) { log.debug('mini-player', 'send state', e); }
 }
 // ── Hooks called by the tab manager ───────────────────────────────────────────
-function onMediaState(wd, index, playing) {
-    if (!wd || !wd.tabs)
+function onMediaState(windowRecord, index, playing) {
+    if (!windowRecord || !windowRecord.tabs)
         return;
-    if (playing && index !== wd.tabs.activeTabIndex) {
+    if (playing && index !== windowRecord.tabs.activeTabIndex) {
         // A different tab starting playback clears an earlier dismissal.
-        if (wd.miniPlayerDismissedFor !== undefined && wd.miniPlayerDismissedFor !== index) {
-            wd.miniPlayerDismissedFor = undefined;
+        if (windowRecord.miniPlayerDismissedFor !== undefined && windowRecord.miniPlayerDismissedFor !== index) {
+            windowRecord.miniPlayerDismissedFor = undefined;
         }
-        showIfAudible(wd, index);
+        showIfAudible(windowRecord, index);
     }
-    else if (!playing && wd.miniPlayer && wd.miniPlayerTab === index) {
-        pushState(wd); // reflect the paused state; keep the panel up
-    }
-}
-function onTabSwitch(wd, prevIndex, newIndex) {
-    if (!wd)
-        return;
-    if (wd.miniPlayer && wd.miniPlayerTab === newIndex)
-        hide(wd); // arrived at the media tab
-    const prev = liveTab(wd, prevIndex);
-    if (prev && prev.hasPlayingMedia && prevIndex !== newIndex && wd.miniPlayerDismissedFor !== prevIndex) {
-        showIfAudible(wd, prevIndex); // walked away from a playing tab
+    else if (!playing && windowRecord.miniPlayer && windowRecord.miniPlayerTab === index) {
+        pushState(windowRecord); // reflect the paused state; keep the panel up
     }
 }
-function onTabClosed(wd, index) {
-    if (!wd)
+function onTabSwitch(windowRecord, prevIndex, newIndex) {
+    if (!windowRecord)
         return;
-    if (wd.miniPlayer && wd.miniPlayerTab === index)
-        hide(wd);
-    if (wd.miniPlayerDismissedFor === index)
-        wd.miniPlayerDismissedFor = undefined;
+    if (windowRecord.miniPlayer && windowRecord.miniPlayerTab === newIndex)
+        hide(windowRecord); // arrived at the media tab
+    const prev = liveTab(windowRecord, prevIndex);
+    if (prev && prev.hasPlayingMedia && prevIndex !== newIndex && windowRecord.miniPlayerDismissedFor !== prevIndex) {
+        showIfAudible(windowRecord, prevIndex); // walked away from a playing tab
+    }
+}
+function onTabClosed(windowRecord, index) {
+    if (!windowRecord)
+        return;
+    if (windowRecord.miniPlayer && windowRecord.miniPlayerTab === index)
+        hide(windowRecord);
+    if (windowRecord.miniPlayerDismissedFor === index)
+        windowRecord.miniPlayerDismissedFor = undefined;
 }
 // ── Panel actions (via ipc/mini-player.js) ────────────────────────────────────
-async function action(wd, act, value) {
-    if (!wd || wd.miniPlayerTab == null)
+async function action(windowRecord, act, value) {
+    if (!windowRecord || windowRecord.miniPlayerTab == null)
         return;
-    const tab = wd.tabs?.tab(wd.miniPlayerTab)?.view;
+    const tab = windowRecord.tabs?.tab(windowRecord.miniPlayerTab)?.view;
     if (!tab)
         return;
     if (act === 'toggle') {
@@ -338,7 +338,7 @@ async function action(wd, act, value) {
             }
             catch (e) { log.debug('mini-player', 'toggle', e); }
         }
-        pushState(wd);
+        pushState(windowRecord);
     }
     else if (act === 'next' || act === 'prev') {
         if (canRunJs(tab.webContents)) {
@@ -347,14 +347,14 @@ async function action(wd, act, value) {
             }
             catch (e) { log.debug('mini-player', act, e); }
         }
-        pushState(wd);
+        pushState(windowRecord);
     }
     else if (act === 'mute') {
         try {
             tab.webContents.audioMuted = !tab.webContents.audioMuted;
         }
         catch (e) { log.debug('mini-player', 'mute', e); }
-        pushState(wd);
+        pushState(windowRecord);
     }
     else if (act === 'seek') {
         const frac = Math.max(0, Math.min(1, Number(value) || 0));
@@ -364,7 +364,7 @@ async function action(wd, act, value) {
             }
             catch (e) { log.debug('mini-player', 'seek', e); }
         }
-        pushState(wd);
+        pushState(windowRecord);
     }
     else if (act === 'volume') {
         const vol = Math.max(0, Math.min(1, Number(value) || 0));
@@ -374,19 +374,19 @@ async function action(wd, act, value) {
             }
             catch (e) { log.debug('mini-player', 'volume', e); }
         }
-        pushState(wd);
+        pushState(windowRecord);
     }
     else if (act === 'goto') {
-        const t = wd.miniPlayerTab;
-        hide(wd);
+        const t = windowRecord.miniPlayerTab;
+        hide(windowRecord);
         try {
-            wd.tabs.showTab(t);
+            windowRecord.tabs.showTab(t);
         }
         catch (e) { log.debug('mini-player', 'go to the tab', e); }
     }
     else if (act === 'close') {
-        wd.miniPlayerDismissedFor = wd.miniPlayerTab;
-        hide(wd);
+        windowRecord.miniPlayerDismissedFor = windowRecord.miniPlayerTab;
+        hide(windowRecord);
     }
 }
 

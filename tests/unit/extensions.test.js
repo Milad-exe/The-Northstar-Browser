@@ -27,7 +27,7 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
     }
     function setup(...windows) {
         const x = new Extensions();
-        x.wm = { getAllWindows: () => windows, getMostRecentlyFocusedWindow: () => windows[0], getPrimaryWindow: () => windows[0] };
+        x.windowManager = { getAllWindows: () => windows, getMostRecentlyFocusedWindow: () => windows[0], getPrimaryWindow: () => windows[0] };
         return x;
     }
     function session(...loaded) {
@@ -49,25 +49,25 @@ module.exports = ({ test, assert, root, path, tabsWith }) => {
 
     test('a toolbar button is about the page in front, or about none', () => {
         const main = {}, work = {}, mine = tab({ session: work });
-        const wd = window([mine, tab({ private: true }), tab({ pageType: 'settings' })]);
-        const x = setup(wd);
+        const windowRecord = window([mine, tab({ private: true }), tab({ pageType: 'settings' })]);
+        const x = setup(windowRecord);
         x.session = main;
         x.hosts.set(main, 'main').set(work, 'work');
-        const target = (active) => { wd.tabs.activeTabIndex = active; const { page: p, library } = x._buttonTarget(wd.window.webContents); return [p, library]; };
+        const target = (active) => { windowRecord.tabs.activeTabIndex = active; const { page: p, library } = x._buttonTarget(windowRecord.window.webContents); return [p, library]; };
         assert.deepStrictEqual(target(1), [mine.view.webContents, 'work']);
         assert.deepStrictEqual(target(2), [null, 'main']);
         assert.deepStrictEqual(target(3), [null, 'main']);
     });
 
     test('every session hears what a window shows, and only its own page', () => {
-        const main = {}, work = {}, mine = tab({ session: work }), wd = window([mine]), told = [];
-        const x = setup(wd);
+        const main = {}, work = {}, mine = tab({ session: work }), windowRecord = window([mine]), told = [];
+        const x = setup(windowRecord);
         for (const [name, s] of [['main', main], ['work', work]])
-            x.hosts.set(s, { show: (win, p) => told.push([name, win === wd.window, p]) });
-        x.tabShown(wd.tabs);
+            x.hosts.set(s, { show: (win, p) => told.push([name, win === windowRecord.window, p]) });
+        x.tabShown(windowRecord.tabs);
         assert.deepStrictEqual(told, [['main', true, null], ['work', true, mine.view.webContents]]);
         told.length = 0;
-        x.tabShown({ ...wd.tabs, isPrivateWindow: true });
+        x.tabShown({ ...windowRecord.tabs, isPrivateWindow: true });
         assert.deepStrictEqual(told, []);
     });
 

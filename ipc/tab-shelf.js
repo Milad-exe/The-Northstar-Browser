@@ -8,45 +8,45 @@ const log = require('../features/log');
 const shelf = require('../features/tab-shelf');
 const { senderLookup } = require('./sender');
 
-function register(ipcMain, { wm }) {
-    const { windowOf } = senderLookup(wm);
-    const isPrivate = (wd) => !!wd?.tabs?.isPrivateWindow;
+function register(ipcMain, { windowManager }) {
+    const { windowOf } = senderLookup(windowManager);
+    const isPrivate = (windowRecord) => !!windowRecord?.tabs?.isPrivateWindow;
     /** The tab-search page that sent this, so it can close first. */
-    const searchIndexOf = (wd, sender) => {
-        for (const [i, { view: tab }] of wd?.tabs?.records || [])
+    const searchIndexOf = (windowRecord, sender) => {
+        for (const [i, { view: tab }] of windowRecord?.tabs?.records || [])
             if (tab.webContents === sender)
                 return i;
         return null;
     };
 
     ipcMain.handle('shelf:list', (e) => {
-        const wd = windowOf(e);
-        if (!wd || isPrivate(wd))
+        const windowRecord = windowOf(e);
+        if (!windowRecord || isPrivate(windowRecord))
             return { archive: [], sessions: [] };
         return shelf.list();
     });
     // "Save tabs as session" from tab search: saved, and the page stays up to
     // show it.
     ipcMain.handle('shelf:save-session', (e) => {
-        const wd = windowOf(e);
-        if (!wd || isPrivate(wd))
+        const windowRecord = windowOf(e);
+        if (!windowRecord || isPrivate(windowRecord))
             return null;
-        try { return shelf.saveSpace(wd); }
+        try { return shelf.saveSpace(windowRecord); }
         catch (err) { log.error('tab-shelf', 'save session', err); return null; }
     });
     ipcMain.handle('shelf:open', (e, id) => {
-        const wd = windowOf(e);
-        if (!wd || isPrivate(wd) || typeof id !== 'string')
+        const windowRecord = windowOf(e);
+        if (!windowRecord || isPrivate(windowRecord) || typeof id !== 'string')
             return false;
-        const searchIdx = searchIndexOf(wd, e.sender);
+        const searchIdx = searchIndexOf(windowRecord, e.sender);
         if (searchIdx != null)
-            wd.tabs.finishTabSearch(searchIdx, null);
-        try { return shelf.openEntry(wd, id); }
+            windowRecord.tabs.finishTabSearch(searchIdx, null);
+        try { return shelf.openEntry(windowRecord, id); }
         catch (err) { log.error('tab-shelf', 'open', err); return false; }
     });
     ipcMain.handle('shelf:remove', (e, id) => {
-        const wd = windowOf(e);
-        if (!wd || isPrivate(wd) || typeof id !== 'string')
+        const windowRecord = windowOf(e);
+        if (!windowRecord || isPrivate(windowRecord) || typeof id !== 'string')
             return false;
         return !!shelf.take(id);
     });

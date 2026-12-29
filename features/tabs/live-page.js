@@ -71,9 +71,9 @@ const onTabs = {
             this.findDialog.close(false);
         hooksOf(view).release();
         // Edit > Copy acts on the page last typed in; that is another window's now.
-        const wd = this.getWindowData();
-        if (wd?.lastEditTarget === view.webContents)
-            wd.lastEditTarget = null;
+        const windowRecord = this.getWindowRecord();
+        if (windowRecord?.lastEditTarget === view.webContents)
+            windowRecord.lastEditTarget = null;
         this.mainWindow.contentView.removeChildView(view);
     },
     /** `after`: the tab it lands after, -1 for the front, null for the end. */

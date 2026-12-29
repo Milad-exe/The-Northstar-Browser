@@ -22,7 +22,7 @@ const panel = definePanel({
     // A first guess: 12 rows + the zoom row + separators, at --row-h. The page
     // measures its card and calls back (menu-report-height).
     height: 520,
-    onClose: (wd) => wd.window.webContents.send('menu-capture', false),
+    onClose: (windowRecord) => windowRecord.window.webContents.send('menu-capture', false),
 });
 
 // Win32: the frameless window's resize borders are hit-tested by Windows. A
@@ -40,14 +40,14 @@ const WM_ENTERSIZEMOVE = 0x0231;
 const DISMISS_EVENTS = ['will-move', 'will-resize', 'maximize', 'unmaximize', 'minimize', 'enter-full-screen', 'leave-full-screen'];
 
 /** Close the window's drop-down menus (app menu, bookmark folder). */
-function dismissMenus(wd) {
-    if (!wd)
+function dismissMenus(windowRecord) {
+    if (!windowRecord)
         return;
-    panel.close(wd);
-    folderDropdown.close(wd);
+    panel.close(windowRecord);
+    folderDropdown.close(windowRecord);
 }
 
-function watchWindow(win, wm) {
+function watchWindow(win, windowManager) {
     if (!win || win.isDestroyed() || win.__northstarMenuWatch)
         return;
     win.__northstarMenuWatch = true;
@@ -56,7 +56,7 @@ function watchWindow(win, wm) {
             if (win.isDestroyed())
                 return;
             // Every popup, not just the menus (features/popup-dismiss.js).
-            popupDismiss.dismissAll(wm.getWindowByWebContents(win.webContents));
+            popupDismiss.dismissAll(windowManager.getWindowByWebContents(win.webContents));
         }
         catch (e) { log.debug('menu', 'window dismiss', e); }
     };
@@ -74,18 +74,18 @@ function watchWindow(win, wm) {
     }
 }
 
-function register(ipcMain, { wm }) {
+function register(ipcMain, { windowManager }) {
     // Every window, present and future (devtools and other non-browser windows
     // resolve to no window data and are left alone).
     for (const w of BrowserWindow.getAllWindows())
-        watchWindow(w, wm);
-    app.on('browser-window-created', (_e, w) => watchWindow(w, wm));
+        watchWindow(w, windowManager);
+    app.on('browser-window-created', (_e, w) => watchWindow(w, windowManager));
     // ── Open ─────────────────────────────────────────────────────────────────
     ipcMain.handle('open', async (_e, anchor) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (!windowRecord)
             return false;
-        const opening = panel.toggle(wd, {
+        const opening = panel.toggle(windowRecord, {
             // Its space's theme directly (the same id the runtime injects the
             // sheet for): a page made just now would wear the default palette.
             anchor, show: (wc) => wc.send('theme-changed', require('../features/theme-runtime').themeFor(wc)),
@@ -93,8 +93,8 @@ function register(ipcMain, { wm }) {
         // While it is open, the strip's drag regions stand down (as for the
         // right-click menus, ctxmenu.js): a click there is then a click the
         // chrome sees, and closes the menu.
-        if (panel.isOpen(wd))
-            wd.window.webContents.send('menu-capture', true);
+        if (panel.isOpen(windowRecord))
+            windowRecord.window.webContents.send('menu-capture', true);
         return opening;
     });
     // Size the overlay to the menu card's real height so nothing is clipped into
@@ -102,39 +102,39 @@ function register(ipcMain, { wm }) {
     // back to scrolling — but a normal one shows every row.
     ipcMain.on('menu-report-height', (_e, h) => {
         const height = Math.max(0, Math.ceil(h || 0)); // up, never down: a lost pixel clips the last row
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (height && wd?.menu?.webContents === _e.sender)
-            panel.resize(wd, { height });
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (height && windowRecord?.menu?.webContents === _e.sender)
+            panel.resize(windowRecord, { height });
     });
     // ── Recently closed ───────────────────────────────────────────────────────
     // The app menu's "Recently closed" row: close the app menu and open the
     // list (features/recently-closed.js) as a menu at that row.
     ipcMain.handle('recently-closed-menu', (_e, row) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (!windowRecord)
             return false;
         // Beside the row, as a submenu sits: level with it, against the app
         // menu's right edge (the overlay clamps the list into the window, so
         // near the right edge it lines up under the menu instead).
         let x = 0, y = 0;
         try {
-            const b = wd.menu.getBounds();
+            const b = windowRecord.menu.getBounds();
             x = cardRect(b).x + cardRect(b).width;
             const top = Number(row && row.top);
             y = b.y + (Number.isFinite(top) ? Math.max(0, Math.round(top)) : 0);
         }
         catch (e) { log.debug('menu', 'recently-closed anchor', e); }
-        panel.close(wd);
-        const tpl = require('../features/recently-closed').template(wd, wm);
-        return require('../features/overlay-menu').popup(wd, tpl, x, y);
+        panel.close(windowRecord);
+        const tpl = require('../features/recently-closed').template(windowRecord, windowManager);
+        return require('../features/overlay-menu').popup(windowRecord, tpl, x, y);
     });
     // ── Close ─────────────────────────────────────────────────────────────────
-    ipcMain.handle('close-menu', (_e) => panel.close(wm.getWindowByWebContents(_e.sender)));
+    ipcMain.handle('close-menu', (_e) => panel.close(windowManager.getWindowByWebContents(_e.sender)));
     // ── Click-outside detection ───────────────────────────────────────────────
     // Any mousedown in the chrome or a tab sends this.
     ipcMain.on('content-view-click', (_e, x, y) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (!windowRecord)
             return;
         // The page was clicked, so the page is what the keyboard should be
         // aimed at — otherwise the chrome keeps focus and the NEXT press in
@@ -144,11 +144,11 @@ function register(ipcMain, { wm }) {
                 _e.sender.focus();
         }
         catch (e) { log.debug('menu', 'content-view-click focus', e); }
-        popupDismiss.pressed(wd, _e.sender, { x, y });
+        popupDismiss.pressed(windowRecord, _e.sender, { x, y });
         // Forward click to chrome renderer only when it came from a child view
         // (e.g. a tab), not from the chrome renderer itself.
-        if (_e.sender !== wd.window.webContents) {
-            wd.window.webContents.send('content-clicked');
+        if (_e.sender !== windowRecord.window.webContents) {
+            windowRecord.window.webContents.send('content-clicked');
         }
     });
     // ── In-chrome menu bar (the Firefox-style Alt bar on frameless Windows) ─────
@@ -159,16 +159,16 @@ function register(ipcMain, { wm }) {
         catch { return []; }
     });
     ipcMain.handle('menubar:open', (_e, index, anchor) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        try { return require('../features/menu-bar').openDropdown(wd, Number(index) || 0, anchor); }
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        try { return require('../features/menu-bar').openDropdown(windowRecord, Number(index) || 0, anchor); }
         catch { return false; }
     });
     // The chrome reports when the bar opens/closes, so Shortcuts (which sees every
     // keystroke via before-input-event, regardless of which surface holds focus)
     // can drive the bar's mnemonics and arrows even while a page holds OS focus.
     ipcMain.on('menubar:state', (_e, open) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (wd) wd.menuBarOpen = !!open;
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (windowRecord) windowRecord.menuBarOpen = !!open;
     });
 }
 

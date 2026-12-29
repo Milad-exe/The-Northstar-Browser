@@ -26,12 +26,12 @@ const panel = definePanel({
     height: 150, // a first guess; its page measures itself (permission-ui-resize)
     unasked: true,
     keys: true,
-    onDismiss: (wd) => decide(wd.permShowing, false, false, true),
+    onDismiss: (windowRecord) => decide(windowRecord.permShowing, false, false, true),
 });
-let wmRef = null;
+let windowManager = null;
 let seq = 0;
-const pending = new Map(); // id → { resolve, wd }
-function init(wm) { wmRef = wm; }
+const pending = new Map(); // id → { resolve, windowRecord }
+function init(manager) { windowManager = manager; }
 /* The permission chip in the address field (chrome-ux P2-2). The chrome draws
    it; main says which tab it belongs to and what state it is in:
      pending  — a doorhanger is up for this tab's request
@@ -39,16 +39,16 @@ function init(wm) { wmRef = wm; }
                 path) and clicking the chip reopens it
      decided  — allowed / blocked: the chip confirms, then collapses
      clear    — nothing to show */
-function tabIndexOf(wd, wc) {
+function tabIndexOf(windowRecord, wc) {
     try {
-        for (const [i, { view: t }] of wd.tabs?.records || [])
+        for (const [i, { view: t }] of windowRecord.tabs?.records || [])
             if (t.webContents === wc) return i;
     }
     catch (e) { log.debug('permission-ui', 'tabIndexOf', e); }
     return null;
 }
-function chip(wd, payload) {
-    try { if (wd && !wd.window.isDestroyed()) wd.window.webContents.send('perm-chip', payload); }
+function chip(windowRecord, payload) {
+    try { if (windowRecord && !windowRecord.window.isDestroyed()) windowRecord.window.webContents.send('perm-chip', payload); }
     catch (e) { log.debug('permission-ui', 'chip', e); }
 }
 // Read the on-screen rect of the lock icon from the chrome renderer so the
@@ -67,17 +67,17 @@ const ANCHOR_JS = `(() => {
  * Resolves { allowed, remember }. Resolves denied if there's no window.
  */
 function request(wc, data) {
-    const wd = wmRef && wmRef.getWindowByWebContents(wc);
-    if (!wd || !wd.window || wd.window.isDestroyed()) {
+    const windowRecord = windowManager && windowManager.getWindowByWebContents(wc);
+    if (!windowRecord || !windowRecord.window || windowRecord.window.isDestroyed()) {
         return Promise.resolve({ allowed: false, remember: false });
     }
     return new Promise((resolve) => {
         const id = ++seq;
-        const item = { id, data, wc, tab: tabIndexOf(wd, wc) };
-        pending.set(id, { resolve, wd });
-        wd.permQueue = [...(wd.permQueue || []), item];
+        const item = { id, data, wc, tab: tabIndexOf(windowRecord, wc) };
+        pending.set(id, { resolve, windowRecord });
+        windowRecord.permQueue = [...(windowRecord.permQueue || []), item];
         watchPage(item);
-        showNext(wd);
+        showNext(windowRecord);
     });
 }
 /** Its page leaving (or its tab closing) answers a request: denied, nothing
@@ -93,35 +93,35 @@ function watchPage(item) {
     wc.on('did-start-navigation', onNav);
     wc.once('destroyed', onGone);
 }
-async function showNext(wd) {
-    if (!wd || wd.window.isDestroyed())
+async function showNext(windowRecord) {
+    if (!windowRecord || windowRecord.window.isDestroyed())
         return;
-    if (wd.permShowing)
+    if (windowRecord.permShowing)
         return; // one at a time
-    const item = (wd.permQueue || [])[0];
+    const item = (windowRecord.permQueue || [])[0];
     if (!item)
         return;
-    wd.permShowing = item.id;
+    windowRecord.permShowing = item.id;
     // A site app's window has no address field: the card hangs from its
     // top-left corner instead.
-    let anchor = wd.satellite ? { x: 12, y: 8 } : { x: 12, y: 86 };
-    if (!wd.satellite) {
+    let anchor = windowRecord.satellite ? { x: 12, y: 8 } : { x: 12, y: 86 };
+    if (!windowRecord.satellite) {
         try {
-            const r = await wd.window.webContents.executeJavaScript(ANCHOR_JS, true);
+            const r = await windowRecord.window.webContents.executeJavaScript(ANCHOR_JS, true);
             if (r && Number.isFinite(r.x) && Number.isFinite(r.y))
                 anchor = r;
         }
         catch (e) { log.debug('permission-ui', 'item', e); }
     }
-    if (wd.window.isDestroyed() || wd.permShowing !== item.id)
+    if (windowRecord.window.isDestroyed() || windowRecord.permShowing !== item.id)
         return; // gone meanwhile: the window, or the tab to another one (follow)
-    const up = await panel.open(wd, {
+    const up = await panel.open(windowRecord, {
         anchor: { left: Math.round(anchor.x), bottom: Math.round(anchor.y) },
         show: (wc) => wc.send('permission-data', { id: item.id, ...item.data }),
     });
     if (up)
-        chip(wd, { tab: item.tab, state: 'pending', iconType: item.data.iconType || 'generic' });
-    else if (wd.permShowing === item.id)
+        chip(windowRecord, { tab: item.tab, state: 'pending', iconType: item.data.iconType || 'generic' });
+    else if (windowRecord.permShowing === item.id)
         withdraw(item); // it could not be shown
 }
 // dismissed=true → the doorhanger was clicked away / Esc'd: the request is
@@ -130,13 +130,13 @@ function decide(id, allowed, remember, dismissed) {
     const entry = pending.get(id);
     if (!entry)
         return;
-    const wd = entry.wd;
-    const item = wd && (wd.permQueue || []).find(q => q.id === id);
-    if (wd) {
-        wd.permQueue = (wd.permQueue || []).filter(q => q.id !== id);
-        if (wd.permShowing === id) {
-            wd.permShowing = null;
-            panel.close(wd);
+    const windowRecord = entry.windowRecord;
+    const item = windowRecord && (windowRecord.permQueue || []).find(q => q.id === id);
+    if (windowRecord) {
+        windowRecord.permQueue = (windowRecord.permQueue || []).filter(q => q.id !== id);
+        if (windowRecord.permShowing === id) {
+            windowRecord.permShowing = null;
+            panel.close(windowRecord);
         }
     }
     // Dismissed (Esc / click-away): Chrome's quiet path. The request is NOT
@@ -144,26 +144,26 @@ function decide(id, allowed, remember, dismissed) {
     // (doorhanger again), the page navigates, or the tab closes (then denied,
     // nothing recorded).
     if (dismissed && item && item.tab != null && item.wc && !item.wc.isDestroyed()) {
-        park(wd, item);
-        setTimeout(() => showNext(wd), 0);
+        park(windowRecord, item);
+        setTimeout(() => showNext(windowRecord), 0);
         return;
     }
     pending.delete(id);
     item?.unhook();
     entry.resolve({ allowed: !!allowed, remember: !!remember, dismissed: !!dismissed });
     if (item && item.tab != null)
-        chip(wd, dismissed ? { tab: item.tab, state: 'clear' }
+        chip(windowRecord, dismissed ? { tab: item.tab, state: 'clear' }
             : { tab: item.tab, state: 'decided', allowed: !!allowed, iconType: item.data.iconType || 'generic' });
-    if (wd)
-        setTimeout(() => showNext(wd), 0);
+    if (windowRecord)
+        setTimeout(() => showNext(windowRecord), 0);
 }
-function park(wd, item) {
-    wd.permParked = wd.permParked || new Map();
-    const prev = wd.permParked.get(item.tab);
+function park(windowRecord, item) {
+    windowRecord.permParked = windowRecord.permParked || new Map();
+    const prev = windowRecord.permParked.get(item.tab);
     if (prev && prev.id !== item.id)
         withdraw(prev); // one parked request per tab; the older one is denied
-    wd.permParked.set(item.tab, item);
-    chip(wd, { tab: item.tab, state: 'parked', iconType: item.data.iconType || 'generic' });
+    windowRecord.permParked.set(item.tab, item);
+    chip(windowRecord, { tab: item.tab, state: 'parked', iconType: item.data.iconType || 'generic' });
 }
 /** A request nobody will answer any more: denied, nothing recorded. */
 function withdraw(item) {
@@ -171,36 +171,36 @@ function withdraw(item) {
     const entry = pending.get(item.id);
     if (!entry)
         return;
-    const { wd } = entry;
+    const { windowRecord } = entry;
     pending.delete(item.id);
     entry.resolve({ allowed: false, remember: false, dismissed: true });
-    if (wd.permParked?.get(item.tab) === item)
-        wd.permParked.delete(item.tab);
-    wd.permQueue = (wd.permQueue || []).filter(q => q !== item);
+    if (windowRecord.permParked?.get(item.tab) === item)
+        windowRecord.permParked.delete(item.tab);
+    windowRecord.permQueue = (windowRecord.permQueue || []).filter(q => q !== item);
     if (item.tab != null)
-        chip(wd, { tab: item.tab, state: 'clear' });
-    if (wd.permShowing === item.id) {
-        wd.permShowing = null;
-        panel.close(wd);
-        setTimeout(() => showNext(wd), 0);
+        chip(windowRecord, { tab: item.tab, state: 'clear' });
+    if (windowRecord.permShowing === item.id) {
+        windowRecord.permShowing = null;
+        panel.close(windowRecord);
+        setTimeout(() => showNext(windowRecord), 0);
     }
 }
 /** The chip was clicked: bring a parked request's doorhanger back. */
-function reopen(wd, tab) {
-    const item = wd?.permParked?.get(tab);
+function reopen(windowRecord, tab) {
+    const item = windowRecord?.permParked?.get(tab);
     if (!item)
         return false;
-    wd.permParked.delete(tab);
-    wd.permQueue = wd.permQueue || [];
-    wd.permQueue.unshift(item);
-    showNext(wd);
+    windowRecord.permParked.delete(tab);
+    windowRecord.permQueue = windowRecord.permQueue || [];
+    windowRecord.permQueue.unshift(item);
+    showNext(windowRecord);
     return true;
 }
-function register(ipcMain, { wm }) {
-    init(wm);
+function register(ipcMain, { windowManager }) {
+    init(windowManager);
     ipcMain.handle('permission-chip-click', (e) => {
-        const wd = wm.getWindowByWebContents(e.sender);
-        return wd ? reopen(wd, wd.tabs?.activeTabIndex) : false;
+        const windowRecord = windowManager.getWindowByWebContents(e.sender);
+        return windowRecord ? reopen(windowRecord, windowRecord.tabs?.activeTabIndex) : false;
     });
     ipcMain.handle('permission-decide', (_e, payload) => {
         const { id, allowed, remember, dismissed } = payload || {};
@@ -211,17 +211,17 @@ function register(ipcMain, { wm }) {
     ipcMain.handle('permission-ui-resize', (e, height) => {
         /* The reported height is the CARD's; panelBounds trims it to the
            window, the only ceiling that means anything. */
-        panel.resize(wm.getWindowByWebContents(e.sender), { height: Math.max(70, Math.round(height)) });
+        panel.resize(windowManager.getWindowByWebContents(e.sender), { height: Math.max(70, Math.round(height)) });
         return true;
     });
 }
 
-/** Tab `tab` of `wd` came from another window with its page still running:
+/** Tab `tab` of `windowRecord` came from another window with its page still running:
  *  what that page asked for, and nobody has answered, is asked here. */
-function follow(wd, tab, wc) {
+function follow(windowRecord, tab, wc) {
     const mine = (q) => q.wc === wc;
-    for (const from of wmRef?.getAllWindows() || []) {
-        if (from === wd)
+    for (const from of windowManager?.getAllWindows() || []) {
+        if (from === windowRecord)
             continue;
         const asked = (from.permQueue || []).filter(mine);
         const parked = [...(from.permParked?.values() || [])].filter(mine);
@@ -230,9 +230,9 @@ function follow(wd, tab, wc) {
         }
         for (const item of [...asked, ...parked]) {
             item.tab = tab;
-            pending.get(item.id).wd = wd;
+            pending.get(item.id).windowRecord = windowRecord;
         }
-        parked.forEach(item => park(wd, item));
+        parked.forEach(item => park(windowRecord, item));
         if (!asked.length)
             continue;
         from.permQueue = from.permQueue.filter(q => !mine(q));
@@ -241,8 +241,8 @@ function follow(wd, tab, wc) {
             panel.close(from);
             showNext(from);
         }
-        wd.permQueue = [...(wd.permQueue || []), ...asked];
-        showNext(wd);
+        windowRecord.permQueue = [...(windowRecord.permQueue || []), ...asked];
+        showNext(windowRecord);
     }
 }
 

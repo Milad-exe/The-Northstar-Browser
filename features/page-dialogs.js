@@ -22,7 +22,7 @@
  *     passed over once (wrapIntent records what was asked).
  *   - sign-in: app 'login' (bind()).
  *
- * The card view is one per window, created lazily (wd.pageDialog, listed in
+ * The card view is one per window, created lazily (windowRecord.pageDialog, listed in
  * features/overlay-registry.js — CLAUDE.md invariant 4).
  */
 const { dialog } = require('electron');
@@ -37,7 +37,7 @@ const W = 420;
 const H_MAX = 300; // the view's ceiling; the card reports its own height
 const H_MIN = 120;
 
-let wm = null;
+let manager = null;
 let nextId = 1;
 /** Waiting dialogs, oldest first: { id, wcId, wc, auth, data, reply(ok, text, password) }. */
 const pending = [];
@@ -94,22 +94,22 @@ function wcOfView(v) {
 
 /** The window and tab index showing `wc` as a tab, or null. */
 function tabOf(wc) {
-    if (!wm || !wc)
+    if (!manager || !wc)
         return null;
-    let wd = null;
-    try { wd = wm.getWindowByWebContents(wc); }
+    let windowRecord = null;
+    try { windowRecord = manager.getWindowByWebContents(wc); }
     catch (e) { log.debug('page-dialogs', 'window of', e); }
-    if (!wd?.tabs?.records)
+    if (!windowRecord?.tabs?.records)
         return null;
-    for (const [i, { view: v }] of wd.tabs.records) {
+    for (const [i, { view: v }] of windowRecord.tabs.records) {
         if (wcOfView(v) === wc)
-            return { wd, index: i };
+            return { windowRecord, index: i };
     }
     return null;
 }
 
-function isPrivateTab(wd, index) {
-    try { return !!(wd.tabs.isPrivateWindow || wd.tabs.tab(index)?.private); }
+function isPrivateTab(windowRecord, index) {
+    try { return !!(windowRecord.tabs.isPrivateWindow || windowRecord.tabs.tab(index)?.private); }
     catch { return true; }
 }
 
@@ -128,7 +128,7 @@ function open(wc, data, reply, { auth = false } = {}) {
         // The tab closed: its dialogs go unanswered (cancelled).
         wc.once('destroyed', () => dropFor(wc.id, false));
     }
-    refresh(t.wd);
+    refresh(t.windowRecord);
     return true;
 }
 
@@ -147,13 +147,13 @@ function dropFor(wcId, refreshAfter = true) {
         pending.splice(pending.indexOf(d), 1);
         settle(d, false, null, null);
     }
-    if (refreshAfter && wm) {
-        for (const wd of wm.windows?.values?.() || [])
-            refresh(wd);
+    if (refreshAfter && manager) {
+        for (const windowRecord of manager.windows?.values?.() || [])
+            refresh(windowRecord);
     }
-    else if (wm) {
+    else if (manager) {
         // The tab's window may be closing; refresh on the next tick.
-        setImmediate(() => { for (const wd of wm.windows?.values?.() || []) refresh(wd); });
+        setImmediate(() => { for (const windowRecord of manager.windows?.values?.() || []) refresh(windowRecord); });
     }
 }
 
@@ -164,19 +164,19 @@ function isWaiting(wc) {
 
 // ── The card ────────────────────────────────────────────────────────────────
 
-function boundsFor(wd) {
+function boundsFor(windowRecord) {
     let area = null;
     try {
-        const pv = wd.tabs?.tab(wd.tabs.activeTabIndex)?.view;
+        const pv = windowRecord.tabs?.tab(windowRecord.tabs.activeTabIndex)?.view;
         const r = pv?.getBounds?.();
         if (r && r.width)
             area = r;
     }
     catch (e) { log.debug('page-dialogs', 'bounds', e); }
     if (!area)
-        area = { x: 0, y: 0, ...wd.window.getContentBounds() };
+        area = { x: 0, y: 0, ...windowRecord.window.getContentBounds() };
     const width = Math.min(W, Math.max(240, area.width - 2 * SHELL_PAD));
-    const want = wd.pageDialogH || H_MAX;
+    const want = windowRecord.pageDialogH || H_MAX;
     const height = Math.max(H_MIN, Math.min(want, H_MAX, area.height - 2 * SHELL_PAD));
     return {
         x: Math.round(area.x + (area.width - width) / 2),
@@ -186,21 +186,21 @@ function boundsFor(wd) {
     };
 }
 
-function ensureView(wd) {
-    if (wd.pageDialog)
-        return wd.pageDialog;
+function ensureView(windowRecord) {
+    if (windowRecord.pageDialog)
+        return windowRecord.pageDialog;
     // Its page is loaded below, once the listeners are on (and its load error logged).
-    const view = createOverlayView(wd.window, {
+    const view = createOverlayView(windowRecord.window, {
         preload: 'page-dialog-preload.js',
         radius: PANEL_RADIUS,
         hidden: true,
         webPreferences: { sandbox: true },
         logTag: 'page-dialogs',
     });
-    wd.pageDialog = view;
-    wd.pageDialogLoaded = false;
+    windowRecord.pageDialog = view;
+    windowRecord.pageDialogLoaded = false;
     const ipc = view.webContents.ipc;
-    ipc.on('dialog:answer', (_e, ok, text, password) => answer(wd, !!ok,
+    ipc.on('dialog:answer', (_e, ok, text, password) => answer(windowRecord, !!ok,
         typeof text === 'string' ? text : null, typeof password === 'string' ? password : null));
     // The card is as tall as its text; the view follows so no transparent
     // strip under it swallows clicks meant for the page.
@@ -208,51 +208,51 @@ function ensureView(wd) {
         const n = Number(h);
         if (!Number.isFinite(n) || n <= 0)
             return;
-        wd.pageDialogH = Math.ceil(n);
-        if (wd.pageDialogShown) {
-            try { view.setBounds(boundsFor(wd)); }
+        windowRecord.pageDialogH = Math.ceil(n);
+        if (windowRecord.pageDialogShown) {
+            try { view.setBounds(boundsFor(windowRecord)); }
             catch (e) { log.debug('page-dialogs', 'resize', e); }
         }
     });
     view.webContents.once('did-finish-load', () => {
-        wd.pageDialogLoaded = true;
-        wd.pageDialogShown = null; // (re)send the data now the page listens
-        refresh(wd);
+        windowRecord.pageDialogLoaded = true;
+        windowRecord.pageDialogShown = null; // (re)send the data now the page listens
+        refresh(windowRecord);
     });
     view.webContents.loadFile(resolveAppFile('renderer/PageDialog/index.html'))
         .catch(e => log.error('page-dialogs', 'loading the dialog card', e));
     return view;
 }
 
-/** Show the active tab's oldest waiting dialog in window `wd`, or none. */
-function refresh(wd) {
-    if (!wd?.window || wd.window.isDestroyed())
+/** Show the active tab's oldest waiting dialog in window `windowRecord`, or none. */
+function refresh(windowRecord) {
+    if (!windowRecord?.window || windowRecord.window.isDestroyed())
         return;
     let activeWc = null;
-    try { activeWc = wcOfView(wd.tabs?.tab(wd.tabs.activeTabIndex)?.view); }
+    try { activeWc = wcOfView(windowRecord.tabs?.tab(windowRecord.tabs.activeTabIndex)?.view); }
     catch (e) { log.debug('page-dialogs', 'active tab', e); }
     const want = activeWc ? oldestFor(pending, activeWc.id) : null;
-    const view = wd.pageDialog;
+    const view = windowRecord.pageDialog;
     if (!want) {
-        if (view && wd.pageDialogShown != null) {
-            wd.pageDialogShown = null;
+        if (view && windowRecord.pageDialogShown != null) {
+            windowRecord.pageDialogShown = null;
             try { view.setVisible(false); }
             catch (e) { log.debug('page-dialogs', 'hide', e); }
             // The keyboard goes back to the page the dialog belonged to.
-            focusReturn.refocusPage(wd);
+            focusReturn.refocusPage(windowRecord);
         }
         return;
     }
-    const v = ensureView(wd);
-    if (!wd.pageDialogLoaded)
+    const v = ensureView(windowRecord);
+    if (!windowRecord.pageDialogLoaded)
         return; // refresh() runs again once it has loaded
     try {
-        v.setBounds(boundsFor(wd));
+        v.setBounds(boundsFor(windowRecord));
         // Above the page and the other panels (CLAUDE.md invariant 4).
-        wd.window.contentView.removeChildView(v);
-        wd.window.contentView.addChildView(v);
-        if (wd.pageDialogShown !== want.id) {
-            wd.pageDialogShown = want.id;
+        windowRecord.window.contentView.removeChildView(v);
+        windowRecord.window.contentView.addChildView(v);
+        if (windowRecord.pageDialogShown !== want.id) {
+            windowRecord.pageDialogShown = want.id;
             v.webContents.send('dialog:data', want.data);
             v.setVisible(true);
             signalEnter(v);
@@ -262,9 +262,9 @@ function refresh(wd) {
     catch (e) { log.error('page-dialogs', 'showing the dialog', e); }
 }
 
-/** The card in window `wd` was answered. */
-function answer(wd, ok, text, password) {
-    const id = wd.pageDialogShown;
+/** The card in window `windowRecord` was answered. */
+function answer(windowRecord, ok, text, password) {
+    const id = windowRecord.pageDialogShown;
     const at = pending.findIndex(d => d.id === id);
     if (at < 0) {
         log.debug('page-dialogs', `${id} was already gone`);
@@ -272,7 +272,7 @@ function answer(wd, ok, text, password) {
     }
     const [d] = pending.splice(at, 1);
     settle(d, ok, text, password);
-    refresh(wd);
+    refresh(windowRecord);
 }
 
 // ── Sources ─────────────────────────────────────────────────────────────────
@@ -362,7 +362,7 @@ function onWillPreventUnload(wc, e) {
             // "Stay": the address typed for the navigation that didn't happen
             // must not stay in the bar or on the tab.
             const t = tabOf(wc);
-            try { t?.wd?.tabs?.revertToCommitted?.(t.index); }
+            try { t?.windowRecord?.tabs?.revertToCommitted?.(t.index); }
             catch (err) { log.debug('page-dialogs', 'revert after stay', err); }
             return;
         }
@@ -389,7 +389,7 @@ function onLogin(event, wc, details, authInfo, callback) {
         return; // not a tab: the request is refused, as before
     event.preventDefault();
     let saved = null;
-    const isPrivate = isPrivateTab(t.wd, t.index);
+    const isPrivate = isPrivateTab(t.windowRecord, t.index);
     if (!authInfo.isProxy && !isPrivate) {
         try {
             const origin = new URL(details.url).origin;
@@ -417,8 +417,8 @@ function onLogin(event, wc, details, authInfo, callback) {
 
 let bound = false;
 /** Install the sources (once): the page IPC, every tab's unload and the app's 'login'. */
-function bind({ ipcMain, app, wm: windowManager }) {
-    wm = windowManager;
+function bind({ ipcMain, app, windowManager: windowManager }) {
+    manager = windowManager;
     if (bound)
         return;
     bound = true;

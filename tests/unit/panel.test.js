@@ -64,7 +64,7 @@ module.exports = ({ test, assert, root, path, electronStub, tabsWith }) => {
     Object.assign(electronStub, {
         WebContentsView: View,
         webContents: { getAllWebContents: () => surfaces },
-        BrowserWindow: { getAllWindows: () => windows.map((wd) => wd.window) },
+        BrowserWindow: { getAllWindows: () => windows.map((windowRecord) => windowRecord.window) },
     });
     // On these stand-ins, not the copies other tests may have loaded.
     const mine = ['focus-return', 'overlay-view', 'popup-dismiss', 'panel', 'permission-ui', 'tab-hover-card', '../ipc/ctxmenu'].map((f) => path.join(root, 'features', f + '.js'));
@@ -80,19 +80,19 @@ module.exports = ({ test, assert, root, path, electronStub, tabsWith }) => {
     }
 
     const windows = [];
-    const wm = {
+    const windowManager = {
         getAllWindows: () => windows,
-        getWindowByWebContents: (wc) => windows.find((wd) => wd.window.webContents === wc
-            || wd.window.contentView.children.some((v) => v.webContents === wc) || wd.page === wc) || null,
+        getWindowByWebContents: (wc) => windows.find((windowRecord) => windowRecord.window.webContents === wc
+            || windowRecord.window.contentView.children.some((v) => v.webContents === wc) || windowRecord.page === wc) || null,
     };
-    popups.start(wm);
-    permissions.init(wm);
+    popups.start(windowManager);
+    permissions.init(windowManager);
     const BUTTON = { left: 1100, right: 1130, top: 50, bottom: 80 };
     const nap = (ms) => new Promise((done) => setTimeout(done, ms));
     const events = [];
     const spec = { preload: 'x.js', page: 'renderer/Menu/index.html', width: 340, height: 200 };
     const kinds = {
-        kept: definePanel({ ...spec, name: 'kept', field: 'downloadsPanel', onClose: (wd) => events.push(['kept', wd]) }),
+        kept: definePanel({ ...spec, name: 'kept', field: 'downloadsPanel', onClose: (windowRecord) => events.push(['kept', windowRecord]) }),
         fresh: definePanel({ ...spec, name: 'fresh', field: 'menu', fresh: true }),
         about: definePanel({ ...spec, name: 'about', field: 'siteInfoView', fresh: true, aboutPage: true }),
         offer: definePanel({ ...spec, name: 'offer', field: 'passwordPrompt', unasked: true, stays: true }),
@@ -103,66 +103,66 @@ module.exports = ({ test, assert, root, path, electronStub, tabsWith }) => {
     let turn = Promise.resolve();
     const it = (name, fn) => test(name, () => (turn = turn.catch(() => { }).then(async () => {
         const view = new View();
-        const wd = { window: new Win(), page: view.webContents, tabs: tabsWith({ 1: { view } }, { activeTabIndex: 1 }) };
-        windows.push(wd);
-        wd.page.focus();
+        const windowRecord = { window: new Win(), page: view.webContents, tabs: tabsWith({ 1: { view } }, { activeTabIndex: 1 }) };
+        windows.push(windowRecord);
+        windowRecord.page.focus();
         /** Open one as the app does; its page loads a moment later. */
         const open = async (kind, options = {}) => {
-            const opening = kinds[kind].open(wd, { anchor: BUTTON, ...options });
-            const wc = wd[fields[kind]].webContents;
+            const opening = kinds[kind].open(windowRecord, { anchor: BUTTON, ...options });
+            const wc = windowRecord[fields[kind]].webContents;
             if (wc.loads)
                 wc.emit('did-finish-load');
             wc.loads = false;
             assert.strictEqual(await opening, true, `${kind} opened`);
             return wc;
         };
-        const up = (kind) => kinds[kind].isOpen(wd);
-        try { await fn({ wd, page: wd.page, chrome: wd.window.webContents, open, up }); }
-        finally { popups.dismissAll(wd); windows.splice(windows.indexOf(wd), 1); }
+        const up = (kind) => kinds[kind].isOpen(windowRecord);
+        try { await fn({ windowRecord, page: windowRecord.page, chrome: windowRecord.window.webContents, open, up }); }
+        finally { popups.dismissAll(windowRecord); windows.splice(windows.indexOf(windowRecord), 1); }
     })));
 
-    it('a panel you ask for takes the keyboard, and gives it back however it closes', async ({ wd, page, open, up }) => {
+    it('a panel you ask for takes the keyboard, and gives it back however it closes', async ({ windowRecord, page, open, up }) => {
         for (const kind of ['kept', 'fresh']) {
             const wc = await open(kind);
             assert.ok(wc.isFocused(), kind);
-            assert.strictEqual(wd.window.contentView.children.at(-1).webContents, wc, 'above everything');
-            kinds[kind].close(wd);
+            assert.strictEqual(windowRecord.window.contentView.children.at(-1).webContents, wc, 'above everything');
+            kinds[kind].close(windowRecord);
             assert.ok(!up(kind) && page.isFocused(), `${kind}: closed`);
             await open(kind);
-            popups.dismissAll(wd);
+            popups.dismissAll(windowRecord);
             assert.ok(!up(kind) && page.isFocused(), `${kind}: the window moved`);
         }
-        assert.strictEqual(events.filter(([, w]) => w === wd).length, 2, 'and its button hears of it each time');
+        assert.strictEqual(events.filter(([, w]) => w === windowRecord).length, 2, 'and its button hears of it each time');
     });
 
-    it('its button closes it; the press before that click does not', async ({ wd, chrome, open, up }) => {
+    it('its button closes it; the press before that click does not', async ({ windowRecord, chrome, open, up }) => {
         await open('kept');
         await nap(320);
         chrome.press(1110, 60);
         await nap(60);
         assert.ok(up('kept'), 'the press left it for the click');
-        await kinds.kept.toggle(wd, { anchor: BUTTON });
+        await kinds.kept.toggle(windowRecord, { anchor: BUTTON });
         assert.ok(!up('kept'));
     });
 
-    it('a press anywhere else closes it, also while it is still loading', async ({ wd, page, chrome, open, up }) => {
+    it('a press anywhere else closes it, also while it is still loading', async ({ windowRecord, page, chrome, open, up }) => {
         await open('kept');
         chrome.press(400, 60);
         assert.ok(!up('kept'), 'elsewhere in the toolbar');
         await open('fresh');
         page.press();
         assert.ok(!up('fresh') && page.isFocused(), 'on the page');
-        const opening = kinds.fresh.open(wd, { anchor: BUTTON });
+        const opening = kinds.fresh.open(windowRecord, { anchor: BUTTON });
         page.press();
         assert.strictEqual(await opening, false);
-        assert.ok(!wd.menu && page.isFocused(), 'it never came up');
+        assert.ok(!windowRecord.menu && page.isFocused(), 'it never came up');
     });
 
-    it('a press inside it stays; one on its shadow does not', async ({ wd, open, up }) => {
+    it('a press inside it stays; one on its shadow does not', async ({ windowRecord, open, up }) => {
         const wc = await open('kept');
         wc.press(100, 60);
         assert.ok(up('kept'));
-        wc.press(100, wd.downloadsPanel.getBounds().height - 2);
+        wc.press(100, windowRecord.downloadsPanel.getBounds().height - 2);
         assert.ok(!up('kept'));
     });
 
@@ -194,54 +194,54 @@ module.exports = ({ test, assert, root, path, electronStub, tabsWith }) => {
         assert.deepStrictEqual([up('offer'), up('kept'), up('fresh')], [true, false, true]);
     });
 
-    it('one that comes by itself leaves the keyboard, and a press you made too soon to see it', async ({ wd, page, chrome, open, up }) => {
-        const opening = kinds.offer.open(wd);
-        wd.passwordPrompt.webContents.focus(); // The engine does this as the view is made
+    it('one that comes by itself leaves the keyboard, and a press you made too soon to see it', async ({ windowRecord, page, chrome, open, up }) => {
+        const opening = kinds.offer.open(windowRecord);
+        windowRecord.passwordPrompt.webContents.focus(); // The engine does this as the view is made
         await nap(5);
         assert.ok(page.isFocused());
-        wd.passwordPrompt.webContents.emit('did-finish-load');
+        windowRecord.passwordPrompt.webContents.emit('did-finish-load');
         await opening;
         assert.ok(page.isFocused());
         page.press();
         assert.ok(up('offer'), 'you had not seen it');
         await nap(260);
         chrome.press(400, 60);
-        popups.dismissAll(wd, { blur: true });
+        popups.dismissAll(windowRecord, { blur: true });
         assert.ok(up('offer'), 'the toolbar and another app are no answer');
         page.press();
         assert.ok(!up('offer'));
         assert.ok((await open('ask')).isFocused(), 'unless it is a question to you');
     });
 
-    it('one whose page crashed is made again', async ({ wd, page, open, up }) => {
+    it('one whose page crashed is made again', async ({ windowRecord, page, open, up }) => {
         const first = await open('kept');
         first.crashed = true;
         first.emit('render-process-gone', {}, { reason: 'crashed' });
-        assert.ok(!up('kept') && !wd.downloadsPanel && page.isFocused());
+        assert.ok(!up('kept') && !windowRecord.downloadsPanel && page.isFocused());
         assert.notStrictEqual(await open('kept'), first);
     });
 
-    it('a list keeps its corner as it grows, and slides up only at the window\'s end', async ({ wd, open }) => {
+    it('a list keeps its corner as it grows, and slides up only at the window\'s end', async ({ windowRecord, open }) => {
         await open('kept', { anchor: { left: 100, right: 180, top: 600, bottom: 620 }, height: 100 });
-        const at = wd.downloadsPanel.getBounds();
-        kinds.kept.resize(wd, { height: 140, stay: true });
-        assert.deepStrictEqual([wd.downloadsPanel.getBounds().x, wd.downloadsPanel.getBounds().y], [at.x, at.y]);
-        kinds.kept.resize(wd, { height: 400, stay: true });
-        assert.ok(wd.downloadsPanel.getBounds().y < at.y);
-        assert.strictEqual(kinds.kept.resize(wd, { height: NaN }), false);
+        const at = windowRecord.downloadsPanel.getBounds();
+        kinds.kept.resize(windowRecord, { height: 140, stay: true });
+        assert.deepStrictEqual([windowRecord.downloadsPanel.getBounds().x, windowRecord.downloadsPanel.getBounds().y], [at.x, at.y]);
+        kinds.kept.resize(windowRecord, { height: 400, stay: true });
+        assert.ok(windowRecord.downloadsPanel.getBounds().y < at.y);
+        assert.strictEqual(kinds.kept.resize(windowRecord, { height: NaN }), false);
     });
 
-    it('a site\'s request waits when pressed away, and is refused when its page goes', async ({ wd, page, chrome }) => {
+    it('a site\'s request waits when pressed away, and is refused when its page goes', async ({ windowRecord, page, chrome }) => {
         const chips = () => chrome.sent.filter(([c]) => c === 'perm-chip').map(([, d]) => d.state);
         const ask = async () => {
             let answer = null;
             permissions.request(page, { origin: 'https://a.example', action: 'use your camera' }).then((a) => { answer = a; });
             await nap(5);
-            if (wd.permView.webContents.loads)
-                wd.permView.webContents.emit('did-finish-load');
-            wd.permView.webContents.loads = false;
+            if (windowRecord.permView.webContents.loads)
+                windowRecord.permView.webContents.emit('did-finish-load');
+            windowRecord.permView.webContents.loads = false;
             await nap(5);
-            assert.ok(wd.permView.webContents.isFocused());
+            assert.ok(windowRecord.permView.webContents.isFocused());
             return () => answer;
         };
         const leave = () => page.emit('did-start-navigation', {}, 'https://b.example/', false, true);
@@ -250,24 +250,24 @@ module.exports = ({ test, assert, root, path, electronStub, tabsWith }) => {
         await nap(260);
         page.press();
         await nap(5);
-        assert.deepStrictEqual([first(), wd.permView.shown, page.isFocused()], [null, false, true], 'parked, not answered');
+        assert.deepStrictEqual([first(), windowRecord.permView.shown, page.isFocused()], [null, false, true], 'parked, not answered');
         leave();
         await nap(5);
         assert.deepStrictEqual(first(), refused);
         const second = await ask();
         leave();
         await nap(5);
-        assert.deepStrictEqual([second(), wd.permView.shown], [refused, false], 'while it is showing, too');
+        assert.deepStrictEqual([second(), windowRecord.permView.shown], [refused, false], 'while it is showing, too');
         assert.deepStrictEqual(chips(), ['pending', 'parked', 'clear', 'pending', 'clear']);
         assert.strictEqual(page.listenerCount('did-start-navigation'), 0);
     });
 
-    it('the tab hover card never takes the keyboard, not even while it is made', async ({ wd, page, chrome }) => {
+    it('the tab hover card never takes the keyboard, not even while it is made', async ({ windowRecord, page, chrome }) => {
         const load = Wc.prototype.loadFile;
         Wc.prototype.loadFile = function () { this.focus(); }; // as a page does when it starts to load
-        try { hoverCard.show(wd, { rect: BUTTON, active: true }); }
+        try { hoverCard.show(windowRecord, { rect: BUTTON, active: true }); }
         finally { Wc.prototype.loadFile = load; }
-        const card = wd.hoverCard.webContents;
+        const card = windowRecord.hoverCard.webContents;
         assert.ok(card.isFocused());
         await nap(5);
         assert.ok(page.isFocused());
@@ -277,18 +277,18 @@ module.exports = ({ test, assert, root, path, electronStub, tabsWith }) => {
         assert.ok(chrome.isFocused(), 'back to whoever had it');
     });
 
-    it('the first submenu of a session leaves the keyboard with its menu', async ({ wd }) => {
+    it('the first submenu of a session leaves the keyboard with its menu', async ({ windowRecord }) => {
         const on = {};
-        ctxMenu.register({ on: (channel, fn) => { on[channel] = fn; }, handle: (channel, fn) => { on[channel] = fn; } }, { wm });
+        ctxMenu.register({ on: (channel, fn) => { on[channel] = fn; }, handle: (channel, fn) => { on[channel] = fn; } }, { windowManager });
         const load = Wc.prototype.loadFile;
         Wc.prototype.loadFile = function () { this.focus(); setTimeout(() => this.emit('did-finish-load'), 1); };
         try {
-            await on['ctxmenu:open']({ sender: wd.window.webContents }, { rows: [] });
-            const menu = wd.ctxMenu.webContents;
+            await on['ctxmenu:open']({ sender: windowRecord.window.webContents }, { rows: [] });
+            const menu = windowRecord.ctxMenu.webContents;
             assert.ok(menu.isFocused());
             await on['ctxmenu:sub']({ sender: menu }, { level: 1, rows: [], rect: {} });
-            assert.ok(wd.ctxSubs[0] && menu.isFocused());
-            wd.ctxSubs[0].webContents.focus();
+            assert.ok(windowRecord.ctxSubs[0] && menu.isFocused());
+            windowRecord.ctxSubs[0].webContents.focus();
             await nap(5);
             assert.ok(menu.isFocused(), 'a press in it, too');
         }
@@ -303,7 +303,7 @@ module.exports = ({ test, assert, root, path, electronStub, tabsWith }) => {
         assert.strictEqual(found.length, 10);
         for (const src of found) {
             const of = (key) => new RegExp(`\\b${key}: '([^']+)'`).exec(src)?.[1];
-            assert.ok(registry.includes(`wd.${of('field')}`), of('field'));
+            assert.ok(registry.includes(`windowRecord.${of('field')}`), of('field'));
             assert.ok(fs.existsSync(path.join(root, 'preload', of('preload'))) && fs.existsSync(path.join(root, of('page'))), of('name'));
         }
     });

@@ -38,7 +38,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub, tabsWith }) => {
     });
 
     test('shelf: spaceTabs lists the active space\'s web tabs, skipping private ones', () => {
-        const wd = {
+        const windowRecord = {
             shortcuts: { _orderedTabIndexes: () => [3, 1, 2] },
             tabs: tabsWith({
                 1: { url: 'https://one/', view: { lazyTitle: 'One' } },
@@ -46,7 +46,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub, tabsWith }) => {
                 3: { url: 'home' },
             }),
         };
-        assert.deepStrictEqual(shelf.spaceTabs(wd), [{ url: 'https://one/', title: 'One' }]);
+        assert.deepStrictEqual(shelf.spaceTabs(windowRecord), [{ url: 'https://one/', title: 'One' }]);
     });
 
     // A stub Tabs for the archiver: tab 1 is idle and eligible unless a test

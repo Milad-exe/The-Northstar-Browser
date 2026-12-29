@@ -21,24 +21,24 @@ const prompt = definePanel({
     page: 'renderer/BookmarkPrompt/index.html',
     width: W_MD,
     height: 260,
-    onClose: (wd) => wd.window.webContents.send('bookmark-prompt-closed'),
+    onClose: (windowRecord) => windowRecord.window.webContents.send('bookmark-prompt-closed'),
 });
 
-function register(ipcMain, { wm, webContents }) {
+function register(ipcMain, { windowManager, webContents }) {
     const broadcast = () => broadcastBookmarksChanged(webContents);
     // Bookmarks store of the SENDER's window's profile.
-    const bmFor = (e) => wm.bookmarksFor(wm.spaceIdOf(e.sender));
-    const getSenderTabIndex = (wd, senderWebContents) => {
-        if (!wd?.tabs?.records)
+    const bmFor = (e) => windowManager.bookmarksFor(windowManager.spaceIdOf(e.sender));
+    const getSenderTabIndex = (windowRecord, senderWebContents) => {
+        if (!windowRecord?.tabs?.records)
             return null;
-        for (const [index, { view: tab }] of wd.tabs.records) {
+        for (const [index, { view: tab }] of windowRecord.tabs.records) {
             if (tab?.webContents === senderWebContents)
                 return index;
         }
         // From the window's own chrome (the bookmarks bar, the address bar):
         // the tab you're on is the one it relates to, so it opens next to it.
-        const active = wd.tabs.activeTabIndex;
-        return wd.tabs.records.has(active) ? active : null;
+        const active = windowRecord.tabs.activeTabIndex;
+        return windowRecord.tabs.records.has(active) ? active : null;
     };
     // ── Read ─────────────────────────────────────────────────────────────────
     ipcMain.handle('bookmarks-get', async (_e) => {
@@ -50,16 +50,16 @@ function register(ipcMain, { wm, webContents }) {
     // The star acts on the ACTIVE tab's page, so its profile (if any) tags the
     // favourite — a page starred in a profile is that profile's favourite.
     const activeProfileTag = (senderWc) => {
-        const wd = wm.getWindowByWebContents(senderWc);
-        return wd?.tabs ? (wd.tabs.tab(wd.tabs.activeTabIndex)?.container || null) : null;
+        const windowRecord = windowManager.getWindowByWebContents(senderWc);
+        return windowRecord?.tabs ? (windowRecord.tabs.tab(windowRecord.tabs.activeTabIndex)?.container || null) : null;
     };
     ipcMain.handle('bookmarks-has', async (_e, url) => {
         return bmFor(_e).has(url, activeProfileTag(_e.sender));
     });
     // ── Write ─────────────────────────────────────────────────────────────────
     ipcMain.handle('bookmarks-add-all-tabs', async (_e) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        try { return await wd?.tabs?.bookmarkAllTabs(); }
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        try { return await windowRecord?.tabs?.bookmarkAllTabs(); }
         catch (e) { log.warn('bookmarks', 'bookmark all tabs failed', e); return null; }
     });
     ipcMain.handle('bookmarks-add', async (_e, url, title) => {
@@ -123,33 +123,33 @@ function register(ipcMain, { wm, webContents }) {
     });
     // ── Tab helpers ───────────────────────────────────────────────────────────
     ipcMain.handle('open-url-in-new-tab', (_e, url, switchToTab = false, asHere = false) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (!windowRecord)
             return false;
-        const sourceTabIndex = getSenderTabIndex(wd, _e.sender);
+        const sourceTabIndex = getSenderTabIndex(windowRecord, _e.sender);
         const shouldActivate = !!switchToTab;
-        const isPrivate = !!asHere && !!wd.tabs.tab(sourceTabIndex)?.private;
-        const idx = wd.tabs.createTab(sourceTabIndex, shouldActivate, isPrivate);
-        wd.tabs.loadUrl(idx, sanitizeUrl(url));
+        const isPrivate = !!asHere && !!windowRecord.tabs.tab(sourceTabIndex)?.private;
+        const idx = windowRecord.tabs.createTab(sourceTabIndex, shouldActivate, isPrivate);
+        windowRecord.tabs.loadUrl(idx, sanitizeUrl(url));
         return true;
     });
     // Shift+Enter on an address-bar suggestion: open it in a NEW window, as a
     // native browser does. From a private window or tab the new one is private too.
     ipcMain.handle('open-url-in-new-window', (_e, url) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
         const safe = sanitizeUrl(url);
-        if (!wd || !safe)
+        if (!windowRecord || !safe)
             return false;
-        wm.createWindow(1000, 700, { url: safe, private: !!(wd.tabs?.isPrivateWindow || wd.tabs?.tab(wd.tabs.activeTabIndex)?.private) });
+        windowManager.createWindow(1000, 700, { url: safe, private: !!(windowRecord.tabs?.isPrivateWindow || windowRecord.tabs?.tab(windowRecord.tabs.activeTabIndex)?.private) });
         return true;
     });
     ipcMain.handle('open-bookmarks-tab', (_e) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (wd?.tabs)
-            commands.run('bookmarksPage', { tabs: wd.tabs });
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (windowRecord?.tabs)
+            commands.run('bookmarksPage', { tabs: windowRecord.tabs });
     });
     // ── Bookmark-prompt overlay ───────────────────────────────────────────────
-    const showPrompt = (how) => (_e, anchor, url, title, hasObj, id, mode) => prompt[how](wm.getWindowByWebContents(_e.sender), {
+    const showPrompt = (how) => (_e, anchor, url, title, hasObj, id, mode) => prompt[how](windowManager.getWindowByWebContents(_e.sender), {
         anchor, show: (wc) => wc.send('init-prompt', { url, title, hasObj, id, mode }),
     });
     ipcMain.handle('bookmark-prompt-open', showPrompt('open'));
@@ -157,24 +157,24 @@ function register(ipcMain, { wm, webContents }) {
     // The keyboard goes back to the page, not the chrome: left in the chrome,
     // the address field kept it after a save, so Page Down and the like went
     // nowhere (the native build's refocus_page).
-    ipcMain.handle('bookmark-prompt-close', (_e) => prompt.close(wm.getWindowByWebContents(_e.sender), { to: 'page' }));
+    ipcMain.handle('bookmark-prompt-close', (_e) => prompt.close(windowManager.getWindowByWebContents(_e.sender), { to: 'page' }));
     // ── Bar context menu ──────────────────────────────────────────────────────
     ipcMain.on('show-bookmark-bar-context-menu', (_e, item) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (wd)
-            showBookmarkBarContextMenu(wd, item, wm, webContents);
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (windowRecord)
+            showBookmarkBarContextMenu(windowRecord, item, windowManager, webContents);
     });
     // Simple single-bookmark context menu (used from the bookmarks page)
     ipcMain.on('show-bookmark-context-menu', (_e, url) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (!windowRecord)
             return;
-        const sourceTabIndex = getSenderTabIndex(wd, _e.sender);
+        const sourceTabIndex = getSenderTabIndex(windowRecord, _e.sender);
         const template = [
-            { label: 'Open in new tab', click: () => { const i = wd.tabs.createTab(sourceTabIndex, true); wd.tabs.loadUrl(i, url); } },
-            { label: 'Open in background tab', click: () => { const i = wd.tabs.createTab(sourceTabIndex, false); wd.tabs.loadUrl(i, url); } },
-            { label: 'Open in new window', click: () => { try { wm.createWindow(1000, 700, { url }); } catch (e) { log.warn('bookmarks', 'open in window failed', e); } } },
-            { label: 'Open in new private window', click: () => { try { wm.createWindow(1000, 700, { url, private: true }); } catch (e) { log.warn('bookmarks', 'open in window failed', e); } } },
+            { label: 'Open in new tab', click: () => { const i = windowRecord.tabs.createTab(sourceTabIndex, true); windowRecord.tabs.loadUrl(i, url); } },
+            { label: 'Open in background tab', click: () => { const i = windowRecord.tabs.createTab(sourceTabIndex, false); windowRecord.tabs.loadUrl(i, url); } },
+            { label: 'Open in new window', click: () => { try { windowManager.createWindow(1000, 700, { url }); } catch (e) { log.warn('bookmarks', 'open in window failed', e); } } },
+            { label: 'Open in new private window', click: () => { try { windowManager.createWindow(1000, 700, { url, private: true }); } catch (e) { log.warn('bookmarks', 'open in window failed', e); } } },
             { type: 'separator' },
             { label: 'Copy link address', click: () => { require('electron').clipboard.writeText(url); } },
             { type: 'separator' },
@@ -182,47 +182,47 @@ function register(ipcMain, { wm, webContents }) {
         ];
         // The app's own menu, like every other right-click; native only if it
         // cannot be shown.
-        if (!overlayMenu.popup(wd, template, 0, 0))
-            Menu.buildFromTemplate(template).popup({ window: wd.window });
+        if (!overlayMenu.popup(windowRecord, template, 0, 0))
+            Menu.buildFromTemplate(template).popup({ window: windowRecord.window });
     });
 }
 // ── showBookmarkBarContextMenu ────────────────────────────────────────────────
-function showBookmarkBarContextMenu(wd, item, wm, webContents) {
+function showBookmarkBarContextMenu(windowRecord, item, windowManager, webContents) {
     const { type, id, url, title } = item || {};
     const broadcast = () => broadcastBookmarksChanged(webContents);
     const addItems = [
         { type: 'separator' },
-        { label: 'Add bookmark…', click: () => wd.window.webContents.send('bookmark-add-from-bar') },
-        { label: 'Add folder…', click: () => wd.window.webContents.send('bookmark-new-folder-prompt') },
-        { label: 'Add divider', click: async () => { await wm.bookmarksFor(wd.spaceId || "1").addDivider(); broadcast(); } },
+        { label: 'Add bookmark…', click: () => windowRecord.window.webContents.send('bookmark-add-from-bar') },
+        { label: 'Add folder…', click: () => windowRecord.window.webContents.send('bookmark-new-folder-prompt') },
+        { label: 'Add divider', click: async () => { await windowManager.bookmarksFor(windowRecord.spaceId || "1").addDivider(); broadcast(); } },
         { type: 'separator' },
-        commands.menuItem('bookmarksPage', { tabs: wd.tabs }),
+        commands.menuItem('bookmarksPage', { tabs: windowRecord.tabs }),
     ];
     // A Northstar window — normal or private — showing these addresses.
     const openInWindow = (urls, makePrivate) => {
         const list = (urls || []).filter(Boolean);
         if (!list.length)
             return;
-        try { wm.createWindow(1000, 700, list.length === 1 ? { url: list[0], private: !!makePrivate } : { urls: list, private: !!makePrivate }); }
+        try { windowManager.createWindow(1000, 700, list.length === 1 ? { url: list[0], private: !!makePrivate } : { urls: list, private: !!makePrivate }); }
         catch (e) { log.warn('bookmarks', 'open in window failed', e); }
     };
     const folderUrls = async () => {
-        const all = await wm.bookmarksFor(wd.spaceId || "1").getAll();
+        const all = await windowManager.bookmarksFor(windowRecord.spaceId || "1").getAll();
         const find = (list) => { for (const b of list || []) { if (b.id === id) return b; const f = find(b.children); if (f) return f; } return null; };
         return (find(all)?.children || []).filter(c => c.type === 'bookmark').map(c => c.url);
     };
     let template = [];
     if (type === 'bookmark') {
         template = [
-            { label: 'Open', click: () => wd.tabs.loadUrl(wd.tabs.activeTabIndex, url) },
-            { label: 'Open in new tab', click: () => { const i = wd.tabs.createTab(wd.tabs.activeTabIndex, true); wd.tabs.loadUrl(i, url); } },
-            { label: 'Open in background tab', click: () => { const i = wd.tabs.createTab(wd.tabs.activeTabIndex, false); wd.tabs.loadUrl(i, url); } },
+            { label: 'Open', click: () => windowRecord.tabs.loadUrl(windowRecord.tabs.activeTabIndex, url) },
+            { label: 'Open in new tab', click: () => { const i = windowRecord.tabs.createTab(windowRecord.tabs.activeTabIndex, true); windowRecord.tabs.loadUrl(i, url); } },
+            { label: 'Open in background tab', click: () => { const i = windowRecord.tabs.createTab(windowRecord.tabs.activeTabIndex, false); windowRecord.tabs.loadUrl(i, url); } },
             { label: 'Open in new window', click: () => openInWindow([url], false) },
             { label: 'Open in new private window', click: () => openInWindow([url], true) },
             { type: 'separator' },
-            { label: 'Edit…', click: () => wd.window.webContents.send('bookmark-edit-prompt', { id, url, title }) },
+            { label: 'Edit…', click: () => windowRecord.window.webContents.send('bookmark-edit-prompt', { id, url, title }) },
             { label: 'Copy link address', click: () => require('electron').clipboard.writeText(url || '') },
-            { label: 'Delete', click: async () => { await wm.bookmarksFor(wd.spaceId || "1").removeById(id); broadcast(); } },
+            { label: 'Delete', click: async () => { await windowManager.bookmarksFor(windowRecord.spaceId || "1").removeById(id); broadcast(); } },
             ...addItems,
         ];
     }
@@ -231,39 +231,39 @@ function showBookmarkBarContextMenu(wd, item, wm, webContents) {
             { label: 'Open all in new window', click: async () => openInWindow(await folderUrls(), false) },
             { label: 'Open all in new private window', click: async () => openInWindow(await folderUrls(), true) },
             { label: 'Open all in new tabs', click: async () => {
-                    const all = await wm.bookmarksFor(wd.spaceId || "1").getAll();
+                    const all = await windowManager.bookmarksFor(windowRecord.spaceId || "1").getAll();
                     const folder = all.find(b => b.id === id);
                     if (folder?.children) {
                         folder.children.filter(c => c.type === 'bookmark').forEach(c => {
-                            const i = wd.tabs.createTab(wd.tabs.activeTabIndex, false);
-                            wd.tabs.loadUrl(i, c.url);
+                            const i = windowRecord.tabs.createTab(windowRecord.tabs.activeTabIndex, false);
+                            windowRecord.tabs.loadUrl(i, c.url);
                         });
                     }
                 } },
             { type: 'separator' },
-            { label: 'Rename…', click: () => wd.window.webContents.send('bookmark-folder-rename', { id, title }) },
-            { label: 'Delete', click: async () => { await wm.bookmarksFor(wd.spaceId || "1").removeById(id); broadcast(); } },
+            { label: 'Rename…', click: () => windowRecord.window.webContents.send('bookmark-folder-rename', { id, title }) },
+            { label: 'Delete', click: async () => { await windowManager.bookmarksFor(windowRecord.spaceId || "1").removeById(id); broadcast(); } },
             ...addItems,
         ];
     }
     else if (type === 'divider') {
         template = [
-            { label: 'Delete divider', click: async () => { await wm.bookmarksFor(wd.spaceId || "1").removeById(id); broadcast(); } },
+            { label: 'Delete divider', click: async () => { await windowManager.bookmarksFor(windowRecord.spaceId || "1").removeById(id); broadcast(); } },
         ];
     }
     else {
         // bar background
         template = [
-            { label: 'Add bookmark…', click: () => wd.window.webContents.send('bookmark-add-from-bar') },
-            { label: 'Add folder…', click: () => wd.window.webContents.send('bookmark-new-folder-prompt') },
-            { label: 'Add divider', click: async () => { await wm.bookmarksFor(wd.spaceId || "1").addDivider(); broadcast(); } },
+            { label: 'Add bookmark…', click: () => windowRecord.window.webContents.send('bookmark-add-from-bar') },
+            { label: 'Add folder…', click: () => windowRecord.window.webContents.send('bookmark-new-folder-prompt') },
+            { label: 'Add divider', click: async () => { await windowManager.bookmarksFor(windowRecord.spaceId || "1").addDivider(); broadcast(); } },
             { type: 'separator' },
-            commands.menuItem('bookmarksPage', { tabs: wd.tabs }),
-            commands.menuItem('toggleBookmarkBar', { tabs: wd.tabs }),
+            commands.menuItem('bookmarksPage', { tabs: windowRecord.tabs }),
+            commands.menuItem('toggleBookmarkBar', { tabs: windowRecord.tabs }),
         ];
     }
-    if (!overlayMenu.popup(wd, template, 0, 0))
-        Menu.buildFromTemplate(template).popup({ window: wd.window });
+    if (!overlayMenu.popup(windowRecord, template, 0, 0))
+        Menu.buildFromTemplate(template).popup({ window: windowRecord.window });
 }
 
 module.exports = { register };

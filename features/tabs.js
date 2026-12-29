@@ -360,7 +360,7 @@ class Tabs {
             // The page's own place: in a split it is one half of the card, and a
             // glance floats over the middle of it.
             const bounds = tab.getBounds();
-            if (overlayMenu.popup(this.getWindowData(), template,
+            if (overlayMenu.popup(this.getWindowRecord(), template,
                 bounds.x + (params.x || 0), bounds.y + (params.y || 0)))
                 return;
             const menu = Menu.buildFromTemplate(template);
@@ -608,20 +608,20 @@ class Tabs {
     setWindowManager(windowManager) {
         this.windowManager = windowManager;
     }
-    getWindowData() {
+    getWindowRecord() {
         if (!this.windowManager)
             return null;
         return this.windowManager.getWindowByWebContents(this.mainWindow.webContents);
     }
     raiseFloatingViews() {
-        const wd = this.getWindowData();
-        if (!wd?.window?.contentView)
+        const windowRecord = this.getWindowRecord();
+        if (!windowRecord?.window?.contentView)
             return;
         // The overlay set lives in ONE place (features/overlay-registry.js), so
         // this list and getWindowByWebContents can never disagree about what an
         // overlay is (CLAUDE.md invariant 4).
-        const content = wd.window.contentView;
-        const overlays = [...overlayViewsOf(wd)];
+        const content = windowRecord.window.contentView;
+        const overlays = [...overlayViewsOf(windowRecord)];
         // Already on top, in order? Then there is nothing to do. Re-adding a
         // view restacks the compositor, and this runs on every tab switch,
         // load and panel open — it was the main process's largest cost.

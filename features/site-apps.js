@@ -17,10 +17,10 @@ const fs = require('fs');
 const { app, BrowserWindow, WebContentsView, Menu, clipboard, nativeImage, shell } = require('electron');
 const log = require('./log');
 
-let wm = null;
+let manager = null;
 const open = new Map(); // id → BrowserWindow
 
-const persistence = () => wm?.persistence || null;
+const persistence = () => manager?.persistence || null;
 const list = () => {
     const v = persistence()?.get('siteApps');
     return Array.isArray(v) ? v.filter((a) => a && a.id && /^https?:/i.test(a.url)) : [];
@@ -96,8 +96,8 @@ function writeShortcut(a) {
  * Install the site a tab shows as an app, open it in its own window and close
  * the tab. Resolves to the app record, or null if the tab can't be one.
  */
-function installFromTab(wd, index) {
-    const t = wd?.tabs;
+function installFromTab(windowRecord, index) {
+    const t = windowRecord?.tabs;
     const url = t?.tab(index)?.url || '';
     if (!/^https?:\/\//i.test(url))
         return null;
@@ -108,7 +108,7 @@ function installFromTab(wd, index) {
     catch (e) { log.debug('site-apps', 'title', e); }
     const host = new URL(url).hostname.replace(/^www\./, '');
     const id = `${host.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-${Date.now().toString(36)}`;
-    const a = { id, url, name: safeName(title.split(/\s[|–—-]\s/)[0] || host), profile: String(t.tab(index)?.workspace || wd.spaceId || '1') };
+    const a = { id, url, name: safeName(title.split(/\s[|–—-]\s/)[0] || host), profile: String(t.tab(index)?.workspace || windowRecord.spaceId || '1') };
     save([...list(), a]);
     writeIcon(id, url);
     writeShortcut(a);
@@ -173,10 +173,10 @@ function menuTemplate(win, wc, params) {
 /* The app's own themed menu (renderer/CtxMenu, via features/overlay-menu),
    like a right-click anywhere else in Northstar; the OS menu only if that
    cannot be shown. */
-function contextMenu(win, view, params, wd) {
+function contextMenu(win, view, params, windowRecord) {
     const t = menuTemplate(win, view.webContents, params);
     let shown = false;
-    try { shown = !!wd && require('./overlay-menu').popup(wd, t, params.x, params.y); }
+    try { shown = !!windowRecord && require('./overlay-menu').popup(windowRecord, t, params.x, params.y); }
     catch (e) { log.warn('site-apps', 'app menu', e); }
     if (!shown)
         Menu.buildFromTemplate(t).popup({ window: win });
@@ -232,10 +232,10 @@ function openApp(id) {
     // Registered with the window manager as a satellite, so the app's own
     // overlays (its menu, a site's permission prompt) can find this window.
     // Without it a permission request found no window and was refused.
-    const wd = { id: `app-${a.id}`, satellite: true, window: win, appView: view, spaceId: a.profile || '1' };
-    try { wm?.addSatellite?.(wd); }
+    const windowRecord = { id: `app-${a.id}`, satellite: true, window: win, appView: view, spaceId: a.profile || '1' };
+    try { manager?.addSatellite?.(windowRecord); }
     catch (e) { log.warn('site-apps', 'register window', e); }
-    wc.on('context-menu', (_e, params) => contextMenu(win, view, params, wd));
+    wc.on('context-menu', (_e, params) => contextMenu(win, view, params, windowRecord));
     wc.on('before-input-event', (e, i) => {
         if (i.type !== 'keyDown')
             return;
@@ -282,7 +282,7 @@ function appIdIn(argv) {
 
 /** Wire launches. Returns true if this cold start is an app launch. */
 function bind(windowManager) {
-    wm = windowManager;
+    manager = windowManager;
     app.on('second-instance', (_e, argv) => {
         const id = appIdIn(argv);
         if (id)

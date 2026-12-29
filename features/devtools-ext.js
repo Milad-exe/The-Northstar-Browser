@@ -51,7 +51,7 @@ function candidates(session) {
  * Boot an extension's devtools page so it can register its panels. The view is
  * never shown — it is the equivalent of Chrome's hidden devtools_page context.
  */
-async function ensureHost(wd, ext, session) {
+async function ensureHost(windowRecord, ext, session) {
     const existing = hosts.get(ext.id);
     if (existing?.view && !existing.view.webContents.isDestroyed())
         return existing;
@@ -67,7 +67,7 @@ async function ensureHost(wd, ext, session) {
     // Parented but kept at zero size: it must exist in a window to get a
     // renderer, and must never be visible.
     view.setBounds({ x: -10000, y: -10000, width: 1, height: 1 });
-    try { wd.window.contentView.addChildView(view); }
+    try { windowRecord.window.contentView.addChildView(view); }
     catch (e) { log.debug('devtools-ext', 'ensureHost', e); }
     const url = `chrome-extension://${ext.id}/${ext.page}?__inkDevtools=1`;
     try { await view.webContents.loadURL(url); }
@@ -105,27 +105,27 @@ function listPanels() {
  * Load every devtools_page in this window's session, so their panels register.
  * Cheap enough to do on demand (usually zero or one extension).
  */
-async function discover(wd) {
+async function discover(windowRecord) {
     let session = null;
     try {
         const spaces = require('./spaces');
-        session = spaces.sessionFor(wd.spaceId || '1');
+        session = spaces.sessionFor(windowRecord.spaceId || '1');
     }
     catch (e) { log.debug('devtools-ext', 'discover', e); }
     const found = candidates(session || require('electron').session.defaultSession);
     for (const ext of found)
-        await ensureHost(wd, ext, session);
+        await ensureHost(windowRecord, ext, session);
     return listPanels();
 }
 
 /** Show a registered panel in the side panel column. */
-async function openPanel(wd, panelId, wm) {
+async function openPanel(windowRecord, panelId, windowManager) {
     const panel = listPanels().find(p => p.id === panelId);
     if (!panel)
         throw new Error('no such panel');
     const sidePanel = require('./side-panel');
     sidePanel.setOptions(panel.extensionId, { path: panel.pagePath, enabled: true });
-    return sidePanel.open(panel.extensionId, {}, wm);
+    return sidePanel.open(panel.extensionId, {}, windowManager);
 }
 
 /**
@@ -145,17 +145,17 @@ function isHostSender(sender) {
  * web page: never an internal page (Settings, the NTP…), whose preloads carry
  * privileged bridges such as password reveal.
  */
-function inspectedTab(wd) {
+function inspectedTab(windowRecord) {
     try {
-        const wc = wd?.tabs?.tab(wd.tabs.activeTabIndex)?.view?.webContents || null;
+        const wc = windowRecord?.tabs?.tab(windowRecord.tabs.activeTabIndex)?.view?.webContents || null;
         return wc && /^https?:/i.test(wc.getURL()) ? wc : null;
     }
     catch { return null; }
 }
 
-function teardown(wd) {
+function teardown(windowRecord) {
     for (const [id, rec] of hosts) {
-        try { wd?.window?.contentView?.removeChildView(rec.view); }
+        try { windowRecord?.window?.contentView?.removeChildView(rec.view); }
         catch (e) { log.debug('devtools-ext', 'remove a devtools page', e); }
         try { rec.view.webContents.close(); }
         catch (e) { log.debug('devtools-ext', 'close a devtools page', e); }

@@ -21,7 +21,7 @@ const panel = definePanel({
     width: W_MD,
     height: 300, // a first guess; its page measures itself (site-info-resize)
     aboutPage: true,
-    onClose: (wd) => { wd.siteInfoInfo = wd.siteInfoSession = null; },
+    onClose: (windowRecord) => { windowRecord.siteInfoInfo = windowRecord.siteInfoSession = null; },
 });
 
 function computeInfo(url, sitePermissions) {
@@ -41,18 +41,18 @@ function computeInfo(url, sitePermissions) {
         permissions: origin && !internal ? sitePermissions.list(origin) : [],
     };
 }
-function activeUrlOf(wd) {
+function activeUrlOf(windowRecord) {
     try {
-        return wd.tabs.tab(wd.tabs.activeTabIndex)?.url || '';
+        return windowRecord.tabs.tab(windowRecord.tabs.activeTabIndex)?.url || '';
     }
     catch {
         return '';
     }
 }
 // The active tab's webContents (permission changes are scoped to its session).
-function activeTabOf(wd) {
+function activeTabOf(windowRecord) {
     try {
-        return wd.tabs.tab(wd.tabs.activeTabIndex)?.view || null;
+        return windowRecord.tabs.tab(windowRecord.tabs.activeTabIndex)?.view || null;
     }
     catch {
         return null;
@@ -62,8 +62,8 @@ function activeTabOf(wd) {
 // an already-open stream keeps running otherwise. Reload every tab currently on
 // the origin, in the scope the change applies to: just this private tab's
 // session for a private override, all non-private tabs for a stored change.
-function reloadOriginTabs(wm, origin, { privateSession = null } = {}) {
-    for (const w of wm.getAllWindows()) {
+function reloadOriginTabs(windowManager, origin, { privateSession = null } = {}) {
+    for (const w of windowManager.getAllWindows()) {
         if (!w.tabs)
             continue;
         w.tabs.records.forEach(({ view: tab }, index) => {
@@ -96,27 +96,27 @@ async function countCookies(site, sess) {
         return 0;
     }
 }
-function register(ipcMain, { wm }) {
+function register(ipcMain, { windowManager }) {
     const sitePermissions = require('../features/site-permissions');
     const permissionPrompt = require('../features/permission-prompt');
     // Toggle open at the lock icon's rect.
     ipcMain.handle('open-site-info', (e, anchor) => {
-        const wd = wm.getWindowByWebContents(e.sender);
-        if (!wd)
+        const windowRecord = windowManager.getWindowByWebContents(e.sender);
+        if (!windowRecord)
             return false;
-        if (panel.close(wd))
+        if (panel.close(windowRecord))
             return false;
-        const info = computeInfo(activeUrlOf(wd), sitePermissions);
+        const info = computeInfo(activeUrlOf(windowRecord), sitePermissions);
         if (info.internal || !info.origin)
             return false; // nothing to show for internal pages
         // Permission changes apply to the active tab's session: private tabs get
         // in-memory, session-scoped overrides (never written to disk); normal
         // tabs get the persistent per-origin store.
-        const tab = activeTabOf(wd);
+        const tab = activeTabOf(windowRecord);
         info.private = !!(tab && tab.isPrivate);
-        wd.siteInfoSession = tab && !tab.webContents.isDestroyed() ? tab.webContents.session : null;
-        if (info.private && wd.siteInfoSession) {
-            info.permissions = permissionPrompt.listStates(wd.siteInfoSession, info.origin);
+        windowRecord.siteInfoSession = tab && !tab.webContents.isDestroyed() ? tab.webContents.session : null;
+        if (info.private && windowRecord.siteInfoSession) {
+            info.permissions = permissionPrompt.listStates(windowRecord.siteInfoSession, info.origin);
         }
         info.site = sitePermissions.siteOf(info.host);
         info.protectionOff = sitePermissions.isProtectionOff(info.site);
@@ -124,30 +124,30 @@ function register(ipcMain, { wm }) {
         // private window: private leaves nothing behind.
         info.styleHost = siteStyles.hostOf(info.origin);
         info.siteStyle = siteStyles.get(info.styleHost);
-        wd.siteInfoInfo = info;
-        return panel.open(wd, { anchor });
+        windowRecord.siteInfoInfo = info;
+        return panel.open(windowRecord, { anchor });
     });
     ipcMain.handle('site-info-current', async (e) => {
-        const wd = wm.getWindowByWebContents(e.sender);
-        const info = wd?.siteInfoInfo;
+        const windowRecord = windowManager.getWindowByWebContents(e.sender);
+        const info = windowRecord?.siteInfoInfo;
         if (!info)
             return { internal: true, permissions: [] };
-        return { ...info, cookieCount: await countCookies(info.site, wd.siteInfoSession) };
+        return { ...info, cookieCount: await countCookies(info.site, windowRecord.siteInfoSession) };
     });
     ipcMain.handle('site-permission-set', (e, name, value) => {
-        const wd = wm.getWindowByWebContents(e.sender);
-        const info = wd && wd.siteInfoInfo;
+        const windowRecord = windowManager.getWindowByWebContents(e.sender);
+        const info = windowRecord && windowRecord.siteInfoInfo;
         if (!info || !info.origin)
             return true;
         // Was the permission usable before this change? (stored/override allow,
         // or a doorhanger grant without "Remember" that's still live)
-        const prev = info.private && wd.siteInfoSession
-            ? permissionPrompt.effectiveState(wd.siteInfoSession, info.origin, name)
+        const prev = info.private && windowRecord.siteInfoSession
+            ? permissionPrompt.effectiveState(windowRecord.siteInfoSession, info.origin, name)
             : sitePermissions.state(info.origin, name);
         const wasUsable = prev === 'allow' || permissionPrompt.hasTempAllow(info.origin, name);
         if (info.private) {
-            if (wd.siteInfoSession)
-                permissionPrompt.setOverride(wd.siteInfoSession, info.origin, name, value);
+            if (windowRecord.siteInfoSession)
+                permissionPrompt.setOverride(windowRecord.siteInfoSession, info.origin, name, value);
         }
         else {
             sitePermissions.set(info.origin, name, value); // also clears temp grants (change event)
@@ -156,27 +156,27 @@ function register(ipcMain, { wm }) {
         // takes effect on reload (an open stream keeps running) — reload the
         // origin's tabs stopping the device when you block it.
         if (value !== 'allow' && wasUsable && permissionPrompt.liveUse(name)) {
-            reloadOriginTabs(wm, info.origin, { privateSession: info.private ? wd.siteInfoSession : null });
+            reloadOriginTabs(windowManager, info.origin, { privateSession: info.private ? windowRecord.siteInfoSession : null });
         }
         return true;
     });
     // Site style edits from the panel: saved (debounced) and applied live to
     // every open tab of the host.
     ipcMain.handle('site-style-set', (e, css) => {
-        const wd = wm.getWindowByWebContents(e.sender);
-        const info = wd && wd.siteInfoInfo;
+        const windowRecord = windowManager.getWindowByWebContents(e.sender);
+        const info = windowRecord && windowRecord.siteInfoInfo;
         if (!info || !info.styleHost || info.private)
             return false;
         info.siteStyle = siteStyles.set(info.styleHost, css);
-        siteStyles.applyToHost(wm, info.styleHost);
+        siteStyles.applyToHost(windowManager, info.styleHost);
         return true;
     });
     ipcMain.handle('site-clear-data', async (e) => {
-        const wd = wm.getWindowByWebContents(e.sender);
-        const info = wd && wd.siteInfoInfo;
+        const windowRecord = windowManager.getWindowByWebContents(e.sender);
+        const info = windowRecord && windowRecord.siteInfoInfo;
         if (info && info.origin) {
             // The tab's own: a Space or Profile keeps its site data apart.
-            const sess = wd.siteInfoSession || session.defaultSession;
+            const sess = windowRecord.siteInfoSession || session.defaultSession;
             try {
                 await sess.clearStorageData({ origin: info.origin });
                 return true;
@@ -187,19 +187,19 @@ function register(ipcMain, { wm }) {
     });
     // Panel reports its content height so we can size the view snugly.
     ipcMain.handle('site-info-resize', (e, height) => {
-        panel.resize(wm.getWindowByWebContents(e.sender), { height: Math.max(80, Math.min(560, Math.round(height))) });
+        panel.resize(windowManager.getWindowByWebContents(e.sender), { height: Math.max(80, Math.min(560, Math.round(height))) });
     });
     // Per-site protections shield: persist, close the panel, reload the page so
     // the change takes effect immediately (most browsers do the same).
     ipcMain.handle('site-protection-set', (e, off) => {
-        const wd = wm.getWindowByWebContents(e.sender);
-        const info = wd && wd.siteInfoInfo;
+        const windowRecord = windowManager.getWindowByWebContents(e.sender);
+        const info = windowRecord && windowRecord.siteInfoInfo;
         if (!info || !info.site)
             return false;
         sitePermissions.setProtection(info.site, !!off);
-        panel.close(wd);
+        panel.close(windowRecord);
         try {
-            wd.tabs.reload(wd.tabs.activeTabIndex);
+            windowRecord.tabs.reload(windowRecord.tabs.activeTabIndex);
         }
         catch (e) { log.debug('site-info', 'site-protection-set', e); }
         return true;
@@ -218,7 +218,7 @@ function register(ipcMain, { wm }) {
             return true;
         }
     });
-    ipcMain.handle('close-site-info', (e) => panel.close(wm.getWindowByWebContents(e.sender)));
+    ipcMain.handle('close-site-info', (e) => panel.close(windowManager.getWindowByWebContents(e.sender)));
 }
 
 module.exports = { register };

@@ -58,23 +58,23 @@ function savedThumbs() {
     catch (e) { log.warn('tab-hover-card', 'saved tab previews unreadable, starting without them', e); }
     return saved;
 }
-const isPrivate = (wd, index) => !!(wd?.tabs?.isPrivateWindow || wd?.tabs?.tab(index)?.private);
-function remember(wd, index, url, data) {
-    wd.hoverCardThumbs = wd.hoverCardThumbs || new Map();
-    wd.hoverCardThumbs.delete(index); // re-insert: Map order is the recency order
-    wd.hoverCardThumbs.set(index, { url, at: Date.now(), data });
-    for (const k of [...wd.hoverCardThumbs.keys()]) {
-        if (wd.hoverCardThumbs.size <= THUMB_MAX) break;
-        if (!wd.tabs?.records.has(k) || wd.hoverCardThumbs.size > THUMB_MAX) wd.hoverCardThumbs.delete(k);
+const isPrivate = (windowRecord, index) => !!(windowRecord?.tabs?.isPrivateWindow || windowRecord?.tabs?.tab(index)?.private);
+function remember(windowRecord, index, url, data) {
+    windowRecord.hoverCardThumbs = windowRecord.hoverCardThumbs || new Map();
+    windowRecord.hoverCardThumbs.delete(index); // re-insert: Map order is the recency order
+    windowRecord.hoverCardThumbs.set(index, { url, at: Date.now(), data });
+    for (const k of [...windowRecord.hoverCardThumbs.keys()]) {
+        if (windowRecord.hoverCardThumbs.size <= THUMB_MAX) break;
+        if (!windowRecord.tabs?.records.has(k) || windowRecord.hoverCardThumbs.size > THUMB_MAX) windowRecord.hoverCardThumbs.delete(k);
     }
 }
-async function capture(wd, index) {
-    const tab = wd.tabs?.tab(index)?.view;
+async function capture(windowRecord, index) {
+    const tab = windowRecord.tabs?.tab(index)?.view;
     const wc = tab?.webContents;
-    const url = wd.tabs?.tab(index)?.url || '';
+    const url = windowRecord.tabs?.tab(index)?.url || '';
     if (!wc || wc.isDestroyed() || tab.slept || wc.isCrashed() || tab.lazyLoaded === false)
         return null;
-    if (!/^https?:/i.test(url) || isPrivate(wd, index))
+    if (!/^https?:/i.test(url) || isPrivate(windowRecord, index))
         return null;
     const img = await wc.capturePage();
     if (!img || img.isEmpty())
@@ -82,36 +82,36 @@ async function capture(wd, index) {
     const { width } = img.getSize();
     const small = width > PREVIEW_W ? img.resize({ width: PREVIEW_W, quality: 'good' }) : img;
     const data = 'data:image/jpeg;base64,' + small.toJPEG(78).toString('base64');
-    remember(wd, index, url, data);
+    remember(windowRecord, index, url, data);
     return data;
 }
 /** Picture the tab you just left (called on every tab switch). */
-function captureOnBackground(wd, index) {
-    if (!wd || !Number.isInteger(index) || index < 0)
+function captureOnBackground(windowRecord, index) {
+    if (!windowRecord || !Number.isInteger(index) || index < 0)
         return;
     // Flicking through tabs: a picture of this page taken moments ago is still
     // right, and each capture costs the main process a resize and an encode.
-    const prev = wd.hoverCardThumbs?.get(index);
-    if (prev && prev.url === (wd.tabs?.tab(index)?.url || '') && Date.now() - prev.at < RECAPTURE_MS)
+    const prev = windowRecord.hoverCardThumbs?.get(index);
+    if (prev && prev.url === (windowRecord.tabs?.tab(index)?.url || '') && Date.now() - prev.at < RECAPTURE_MS)
         return;
-    capture(wd, index).catch((e) => log.debug('tab-hover-card', 'capture on background', e));
+    capture(windowRecord, index).catch((e) => log.debug('tab-hover-card', 'capture on background', e));
 }
 /* The picture for a BACKGROUND tab's card. The active tab is the page you are
    looking at, so it gets none. A live background tab is re-captured when its
    picture is more than a few seconds old (pages change while hidden); a slept,
    crashed or not-yet-loaded tab shows the last picture it had. */
-async function previewFor(wd, index) {
-    if (isPrivate(wd, index))
+async function previewFor(windowRecord, index) {
+    if (isPrivate(windowRecord, index))
         return null;
-    const url = wd.tabs?.tab(index)?.url || '';
+    const url = windowRecord.tabs?.tab(index)?.url || '';
     if (!/^https?:/i.test(url))
         return null;
-    const hit = wd.hoverCardThumbs?.get(index);
+    const hit = windowRecord.hoverCardThumbs?.get(index);
     const last = (hit && hit.url === url) ? hit.data : (savedThumbs().get(url) || null);
     if (hit && hit.url === url && Date.now() - hit.at < PREVIEW_FRESH)
         return hit.data;
     try {
-        return (await capture(wd, index)) || last;
+        return (await capture(windowRecord, index)) || last;
     }
     catch (e) {
         log.debug('tab-hover-card', 'preview', e);
@@ -119,24 +119,24 @@ async function previewFor(wd, index) {
     }
 }
 /** On quit: keep the pictures of the tabs a restored session will bring back. */
-function saveThumbs(wm) {
+function saveThumbs(windowManager) {
     try {
         const out = new Map();
-        for (const wd of wm.getAllWindows()) {
-            if (wd.tabs?.isPrivateWindow) continue;
-            for (const [index, t] of [...(wd.hoverCardThumbs || new Map())].reverse()) {
+        for (const windowRecord of windowManager.getAllWindows()) {
+            if (windowRecord.tabs?.isPrivateWindow) continue;
+            for (const [index, t] of [...(windowRecord.hoverCardThumbs || new Map())].reverse()) {
                 if (out.size >= SAVED_MAX) break;
-                if (!wd.tabs?.records.has(index) || isPrivate(wd, index) || out.has(t.url)) continue;
+                if (!windowRecord.tabs?.records.has(index) || isPrivate(windowRecord, index) || out.has(t.url)) continue;
                 out.set(t.url, t.data);
             }
         }
         // Tabs that never loaded this session keep the picture they came in with.
-        for (const wd of wm.getAllWindows()) {
-            if (wd.tabs?.isPrivateWindow) continue;
-            for (const [index] of wd.tabs?.records || []) {
-                const u = wd.tabs.tab(index)?.url;
+        for (const windowRecord of windowManager.getAllWindows()) {
+            if (windowRecord.tabs?.isPrivateWindow) continue;
+            for (const [index] of windowRecord.tabs?.records || []) {
+                const u = windowRecord.tabs.tab(index)?.url;
                 if (out.size >= SAVED_MAX) break;
-                if (u && !out.has(u) && !isPrivate(wd, index) && savedThumbs().has(u)) out.set(u, savedThumbs().get(u));
+                if (u && !out.has(u) && !isPrivate(windowRecord, index) && savedThumbs().has(u)) out.set(u, savedThumbs().get(u));
             }
         }
         const fs = require('fs');
@@ -157,13 +157,13 @@ function throttle(view, on) {
     catch (e) { log.debug('tab-hover-card', 'throttle', e); }
 }
 
-async function ensureView(wd) {
-    if (wd.hoverCard) {
-        if (wd.hoverCardReady)
-            await wd.hoverCardReady;
-        return wd.hoverCard;
+async function ensureView(windowRecord) {
+    if (windowRecord.hoverCard) {
+        if (windowRecord.hoverCardReady)
+            await windowRecord.hoverCardReady;
+        return windowRecord.hoverCard;
     }
-    const view = createOverlayView(wd.window, {
+    const view = createOverlayView(windowRecord.window, {
         preload: 'tab-hover-card-preload.js',
         page: 'renderer/TabHoverCard/index.html',
         hidden: true,
@@ -174,20 +174,20 @@ async function ensureView(wd) {
         webPreferences: { sandbox: true },
         logTag: 'tab-hover-card',
     });
-    wd.hoverCard = view;
+    windowRecord.hoverCard = view;
     // Its page takes the keyboard as it loads, hidden or not, and every key you
     // typed after the first hover went nowhere. Whoever had it keeps it.
-    const keepKeyboard = () => setImmediate(() => focusReturn.handBack(wd, view));
+    const keepKeyboard = () => setImmediate(() => focusReturn.handBack(windowRecord, view));
     view.webContents.on('focus', keepKeyboard);
     keepKeyboard(); // it took it while being made, before this listened
-    wd.hoverCardReady = new Promise(res => view.webContents.once('did-finish-load', () => res()));
-    await wd.hoverCardReady;
+    windowRecord.hoverCardReady = new Promise(res => view.webContents.once('did-finish-load', () => res()));
+    await windowRecord.hoverCardReady;
     return view;
 }
 
 /** Where the card goes for a tab at `rect` (chrome coordinates), `size` big. */
-function place(wd, rect, size, side, label) {
-    const area = wd.window.getContentBounds();
+function place(windowRecord, rect, size, side, label) {
+    const area = windowRecord.window.getContentBounds();
     const w = Math.ceil(size.width), h = Math.ceil(size.height);
     let x, y;
     if (side) {
@@ -205,23 +205,23 @@ function place(wd, rect, size, side, label) {
     return { x: Math.round(x), y: Math.round(y), width: w, height: h };
 }
 
-async function show(wd, data) {
-    if (!wd || !data || !data.rect)
+async function show(windowRecord, data) {
+    if (!windowRecord || !data || !data.rect)
         return;
     // Never over an open menu: the card would cover the thing you are using.
-    if (wd.ctxMenuOpen || wd.menuBarOpen)
+    if (windowRecord.ctxMenuOpen || windowRecord.menuBarOpen)
         return;
-    const seq = (wd.hoverCardSeq || 0) + 1;
-    wd.hoverCardSeq = seq;
+    const seq = (windowRecord.hoverCardSeq || 0) + 1;
+    windowRecord.hoverCardSeq = seq;
     let view = null;
     try {
-        view = await ensureView(wd);
+        view = await ensureView(windowRecord);
         throttle(view, false);
-        if (wd.hoverCardSeq !== seq)
+        if (windowRecord.hoverCardSeq !== seq)
             return; // superseded while the view was loading
         if (!data.active && Number.isInteger(data.index)) {
-            data = { ...data, preview: await previewFor(wd, data.index) };
-            if (wd.hoverCardSeq !== seq)
+            data = { ...data, preview: await previewFor(windowRecord, data.index) };
+            if (windowRecord.hoverCardSeq !== seq)
                 return;
         }
         const size = await new Promise((resolve) => {
@@ -234,21 +234,21 @@ async function show(wd, data) {
             log.warn('tab-hover-card', 'the card did not report its size; not shown');
             return;
         }
-        if (wd.hoverCardSeq !== seq)
+        if (windowRecord.hoverCardSeq !== seq)
             return;
-        view.setBounds(place(wd, data.rect, size, !!data.side, !!data.label));
-        const wasOpen = wd.hoverCardOpen;
+        view.setBounds(place(windowRecord, data.rect, size, !!data.side, !!data.label));
+        const wasOpen = windowRecord.hoverCardOpen;
         // Back within the fade-out: cancel the pending hide.
-        if (wd.hoverCardCancelHide) { wd.hoverCardCancelHide(); wd.hoverCardCancelHide = null; }
+        if (windowRecord.hoverCardCancelHide) { windowRecord.hoverCardCancelHide(); windowRecord.hoverCardCancelHide = null; }
         if (!wasOpen) {
             // Raise above the page views (they are re-added on tab switches).
             try {
-                wd.window.contentView.removeChildView(view);
-                wd.window.contentView.addChildView(view);
+                windowRecord.window.contentView.removeChildView(view);
+                windowRecord.window.contentView.addChildView(view);
             }
             catch (e) { log.debug('tab-hover-card', 'raise', e); }
             view.setVisible(true);
-            wd.hoverCardOpen = true;
+            windowRecord.hoverCardOpen = true;
             signalEnter(view);
         }
     }
@@ -256,22 +256,22 @@ async function show(wd, data) {
     finally {
         // Abandoned (superseded, no size, error) while not on screen: throttle
         // again. A newer show in flight lifts it again for itself.
-        if (view && !wd.hoverCardOpen && wd.hoverCardSeq === seq)
+        if (view && !windowRecord.hoverCardOpen && windowRecord.hoverCardSeq === seq)
             throttle(view, true);
     }
 }
 
-function hide(wd) {
-    if (!wd)
+function hide(windowRecord) {
+    if (!windowRecord)
         return;
-    wd.hoverCardSeq = (wd.hoverCardSeq || 0) + 1; // cancel a show in flight
-    if (!wd.hoverCard || !wd.hoverCardOpen)
+    windowRecord.hoverCardSeq = (windowRecord.hoverCardSeq || 0) + 1; // cancel a show in flight
+    if (!windowRecord.hoverCard || !windowRecord.hoverCardOpen)
         return;
-    wd.hoverCardOpen = false;
-    const view = wd.hoverCard;
-    wd.hoverCardCancelHide = playOutThenHide(view, () => {
-        wd.hoverCardCancelHide = null;
-        if (!wd.hoverCardOpen)
+    windowRecord.hoverCardOpen = false;
+    const view = windowRecord.hoverCard;
+    windowRecord.hoverCardCancelHide = playOutThenHide(view, () => {
+        windowRecord.hoverCardCancelHide = null;
+        if (!windowRecord.hoverCardOpen)
             throttle(view, true);
     });
 }

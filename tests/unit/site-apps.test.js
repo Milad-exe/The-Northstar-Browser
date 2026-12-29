@@ -39,12 +39,12 @@ module.exports = ({ test, assert, root, path, electronStub }) => {
         const page = { id: 1 }, menu = { id: 2 }, stranger = { id: 3 };
         const listeners = {};
         const win = { webContents: { id: 9 }, once: (ev, fn) => { listeners[ev] = fn; } };
-        const wd = { id: 'app-x', satellite: true, window: win, appView: { webContents: page }, ctxMenu: { webContents: menu } };
+        const windowRecord = { id: 'app-x', satellite: true, window: win, appView: { webContents: page }, ctxMenu: { webContents: menu } };
         const fake = { windows: new Map(), satellites: new Set(), _windowByWebContents: new WeakMap() };
         Object.setPrototypeOf(fake, proto);
-        fake.addSatellite(wd);
-        assert.strictEqual(fake.getWindowByWebContents(page), wd);
-        assert.strictEqual(fake.getWindowByWebContents(menu), wd);
+        fake.addSatellite(windowRecord);
+        assert.strictEqual(fake.getWindowByWebContents(page), windowRecord);
+        assert.strictEqual(fake.getWindowByWebContents(menu), windowRecord);
         assert.strictEqual(fake.getWindowByWebContents(stranger), null);
         assert.strictEqual(fake.windows.size, 0);
         listeners.closed();

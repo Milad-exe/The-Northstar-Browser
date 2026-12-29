@@ -7,34 +7,34 @@
 const log = require('../features/log');
 const { sanitizeUrl } = require('../features/url-security');
 const { senderLookup } = require('./sender');
-function register(ipcMain, { wm }) {
-    const { windowOf, forWindow } = senderLookup(wm);
+function register(ipcMain, { windowManager }) {
+    const { windowOf, forWindow } = senderLookup(windowManager);
     // ── Glance: peek a page in a floating preview over the current tab ──────────
     // Alt+click a link in a PAGE — the reference's primary Glance trigger. The
     // sender is the tab's webContents, not the chrome, so resolve its window.
     ipcMain.on('glance:from-page', (_e, url) => {
-        const wd = windowOf(_e);
-        if (wd?.tabs && /^https?:/i.test(url || '')) wd.tabs.openGlance(sanitizeUrl(url));
+        const windowRecord = windowOf(_e);
+        if (windowRecord?.tabs && /^https?:/i.test(url || '')) windowRecord.tabs.openGlance(sanitizeUrl(url));
     });
     ipcMain.handle('glance:open', (_e, url) => {
-        const wd = windowOf(_e);
-        if (wd?.tabs && url) wd.tabs.openGlance(url);
+        const windowRecord = windowOf(_e);
+        if (windowRecord?.tabs && url) windowRecord.tabs.openGlance(url);
     });
-    ipcMain.handle('glance:close', forWindow((wd) => {
-        wd.tabs?.closeGlance();
+    ipcMain.handle('glance:close', forWindow((windowRecord) => {
+        windowRecord.tabs?.closeGlance();
     }));
     // The glance header strip's two buttons.
-    ipcMain.on('glance:bar-close', forWindow((wd) => {
-        wd.tabs?.closeGlance();
+    ipcMain.on('glance:bar-close', forWindow((windowRecord) => {
+        windowRecord.tabs?.closeGlance();
     }));
-    ipcMain.on('glance:bar-promote', forWindow((wd) => {
-        wd.tabs?.promoteGlance();
+    ipcMain.on('glance:bar-promote', forWindow((windowRecord) => {
+        windowRecord.tabs?.promoteGlance();
     }));
-    ipcMain.handle('tab:split', forWindow((wd, index, position) => {
-        wd.tabs?.splitWithActive(Number(index), position || 'right');
+    ipcMain.handle('tab:split', forWindow((windowRecord, index, position) => {
+        windowRecord.tabs?.splitWithActive(Number(index), position || 'right');
     }));
-    ipcMain.handle('tab:closeSplit', forWindow((wd) => {
-        wd.tabs?.closeSplit();
+    ipcMain.handle('tab:closeSplit', forWindow((windowRecord) => {
+        windowRecord.tabs?.closeSplit();
     }));
     // ── Split view: divider resize, pane reposition, drop zones ───────────────
     // The divider is a thin overlay view, so the pointer is over a PAGE view for
@@ -48,8 +48,8 @@ function register(ipcMain, { wm }) {
         t._splitResize = null;
     }
     ipcMain.on('split:resize-start', (_e) => {
-        const wd = windowOf(_e);
-        const t = wd?.tabs;
+        const windowRecord = windowOf(_e);
+        const t = windowRecord?.tabs;
         if (!t?.splitPair)
             return;
         endSplitResize(t);
@@ -81,17 +81,17 @@ function register(ipcMain, { wm }) {
     ipcMain.on('split:resize-end', (_e) => {
         endSplitResize(windowOf(_e)?.tabs);
     });
-    ipcMain.on('split:move', forWindow((wd, pane, dir) => {
-        wd.tabs?.moveSplitPane(Number(pane), dir);
+    ipcMain.on('split:move', forWindow((windowRecord, pane, dir) => {
+        windowRecord.tabs?.moveSplitPane(Number(pane), dir);
     }));
     // A tab drag released over the page card (the chrome never sees that release
     // — the drop overlay does).
     ipcMain.on('split-drop:drop', (_e, zone) => {
-        const wd = windowOf(_e);
-        if (!wd?.tabs)
+        const windowRecord = windowOf(_e);
+        if (!windowRecord?.tabs)
             return;
-        wd.tabs.handleSplitDrop(zone);
-        try { wd.window.webContents.send('tab-drag-ended'); } catch (e) { log.debug('tabs', 'split-drop:drop', e); }
+        windowRecord.tabs.handleSplitDrop(zone);
+        try { windowRecord.window.webContents.send('tab-drag-ended'); } catch (e) { log.debug('tabs', 'split-drop:drop', e); }
     });
 }
 

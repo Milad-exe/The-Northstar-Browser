@@ -10,49 +10,49 @@ class FocusMode {
         this.state = new Map();
         this.shortformEnabled = false;
     }
-    isActive(windowData) {
-        return this.state.get(windowData.id)?.active ?? false;
+    isActive(windowRecord) {
+        return this.state.get(windowRecord.id)?.active ?? false;
     }
-    setShortformEnabled(wm, enabled) {
+    setShortformEnabled(windowManager, enabled) {
         this.shortformEnabled = !!enabled;
-        if (!wm || typeof wm.getAllWindows !== 'function')
+        if (!windowManager || typeof windowManager.getAllWindows !== 'function')
             return;
-        wm.getAllWindows().forEach(windowData => {
-            if (!windowData?.tabs)
+        windowManager.getAllWindows().forEach(windowRecord => {
+            if (!windowRecord?.tabs)
                 return;
-            if (this.isActive(windowData))
+            if (this.isActive(windowRecord))
                 return;
             if (this.shortformEnabled)
-                this.applyShortformToAll(windowData);
+                this.applyShortformToAll(windowRecord);
             else
-                this.clearShortformFromAll(windowData);
+                this.clearShortformFromAll(windowRecord);
         });
     }
-    enable(windowData) {
-        this.state.set(windowData.id, { active: true });
-        this.applyToAll(windowData, true);
-        if (windowData.window && !windowData.window.isDestroyed()) {
-            windowData.window.webContents.send('focus-mode-changed', true);
+    enable(windowRecord) {
+        this.state.set(windowRecord.id, { active: true });
+        this.applyToAll(windowRecord, true);
+        if (windowRecord.window && !windowRecord.window.isDestroyed()) {
+            windowRecord.window.webContents.send('focus-mode-changed', true);
         }
     }
-    disable(windowData) {
-        this.state.set(windowData.id, { active: false });
-        this.applyToAll(windowData, false);
-        if (windowData.window && !windowData.window.isDestroyed()) {
-            windowData.window.webContents.send('focus-mode-changed', false);
+    disable(windowRecord) {
+        this.state.set(windowRecord.id, { active: false });
+        this.applyToAll(windowRecord, false);
+        if (windowRecord.window && !windowRecord.window.isDestroyed()) {
+            windowRecord.window.webContents.send('focus-mode-changed', false);
         }
     }
-    toggle(windowData) {
-        if (this.isActive(windowData)) {
-            this.disable(windowData);
+    toggle(windowRecord) {
+        if (this.isActive(windowRecord)) {
+            this.disable(windowRecord);
         }
         else {
-            this.enable(windowData);
+            this.enable(windowRecord);
         }
     }
     // Called from Tabs when a new tab finishes loading
-    applyToTab(windowData, tabWebContents, url) {
-        if (this.isActive(windowData)) {
+    applyToTab(windowRecord, tabWebContents, url) {
+        if (this.isActive(windowRecord)) {
             this.applyGrayscale(tabWebContents);
             this.injectFocus(tabWebContents, url);
             return;
@@ -85,26 +85,26 @@ class FocusMode {
             catch (e) { log.debug('focus-mode', 'injectShortform', e); }
         }
     }
-    applyShortformToAll(windowData) {
-        if (!windowData.tabs)
+    applyShortformToAll(windowRecord) {
+        if (!windowRecord.tabs)
             return;
-        windowData.tabs.records.forEach(({ view: tab }) => {
+        windowRecord.tabs.records.forEach(({ view: tab }) => {
             if (!tab.webContents || tab.webContents.isDestroyed())
                 return;
             const url = tab.webContents.getURL ? tab.webContents.getURL() : '';
             this.injectShortform(tab.webContents, url);
         });
     }
-    clearShortformFromAll(windowData) {
-        if (!windowData.tabs)
+    clearShortformFromAll(windowRecord) {
+        if (!windowRecord.tabs)
             return;
-        windowData.tabs.records.forEach(({ view: tab }, index) => {
+        windowRecord.tabs.records.forEach(({ view: tab }, index) => {
             if (!tab.webContents || tab.webContents.isDestroyed())
                 return;
             const url = tab.webContents.getURL ? tab.webContents.getURL() : '';
             if (!getShortformInjectionForUrl(url))
                 return;
-            if (windowData.tabs.activeTabIndex === index) {
+            if (windowRecord.tabs.activeTabIndex === index) {
                 tab.webContents.reload();
             }
             else {
@@ -112,10 +112,10 @@ class FocusMode {
             }
         });
     }
-    applyToAll(windowData, enable) {
-        if (!windowData.tabs)
+    applyToAll(windowRecord, enable) {
+        if (!windowRecord.tabs)
             return;
-        windowData.tabs.records.forEach(({ view: tab }, index) => {
+        windowRecord.tabs.records.forEach(({ view: tab }, index) => {
             if (!tab.webContents || tab.webContents.isDestroyed())
                 return;
             if (enable) {
@@ -130,7 +130,7 @@ class FocusMode {
             const url = tab.webContents.getURL ? tab.webContents.getURL() : '';
             const needsReload = !!getFocusInjectionForUrl(url);
             if (needsReload) {
-                if (windowData.tabs.activeTabIndex === index) {
+                if (windowRecord.tabs.activeTabIndex === index) {
                     tab.webContents.reload();
                 }
                 else {

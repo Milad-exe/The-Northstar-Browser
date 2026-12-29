@@ -31,8 +31,8 @@ function provide(fn, hide) {
 }
 
 /** Dismiss the overlay context menu if one is up. A no-op otherwise. */
-function hide(wd) {
-    try { if (hideFn && wd) hideFn(wd); }
+function hide(windowRecord) {
+    try { if (hideFn && windowRecord) hideFn(windowRecord); }
     catch (e) { log.debug('overlay-menu', 'hide', e); }
 }
 
@@ -86,7 +86,7 @@ function itemAt(template, path) {
 }
 
 /**
- * Show `template` as the app's menu at (x, y) in `wd`'s window.
+ * Show `template` as the app's menu at (x, y) in `windowRecord`'s window.
  * Returns true if the overlay took it; false means the caller should popup()
  * natively itself.
  *
@@ -99,8 +99,8 @@ function itemAt(template, path) {
  * each row and lets a keypress activate it (opening submenus and following the
  * chain). Used by the in-chrome menu bar; right-click menus leave it off.
  */
-function popup(wd, template, x, y, onClose, opts) {
-    if (!showFn || !wd || !Array.isArray(template) || !template.length)
+function popup(windowRecord, template, x, y, onClose, opts) {
+    if (!showFn || !windowRecord || !Array.isArray(template) || !template.length)
         return false;
     const rows = toRows(template);
     if (!rows.length)
@@ -111,13 +111,13 @@ function popup(wd, template, x, y, onClose, opts) {
     if (!x && !y) {
         try {
             const { screen } = require('electron');
-            const p = screen.getCursorScreenPoint(), cb = wd.window.getContentBounds();
+            const p = screen.getCursorScreenPoint(), cb = windowRecord.window.getContentBounds();
             x = p.x - cb.x; y = p.y - cb.y;
         }
         catch (e) { log.debug('overlay-menu', 'cursor point', e); }
     }
     try {
-        showFn(wd, { rows, x: Math.round(x || 0), y: Math.round(y || 0), mnemonics: !!(opts && opts.mnemonics) }, (path) => {
+        showFn(windowRecord, { rows, x: Math.round(x || 0), y: Math.round(y || 0), mnemonics: !!(opts && opts.mnemonics) }, (path) => {
             const picked = Array.isArray(path);
             try {
                 if (picked) {

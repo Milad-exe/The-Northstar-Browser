@@ -29,7 +29,7 @@ module.exports = ({ test, assert, root, path }) => {
         lock._reset({ spacesStub: stub(['3']) });
         const switched = [];
         const wins = [{ spaceId: '3' }, { spaceId: '2' }];
-        lock.bind({ getAllWindows: () => wins, switchSpace: (wd, id) => switched.push([wd.spaceId, id]) });
+        lock.bind({ getAllWindows: () => wins, switchSpace: (windowRecord, id) => switched.push([windowRecord.spaceId, id]) });
         lock._unlocked.add('3');
         lock.relockAll('test');
         assert.deepStrictEqual(switched, [['3', '1']]);

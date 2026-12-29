@@ -33,14 +33,14 @@ module.exports = ({ test, assert, root, tabsWith }) => {
 
     test('the caption buttons rest on the window frame: no page changes their colour', () => {
         const { captionOverlay } = require(path.join(root, 'features/theme-runtime'));
-        const wd = (tint, extra, view = { _tint: { sent: tint } }) => ({ tabs: tabsWith({ 1: { view } }, { activeTabIndex: 1, ...extra }) });
+        const windowRecord = (tint, extra, view = { _tint: { sent: tint } }) => ({ tabs: tabsWith({ 1: { view } }, { activeTabIndex: 1, ...extra }) });
         for (const side of ['side', 'top']) {
-            const plain = captionOverlay(wd(null), side);
+            const plain = captionOverlay(windowRecord(null), side);
             assert.strictEqual(plain.color, '#00000000', 'the frame shows through');
-            for (const w of [wd('#f6f1e7'), wd('#1b4d3e')])
+            for (const w of [windowRecord('#f6f1e7'), windowRecord('#1b4d3e')])
                 assert.deepStrictEqual(captionOverlay(w, side), plain);
             // A private window or tab is dark in either mode.
-            for (const w of [wd(null, { isPrivateWindow: true }), wd(null, {}, { isPrivate: true })])
+            for (const w of [windowRecord(null, { isPrivateWindow: true }), windowRecord(null, {}, { isPrivate: true })])
                 assert.strictEqual(captionOverlay(w, side).symbolColor, '#d4d4da');
         }
     });

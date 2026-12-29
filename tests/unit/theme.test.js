@@ -232,8 +232,8 @@ module.exports = ({ test, assert, root, path, fs }) => {
                 customThemes: [{ id: 'custom:x', seed: { mode: 'light', colors: ['#202020', '#1a62d6'] } }],
             });
             const spaces = [{ id: '1', theme: null }, { id: '2', theme: 'ember' }, { id: '3', theme: 'custom:x' }, { id: '4', theme: 'teal' }];
-            const wm = { persistence: store, getAllWindows: () => [], getWindowByWebContents: () => null };
-            themeRuntime.bind({ wm, spaces: fakeSpaces(spaces) });
+            const windowManager = { persistence: store, getAllWindows: () => [], getWindowByWebContents: () => null };
+            themeRuntime.bind({ windowManager, spaces: fakeSpaces(spaces) });
             assert.deepStrictEqual(store.s.appearance, { mode: 'light', accent: 'blue', glow: 'off', tint: 'neutral' });
             assert.strictEqual(store.s.theme, 'halo-light');
             assert.deepStrictEqual(store.s.customThemes, []);
@@ -249,8 +249,8 @@ module.exports = ({ test, assert, root, path, fs }) => {
         test('a window wears Settings\' look with its space\'s own laid over it', () => {
             const store = fakeStore({ appearance: { mode: 'dark', accent: 'green', glow: 'off', tint: 'warm' } });
             const spaces = [{ id: '1', theme: null }, { id: '2', theme: '#ff8800', look: { mode: 'light', glow: 'full' } }];
-            const wm = { persistence: store, getAllWindows: () => [], getWindowByWebContents: () => null };
-            themeRuntime.bind({ wm, spaces: fakeSpaces(spaces) });
+            const windowManager = { persistence: store, getAllWindows: () => [], getWindowByWebContents: () => null };
+            themeRuntime.bind({ windowManager, spaces: fakeSpaces(spaces) });
             const g = themeRuntime.lookFor({ spaceId: '1' });
             assert.strictEqual(g.id, 'halo');
             assert.strictEqual(g.css, halo.css('dark', halo.choose('green'), 'off', halo.tintById('warm')));

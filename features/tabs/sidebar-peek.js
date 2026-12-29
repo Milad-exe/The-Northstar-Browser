@@ -211,7 +211,7 @@ module.exports = {
         // A menu or panel opened from the sidebar (right-click a tab, …) is
         // still the sidebar being used.
         if (!inside) {
-            try { inside = require('../popup-dismiss').anyOpen(this.getWindowData()); }
+            try { inside = require('../popup-dismiss').anyOpen(this.getWindowRecord()); }
             catch (e) { log.debug('sidebar-peek', 'popup check', e); }
         }
         if (inside) {

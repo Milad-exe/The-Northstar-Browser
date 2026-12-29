@@ -102,30 +102,30 @@ function bookmarkCandidates(bookmarks) {
  * candidates()). A fresh array each call; the history candidates in it are
  * shared with later calls, so callers must not change them.
  */
-async function candidatesFor(wm, space) {
+async function candidatesFor(windowManager, space) {
     let store = null;
     let hist = [];
     try {
-        store = wm.historyFor(space);
+        store = windowManager.historyFor(space);
         hist = await store.loadHistory();
     }
     catch (e) { log.warn('omnibox', 'history for candidates', e); }
     let bms = [];
-    try { bms = await wm.bookmarksFor(space).getAll(); }
+    try { bms = await windowManager.bookmarksFor(space).getAll(); }
     catch (e) { log.warn('omnibox', 'bookmarks for candidates', e); }
     const history = withAges(historyIndexFor(store, hist), Date.now());
     return history.concat(bookmarkCandidates(bms));
 }
 
 /** A private window, or its active tab is private: nothing recorded or sent. */
-function isPrivate(wd) {
-    const t = wd?.tabs;
+function isPrivate(windowRecord) {
+    const t = windowRecord?.tabs;
     if (!t)
         return true;
     return !!(t.isPrivateWindow || t.tab(t.activeTabIndex)?.private);
 }
 
-function register(ipcMain, { wm }) {
+function register(ipcMain, { windowManager }) {
     const trusted = (e) => { try { return isTrustedInternalSender(e.sender); } catch { return false; } };
 
     ipcMain.handle('omnibox-rank', async (e, query, tabs, limit) => {
@@ -135,7 +135,7 @@ function register(ipcMain, { wm }) {
         if (!q.trim())
             return [];
         const n = Math.min(Number.isFinite(limit) && limit >= 0 ? Math.floor(limit) : 12, 50);
-        const cands = await candidatesFor(wm, wm.spaceIdOf(e.sender));
+        const cands = await candidatesFor(windowManager, windowManager.spaceIdOf(e.sender));
         for (const t of Array.isArray(tabs) ? tabs : []) {
             const idx = Number.isInteger(t?.index) && t.index >= 0 ? t.index : null;
             cands.push(suggest.candidate(suggest.SOURCE.TAB, String(t?.url || ''), String(t?.title || ''), { tab: idx }));
@@ -144,31 +144,31 @@ function register(ipcMain, { wm }) {
     });
 
     ipcMain.handle('omnibox-searches', (e, query, limit) => {
-        if (!trusted(e) || isPrivate(wm.getWindowByWebContents(e.sender)))
+        if (!trusted(e) || isPrivate(windowManager.getWindowByWebContents(e.sender)))
             return [];
         const n = Math.min(Number.isInteger(limit) && limit > 0 ? limit : 3, 10);
-        return wm.historyFor(wm.spaceIdOf(e.sender)).pastSearches(String(query || ''), n);
+        return windowManager.historyFor(windowManager.spaceIdOf(e.sender)).pastSearches(String(query || ''), n);
     });
 
     ipcMain.handle('omnibox-forget-search', (e, text) => {
         if (trusted(e))
-            wm.historyFor(wm.spaceIdOf(e.sender)).forgetSearch(String(text || ''));
+            windowManager.historyFor(windowManager.spaceIdOf(e.sender)).forgetSearch(String(text || ''));
     });
 
     ipcMain.handle('omnibox-sites', async (e) => {
         if (!trusted(e))
             return [];
-        const cands = await candidatesFor(wm, wm.spaceIdOf(e.sender));
+        const cands = await candidatesFor(windowManager, windowManager.spaceIdOf(e.sender));
         return suggest.completionSites(cands, 600).map(s => s.host);
     });
 
     ipcMain.handle('omnibox-typed', (e, url) => {
         if (!trusted(e))
             return null;
-        const wd = wm.getWindowByWebContents(e.sender);
-        if (isPrivate(wd))
+        const windowRecord = windowManager.getWindowByWebContents(e.sender);
+        if (isPrivate(windowRecord))
             return null;
-        try { wm.historyFor(wm.spaceIdOf(e.sender)).noteTyped(String(url || '')); }
+        try { windowManager.historyFor(windowManager.spaceIdOf(e.sender)).noteTyped(String(url || '')); }
         catch (err) { log.warn('omnibox', 'omnibox-typed', err); }
         return null;
     });
@@ -176,8 +176,8 @@ function register(ipcMain, { wm }) {
     ipcMain.handle('search-suggest', async (e, url) => {
         if (!trusted(e))
             return '';
-        const wd = wm.getWindowByWebContents(e.sender);
-        if (isPrivate(wd) || !isSuggestUrl(url))
+        const windowRecord = windowManager.getWindowByWebContents(e.sender);
+        if (isPrivate(windowRecord) || !isSuggestUrl(url))
             return '';
         const ctl = new AbortController();
         const timer = setTimeout(() => ctl.abort(), SUGGEST_TIMEOUT_MS);

@@ -290,15 +290,15 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
             set: (k, v) => { record(`persist ${k}`); store[k] = v; },
         };
         const chrome = { send: (ch, v) => record(`chrome ${ch} ${JSON.stringify(v)}`) };
-        const wm = {
+        const manager = {
             persistence,
-            setTabBarSide: (v) => record(`wm.setTabBarSide ${v}`),
+            setTabBarSide: (v) => record(`windowManager.setTabBarSide ${v}`),
             clearHistoryEverywhere: async (since) => { record(`history everywhere since ${since}`); return true; },
             getAllWindows: () => [{ window: { webContents: chrome } }],
             getWindowByWebContents: () => ({ tabs: { saveStateDebounced: () => record('tabs.saveStateDebounced') } }),
         };
         const webContents = { getAllWebContents: () => [{ send: (ch, v) => record(`wc ${ch} ${JSON.stringify(v)}`) }] };
-        const focusMode = { setShortformEnabled: (_wm, on) => record(`focus.setShortformEnabled ${on}`) };
+        const focusMode = { setShortformEnabled: (windowManager, on) => record(`focus.setShortformEnabled ${on}`) };
         const app = { getVersion: () => '1.0.0', relaunch: () => { }, quit: () => { } };
         const { register } = isolatedRequire('ipc/settings', {
             stubs: {
@@ -325,7 +325,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
             },
             fresh: ['features/settings-bus'],
         });
-        register(ipcMain, { wm, webContents, nativeTheme: {}, app, focusMode });
+        register(ipcMain, { windowManager: manager, webContents, nativeTheme: {}, app, focusMode });
         calls.length = 0; // startup seeding is not under test here
         const set = (key, value, sender = { trusted: true }) => {
             calls.length = 0;
@@ -350,7 +350,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         const { set } = registerSettings();
         const table = [
             ['appearance', { mode: 'dark' }, ['persist appearance', 'theme.onAppearanceSet {"mode":"dark"}']],
-            ['tabBarSide', 'top', ['persist tabBarSide', 'wm.setTabBarSide top']],
+            ['tabBarSide', 'top', ['persist tabBarSide', 'windowManager.setTabBarSide top']],
             ['utilityBar', { downloads: false }, ['persist utilityBar', 'chrome utility-bar-changed {"downloads":false}']],
             ['searchSuggestions', 0, ['persist searchSuggestions', 'chrome search-suggestions-changed false']],
             ['persistAllTabs', true, ['persist persistAllTabs', 'tabs.saveStateDebounced']],

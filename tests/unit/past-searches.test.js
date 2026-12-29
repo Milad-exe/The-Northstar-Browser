@@ -146,9 +146,9 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
     });
 
     alone('history: "Clear browsing data" reaches every space, and what deleted spaces left', async ({ make, WindowManager, History, files, dir, contents }) => {
-        const wm = Object.create(WindowManager.prototype);
+        const windowManager = Object.create(WindowManager.prototype);
         const ids = ['1', '2', '9'];
-        const stores = make(() => ids.map((id) => wm.historyFor(id)));
+        const stores = make(() => ids.map((id) => windowManager.historyFor(id)));
         for (const [i, id] of ids.entries()) {
             const h = stores[i];
             await h.addToHistory(`https://s${id}.example/`, 'T');
@@ -158,9 +158,9 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         }
         fs.writeFileSync(path.join(dir, 'past-searches-notes.json'), fakeEncryption.encrypt('not ours'));
         assert.deepStrictEqual(await History.leftoverSpaces(dir, ['1', '2']), ['9']);
-        await wm.clearHistoryEverywhere(Date.now() + DAY);
+        await windowManager.clearHistoryEverywhere(Date.now() + DAY);
         assert.ok(contents().includes('s9.example') && contents().includes('s2.example'), 'a range that holds nothing removes nothing');
-        assert.strictEqual(await wm.clearHistoryEverywhere(0), true);
+        assert.strictEqual(await windowManager.clearHistoryEverywhere(0), true);
         assert.ok(!/\.example|zebra/.test(contents()), contents());
         assert.deepStrictEqual(files(), ['browsing-history-p2.json', 'browsing-history.json', 'past-searches-notes.json']);
     }, ['1', '2']);
@@ -168,14 +168,14 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
     alone('history: clearing says what went, space by space', async ({ make, WindowManager }) => {
         const said = [];
         require(path.join(root, 'features/lifecycle')).on('history-removed', (e) => { if (e.spaceId.startsWith('told')) said.push(e); });
-        const wm = Object.create(WindowManager.prototype);
-        const [one, two] = make(() => ['told1', 'told2'].map((id) => { wm.historyFor('1'); return wm.historyFor(id); }));
+        const windowManager = Object.create(WindowManager.prototype);
+        const [one, two] = make(() => ['told1', 'told2'].map((id) => { windowManager.historyFor('1'); return windowManager.historyFor(id); }));
         const HOUR = 3600e3;
         await one.importEntries([{ url: 'https://old.example/', lastVisit: Date.now() - DAY }, { url: 'https://new.example/', lastVisit: Date.now() - HOUR }]);
         await two.importEntries([{ url: 'https://old.example/', lastVisit: Date.now() - DAY }]);
-        await wm.clearHistoryEverywhere(Date.now() - 2 * HOUR);
+        await windowManager.clearHistoryEverywhere(Date.now() - 2 * HOUR);
         assert.deepStrictEqual(said.splice(0), [{ allHistory: false, urls: ['https://new.example/'], spaceId: 'told1' }]);
-        await wm.clearHistoryEverywhere(0);
+        await windowManager.clearHistoryEverywhere(0);
         assert.deepStrictEqual(said.map((e) => [e.allHistory, e.urls, e.spaceId]).sort(), [[true, [], 'told1'], [true, [], 'told2']]);
     }, ['told1', 'told2']);
 
@@ -219,7 +219,7 @@ module.exports = ({ test, assert, root, path, fs, electronStub }) => {
         const history = { pastSearches: (q, n) => { asked.push([q, n]); return ['zebra']; }, forgetSearch: (t) => asked.push(['forget', t]) };
         const window = { tabs: { isPrivateWindow: false, activeTabIndex: 1, tab: () => ({ private: false }) } };
         require(path.join(root, 'ipc/omnibox')).register({ handle: (ch, fn) => { handlers[ch] = fn; } }, {
-            wm: { getWindowByWebContents: () => window, spaceIdOf: () => '2', historyFor: (id) => { assert.strictEqual(id, '2'); return history; } },
+            windowManager: { getWindowByWebContents: () => window, spaceIdOf: () => '2', historyFor: (id) => { assert.strictEqual(id, '2'); return history; } },
         });
         const own = { sender: { getURL: () => require('url').pathToFileURL(path.join(root, 'renderer/Browser/index.html')).href } };
         const site = { sender: { getURL: () => 'https://a.example/' } };

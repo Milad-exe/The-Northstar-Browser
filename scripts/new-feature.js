@@ -75,16 +75,16 @@ write(`ipc/${kebab}.js`, `'use strict';
 /**
  * IPC — ${kebab}. Auto-loaded by ipc/index.js; no edit to main.js.
  *
- * \`deps\` carries { wm, ... } — the same object every ipc module gets. Resolve
- * the calling window with wm.getWindowByWebContents(_e.sender).
+ * \`deps\` carries { windowManager, ... } — the same object every ipc module gets. Resolve
+ * the calling window with windowManager.getWindowByWebContents(_e.sender).
  */
 const log = require('../features/log');
 const ${camel} = require('../features/${kebab}');
 
-function register(ipcMain, { wm }) {
+function register(ipcMain, { windowManager }) {
     ipcMain.handle('${kebab}:do', (_e, input) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (!windowRecord)
             return null;
         try { return ${camel}.doSomething(input); }
         catch (e) { log.warn('${kebab}', 'do failed', e); return null; }
@@ -151,7 +151,7 @@ console.log(bridge.split('\n').map(l => '     ' + l).join('\n'));
 if (PANEL) {
     console.log(`\n2. If the panel is a WebContentsView overlay, add its view to`);
     console.log(`   features/overlay-registry.js so it raises and resolves (invariant 4):`);
-    console.log(`     wd.${camel}Panel,   // in the wd.* list inside overlayViewsOf()`);
+    console.log(`     windowRecord.${camel}Panel,   // in the windowRecord.* list inside overlayViewsOf()`);
     console.log(`\n   Create the view with preload preload/${kebab}-preload.js and`);
     console.log(`   loadFile(resolveAppFile('renderer/${Pascal}/index.html')).`);
 } else {

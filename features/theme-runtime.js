@@ -24,7 +24,7 @@ const log = require('./log');
 const { frameAlive } = require('./wc-ready');
 
 let bound = false;
-let wm = null;
+let windowManager = null;
 let spaces = null;
 
 /* wc.id → the insertCSS key currently applied, so a change removes the old
@@ -35,7 +35,7 @@ const lastCss = new Map();
 
 // ── Resolution ──────────────────────────────────────────────────────────────
 
-const persistence = () => wm?.persistence || null;
+const persistence = () => windowManager?.persistence || null;
 
 /** The stored `appearance` JSON (null before migration). */
 function storedAppearance() {
@@ -101,19 +101,19 @@ const globalMode = () => modeOf(appearance().mode);
 const modeOf = pref => halo.resolveMode(pref, pref === 'system' && systemLight());
 
 /** The space a window belongs to (its profile meta), or null. */
-function spaceOf(wd) {
-    if (!wd || !spaces)
+function spaceOf(windowRecord) {
+    if (!windowRecord || !spaces)
         return null;
-    try { return spaces.meta(wd.spaceId || '1'); }
+    try { return spaces.meta(windowRecord.spaceId || '1'); }
     catch (e) { log.debug('theme-runtime', 'space meta', e); return null; }
 }
 
 /** Settings' `appearance` with what the window's space sets for itself
     (its `look`: mode, glow, tint) laid over it. */
-function appearanceFor(wd) {
+function appearanceFor(windowRecord) {
     let j = storedAppearance();
     j = (j && typeof j === 'object' && !Array.isArray(j)) ? { ...j } : {};
-    const own = spaceOf(wd)?.look;
+    const own = spaceOf(windowRecord)?.look;
     if (own && typeof own === 'object')
         Object.assign(j, own);
     return halo.appearanceFromJson(j);
@@ -126,16 +126,16 @@ function lookOf(mode, accent, a) {
 }
 
 /** What a window's surfaces wear (null: the global look). */
-function lookFor(wd) {
-    const a = appearanceFor(wd);
+function lookFor(windowRecord) {
+    const a = appearanceFor(windowRecord);
     const mode = modeOf(a.mode);
-    const own = spaceOf(wd)?.theme;
+    const own = spaceOf(windowRecord)?.theme;
     const accent = (own && halo.choose(own)) || a.accent;
     return lookOf(mode, accent, a);
 }
 
 function windowOf(wc) {
-    try { return wm?.getWindowByWebContents?.(wc) || null; }
+    try { return windowManager?.getWindowByWebContents?.(wc) || null; }
     catch (e) { log.debug('theme-runtime', 'window of surface', e); return null; }
 }
 
@@ -270,7 +270,7 @@ function attach(wc) {
 /* nativeTheme is one global switch and windows can disagree, so it follows
    the FOCUSED window (scrollbars, pickers, form controls). Re-run on focus
    and after a window resolves its space. */
-function syncNativeTheme(w = wm) {
+function syncNativeTheme(w = windowManager) {
     let mode = null;
     try {
         const focused = w?.getAllWindows?.().find(x => x.window?.isFocused?.());
@@ -288,8 +288,8 @@ function syncNativeTheme(w = wm) {
    edge the chrome does not cover — is the look's shell colour, as the native
    build paints its chrome view (looks/theme.rs paint_with). macOS keeps its
    transparent ground for the vibrancy material. */
-function groundOf(wd) {
-    try { return lookFor(wd || null).shell; }
+function groundOf(windowRecord) {
+    try { return lookFor(windowRecord || null).shell; }
     catch (e) { log.debug('theme-runtime', 'ground', e); return null; }
 }
 /**
@@ -299,14 +299,14 @@ function groundOf(wd) {
  * colour reaches them. They are as tall as the bar beside them: the utility bar
  * (side tabs) or the tab strip (top tabs), each plus the --shell-top air above it.
  */
-function captionOverlay(wd, side) {
+function captionOverlay(windowRecord, side) {
     const Tabs = require('./tabs');
     let look = null;
-    try { look = lookFor(wd || null); }
+    try { look = lookFor(windowRecord || null); }
     catch (e) { log.debug('theme-runtime', 'caption look', e); }
     const tabBar = side || persistence()?.get('tabBarSide') || 'side';
     // A private window or tab brings its own dark ground in either mode (ui.css).
-    const tabs = wd?.tabs;
+    const tabs = windowRecord?.tabs;
     const isPrivate = tabs?.isPrivateWindow || tabs?.tab(tabs.activeTabIndex)?.view?.isPrivate;
     return {
         color: '#00000000',
@@ -314,31 +314,31 @@ function captionOverlay(wd, side) {
         height: Tabs.SHELL_TOP + (tabBar === 'top' ? Tabs.TAB_BAR_H : Tabs.UTILITY_BAR_H),
     };
 }
-function paintCaption(wd, side) {
-    if (process.platform !== 'win32' || !wd?.window || wd.window.isDestroyed())
+function paintCaption(windowRecord, side) {
+    if (process.platform !== 'win32' || !windowRecord?.window || windowRecord.window.isDestroyed())
         return;
     try {
-        const next = captionOverlay(wd, side), key = JSON.stringify(next);
-        if (wd._captionShown === key)
+        const next = captionOverlay(windowRecord, side), key = JSON.stringify(next);
+        if (windowRecord._captionShown === key)
             return; // runs on every tab switch
-        wd.window.setTitleBarOverlay(next);
-        wd._captionShown = key;
+        windowRecord.window.setTitleBarOverlay(next);
+        windowRecord._captionShown = key;
     }
     catch (e) { log.debug('theme-runtime', 'caption overlay', e); }
 }
-function paintWindowGround(wd) {
-    if (process.platform === 'darwin' || !wd?.window || wd.window.isDestroyed())
+function paintWindowGround(windowRecord) {
+    if (process.platform === 'darwin' || !windowRecord?.window || windowRecord.window.isDestroyed())
         return;
-    paintCaption(wd);
-    const shell = groundOf(wd);
+    paintCaption(windowRecord);
+    const shell = groundOf(windowRecord);
     if (!shell)
         return;
-    try { wd.window.setBackgroundColor(shell); }
+    try { windowRecord.window.setBackgroundColor(shell); }
     catch (e) { log.debug('theme-runtime', 'window ground', e); }
 }
 
 /** Re-resolve every surface of every window. */
-function repaintAll(w = wm) {
+function repaintAll(w = windowManager) {
     // Preloads read `theme` before first paint: keep it the mode shown.
     try {
         const id = halo.themeId(globalMode());
@@ -351,11 +351,11 @@ function repaintAll(w = wm) {
         paintSurface(wc, lookForWc(wc));
     // Page views paint their own background and colour scheme.
     try {
-        for (const wd of (w?.getAllWindows?.() || [])) {
-            paintWindowGround(wd);
-            try { wd.tabs?.repaintTabBackgrounds?.(); }
+        for (const windowRecord of (w?.getAllWindows?.() || [])) {
+            paintWindowGround(windowRecord);
+            try { windowRecord.tabs?.repaintTabBackgrounds?.(); }
             catch (e) { log.debug('theme-runtime', 'tab backgrounds', e); }
-            try { wd.tabs?.applyColorSchemeAll?.(); }
+            try { windowRecord.tabs?.applyColorSchemeAll?.(); }
             catch (e) { log.debug('theme-runtime', 'tab colour scheme', e); }
         }
     }
@@ -381,7 +381,7 @@ function refreshSystem() {
         refreshing = false;
         if (systemLightCache !== now) {
             systemLightCache = now;
-            repaintAll(wm);
+            repaintAll(windowManager);
             broadcast('appearance-changed', options());
         }
     });
@@ -425,13 +425,13 @@ function onAppearanceSet(value) {
     const tidy = halo.appearanceToJson(halo.appearanceFromJson(value));
     if (JSON.stringify(tidy) !== JSON.stringify(value))
         persistence()?.set('appearance', tidy);
-    repaintAll(wm);
+    repaintAll(windowManager);
     broadcast('appearance-changed', options());
 }
 
 /** A space's `theme` or `look` changed. */
 function onSpaceLookChanged() {
-    repaintAll(wm);
+    repaintAll(windowManager);
     broadcast('appearance-changed', options());
 }
 
@@ -464,7 +464,7 @@ function lookPatch(patch) {
  * lazily, so painting only on a change would leave them on the stock look).
  */
 function bind(deps) {
-    wm = deps.wm;
+    windowManager = deps.windowManager;
     spaces = deps.spaces;
     migrate();
     if (!bound) {

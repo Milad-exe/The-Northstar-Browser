@@ -96,8 +96,8 @@ async function fetchFaviconDataUrl(url) {
     _faviconCache.set(url, result);
     return result;
 }
-function register(ipcMain, { wm }) {
-    const { windowOf } = senderLookup(wm);
+function register(ipcMain, { windowManager }) {
+    const { windowOf } = senderLookup(windowManager);
     // ── Hover preconnect ──────────────────────────────────────────────────────
     // The web preload reports link hovers; warm DNS + TCP + TLS to that origin
     // so the click starts on a hot connection (~100–300 ms saved per cross-site
@@ -128,12 +128,12 @@ function register(ipcMain, { wm }) {
         try {
             if (typeof origin !== 'string' || !/^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(origin))
                 return;
-            const wd = windowOf(e);
-            if (!wd?.tabs)
+            const windowRecord = windowOf(e);
+            if (!windowRecord?.tabs)
                 return;
-            const idx = wd.tabs.activeTabIndex;
+            const idx = windowRecord.tabs.activeTabIndex;
             // Never pre-warm from a private tab, or a whole private window.
-            if (wd.tabs.isPrivateWindow || wd.tabs.tab(idx)?.private)
+            if (windowRecord.tabs.isPrivateWindow || windowRecord.tabs.tab(idx)?.private)
                 return;
             const n = (omniboxPreconnectCounts.get(e.sender.id) || 0) + 1;
             if (n > 120)
@@ -141,7 +141,7 @@ function register(ipcMain, { wm }) {
             if (n === 1)
                 e.sender.once('destroyed', () => omniboxPreconnectCounts.delete(e.sender.id));
             omniboxPreconnectCounts.set(e.sender.id, n);
-            const active = wd.tabs.tab(idx)?.view;
+            const active = windowRecord.tabs.tab(idx)?.view;
             const sess = active?.webContents?.session || e.sender.session;
             sess.preconnect({ url: origin, numSockets: 1 });
         }
@@ -151,12 +151,12 @@ function register(ipcMain, { wm }) {
     // Returns this window's tabs in the ACTIVE space, in the order the sidebar
     // draws them — never another space's tabs.
     ipcMain.handle('tabs:list-open', (e) => {
-        const wd = windowOf(e);
-        const t = wd?.tabs;
+        const windowRecord = windowOf(e);
+        const t = windowRecord?.tabs;
         if (!t)
             return [];
         let idxs;
-        try { idxs = wd.shortcuts?._orderedTabIndexes?.(); }
+        try { idxs = windowRecord.shortcuts?._orderedTabIndexes?.(); }
         catch (err) { log.debug('tabs', 'list-open order', err); }
         if (!Array.isArray(idxs))
             idxs = t.tabsInSpace ? t.tabsInSpace(t.spaceId) : [...t.records.keys()];
@@ -183,8 +183,8 @@ function register(ipcMain, { wm }) {
     // A Ctrl+Shift+A tab-search page is done: jump to `index` (null = back to
     // where the search began) and close the search page that sent this.
     ipcMain.handle('tabs:search-done', (e, index) => {
-        const wd = windowOf(e);
-        const t = wd?.tabs;
+        const windowRecord = windowOf(e);
+        const t = windowRecord?.tabs;
         if (!t)
             return false;
         for (const [i, { view: tab }] of t.records) {
@@ -201,13 +201,13 @@ function register(ipcMain, { wm }) {
         return require('../features/commands').paletteActions().filter(a => typeof handlers[a.id] === 'function');
     });
     ipcMain.handle('tabs:run-command', (e, id) => {
-        const wd = windowOf(e);
-        const t = wd?.tabs;
+        const windowRecord = windowOf(e);
+        const t = windowRecord?.tabs;
         if (!t || typeof id !== 'string')
             return false;
         if (!require('../features/commands').PALETTE.some(([cid]) => cid === id))
             return false;
-        const run = wd.shortcuts?.commandHandlers?.()[id];
+        const run = windowRecord.shortcuts?.commandHandlers?.()[id];
         if (typeof run !== 'function')
             return false;
         for (const [i, { view: tab }] of t.records) {
@@ -222,14 +222,14 @@ function register(ipcMain, { wm }) {
     });
     // ── Persistence mode ─────────────────────────────────────────────────────
     ipcMain.handle('getPersistMode', () => {
-        return wm.persistence.getPersistMode();
+        return windowManager.persistence.getPersistMode();
     });
     ipcMain.handle('setPersistMode', (_e, enabled) => {
-        wm.persistence.setPersistMode(!!enabled);
-        const wd = windowOf(_e);
-        if (wd && wd.tabs) {
+        windowManager.persistence.setPersistMode(!!enabled);
+        const windowRecord = windowOf(_e);
+        if (windowRecord && windowRecord.tabs) {
             try {
-                wd.tabs.saveStateDebounced();
+                windowRecord.tabs.saveStateDebounced();
             }
             catch (e) { log.debug('tabs', 'setPersistMode', e); }
         }

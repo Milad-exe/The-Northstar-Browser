@@ -32,10 +32,10 @@ const ENABLED = process.platform === 'win32';
 
 /** Alt was tapped — show/hide the bar in this window's chrome. No-op off Windows
  *  (the native bar handles Alt there) or when the window is gone. */
-function toggle(wd) {
-    if (!ENABLED || !wd || !wd.window || wd.window.isDestroyed())
+function toggle(windowRecord) {
+    if (!ENABLED || !windowRecord || !windowRecord.window || windowRecord.window.isDestroyed())
         return;
-    try { wd.window.webContents.send('menubar-toggle'); }
+    try { windowRecord.window.webContents.send('menubar-toggle'); }
     catch (e) { log.debug('menu-bar', 'toggle', e); }
 }
 
@@ -74,8 +74,8 @@ function indexForKey(key) {
  * `anchor` is the label's rect in window coordinates (left/right/top/bottom).
  * Returns whether the overlay took it.
  */
-function openDropdown(wd, index, anchor) {
-    if (!wd)
+function openDropdown(windowRecord, index, anchor) {
+    if (!windowRecord)
         return false;
     let menus;
     try { menus = appMenu.barMenus(); }
@@ -89,15 +89,15 @@ function openDropdown(wd, index, anchor) {
     // item, and hide the bar when an item was actually chosen.
     const onClose = (picked) => {
         try {
-            if (wd.window && !wd.window.isDestroyed())
-                wd.window.webContents.send('menubar-closed', { index, picked: !!picked });
+            if (windowRecord.window && !windowRecord.window.isDestroyed())
+                windowRecord.window.webContents.send('menubar-closed', { index, picked: !!picked });
         }
         catch (e) { log.debug('menu-bar', 'onClose', e); }
     };
     // mnemonics: true → the overlay underlines an access key per row and lets the
     // keyboard drive the dropdown and its nested submenus, continuing the bar's
     // own mnemonic chain.
-    return overlayMenu.popup(wd, menu.submenu, x, y, onClose, { mnemonics: true });
+    return overlayMenu.popup(windowRecord, menu.submenu, x, y, onClose, { mnemonics: true });
 }
 
 module.exports = { toggle, items, indexForKey, openDropdown, get enabled() { return ENABLED; } };

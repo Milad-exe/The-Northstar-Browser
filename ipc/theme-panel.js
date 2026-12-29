@@ -26,27 +26,27 @@ const panel = definePanel({
     align: 'left',
 });
 
-function register(ipcMain, { wm }) {
+function register(ipcMain, { windowManager }) {
     /* `scope` is which theme the panel edits: a space id, or null for the
        global setting. It is handed to the page rather than inferred there —
        the panel has no idea which space you right-clicked. */
     ipcMain.handle('theme-panel-toggle', (_e, anchor, scope = null) => {
-        const wd = wm.getWindowByWebContents(_e.sender);
-        if (!wd)
+        const windowRecord = windowManager.getWindowByWebContents(_e.sender);
+        if (!windowRecord)
             return false;
         // A space id (the chrome may send it as a number), or null.
-        wd.themePanelScope = scope ? String(scope) : null;
-        return panel.toggle(wd, { anchor, show: (wc) => wc.send('theme-panel-scope', wd.themePanelScope) });
+        windowRecord.themePanelScope = scope ? String(scope) : null;
+        return panel.toggle(windowRecord, { anchor, show: (wc) => wc.send('theme-panel-scope', windowRecord.themePanelScope) });
     });
 
     /* The panel asks what it is editing on load — the scope message is sent when
        the panel opens, and a panel reused from a previous open may already be
        past that point. */
-    ipcMain.handle('theme-panel-context', (_e) => ({ scope: wm.getWindowByWebContents(_e.sender)?.themePanelScope || null }));
+    ipcMain.handle('theme-panel-context', (_e) => ({ scope: windowManager.getWindowByWebContents(_e.sender)?.themePanelScope || null }));
 
     // The wheel or the footer came or went: fit the card (CSS px) in place.
     ipcMain.handle('theme-panel-resize', (_e, h) => {
-        panel.resize(wm.getWindowByWebContents(_e.sender), {
+        panel.resize(windowManager.getWindowByWebContents(_e.sender), {
             height: Math.min(720, Math.max(120, Math.round(Number(h) || 330))), stay: true,
         });
     });
@@ -56,7 +56,7 @@ function register(ipcMain, { wm }) {
     // A wheel colour (#rrggbb) or curated id as the two modes would wear it.
     ipcMain.handle('appearance-accent', (_e, v) => themeRuntime.accentTones(v));
 
-    ipcMain.handle('theme-panel-close', (_e) => panel.close(wm.getWindowByWebContents(_e.sender)));
+    ipcMain.handle('theme-panel-close', (_e) => panel.close(windowManager.getWindowByWebContents(_e.sender)));
 }
 
 module.exports = { register };

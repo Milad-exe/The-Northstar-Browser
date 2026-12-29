@@ -5,8 +5,8 @@
  */
 const taskManager = require('../features/task-manager');
 
-function register(ipcMain, { wm }) {
-    taskManager.bind(wm);
+function register(ipcMain, { windowManager }) {
+    taskManager.bind(windowManager);
     ipcMain.handle('task-manager:snapshot', (e) => (taskManager.isTaskManager(e.sender) ? taskManager.snapshot() : []));
     ipcMain.handle('task-manager:end', (e, pid) => (taskManager.isTaskManager(e.sender) ? taskManager.endProcess(pid) : false));
 }
