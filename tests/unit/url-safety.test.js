@@ -48,6 +48,14 @@ module.exports = ({ test, assert, root, path }) => {
         const settingsFile = pathToFileURL(path.join(root, 'renderer/Settings/index.html')).href;
         assert.ok(preloadForPage(settingsFile).endsWith('settings-preload.js'));
     });
+    // without it you get "This page isn't responding" 15 s after a click
+    test('every preload a tab can get answers the hang check', () => {
+        for (const page of ['settings', 'newtab']) {
+            const file = preloadForPage(page);
+            const js = require('fs').readFileSync(file, 'utf8');
+            assert.ok(/on\('ns:ping'/.test(js) && /send\('ns:pong', n\)/.test(js), file);
+        }
+    });
     test('a remote /Settings/ url never gets the privileged preload', () => {
         assert.ok(preloadForPage('https://evil.com/Settings/').endsWith('preload.js'));
         assert.ok(!preloadForPage('https://evil.com/Settings/').endsWith('settings-preload.js'));

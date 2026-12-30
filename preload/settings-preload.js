@@ -31,6 +31,8 @@ ipcRenderer.on('theme-changed', (_e, theme) => {
         document.documentElement.removeAttribute('data-theme');
     }
 });
+// w/o an answer main thinks the page hangs and offers to stop it
+ipcRenderer.on('ns:ping', (_e, n) => ipcRenderer.send('ns:pong', n));
 expose('northstarSettings', {
     get: () => ipcRenderer.invoke('settings-get'),
     set: (key, val) => ipcRenderer.invoke('settings-set', key, val),
